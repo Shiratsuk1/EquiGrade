@@ -114,6 +114,8 @@ export interface PluginUiPreferences {
   fontScale?: number;
   lineHeight?: number;
   letterSpacing?: number;
+  windowsNotificationEnabled?: boolean;
+  notificationSoundEnabled?: boolean;
 }
 
 export interface PipelineTaskSelection {
@@ -344,6 +346,7 @@ export interface ElectronHostBridge {
   setPluginPreferences(preferences: PluginUiPreferences): Promise<void>;
   setWindowMaterial(material: WindowMaterial): Promise<void>;
   controlPipeline(control: PipelineControl): Promise<BrowserActionResult>;
+  showNotification?(options: { title: string; body: string; silent?: boolean }): Promise<BrowserActionResult>;
 }
 
 export const EMPTY_PLUGIN_STATUS: PluginStatus = {

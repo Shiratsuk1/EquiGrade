@@ -70,7 +70,11 @@ SCRATCH.md
 .cursor/
 .windsurf/
 .zcode/
+.claude/
 *.code-workspace
+
+# OCR 离线模型大文件与训练数据
+*.traineddata
 
 # 操作系统系统文件
 .DS_Store

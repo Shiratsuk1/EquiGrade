@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  Activity, AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, BookOpenCheck, Bot,
-  Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay, ClipboardCheck,
+  Activity, AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, Bell, BookOpenCheck, Bot,
+  Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay,
   Code2, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus, KeyRound,
   LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, Plug, Plus, RefreshCw,
   RotateCcw, Save, Search, Settings, ShieldCheck, SkipForward, SlidersHorizontal,
-  Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Wifi, WifiOff, X, XCircle
+  Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, WifiOff, X, XCircle
 } from "lucide-react";
 import type {
   BrowserAction, EmbeddedBrowserState, ElectronHostBridge, PipelineControl,
@@ -28,7 +28,8 @@ import type {
   ModelCallHistoryEntry, ModelCallLogDetails, PublicModelConfig, QuestionType, Rubric, SystemLogEntry, SystemLogSnapshot
 } from "../shared/types";
 import { api, uploadDocument } from "./api";
-import { cleanPipelineError, isConciseLogEntry, isConcisePipelineEvent, pipelineEventLabel, pipelineEventTone } from "../shared/pipelineEvents";
+import { cleanPipelineError, getCriticalNotificationDetails, isConciseLogEntry, pipelineEventLabel, pipelineEventTone } from "../shared/pipelineEvents";
+import { playUniqueNotificationSound } from "./notificationSound";
 import { detectHighRiskDeductions, summarizeReviewSignals } from "../shared/reviewSignals";
 import { GradingArtifactList, GradingArtifactPreview, ResultDetail } from "./App";
 import { LogDetailsSummary, ModelCallDetails, ModelCallHistory, logScopeLabel, logStatusLabel } from "./logPresentation";
@@ -107,6 +108,8 @@ type DesktopPreferences = PluginUiPreferences & {
   blurStrength: number;
   showLiveMessages: boolean;
   autoOpenStartUrl: boolean;
+  windowsNotificationEnabled: boolean;
+  notificationSoundEnabled: boolean;
 };
 
 const defaultDesktopPreferences: DesktopPreferences = {  fontSize: "comfortable",
@@ -125,6 +128,8 @@ const defaultDesktopPreferences: DesktopPreferences = {  fontSize: "comfortable"
   blurStrength: 20,
   showLiveMessages: true,
   autoOpenStartUrl: true,
+  windowsNotificationEnabled: true,
+  notificationSoundEnabled: true,
   visible: true,
   defaultCollapsed: false,
   position: "bottom-right",
@@ -171,7 +176,9 @@ function readDesktopPreferences(): DesktopPreferences {
       materialMode: materials.includes(saved.materialMode as WindowMaterial) ? saved.materialMode as WindowMaterial : "mica",
       motionIntensity: motionIntensities.includes(saved.motionIntensity as MotionIntensity) ? saved.motionIntensity as MotionIntensity : "comfortable",
       surfaceOpacity: numericPreference(saved.surfaceOpacity, 86, 50, 100),
-      blurStrength: numericPreference(saved.blurStrength, 20, 12, 28)
+      blurStrength: numericPreference(saved.blurStrength, 20, 12, 28),
+      windowsNotificationEnabled: saved.windowsNotificationEnabled !== false,
+      notificationSoundEnabled: saved.notificationSoundEnabled !== false
     };
     localStorage.setItem(typographyDefaultsVersionKey, typographyDefaultsVersion);
     if (shouldMigrateTypographyDefaults) localStorage.setItem("hengzhun.desktopPreferences", JSON.stringify(normalized));
@@ -418,7 +425,8 @@ function useElectronState() {
 
 function NavLink({ route, current, icon, label, badge }: { route: DesktopRoute; current: DesktopRoute; icon: React.ReactNode; label: string; badge?: React.ReactNode }) {
   const sectionActive = (route.id === "templates" && current.id === "template") || (route.id === "history" && current.id === "record");
-  const active = sectionActive || (route.id === current.id && (!route.parameter || route.parameter === current.parameter));
+  const workbenchActive = route.id === "dashboard" && (current.id === "jobs" || (current.id === "job" && current.parameter !== "new"));
+  const active = sectionActive || workbenchActive || (route.id === current.id && (!route.parameter || route.parameter === current.parameter));
   return <a className={active ? "desktop-nav-link active" : "desktop-nav-link"} href={navigatePath(route)} aria-current={active ? "page" : undefined}>
     {icon}<span>{label}</span>{badge}{active && <i />}
   </a>;
@@ -434,8 +442,6 @@ function DesktopSidebar({ route, browser }: { route: DesktopRoute; browser: Embe
     <nav aria-label="桌面端主导航">
       <span className="desktop-nav-group">阅卷工作</span>
       <NavLink route={{ id: "dashboard" }} current={route} icon={<LayoutDashboard size={17} />} label="工作台" />
-      <NavLink route={{ id: "jobs" }} current={route} icon={<ClipboardCheck size={17} />} label="批改任务" />
-      <NavLink route={{ id: "job", parameter: "current" }} current={route} icon={<CirclePlay size={17} />} label="当前批改" />
       <span className="desktop-nav-group">资料与记录</span>
       <NavLink route={{ id: "templates" }} current={route} icon={<BookOpenCheck size={17} />} label="评分标准" />
       <NavLink
@@ -476,15 +482,6 @@ function PageHeader({ route, browser }: { route: DesktopRoute; browser: Embedded
       <span><Activity size={14} />{phaseLabel(browser.plugin.phase)}</span>
     </div>
   </header>;
-}
-
-function MetricStrip({ browser, summary, template }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null }) {
-  return <section className="desktop-metric-strip" aria-label="流水线指标">
-    <article className="status"><div className="desktop-metric-icon"><Activity size={18} /></div><div><span>当前状态</span><strong>{phaseLabel(browser.plugin.phase)}</strong><small>{browser.plugin.message}</small></div></article>
-    <article className="completed"><div className="desktop-metric-icon"><ClipboardCheck size={18} /></div><div><span>本次已批改</span><strong>{summary.processed}</strong><small>最近 {summary.lastScore ?? "--"} / {summary.lastMaxScore ?? "--"} 分</small></div></article>
-    <article className="attention"><div className="desktop-metric-icon"><AlertTriangle size={18} /></div><div><span>需要关注</span><strong>{summary.failures + summary.skipped + summary.reviewed}</strong><small>复核 {summary.reviewed} · 失败 {summary.failures} · 跳过 {summary.skipped}</small></div></article>
-    <article className="rubric"><div className="desktop-metric-icon"><BookOpenCheck size={18} /></div><div><span>当前评分标准</span><strong>{template?.rubric.totalScore ?? "--"} 分</strong><small>{template?.title || "尚未绑定评分标准"}</small></div></article>
-  </section>;
 }
 
 function RecentEvents({ events, limit = 8 }: { events: PipelineEvent[]; limit?: number }) {
@@ -546,64 +543,7 @@ function useTemplateContext() {
   return { template, error, reload, bind, enterTest };
 }
 
-function TestEntryButton({ onEnterTest }: { onEnterTest: () => Promise<unknown> }) {
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const enter = async () => {
-    setPending(true);
-    setError("");
-    try {
-      await onEnterTest();
-      pushRoute("/jobs/current?electron=1");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "本地测试页面打开失败");
-    } finally {
-      setPending(false);
-    }
-  };
-  return <div className="desktop-test-entry-actions">
-    <button className="desktop-test-entry-button" disabled={pending} onClick={() => void enter()}>{pending ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}一键进入本地测试</button>
-    <small>自动打开内置模拟阅卷页，无需填写地址或端口</small>
-    {error && <span className="desktop-test-entry-error" role="status">{error}</span>}
-  </div>;
-}
-
-function DashboardPage({ browser, summary, template, onEnterTest }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; onEnterTest: () => Promise<unknown> }) {
-  const pageReady = hasCompletePluginCapabilities(browser.plugin.capabilities);
-  const readyCount = [template?.ready, browser.plugin.connected, pageReady].filter(Boolean).length;
-  return <div className="desktop-page-body desktop-dashboard">
-    <MetricStrip browser={browser} summary={summary} template={template} />
-    <section className="desktop-dashboard-grid">
-      <div className="desktop-section desktop-readiness">
-        <div className="desktop-section-heading"><div><span>启动检查</span><h2>自动批改准备情况</h2></div><strong>{readyCount} / 4</strong></div>
-        <div className="desktop-readiness-line"><i style={{ width: `${readyCount * 25}%` }} /></div>
-        <ul className="desktop-check-list">
-          <li className={template?.ready ? "ok" : ""}>{template?.ready ? <Check size={15} /> : <XCircle size={15} />}评分标准已选择<span>{template?.title || "尚未选择评分标准"}</span></li>
-          <li className={browser.plugin.connected ? "ok" : ""}>{browser.plugin.connected ? <Check size={15} /> : <XCircle size={15} />}目标阅卷页面已连接<span>{browser.plugin.adapterName || "等待打开阅卷页面"}</span></li>
-          <li className={pageReady ? "ok" : ""}>{pageReady ? <Check size={15} /> : <XCircle size={15} />}学生答卷可以读取<span>{pageReady ? "答卷、评分和翻页控件均已确认" : "需同时确认答卷、评分、提交和翻页控件"}</span></li>
-          <li className={pageReady ? "ok" : ""}>{pageReady ? <Check size={15} /> : <XCircle size={15} />}最终总分框可以使用<span>{pageReady ? "提交后自动进入下一份" : "当前页面尚未通过完整检查"}</span></li>
-        </ul>
-        <a className="desktop-primary-action" href="/jobs/current?electron=1"><CirclePlay size={16} />查看当前批改<ChevronRight size={15} /></a>
-      </div>
-      <div className="desktop-section">
-        <div className="desktop-section-heading"><div><span>实时事件</span><h2>最近流水线活动</h2></div><a href="/logs?electron=1">完整日志</a></div>
-        <RecentEvents events={summary.events} limit={7} />
-      </div>
-    </section>
-    <section className="desktop-section desktop-test-entry">
-      <div><span>无需配置端口</span><h2>先用本地模拟阅卷验证流程</h2><p>一键打开与目标阅卷控件结构一致的测试页面，可直接测试图像读取、写入总分和翻页，不会访问真实网站。</p></div>
-      <TestEntryButton onEnterTest={onEnterTest} />
-    </section>
-    <section className="desktop-section desktop-current-template">
-      <div className="desktop-section-heading"><div><span>当前评分标准</span><h2>{template?.title || "当前任务尚未绑定评分标准"}</h2></div><div className="desktop-heading-actions"><a className="desktop-secondary-action" href="/templates?electron=1"><BookOpenCheck size={14} />{template ? "更换评分标准" : "选择评分标准"}</a><span className={template?.ready ? "desktop-status-label locked" : "desktop-status-label"}><BookOpenCheck size={13} />{template?.ready ? "已绑定" : "未绑定"}</span></div></div>
-      <div className="desktop-template-summary">
-        <div><span>模板编号</span><strong>{template?.templateId || "--"}</strong></div><div><span>满分</span><strong>{template?.rubric.totalScore ?? "--"} 分</strong></div><div><span>小问</span><strong>{template?.rubric.subquestions.length ?? "--"}</strong></div><div><span>评分点</span><strong>{template?.rubric.subquestions.reduce((count, item) => count + item.scorePoints.length, 0) ?? "--"}</strong></div>
-      </div>
-    </section>
-  </div>;
-}
-
-function BrowserSurface({ className = "" }: { className?: string }) {
+function BrowserSurface({ className = "", visible = true }: { className?: string; visible?: boolean }) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = getHost();
@@ -611,6 +551,10 @@ function BrowserSurface({ className = "" }: { className?: string }) {
     if (!host || !element) return;
     let frame = 0;
     const report = () => {
+      if (!visible) {
+        host.setBrowserVisible(false);
+        return;
+      }
       window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         const rect = element.getBoundingClientRect();
@@ -634,7 +578,7 @@ function BrowserSurface({ className = "" }: { className?: string }) {
       window.removeEventListener("scroll", report, true);
       host.setBrowserVisible(false);
     };
-  }, []);
+  }, [visible]);
   return <div ref={surfaceRef} className={`desktop-browser-surface ${className}`} aria-label="真实阅卷网页浏览器窗口">
     <div><Globe2 size={24} /><span>正在连接内嵌浏览器窗口</span></div>
   </div>;
@@ -739,9 +683,9 @@ function PipelineControls({
   };
   const active = ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase);
   const questionMismatch = Boolean(questionAlignment && !questionAlignment.ok);
-  const pageReady = hasCompletePluginCapabilities(browser.plugin.capabilities) && browser.plugin.phase === "ready" && !questionMismatch;
-  const statusMessage = error || (questionMismatch ? questionAlignment!.issues[0] : browser.plugin.message);
-  return <div className="desktop-pipeline-controls">
+  const pageReady = Boolean(template?.ready) && hasCompletePluginCapabilities(browser.plugin.capabilities) && browser.plugin.phase === "ready" && !questionMismatch;
+  const statusMessage = error || (questionMismatch ? questionAlignment!.issues[0] : !template?.ready ? "请先选择并绑定可用于真实任务的评分标准" : browser.plugin.message);
+  return <div id="desktop-pipeline-controls" className="desktop-pipeline-controls">
     <div><span className={active ? "desktop-live-dot online pulse" : questionMismatch ? "desktop-live-dot offline" : "desktop-live-dot"} /><div><strong>{error ? "启动失败" : questionMismatch ? "题目不匹配" : phaseLabel(browser.plugin.phase)}</strong><small title={statusMessage}>{statusMessage}</small></div></div>
     <button className="primary" disabled={active || pending !== null || !pageReady} title={questionMismatch ? questionAlignment!.issues[0] : undefined} onClick={() => void send("start")}>{pending === "start" ? <LoaderCircle className="spin" size={15} /> : <CirclePlay size={15} />}开始批改</button>
     <button title="暂停流水线" disabled={!active || pending !== null} onClick={() => void send("pause")}><CirclePause size={16} /></button>
@@ -780,75 +724,27 @@ function PipelineStageRail({ phase }: { phase: PluginPhase }) {
   </div>;
 }
 
-function PipelineMessageFeed({ browser, events }: { browser: EmbeddedBrowserState; events: PipelineEvent[] }) {
-  const [mode, setMode] = useState<"concise" | "detailed">(() => {
-    try {
-      return (localStorage.getItem("hengzhun.logViewMode") as "concise" | "detailed") || "concise";
-    } catch {
-      return "concise";
-    }
-  });
-
-  const toggleMode = (next: "concise" | "detailed") => {
-    setMode(next);
-    try {
-      localStorage.setItem("hengzhun.logViewMode", next);
-    } catch {
-      // ignore
-    }
-  };
-
-  const displayEvents = useMemo(() => {
-    if (mode === "detailed") return events;
-    return events.filter(isConcisePipelineEvent);
-  }, [events, mode]);
-
-  const visible = displayEvents.slice(-4).reverse();
-
-  return <section className="desktop-live-messages" aria-label="实时任务消息">
-    <div className="desktop-live-messages-heading">
-      <span><Activity size={14} />实时任务消息</span>
-      <div className="desktop-log-mode-tabs" role="tablist">
-        <button
-          type="button"
-          className={mode === "concise" ? "active" : ""}
-          onClick={() => toggleMode("concise")}
-          title="简洁版（默认）：只展示题目批改关键里程碑与报错，正常小题周期控制在4条以内"
-        >
-          简洁版
-        </button>
-        <button
-          type="button"
-          className={mode === "detailed" ? "active" : ""}
-          onClick={() => toggleMode("detailed")}
-          title="详细版：展示微观阶段变换与探针"
-        >
-          详细版
-        </button>
-      </div>
-      <a href="/logs?electron=1">查看完整日志</a>
-    </div>
-    <div className="desktop-live-message-list">
-      {visible.length ? visible.map((event, index) => <article className={pipelineEventTone(event)} style={{ animationDelay: `${Math.min(index, 7) * 20}ms` }} key={`${event.timestamp || "event"}-${index}`}>
-        <span className="desktop-live-message-dot" />
-        <div><strong>{pipelineEventLabel(event)}</strong><small>{event.phase ? phaseLabel(event.phase) : browser.plugin.adapterName}</small></div>
-        <time>{formatTime(event.timestamp)}</time>
-      </article>) : <article className="active"><span className="desktop-live-message-dot" /><div><strong>{browser.plugin.message || "等待开始批改"}</strong><small>{phaseLabel(browser.plugin.phase)}</small></div><time>--:--</time></article>}
-    </div>
-  </section>;
-}
-
-function TemplateInspector({ template }: { template: TemplateContext | null }) {
-  const [tab, setTab] = useState<"question" | "rubric">("rubric");
+function TemplateInspector({ template, browser, summary }: { template: TemplateContext | null; browser: EmbeddedBrowserState; summary: PipelineSummary }) {
+  const [tab, setTab] = useState<"question" | "rubric" | "activity">("rubric");
   const emptyState = <div className="desktop-inspector-empty" role="status"><BookOpenCheck size={24} /><strong>尚未加载评分标准</strong><span>选择或绑定评分标准后，这里会显示题目原文与逐点判分依据。</span></div>;
-  return <aside className="desktop-template-inspector">
+  return <aside id="workbench-rubric-anchor" className="desktop-template-inspector">
     <div className="desktop-inspector-head"><div><span>当前评分标准</span><strong>{template?.title || "正在读取模板"}</strong></div><b>{template?.rubric.totalScore ?? "--"} 分</b></div>
     <div className="desktop-segmented" role="tablist">
       <button className={tab === "question" ? "active" : ""} onClick={() => setTab("question")}>题目原文</button>
       <button className={tab === "rubric" ? "active" : ""} onClick={() => setTab("rubric")}>评分标准</button>
+      <button className={tab === "activity" ? "active" : ""} onClick={() => setTab("activity")}>批改动态</button>
     </div>
     <div className="desktop-inspector-scroll">
-      {!template ? emptyState : tab === "question" ? <div className="desktop-question-copy"><MathText value={template.questionText || "题目原文尚未加载"} formulaByDefault /></div> : <div className="desktop-rubric-copy">
+      {tab === "activity" ? <div className="desktop-workbench-activity">
+        <section className="desktop-workbench-latest">
+          <span>最近完成</span>
+          <strong>{summary.lastScore === undefined ? "等待首份答卷" : `${summary.lastScore} / ${summary.lastMaxScore ?? "--"} 分`}</strong>
+          <small>{summary.processed} 份已完成 · {summary.reviewed} 份待复核</small>
+          <small className="desktop-workbench-current-state">当前网页：{browser.plugin.connected ? browser.plugin.adapterName || "已连接" : "未连接"} · {phaseLabel(browser.plugin.phase)}</small>
+        </section>
+        <RecentEvents events={summary.events} limit={12} />
+        <a href="/logs?electron=1">查看完整运行日志<ChevronRight size={13} /></a>
+      </div> : !template ? emptyState : tab === "question" ? <div className="desktop-question-copy"><MathText value={template.questionText || "题目原文尚未加载"} formulaByDefault /></div> : <div className="desktop-rubric-copy">
         {template.rubric.subquestions.map((question) => <details key={question.id} open>
           <summary><div><strong>{question.id} · {question.title}</strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b><ChevronDown size={14} /></summary>
           <ol>{question.scorePoints.map((point) => <li key={point.id}><div><span>{point.id}</span><b>{point.score} 分</b></div><strong>{point.title}</strong>{point.description && <MathText value={point.description} formulaByDefault />}{point.expected && <div className="desktop-rubric-expected"><span>判分依据</span><MathText value={point.expected} formulaByDefault /></div>}<ScorePointGuidance point={point} /></li>)}</ol>
@@ -860,6 +756,8 @@ function TemplateInspector({ template }: { template: TemplateContext | null }) {
 }
 
 function ActiveJobPage({ browser, summary, template, preferences }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; preferences: DesktopPreferences }) {
+  const [view, setView] = useState<"split" | "focus" | "inspector">("split");
+  const [setupTourOpen, setSetupTourOpen] = useState(false);
   const questionAlignment = useMemo(() => {
     if (!template) return null;
     return verifyQuestionAlignment({
@@ -869,7 +767,29 @@ function ActiveJobPage({ browser, summary, template, preferences }: { browser: E
     });
   }, [template, browser.plugin.questionLabel, browser.title]);
 
-  return <div className="desktop-job-page">
+  const pageReady = Boolean(template?.ready) && hasCompletePluginCapabilities(browser.plugin.capabilities) && browser.plugin.phase === "ready" && (!questionAlignment || questionAlignment.ok);
+  return <div className="desktop-job-page" data-view={view}>
+    <header className="desktop-workbench-cockpit">
+      <div className="desktop-workbench-identity">
+        <span>当前阅卷任务</span>
+        <strong>{template?.title || browser.plugin.questionLabel || "选择评分标准并打开阅卷题目"}</strong>
+        <small>{browser.plugin.adapterName || "等待连接阅卷网站"}{browser.plugin.questionLabel ? ` · ${browser.plugin.questionLabel}` : ""}{template ? ` · 满分 ${template.rubric.totalScore} 分` : ""}</small>
+      </div>
+      <div className="desktop-workbench-status" aria-live="polite">
+        <span className={browser.plugin.connected ? "connected" : ""}><i />{browser.plugin.connected ? "网页已连接" : "未连接"}</span>
+        <span className={questionAlignment && !questionAlignment.ok ? "warning" : pageReady ? "connected" : ""}><i />{questionAlignment && !questionAlignment.ok ? "题目不匹配" : !template?.ready ? "请选择评分标准" : pageReady ? "可以开始" : phaseLabel(browser.plugin.phase)}</span>
+      </div>
+      <div className="desktop-workbench-actions">
+        <button id="workbench-config-guide" className="desktop-workbench-guide-link" type="button" onClick={() => setSetupTourOpen(true)} title="查看配置步骤并进入六步安全向导">
+          <ListChecks size={14} />配置引导
+        </button>
+        <div className="desktop-workbench-view" role="group" aria-label="工作台布局">
+          <button type="button" aria-pressed={view === "split"} onClick={() => setView("split")}>分屏</button>
+          <button type="button" aria-pressed={view === "focus"} onClick={() => setView("focus")}>专注网页</button>
+          <button type="button" aria-pressed={view === "inspector"} onClick={() => setView("inspector")}>核对面板</button>
+        </div>
+      </div>
+    </header>
     <PipelineControls browser={browser} confirmBeforeStart={preferences.confirmBeforeStart} template={template} />
     {questionAlignment && !questionAlignment.ok && (
       <div className="desktop-callout desktop-question-mismatch-callout" role="alert">
@@ -881,35 +801,83 @@ function ActiveJobPage({ browser, summary, template, preferences }: { browser: E
       </div>
     )}
     <PipelineStageRail phase={browser.plugin.phase} />
-    {preferences.showLiveMessages && <PipelineMessageFeed browser={browser} events={summary.events} />}
     <div className="desktop-workbench">
-      <TemplateInspector template={template} />
-      <section className="desktop-browser-pane">
+      <section id="workbench-browser-anchor" className="desktop-browser-pane">
         <BrowserToolbar browser={browser} compact />
-        <BrowserSurface />
+        <BrowserSurface visible={!setupTourOpen} />
         <footer className="desktop-workbench-footer"><span>已提交 <b>{summary.processed}</b></span><span>跳过 <b>{summary.skipped}</b></span><span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span><span className="right">目标页与模型密钥保持进程隔离</span></footer>
       </section>
+      <TemplateInspector template={template} browser={browser} summary={summary} />
     </div>
+    {setupTourOpen && <WorkbenchSetupTour onClose={() => setSetupTourOpen(false)} onEnter={() => pushRoute("/jobs/new?electron=1")} />}
   </div>;
 }
 
-function JobsPage({ template, browser, onEnterTest }: { template: TemplateContext | null; browser: EmbeddedBrowserState; onEnterTest: () => Promise<unknown> }) {
-  return <div className="desktop-page-body">
-    <section className="desktop-section desktop-job-setup">
-      <div className="desktop-section-heading"><div><span>当前任务</span><h2>阅卷网站自动批改</h2></div><span className="desktop-status-label active"><Activity size={13} />可启动</span></div>
-      <div className="desktop-job-definition">
-        <div><span>评分标准</span><strong>{template?.title || "尚未选择"}</strong><small>{template?.templateId || "--"}</small></div>
-        <ChevronRight size={18} />
-        <div><span>阅卷页面</span><strong>{browser.title || "等待打开目标阅卷网站"}</strong><small>{browser.url || "尚未连接网页"}</small></div>
-        <ChevronRight size={18} />
-        <div><span>执行策略</span><strong>自动写分并翻页</strong><small>{browser.plugin.capabilities.skip ? "异常自动重试，重试耗尽后跳过" : "异常自动重试，重试耗尽后暂停人工处理"}</small></div>
-      </div>
-      <div className="desktop-callout"><ShieldCheck size={17} /><div><strong>学生数据与模型配置相互隔离</strong><p>系统只读取当前学生的答卷图像，并将模型给出的最终总分写回当前阅卷网站；模型密钥始终保存在本机。</p></div></div>
-      <div className="desktop-job-actions"><a className="desktop-primary-action inline" href="/jobs/new?electron=1"><CirclePlay size={16} />引导配置新任务<ChevronRight size={15} /></a><TestEntryButton onEnterTest={onEnterTest} /></div>
-    </section>
-    <section className="desktop-section">
-      <div className="desktop-section-heading"><div><span>批改流程</span><h2>每份答卷将依次完成</h2></div></div>
-      <div className="desktop-pipeline-map">{["确认当前页面", "读取答卷图像", "按标准评分", "写入最终总分", "确认提交成功", "进入下一份"].map((item, index) => <div key={item}><span>{String(index + 1).padStart(2, "0")}</span><strong>{item}</strong>{index < 5 && <ChevronRight size={14} />}</div>)}</div>
+function WorkbenchSetupTour({ onClose, onEnter }: { onClose: () => void; onEnter: () => void }) {
+  const steps = [
+    { anchor: null, badge: "开始", title: "欢迎来到阅卷工作台", body: "从这里完成模型、评分标准和目标阅卷页面配置，再回到工作台核对题目与安全状态。导览会指向当前真实界面，不会替你提交成绩。" },
+    { anchor: "desktop-pipeline-controls", badge: "1 / 3", title: "先完成模型与任务配置", body: "启动操作会在模型、评分标准和网页条件满足后解锁。点“进入配置向导”可逐项填写并检查必要设置。" },
+    { anchor: "workbench-rubric-anchor", badge: "2 / 3", title: "核对本次评分标准", body: "右侧面板展示当前选中的题目与评分点。开始批改前，请确认题目、满分和评分依据与目标任务一致。" },
+    { anchor: "workbench-browser-anchor", badge: "3 / 3", title: "连接并核对阅卷网页", body: "在内嵌网页中登录并打开待批改题目；工作台会检查答卷、评分控件和题目匹配状态。只有安全条件满足后才能启动。" }
+  ] as const;
+  const [stepIndex, setStepIndex] = useState(0);
+  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [bubble, setBubble] = useState<{ left: number; top: number; width: number }>({ left: 16, top: 16, width: 390 });
+  const step = steps[stepIndex];
+
+  useEffect(() => {
+    const update = () => {
+      const target = step.anchor ? document.getElementById(step.anchor) : null;
+      const width = Math.min(390, window.innerWidth - 32);
+      if (!target) {
+        setAnchor(null);
+        setBubble({ left: (window.innerWidth - width) / 2, top: Math.max(16, (window.innerHeight - 300) / 2), width });
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      const left = Math.max(16, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 16));
+      let top = rect.bottom + 16;
+      if (top + 300 > window.innerHeight - 16) top = rect.top - 300 - 16;
+      if (top < 16) top = Math.max(16, (window.innerHeight - 300) / 2);
+      setAnchor({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+      setBubble({ left, top, width });
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    const observer = new ResizeObserver(update);
+    observer.observe(document.documentElement);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+      observer.disconnect();
+    };
+  }, [stepIndex]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  return <div className="desktop-workbench-tour">
+    <svg className="desktop-workbench-tour-mask" aria-hidden="true">
+      <defs><mask id="workbench-tour-mask"><rect width="100%" height="100%" fill="white" />{anchor && <rect x={anchor.left - 10} y={anchor.top - 10} width={anchor.width + 20} height={anchor.height + 20} rx="12" fill="black" />}</mask></defs>
+      <rect width="100%" height="100%" fill="rgba(23, 33, 38, .72)" mask="url(#workbench-tour-mask)" />
+    </svg>
+    {anchor && <div className="desktop-workbench-tour-aura" style={{ left: anchor.left - 10, top: anchor.top - 10, width: anchor.width + 20, height: anchor.height + 20 }} />}
+    <section className="desktop-workbench-tour-bubble" style={{ left: bubble.left, top: bubble.top, width: bubble.width }} role="dialog" aria-modal="true" aria-labelledby="workbench-tour-title">
+      <header><span>{step.badge} · 配置引导</span><button type="button" onClick={onClose} aria-label="关闭配置引导" title="关闭"><X size={16} /></button></header>
+      <h2 id="workbench-tour-title">{step.title}</h2>
+      <p>{step.body}</p>
+      <footer>
+        {stepIndex > 0 && <button type="button" className="desktop-secondary-action" onClick={() => setStepIndex((value) => value - 1)}>上一步</button>}
+        {stepIndex < steps.length - 1
+          ? <button type="button" className="desktop-save-button" onClick={() => setStepIndex((value) => value + 1)}>下一步<ChevronRight size={15} /></button>
+          : <button type="button" className="desktop-save-button" onClick={onEnter}><ListChecks size={15} />进入配置向导<ChevronRight size={15} /></button>}
+      </footer>
     </section>
   </div>;
 }
@@ -2699,6 +2667,7 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
   const [saved, setSaved] = useState(false);
   const [opening, setOpening] = useState(false);
   const [openMessage, setOpenMessage] = useState("");
+  const [testNoticeMessage, setTestNoticeMessage] = useState("");
   const save = () => {
     saveStartUrl(localStorage, startUrl);
     setSaved(true);
@@ -2846,6 +2815,56 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => onPreferencesChange({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => onPreferencesChange({ position: "bottom-right" })}>右下角</button></div></div>
       <label className="desktop-setting-switch"><div><strong>开始批改前再次确认</strong><span>同时作用于工作台和网页插件，防止误触后提交真实分数。</span></div><input type="checkbox" checked={preferences.confirmBeforeStart} onChange={(event) => onPreferencesChange({ confirmBeforeStart: event.target.checked })} /><i /></label>
     </section>
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>系统通知</span><h2>Windows 关键信息提示</h2></div><span className="desktop-status-label active">即时生效</span></div>
+      <label className="desktop-setting-switch"><div><strong>启用 Windows 关键信息桌面通知</strong><span>在流水线需要人工复核、出现阻断暂停或整批完成等关键时刻，向 Windows 操作中心发送桌面通知横幅。</span></div><input type="checkbox" checked={preferences.windowsNotificationEnabled} onChange={(event) => onPreferencesChange({ windowsNotificationEnabled: event.target.checked })} /><i /></label>
+      <label className="desktop-setting-switch"><div><strong>播放专属独特提示音</strong><span>使用晶透双重奏专属音频（而非 Windows 默认通用提示音），在后台静音或窗口最小化时清晰辨识。</span></div><input type="checkbox" checked={preferences.notificationSoundEnabled} onChange={(event) => onPreferencesChange({ notificationSoundEnabled: event.target.checked })} /><i /></label>
+      <div className="desktop-setting-block vertical">
+        <div className="desktop-setting-copy"><strong>提示音试听与通知测试</strong><span>测试当前音频设备输出是否正常，并在 Windows 屏幕右下角预览通知横幅。</span></div>
+        <div className="desktop-form-actions">
+          <button type="button" className="desktop-secondary-action" onClick={() => {
+            playUniqueNotificationSound(true);
+            setTestNoticeMessage("正在播放「晶透双重奏」专属提示音...");
+            window.setTimeout(() => setTestNoticeMessage(""), 2500);
+          }}><Volume2 size={14} />试听专属提示音</button>
+          <button type="button" className="desktop-secondary-action" onClick={async () => {
+            playUniqueNotificationSound(true);
+            const host = getHost();
+            if (host?.showNotification) {
+              await host.showNotification({
+                title: "衡准 · 通知与声音测试",
+                body: "Windows 系统通知已成功就绪，当前专属提示音正常播放。",
+                silent: true
+              });
+              setTestNoticeMessage("已发送测试通知，请查看 Windows 屏幕右下角通知横幅");
+            } else if (typeof Notification !== "undefined") {
+              if (Notification.permission === "granted") {
+                new Notification("衡准 · 通知与声音测试", {
+                  body: "Windows 系统通知已成功就绪，当前专属提示音正常播放。",
+                  silent: true
+                });
+                setTestNoticeMessage("已发送系统测试通知");
+              } else {
+                const perm = await Notification.requestPermission();
+                if (perm === "granted") {
+                  new Notification("衡准 · 通知与声音测试", {
+                    body: "Windows 系统通知已成功就绪，当前专属提示音正常播放。",
+                    silent: true
+                  });
+                  setTestNoticeMessage("已授权并发送系统测试通知");
+                } else {
+                  setTestNoticeMessage("通知权限未被系统授予");
+                }
+              }
+            } else {
+              setTestNoticeMessage("当前系统环境未支持桌面通知 API");
+            }
+            window.setTimeout(() => setTestNoticeMessage(""), 3500);
+          }}><Bell size={14} />发送测试通知</button>
+          {testNoticeMessage && <span className="desktop-setting-hint">{testNoticeMessage}</span>}
+        </div>
+        <div className="desktop-setting-hint">仅在“答卷需存疑复核”、“流水线安全暂停/阻断”、“处理失败”以及“整批答卷批改完成”等关键节点发出提示，普通正常批改不打扰。</div>
+      </div>
+    </section>
     <section className="desktop-section"><div className="desktop-section-heading"><div><span>异常策略</span><h2>流水线保护</h2></div></div><div className="desktop-policy-list"><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div><div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听回环地址，并在启动时分配受保护端口</strong></div></div></section>
     <section className="desktop-section"><div className="desktop-section-heading"><div><span>安全边界</span><h2>进程隔离</h2></div></div><div className="desktop-callout"><ShieldCheck size={17} /><div><strong>目标网页仅运行站点插件</strong><p>模型 URL、API Key、评分模板和历史数据均由本地主进程与 API 服务持有，不注入真实阅卷网站的 JavaScript 上下文。</p></div></div></section>
   </div>;
@@ -2855,7 +2874,7 @@ function DesktopLoading({ label }: { label: string }) {
   return <div className="desktop-page-body"><div className="desktop-loading"><LoaderCircle className="spin" size={20} /><span>{label}</span></div></div>;
 }
 
-function DesktopPage({ route, browser, summary, template, preferences, onPreferencesChange, onBindTemplate, onEnterTest }: {
+function DesktopPage({ route, browser, summary, template, preferences, onPreferencesChange, onBindTemplate }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
@@ -2863,11 +2882,10 @@ function DesktopPage({ route, browser, summary, template, preferences, onPrefere
   preferences: DesktopPreferences;
   onPreferencesChange: (patch: Partial<DesktopPreferences>) => void;
   onBindTemplate: (templateId: string) => Promise<TemplateContext>;
-  onEnterTest: () => Promise<unknown>;
 }) {
   switch (route.id) {
-    case "dashboard": return <DashboardPage browser={browser} summary={summary} template={template} onEnterTest={onEnterTest} />;
-    case "jobs": return <JobsPage template={template} browser={browser} onEnterTest={onEnterTest} />;
+    case "dashboard": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} />;
+    case "jobs": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} />;
     case "job": return route.parameter === "new" ? <GuidedSetupPage browser={browser} /> : <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} />;
     case "templates": return <TemplatesPage template={template} onBindTemplate={onBindTemplate} />;
     case "template": return route.parameter === "new" ? <TemplateCreatePage /> : <TemplateDetailPage templateId={route.parameter} />;
@@ -2887,7 +2905,7 @@ export default function DesktopApp() {
   const startupNavigationStarted = useRef(false);
   const systemReducedMotion = useSystemReducedMotion();
   const { browser, summary } = useElectronState();
-  const { template, error: templateError, bind: bindTemplate, enterTest } = useTemplateContext();
+  const { template, error: templateError, bind: bindTemplate } = useTemplateContext();
   useEffect(() => {
     if (startupNavigationStarted.current) return;
     startupNavigationStarted.current = true;
@@ -2918,10 +2936,12 @@ export default function DesktopApp() {
       fontWeight: preferences.fontWeight,
       fontScale: preferences.fontScale,
       lineHeight: preferences.lineHeight,
-      letterSpacing: preferences.letterSpacing
+      letterSpacing: preferences.letterSpacing,
+      windowsNotificationEnabled: preferences.windowsNotificationEnabled,
+      notificationSoundEnabled: preferences.notificationSoundEnabled
     };
     void getHost()?.setPluginPreferences(pluginPreferences);
-  }, [preferences.accent, preferences.visible, preferences.defaultCollapsed, preferences.position, preferences.confirmBeforeStart, preferences.materialMode, preferences.motionIntensity, preferences.reduceMotion, preferences.fontFamily, preferences.monoFontFamily, preferences.fontWeight, preferences.fontScale, preferences.lineHeight, preferences.letterSpacing, systemReducedMotion]);
+  }, [preferences.accent, preferences.visible, preferences.defaultCollapsed, preferences.position, preferences.confirmBeforeStart, preferences.materialMode, preferences.motionIntensity, preferences.reduceMotion, preferences.fontFamily, preferences.monoFontFamily, preferences.fontWeight, preferences.fontScale, preferences.lineHeight, preferences.letterSpacing, preferences.windowsNotificationEnabled, preferences.notificationSoundEnabled, systemReducedMotion]);
   useEffect(() => {
     document.documentElement.dataset.reduceMotion = preferences.reduceMotion || systemReducedMotion || preferences.motionIntensity === "off"
       ? "true"
@@ -2935,6 +2955,25 @@ export default function DesktopApp() {
     if (!host) return;
     void host.setWindowMaterial(preferences.materialMode).catch(() => undefined);
   }, [preferences.materialMode]);
+  useEffect(() => {
+    const host = getHost();
+    if (!host?.onPipelineEvent) return;
+    const remove = host.onPipelineEvent((event) => {
+      const critical = getCriticalNotificationDetails(event);
+      if (!critical) return;
+      if (preferences.notificationSoundEnabled) {
+        playUniqueNotificationSound();
+      }
+      if (preferences.windowsNotificationEnabled) {
+        void host.showNotification?.({
+          title: critical.title,
+          body: critical.body,
+          silent: true
+        });
+      }
+    });
+    return remove;
+  }, [preferences.windowsNotificationEnabled, preferences.notificationSoundEnabled]);
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
       runRouteTransition(() => setRoute(parseDesktopRoute(window.location.pathname)), directionFromPopState(event));
@@ -2970,7 +3009,8 @@ export default function DesktopApp() {
       return next;
     });
   }, []);
-  const browserPage = route.id === "job" || route.id === "browser-debug";
+  const workbenchPage = route.id === "dashboard" || route.id === "jobs" || (route.id === "job" && route.parameter !== "new");
+  const browserPage = workbenchPage || route.id === "browser-debug";
   const motionFactor = preferences.motionIntensity === "off" ? 0 : preferences.motionIntensity === "lively" ? 0.85 : 1;
   const prismStyle = {
     "--prism-surface-opacity": String(preferences.surfaceOpacity / 100),
@@ -2987,10 +3027,10 @@ export default function DesktopApp() {
   return <div className={browserPage ? "desktop-shell browser-active" : "desktop-shell"} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
     <DesktopSidebar route={route} browser={browser} />
     <main className="desktop-main">
-      <PageHeader route={route} browser={browser} />
+      {!workbenchPage && <PageHeader route={route} browser={browser} />}
       {templateError && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
       <div className="desktop-route-stage">
-        <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} onEnterTest={enterTest} />
+        <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} />
       </div>
     </main>
   </div>;

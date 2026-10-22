@@ -239,6 +239,12 @@ function modelHttpError(result: ModelHttpResult): string {
     const ray = result.cfRay ? `，CF-RAY ${result.cfRay}` : "";
     return `Cloudflare 拦截了模型 API 请求（403${ray}）：当前返回的是 HTML 阻断页，不是 OpenAI 兼容 JSON。请让站点管理员为 /v1/chat/completions 配置 API 放行规则，或配置 Cloudflare Access Service Token；浏览器 User-Agent 和挑战 Cookie 不能替代授权`;
   }
+  if (result.status === 404) {
+    const rawLower = result.raw.toLowerCase();
+    if (rawLower.includes("method not found") || rawLower.includes("not_found") || rawLower.includes("v1beta")) {
+      return `模型服务返回 404（端点不存在）：如果使用 Google Gemini 官方服务，OpenAI 兼容 Base URL 请配置为 https://generativelanguage.googleapis.com/v1beta/openai（必须包含 /openai，系统会自动拼接 /chat/completions）；否则请检查模型服务商的 OpenAI 兼容端点路径。原始响应：${redactSecrets(result.raw.slice(0, 500))}`;
+    }
+  }
   return `模型服务返回 ${result.status}: ${redactSecrets(result.raw.slice(0, 800))}`;
 }
 
@@ -567,9 +573,12 @@ function validateStructuredData<T>(input: StructuredRequest<T>, value: unknown):
   }
 }
 
-function chatCompletionsEndpoint(baseUrl: string): string {
-  const normalized = baseUrl.trim().replace(/\/+$/, "");
-  return /\/chat\/completions$/i.test(normalized) ? normalized : `${normalized}/chat/completions`;
+export function chatCompletionsEndpoint(baseUrl: string): string {
+  let normalized = baseUrl.trim().replace(/\/+$/, "");
+  if (/generativelanguage\.googleapis\.com\/(v1beta|v1)$/i.test(normalized)) {
+    normalized = `${normalized}/openai`;
+  }
+  return /\/chat\/completions(?:\?.*)?$/i.test(normalized) ? normalized : `${normalized}/chat/completions`;
 }
 
 function recordModelCall<T>(

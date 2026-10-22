@@ -3,6 +3,7 @@ import type { PipelineEvent } from "./electron.js";
 import type { SystemLogEntry } from "./types.js";
 import {
   cleanPipelineError,
+  getCriticalNotificationDetails,
   isConciseLogEntry,
   isConcisePipelineEvent,
   pipelineEventLabel,
@@ -240,6 +241,63 @@ describe("pipelineEvents", () => {
         message: "网页答卷 zhixue:69220964 批改完成：6/6分 ((1)「C」 [2/2分]，(2)「2.4」 [2/2分]，(3)「B」 [2/2分])"
       };
       expect(isConciseLogEntry(serverGradingCompleted)).toBe(false);
+    });
+  });
+
+  describe("getCriticalNotificationDetails - key alerts & notification filters", () => {
+    it("extracts details for review flagged answers", () => {
+      const details = getCriticalNotificationDetails({
+        type: "page_review_flagged",
+        score: 3,
+        maxScore: 6,
+        reviewCount: 2
+      });
+      expect(details).not.toBeNull();
+      expect(details?.title).toContain("存疑复核");
+      expect(details?.body).toContain("3/6 分");
+      expect(details?.body).toContain("2 项疑点");
+    });
+
+    it("extracts details for safety pause events", () => {
+      const paused = getCriticalNotificationDetails({
+        type: "pipeline_paused",
+        reason: "连续写分失败超过阈值"
+      });
+      expect(paused).not.toBeNull();
+      expect(paused?.title).toContain("流水线已安全暂停");
+      expect(paused?.body).toContain("连续写分失败超过阈值");
+
+      const stalePaused = getCriticalNotificationDetails({
+        type: "pipeline_paused_stale_answer"
+      });
+      expect(stalePaused).not.toBeNull();
+      expect(stalePaused?.title).toContain("流水线已安全暂停");
+    });
+
+    it("extracts details for pipeline failure and rejection events", () => {
+      const failed = getCriticalNotificationDetails({
+        type: "page_failed",
+        reason: "网络超时"
+      });
+      expect(failed).not.toBeNull();
+      expect(failed?.title).toContain("异常阻断");
+      expect(failed?.body).toContain("网络超时");
+    });
+
+    it("extracts details for batch completion", () => {
+      const completed = getCriticalNotificationDetails({
+        type: "pipeline_completed"
+      });
+      expect(completed).not.toBeNull();
+      expect(completed?.title).toContain("批次阅卷完成");
+    });
+
+    it("returns null for normal automated progression events to prevent spam", () => {
+      expect(getCriticalNotificationDetails({ type: "image_extracted" })).toBeNull();
+      expect(getCriticalNotificationDetails({ type: "grading_completed", score: 6, maxScore: 6 })).toBeNull();
+      expect(getCriticalNotificationDetails({ type: "score_writing", score: 6, maxScore: 6 })).toBeNull();
+      expect(getCriticalNotificationDetails({ type: "page_completed", score: 6, maxScore: 6 })).toBeNull();
+      expect(getCriticalNotificationDetails({ type: "pipeline_started" })).toBeNull();
     });
   });
 });

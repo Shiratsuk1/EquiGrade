@@ -387,6 +387,36 @@ describe("server/smallQuestionGrading", () => {
     expect(result.smallQuestionAudit?.crops.every((c) => c.hasAnswer && c.artifactFileName)).toBe(true);
   });
 
+  it("allows numeric fast-pass when rubric specifies unit but student writes pure digits on printed underline", async () => {
+    const { validateFastPassBlank } = await import("./smallQuestionGrading.js");
+    const numericWithUnitSubquestion = {
+      id: "sq-unit",
+      title: "平抛速度",
+      maxScore: 2,
+      finalAnswerPolicy: "full_credit" as const,
+      finalAnswers: [{ expression: "4", unit: "\\mathrm{m/s}", label: "速度" }],
+      scorePoints: [],
+      deductions: []
+    };
+
+    const res = validateFastPassBlank(
+      {
+        subquestionId: "sq-unit",
+        hasAnswer: true,
+        extractedAnswer: "4",
+        status: "correct",
+        confidence: 0.98,
+        riskPoints: ["无"],
+        issues: []
+      },
+      numericWithUnitSubquestion,
+      "numeric"
+    );
+
+    expect(res.pass).toBe(true);
+    expect(res.reason).toBeUndefined();
+  });
+
   it("targets slicing and deep review only for problematic blanks while clean blanks bypass downstream calls", async () => {
     // 场景：第(1)空和第(3)空初检清晰正确，第(2)空因草写A被初检判定为存疑(issues存在)
     vi.mocked(callStructured)
@@ -602,6 +632,44 @@ describe("server/smallQuestionGrading", () => {
       confidence: 0.95,
       issues: []
     }, sqNumeric, "numeric").pass).toBe(false);
+
+    // 多选题作答（如 "BD"）与参考答案 "BD" 匹配放行
+    const sqMultiChoice = {
+      ...sqChoice,
+      finalAnswers: [{ expression: "BD", unit: "", label: "选择题答案", signPolicy: "unspecified" as const }]
+    };
+    expect(validateFastPassBlank({
+      subquestionId: "sq-2",
+      hasAnswer: true,
+      extractedAnswer: "BD",
+      status: "correct",
+      confidence: 0.95,
+      issues: []
+    }, sqMultiChoice, "choice_letter").pass).toBe(true);
+
+    // 多选题作答（如 "D"）与多选参考答案 "BD" 不匹配拒绝放行
+    expect(validateFastPassBlank({
+      subquestionId: "sq-2",
+      hasAnswer: true,
+      extractedAnswer: "D",
+      status: "correct",
+      confidence: 0.95,
+      issues: []
+    }, sqMultiChoice, "choice_letter").pass).toBe(false);
+
+    // 复合多空/公式小题（如 "4, 4\sqrt{2}"）与参考答案 "$v_0 = 4\mathrm{m/s}$, $v = 4\sqrt{2}\mathrm{m/s}$" 匹配放行
+    const sqComposite = {
+      ...sqNumeric,
+      finalAnswers: [{ expression: "$v_0 = 4\\mathrm{m/s}$, $v = 4\\sqrt{2}\\mathrm{m/s}$", unit: "\\mathrm{m/s}", label: "初速度和小球速度", signPolicy: "magnitude_only" as const }]
+    };
+    expect(validateFastPassBlank({
+      subquestionId: "sq-1",
+      hasAnswer: true,
+      extractedAnswer: "4, 4\\sqrt{2}",
+      status: "correct",
+      confidence: 0.98,
+      issues: []
+    }, sqComposite, "formula").pass).toBe(true);
   });
 
   it("bypasses blind transcription A and escalated review C when smallQuestionBlindReviewEnabled is false, adopting skeptic B directly", async () => {
@@ -1486,6 +1554,41 @@ describe("server/smallQuestionGrading", () => {
       const cropBoxWithContext2 = computeSafeCropBox([468, 120, 527, 282], 990, 89, contextMap.get("2"));
       expect(cropBoxWithContext2.left + cropBoxWithContext2.width).toBeGreaterThanOrEqual(600);
       expect(cropBoxWithContext2.left + cropBoxWithContext2.width).toBeLessThanOrEqual(693 * 990 / 1000);
+    });
+
+    it("computeSafeCropBox strictly guarantees integer dimensions and robust partitions on zhixue:dffb20b2", () => {
+      // 对应 zhixue:dffb20b2 真实答卷 (942 x 73)，包含 (1)、(2)第1空、(2)第2空 同行多空
+      const imageWidth = 942;
+      const imageHeight = 73;
+      const blanks = [
+        { subquestionId: "sub_1", coordinate: [133, 39, 360, 894] as [number, number, number, number], hasAnswer: true },
+        { subquestionId: "sub_2_1", coordinate: [376, 50, 630, 894] as [number, number, number, number], hasAnswer: true },
+        { subquestionId: "sub_2_2", coordinate: [650, 115, 988, 894] as [number, number, number, number], hasAnswer: true }
+      ];
+      const contextMap = buildBlankLayoutContextMap(blanks);
+
+      for (const b of blanks) {
+        const box = computeSafeCropBox(b.coordinate, imageWidth, imageHeight, contextMap.get(b.subquestionId));
+        // 1. 严格整数防御，绝对杜绝浮点数引发 sharp extract 异常并回退整卷原图
+        expect(Number.isInteger(box.left)).toBe(true);
+        expect(Number.isInteger(box.top)).toBe(true);
+        expect(Number.isInteger(box.width)).toBe(true);
+        expect(Number.isInteger(box.height)).toBe(true);
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.left + box.width).toBeLessThanOrEqual(imageWidth);
+        expect(box.top).toBe(0);
+        expect(box.height).toBe(imageHeight);
+      }
+
+      // sub_1: 位于最左侧，左边界充分保留印刷小问序号 (1)，右边界在 sub_2_1 前安全截停
+      const box1 = computeSafeCropBox(blanks[0].coordinate, imageWidth, imageHeight, contextMap.get("sub_1"));
+      expect(box1.left).toBeLessThanOrEqual(80);
+      expect(box1.left + box1.width).toBeLessThanOrEqual(376 * imageWidth / 1000);
+
+      // sub_2_2: 即使前空坐标偏宽，左边界绝不能被强行向右挤压而越过自身起点，确保根号与答案有效字符完整保留
+      const box3 = computeSafeCropBox(blanks[2].coordinate, imageWidth, imageHeight, contextMap.get("sub_2_2"));
+      expect(box3.left).toBeLessThanOrEqual(Math.round(650 * imageWidth / 1000));
+      expect(box3.left + box3.width).toBe(imageWidth); // 作为末空吃满右边缘
     });
 
     it("e2e reproduces zhixue:8ffa3436: passes initial results to B and forces escalated review C when slice is cut empty", async () => {

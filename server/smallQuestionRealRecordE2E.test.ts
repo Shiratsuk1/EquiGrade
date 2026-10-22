@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -12,7 +12,17 @@ const FIXTURE_IMAGE_PATH = path.resolve(
   ".data/history-assets/211deccf-3d0f-4d64-8e30-01ca83e560c9/answer-a35742d1-ddea-4057-9810-3e5580acd024.png"
 );
 
-const fixtureAvailable = existsSync(FIXTURE_IMAGE_PATH);
+function isFixtureValidPng(imagePath: string): boolean {
+  if (!existsSync(imagePath)) return false;
+  try {
+    const buf = readFileSync(imagePath);
+    return buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  } catch {
+    return false;
+  }
+}
+
+const fixtureAvailable = isFixtureValidPng(FIXTURE_IMAGE_PATH);
 
 describe("zhixue:69220964 真实答卷切片与端到端 E2E 测试", () => {
   it.skipIf(!fixtureAvailable)("切片几何防御性校验：验证扁平横条答卷(高度89px)各空切片纵向全高保留且不截断", async () => {

@@ -49,7 +49,9 @@ contextBridge.exposeInMainWorld("electronHost", {
   setBrowserVisible: (visible: boolean) => ipcRenderer.send("browser:set-visible", visible),
   setPluginPreferences: (preferences: PluginUiPreferences) => ipcRenderer.invoke("plugin:set-preferences", preferences),
   setWindowMaterial: (material: WindowMaterial) => ipcRenderer.invoke("window:set-material", material),
-  controlPipeline: (control: PipelineControl) => ipcRenderer.invoke("pipeline:control", control)
+  controlPipeline: (control: PipelineControl) => ipcRenderer.invoke("pipeline:control", control),
+  showNotification: (options: { title: string; body: string; silent?: boolean }) =>
+    ipcRenderer.invoke("notification:show", options)
 });
 
 window.addEventListener("DOMContentLoaded", () => document.body.classList.add("electron-host"));

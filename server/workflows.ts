@@ -517,7 +517,20 @@ export async function structureRubric(config: ModelConfigInput, input: {
       model,
       routeKey: route.routeKey,
       system: getBuiltInSystemPrompt(route.routeKey, questionType),
-      prompt: `将以下高中物理题目和参考评分标准拆成原子评分规则。紧随题目文字之后的图片属于题目，标记为参考答案图片的内容只属于参考答案。必须读取图中的物理量标注、方向和几何关系，但不得自行补充图中不存在的信息。请把完整题干忠实转录到recognizedQuestionText；其中行内公式使用$...$，独立公式使用$$...$$，保留题号、小问、单位和图示引用。无法辨认的部分写作[无法辨认]并加入warnings，禁止猜测。每个finalAnswers对象必须表示一套完整可接受的最终答案；一道小问要求多个物理量时，把多个等式放在同一个expression中并分别使用$...$分隔。每个 finalAnswers 必须设置 signPolicy：无法从题目或评分标准确认时使用 unspecified，不得猜测；需要时忠实填写 positiveDirection、subject 和 signConvention。必须按证据对象准确设置评分点 type：要求写出字母关系或原理用 formula，要求把数据代入关系用 substitution，要求最终值、单位或方向用 result，要求文字解释用 text；不得把“列公式”和“代入计算”混为同一个类型。本系统规定：最终答案经教师模型确认正确时，该小问过程审验不得降低得分，因此所有小问的finalAnswerPolicy统一标记为full_credit；仍须完整保留过程评分点，用于最终答案错误、缺失或无法确认时计分，并用于审计和复核。文档未明确的信息写入warnings。
+      prompt: questionType === "small"
+        ? `将以下高中物理小题（填空/选择/实验小题）题目和参考评分标准拆成原子评分规则。紧随题目文字之后的图片属于题目，标记为参考答案图片的内容只属于参考答案。必须读取图中的物理量标注、方向和几何关系，但不得自行补充图中不存在的信息。请把完整题干忠实转录到recognizedQuestionText；其中行内公式使用$...$，独立公式使用$$...$$，保留题号、小问、单位和图示引用。无法辨认的部分写作[无法辨认]并加入warnings，禁止猜测。
+【小题核心架构准则——一空一问原子化拆分】：
+1. 每一道小题中若包含多个填空下划线（______）、括号或多个独立设问，【必须且只能】将每一个空格单独拆分为一个独立的 subquestion（如“(2)第1空”、“(2)第2空”），严禁将同一题目的多个空格合并为一个 subquestion！
+2. 每个空格（subquestion）必须拥有独立的满分（maxScore）、专属的 finalAnswers 与专属的评分点（scorePoints）；
+3. 每个finalAnswers对象必须表示该空格完整可接受的最终答案，设置正确的单位 unit 与 signPolicy；
+4. 所有小问的finalAnswerPolicy统一标记为full_credit；文档未明确的信息写入warnings。
+
+题目：
+${input.questionText}
+
+参考答案与评分标准：
+${input.referenceText}`
+        : `将以下高中物理题目和参考评分标准拆成原子评分规则。紧随题目文字之后的图片属于题目，标记为参考答案图片的内容只属于参考答案。必须读取图中的物理量标注、方向和几何关系，但不得自行补充图中不存在的信息。请把完整题干忠实转录到recognizedQuestionText；其中行内公式使用$...$，独立公式使用$$...$$，保留题号、小问、单位和图示引用。无法辨认的部分写作[无法辨认]并加入warnings，禁止猜测。每个finalAnswers对象必须表示一套完整可接受的最终答案；一道小问要求多个物理量时，把多个等式放在同一个expression中并分别使用$...$分隔。每个 finalAnswers 必须设置 signPolicy：无法从题目或评分标准确认时使用 unspecified，不得猜测；需要时忠实填写 positiveDirection、subject 和 signConvention。必须按证据对象准确设置评分点 type：要求写出字母关系或原理用 formula，要求把数据代入关系用 substitution，要求最终值、单位或方向用 result，要求文字解释用 text；不得把“列公式”和“代入计算”混为同一个类型。本系统规定：最终答案经教师模型确认正确时，该小问过程审验不得降低得分，因此所有小问的finalAnswerPolicy统一标记为full_credit；仍须完整保留过程评分点，用于最终答案错误、缺失或无法确认时计分，并用于审计和复核。文档未明确的信息写入warnings。
 
 题目：
 ${input.questionText}

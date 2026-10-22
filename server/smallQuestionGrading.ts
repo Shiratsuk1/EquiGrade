@@ -91,7 +91,7 @@ export const smallQuestionBlankLayoutJsonSchema = {
             items: { type: "number" },
             minItems: 4,
             maxItems: 4,
-            description: "手写作答紧密边界框 [x1, y1, x2, y2] (0..1000)，若未作答为 null"
+            description: "印刷下划线/答题框及其作答区域边界框 [x1, y1, x2, y2] (0..1000)，即使未作答也须框出印刷位置"
           },
           hasAnswer: { type: "boolean", description: "是否存在有效手写笔迹" },
           extractedAnswer: { type: "string", description: "学生手写的答案文本、数字或符号" },
@@ -462,6 +462,50 @@ export function detectBlankHighRiskSignals(options: {
 }
 
 /**
+ * 辅助检查学生作答是否与参考答案（含复合多空或公式）匹配
+ */
+export function matchCompositeOrFormulaAnswer(
+  studentAnswer: string,
+  finalAnswers: readonly FinalAnswerRule[]
+): boolean {
+  if (!studentAnswer || !finalAnswers.length) return false;
+
+  // 1. 代数等价检查
+  const equiv = comparePhysicsAnswer(studentAnswer, finalAnswers);
+  if (equiv.status === "equivalent") return true;
+  if (equiv.status === "contradictory") return false; // 存在明确物理符号或数值矛盾，严格拦截
+
+  // 2. 归一化字符串精确匹配
+  const cleanStudent = normalizeAnswerString(studentAnswer);
+  if (finalAnswers.some((f) => normalizeAnswerString(f.expression) === cleanStudent)) {
+    return true;
+  }
+
+  // 3. 多空/复合答题切分比对（如学生作答 "4, 4\sqrt{2}" 对照参考答案 "$v_0 = 4\mathrm{m/s}$, $v = 4\sqrt{2}\mathrm{m/s}$"）
+  const studentParts = cleanStudent
+    .split(/[,，;\s\\]+/)
+    .map((s) => s.replace(/^(?:quad|qquad)$/, "").trim())
+    .filter(Boolean);
+
+  if (studentParts.length > 0) {
+    const allRefsText = finalAnswers.map((f) => normalizeAnswerString(f.expression)).join(" ");
+    const cleanRefNoMath = allRefsText.replace(/[\\${}]/g, "");
+
+    const allPartsMatched = studentParts.every((part) => {
+      if (allRefsText.includes(part)) return true;
+      const cleanPart = part.replace(/[\\${}]/g, "");
+      if (cleanPart && cleanRefNoMath.includes(cleanPart)) return true;
+      const partEquiv = comparePhysicsAnswer(part, finalAnswers);
+      return partEquiv.status === "equivalent";
+    });
+
+    if (allPartsMatched) return true;
+  }
+
+  return false;
+}
+
+/**
  * 校验某空是否满足满分快速放行的本地防御性硬规则门禁
  */
 export function validateFastPassBlank(
@@ -508,11 +552,16 @@ export function validateFastPassBlank(
 
   // 针对不同语义域的硬校验
   if (domain === "choice_letter") {
-    const upper = cleanExtracted.toUpperCase();
-    if (!/^[A-G]$/.test(upper)) {
-      return { pass: false, reason: `选择题作答 ${cleanExtracted} 超出合法单选项集合 [A-G]` };
+    const upper = cleanExtracted.toUpperCase().replace(/[^A-G]/g, "");
+    if (!upper || upper.length > 7) {
+      return { pass: false, reason: `选择题作答 ${cleanExtracted} 超出合法选项集合 [A-G]` };
     }
-    const matched = finalAnswers.some((f) => normalizeAnswerString(f.expression).toUpperCase() === upper);
+    const matched = finalAnswers.some((f) => {
+      const refUpper = normalizeAnswerString(f.expression).toUpperCase().replace(/[^A-G]/g, "");
+      if (refUpper === upper) return true;
+      // 多选题支持乱序无序匹配，如 "BD" vs "DB"
+      return Array.from(refUpper).sort().join("") === Array.from(upper).sort().join("");
+    });
     if (!matched) {
       return { pass: false, reason: `选择题作答 ${cleanExtracted} 与参考答案不匹配` };
     }
@@ -523,7 +572,12 @@ export function validateFastPassBlank(
     const isNum = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(cleanExtracted) ||
       /^[+-]?(?:\d+\.?\d*|\.\d+)\s*[×x*]\s*10\^?\{?[+-]?\d+\}?$/.test(cleanExtracted);
     if (!isNum) {
-      return { pass: false, reason: `数值题作答 ${cleanExtracted} 不符合规范数字格式` };
+      // 允许包含多个数值或代数式的多空小题
+      const matched = matchCompositeOrFormulaAnswer(blank.extractedAnswer, finalAnswers);
+      if (!matched) {
+        return { pass: false, reason: `数值题作答 ${cleanExtracted} 不符合规范数字格式` };
+      }
+      return { pass: true };
     }
 
     // 小数位数严格匹配检查（防漏写末尾0）
@@ -543,7 +597,20 @@ export function validateFastPassBlank(
       }
     }
 
-    const equiv = comparePhysicsAnswer(cleanExtracted, finalAnswers);
+    // 优先尝试归一化表达式直接精确比对（解决试卷印刷横线自带单位、学生作答纯数字因物理结构签名不一致被误拦截的问题）
+    if (finalAnswers.some((f) => normalizeAnswerString(f.expression) === cleanExtracted)) {
+      return { pass: true };
+    }
+
+    let equiv = comparePhysicsAnswer(cleanExtracted, finalAnswers);
+    if (equiv.status !== "equivalent" && finalAnswers.some((f) => f.unit)) {
+      const strippedAnswers = finalAnswers.map((f) => ({ ...f, unit: "" }));
+      const strippedEquiv = comparePhysicsAnswer(cleanExtracted, strippedAnswers);
+      if (strippedEquiv.status === "equivalent") {
+        equiv = strippedEquiv;
+      }
+    }
+
     if (equiv.status !== "equivalent") {
       return { pass: false, reason: `数值比对不相等: ${equiv.reason}` };
     }
@@ -559,19 +626,17 @@ export function validateFastPassBlank(
   }
 
   if (domain === "formula") {
-    const equiv = comparePhysicsAnswer(blank.extractedAnswer, finalAnswers);
-    if (equiv.status !== "equivalent") {
-      return { pass: false, reason: `公式代数不等价: ${equiv.reason}` };
+    const matched = matchCompositeOrFormulaAnswer(blank.extractedAnswer, finalAnswers);
+    if (!matched) {
+      const equiv = comparePhysicsAnswer(blank.extractedAnswer, finalAnswers);
+      return { pass: false, reason: `公式代数不等价: ${equiv.reason || "作答与参考答案不匹配"}` };
     }
     return { pass: true };
   }
 
-  const matched = finalAnswers.some((f) => normalizeAnswerString(f.expression) === cleanExtracted);
+  const matched = matchCompositeOrFormulaAnswer(blank.extractedAnswer, finalAnswers);
   if (!matched) {
-    const equiv = comparePhysicsAnswer(blank.extractedAnswer, finalAnswers);
-    if (equiv.status !== "equivalent") {
-      return { pass: false, reason: `作答与参考答案不匹配` };
-    }
+    return { pass: false, reason: `作答与参考答案不匹配` };
   }
 
   return { pass: true };
@@ -587,6 +652,14 @@ export interface SafeCropBoxContext {
   nextBlankNormalizedX?: number | null;
   /** 同卷或同行中，左侧前置小空的最大 x 坐标（0..1000 归一化） */
   prevBlankNormalizedX?: number | null;
+  /** 同卷或同行中，左侧前置小空的最小 x 坐标（0..1000 归一化） */
+  prevBlankMinX?: number | null;
+  /** 同卷或同行中，左侧前置小空的最大 x 坐标（0..1000 归一化） */
+  prevBlankMaxX?: number | null;
+  /** 同卷或同行中，右侧后续小空的最小 x 坐标（0..1000 归一化） */
+  nextBlankMinX?: number | null;
+  /** 同卷或同行中，右侧后续小空的最大 x 坐标（0..1000 归一化） */
+  nextBlankMaxX?: number | null;
 }
 
 /**
@@ -597,7 +670,8 @@ export interface SafeCropBoxContext {
  *    - 当右侧没有后续小问时（如横向多题排布的最后一题 (3)），右边界直接吃满整张答卷的右边缘，
  *      从几何上 100% 杜绝模型将坐标锚定在小问序号印刷标号（如“(3)”）或横线起点而导致右侧手写作答被切在区域外；
  *    - 当右侧存在后续小问时，右边界安全延伸至下一小问之前，同时保证至少充足的横向作答区横线宽度；
- *    - 对较高全页图像，同样保留充分的上下左右安全外扩冗余。
+ *    - 对较高全页图像，同样保留充分的上下左右安全外扩冗余；
+ * 3. 严格整数防御：确保 left, top, width, height 均为非负正整数，杜绝浮点数引发 sharp extract 异常并回退整卷原图。
  */
 export function computeSafeCropBox(
   coordinate: [number, number, number, number],
@@ -624,12 +698,19 @@ export function computeSafeCropBox(
     padRight = Math.max(64, Math.round(imageWidth * 0.065));
   }
 
-  let left = Math.max(0, Math.floor(coordLeft - padLeft));
+  let left = Math.max(0, coordLeft - padLeft);
   if (context?.prevBlankNormalizedX != null) {
-    const prevRightPixel = Math.ceil((context.prevBlankNormalizedX / 1000) * imageWidth);
-    // 确保不过度侵入上一小问的核心手写区域
+    const prevRightPixel = (context.prevBlankNormalizedX / 1000) * imageWidth;
     if (prevRightPixel < coordLeft) {
-      left = Math.max(left, prevRightPixel + 8);
+      // 前置小空与当前小空之间存在安全间隙：以间隙中点作为防线，绝不侵入上一小问，同时也绝不越过本空起点 coordLeft
+      const gapMidpoint = (prevRightPixel + coordLeft) / 2;
+      left = Math.max(left, gapMidpoint);
+      left = Math.min(left, coordLeft);
+    } else {
+      // 出现异常交叠（前空估计偏宽或紧挨）：以交叠区域中点切分，确保本空有效书写起点不被硬性切除
+      const prevMinXPixel = context.prevBlankMinX != null ? (context.prevBlankMinX / 1000) * imageWidth : prevRightPixel - 100;
+      const overlapMidpoint = (prevMinXPixel + coordLeft) / 2;
+      left = Math.max(0, Math.min(coordLeft, Math.max(left, overlapMidpoint)));
     }
   }
 
@@ -639,18 +720,18 @@ export function computeSafeCropBox(
       // 关键：右侧无后续小问时，直接取满整图右边缘！彻底杜绝右侧手写字被切在框外
       right = imageWidth;
     } else {
-      const nextLeftPixel = Math.floor((context.nextBlankNormalizedX / 1000) * imageWidth);
+      const nextLeftPixel = (context.nextBlankNormalizedX / 1000) * imageWidth;
       const safeRightLimit = Math.max(coordRight, nextLeftPixel - Math.max(16, Math.round(imageWidth * 0.02)));
-      const desiredRight = Math.ceil(coordRight + Math.max(padRight, Math.round(imageWidth * 0.15)));
+      const desiredRight = coordRight + Math.max(padRight, Math.round(imageWidth * 0.15));
       right = Math.min(imageWidth, Math.min(safeRightLimit, Math.max(coordRight + 48, desiredRight)));
     }
   } else {
     if (context?.nextBlankNormalizedX == null) {
-      right = Math.min(imageWidth, Math.ceil(coordRight + Math.max(padRight, Math.round(imageWidth * 0.15))));
+      right = Math.min(imageWidth, coordRight + Math.max(padRight, Math.round(imageWidth * 0.15)));
     } else {
-      const nextLeftPixel = Math.floor((context.nextBlankNormalizedX / 1000) * imageWidth);
+      const nextLeftPixel = (context.nextBlankNormalizedX / 1000) * imageWidth;
       const safeRightLimit = Math.max(coordRight, nextLeftPixel - Math.max(16, Math.round(imageWidth * 0.02)));
-      const desiredRight = Math.ceil(coordRight + padRight);
+      const desiredRight = coordRight + padRight;
       right = Math.min(imageWidth, Math.min(safeRightLimit, desiredRight));
     }
   }
@@ -663,9 +744,15 @@ export function computeSafeCropBox(
     bottom = Math.min(imageHeight, Math.ceil((Math.max(ny1, ny2) / 1000) * imageHeight + padY));
   }
 
-  const width = Math.max(10, right - left);
-  const height = Math.max(10, bottom - top);
-  return { left, top, width, height };
+  // 严格整数防御：确保 left, top, width, height 均为标准正整数，绝对杜绝浮点数引发 sharp extract 异常并回退整图
+  const finalLeft = Math.max(0, Math.min(imageWidth - 1, Math.round(left)));
+  const finalRight = Math.max(finalLeft + 1, Math.min(imageWidth, Math.round(right)));
+  const finalTop = Math.max(0, Math.min(imageHeight - 1, Math.round(top)));
+  const finalBottom = Math.max(finalTop + 1, Math.min(imageHeight, Math.round(bottom)));
+
+  const width = Math.max(10, Math.min(imageWidth - finalLeft, finalRight - finalLeft));
+  const height = Math.max(10, Math.min(imageHeight - finalTop, finalBottom - finalTop));
+  return { left: finalLeft, top: finalTop, width, height };
 }
 
 /**
@@ -677,7 +764,7 @@ export function buildBlankLayoutContextMap(
 ): Map<string, SafeCropBoxContext> {
   const map = new Map<string, SafeCropBoxContext>();
   const activeBlanksWithCoord = blanks
-    .filter((b) => b.coordinate && b.hasAnswer)
+    .filter((b) => b.coordinate != null)
     .map((b) => ({
       subquestionId: b.subquestionId,
       coordinate: b.coordinate!,
@@ -692,7 +779,11 @@ export function buildBlankLayoutContextMap(
     const next = i < activeBlanksWithCoord.length - 1 ? activeBlanksWithCoord[i + 1] : null;
     map.set(current.subquestionId, {
       prevBlankNormalizedX: prev?.maxX ?? null,
-      nextBlankNormalizedX: next?.minX ?? null
+      nextBlankNormalizedX: next?.minX ?? null,
+      prevBlankMinX: prev?.minX ?? null,
+      prevBlankMaxX: prev?.maxX ?? null,
+      nextBlankMinX: next?.minX ?? null,
+      nextBlankMaxX: next?.maxX ?? null
     });
   }
   return map;
@@ -1021,11 +1112,13 @@ ${subquestionsList}
 
 核心任务：
 1. 全卷作答状态：若整张答题区域完全空白未见任何有效手写笔迹，isEntirelyBlank 设为 true；
-2. 逐空定位与手写区域框选：
-   - coordinate: [x1, y1, x2, y2]（0..1000 归一化手写边界框）：
-     【手写笔迹核心定位准则】：coordinate 必须精准框选【学生手写笔迹自身】（即你所提取的 extractedAnswer 字符本身）！
-     【严禁框选印刷小问序号】：学生作答通常书写在印刷题号/序号（如“(1)”、“(2)”、“(3)”）右侧的横线上，绝对禁止将边界框坐标锚定在左侧印刷小问序号或横线起点！若某空提取了答案（如“D”或“2.1”），coordinate 必须完整包含右侧实际书写的“D”或“2.1”字符，绝不能只框住印刷标号“(3)”而遗漏右侧手写答案；
-   - 若某空明确未作答（完全空白或仅有试卷印刷横线，无任何有效手写笔迹），coordinate 必须返回 null，且 hasAnswer 设为 false，status 设为 "missing"；
+2. 逐空定位与印刷下划线/答题框选：
+   - coordinate: [x1, y1, x2, y2]（0..1000 归一化答题框坐标）：
+     【印刷下划线/答题框核心定位准则】：coordinate 必须精准框选试卷印刷的作答下划线（______）、括号或填空方框本身！
+     - 框选范围必须覆盖该印刷下划线/方框的完整物理全长（左端点至右端点），并包含横线上方足够高的学生手写作答空间；
+     - 【空卷/未作答绝对不为 null】：无论学生是否书写、即使该空完全未作答，试卷上的印刷横线依然客观存在，coordinate 必须精准返回该印刷下划线/方框的物理边界框（供生成未作答切片留存审计证据），同时 hasAnswer 设为 false，status 设为 "missing"；只有在卷面完全找不到对应印刷位置的极端异常情况下才允许为 null；
+     - 【一空一问独立精准框选】：每一个 subquestion 必须且只能对应具体的单个填空横线/括号！若一道小题包含多个填空空格（如“(2)第1空”、“(2)第2空”），每个 subquestion 的 coordinate 必须严格、独立地仅框选该空自身对应的单条印刷横线及其上方作答区域，绝不能跨越到其他空格的横线上，各空格之间互不包含、边界清晰；
+     - 【严禁仅按手写文字扣图】：严禁仅贴着学生手写的局部墨水边缘取微小切片，必须以印刷下划线/方框作为作答容器进行稳定框选；
 3. 初检转录与正误初评：
    - 忠实提取学生实际书写的答案（extractedAnswer）；
    - 对照参考答案与评分要求给出初步判定（status: "correct" | "incorrect" | "uncertain" | "missing"）；
@@ -1078,13 +1171,50 @@ ${subquestionsList}
     const recognitionAudits: SmallQuestionBlankRecognitionAudit[] = [];
     const cropAudits: SmallQuestionBlankCropAudit[] = [];
 
+    const cropContextMap = buildBlankLayoutContextMap(layout.blanks);
+
     for (const sq of input.rubric.subquestions) {
       const b = layout.blanks.find((x) => x.subquestionId === sq.id);
+      let cropBuffer = Buffer.alloc(0);
+      let cropWidth = 0;
+      let cropHeight = 0;
+      const fileName = `small-blank-${sq.id}-crop.webp`;
+
+      if (b?.coordinate && imageWidth && imageHeight) {
+        const cropBox = computeSafeCropBox(b.coordinate, imageWidth, imageHeight, cropContextMap.get(sq.id));
+        cropWidth = cropBox.width;
+        cropHeight = cropBox.height;
+        try {
+          cropBuffer = await sharp(studentImage.buffer)
+            .extract({ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height })
+            .webp({ quality: 95 })
+            .toBuffer();
+        } catch (cropErr) {
+          if (process.env.NODE_ENV !== "test") {
+            console.error(`[smallQuestionGrading] 全空切片提取失败，回退整图: subquestion=${sq.id}`, cropBox, cropErr);
+          }
+          cropBuffer = studentImage.buffer;
+        }
+      }
+
+      if (artifactSource && cropBuffer.length) {
+        artifactSource.subquestionCrops = artifactSource.subquestionCrops ?? [];
+        artifactSource.subquestionCrops.push({
+          fileName,
+          mimeType: "image/webp",
+          category: "agent_region",
+          buffer: cropBuffer
+        });
+      }
+
       cropAudits.push({
         subquestionId: sq.id,
         title: sq.title,
         coordinate: b?.coordinate ?? null,
-        hasAnswer: false
+        hasAnswer: false,
+        artifactFileName: cropBuffer.length ? fileName : undefined,
+        cropWidth,
+        cropHeight
       });
       finalJudgements.push({
         subquestionId: sq.id,
@@ -1093,7 +1223,7 @@ ${subquestionsList}
         evidenceLineIds: [],
         studentAnswer: "",
         referenceAnswer: formatFinalAnswers(sq.finalAnswers),
-        reason: "整卷初检确认未作答，未检测到任何有效手写笔迹",
+        reason: "整卷初检确认未作答，横线上未见任何有效手写笔迹",
         confidence: 1,
         decisionSource: "teacher_model"
       });
@@ -1215,7 +1345,10 @@ ${subquestionsList}
             .extract({ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height })
             .webp({ quality: 95 })
             .toBuffer();
-        } catch {
+        } catch (cropErr) {
+          if (process.env.NODE_ENV !== "test") {
+            console.error(`[smallQuestionGrading] 全对快速通道切片提取失败，回退整图: subquestion=${sq.id}`, cropBox, cropErr);
+          }
           cropBuffer = studentImage.buffer;
         }
       }
@@ -1346,7 +1479,7 @@ ${subquestionsList}
     const blank = layout.blanks.find((b) => b.subquestionId === sq.id);
     const finalAnswers = sq.finalAnswers ?? [];
     const domain = detectBlankDomain(finalAnswers);
-    if (!blank || !blank.coordinate || !blank.hasAnswer || !imageWidth || !imageHeight) {
+    if (!blank || !blank.coordinate || !imageWidth || !imageHeight) {
       crops.push({
         subquestionId: sq.id,
         title: sq.title,
@@ -1378,7 +1511,10 @@ ${subquestionsList}
         .extract({ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height })
         .webp({ quality: 95 })
         .toBuffer();
-    } catch {
+    } catch (cropErr) {
+      if (process.env.NODE_ENV !== "test") {
+        console.error(`[smallQuestionGrading] 标准切片提取失败，回退整图: subquestion=${sq.id}`, cropBox, cropErr);
+      }
       cropBuffer = studentImage.buffer;
     }
 
@@ -1398,14 +1534,14 @@ ${subquestionsList}
       cropWidth: width,
       cropHeight: height,
       coordinate: blank.coordinate,
-      hasAnswer: true,
+      hasAnswer: Boolean(blank.hasAnswer),
       artifactFileName: fileName
     });
     cropAudits.push({
       subquestionId: sq.id,
       title: sq.title,
       coordinate: blank.coordinate,
-      hasAnswer: true,
+      hasAnswer: Boolean(blank.hasAnswer),
       artifactFileName: fileName,
       cropWidth: width,
       cropHeight: height
@@ -1450,7 +1586,7 @@ ${subquestionsList}
             evidenceLineIds: [],
             studentAnswer: "",
             referenceAnswer: formatFinalAnswers(crop.finalAnswers),
-            reason: "该空经原生版面定位确认未作答，未检测到任何有效手写笔迹",
+            reason: "该空经试卷印刷下划线定位确认未作答，横线上未见任何有效手写笔迹",
             confidence: 1,
             decisionSource: "teacher_model" as const
           },

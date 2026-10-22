@@ -118,6 +118,61 @@ export function isConcisePipelineEvent(event: PipelineEvent): boolean {
   return false;
 }
 
+export interface CriticalNotificationDetails {
+  title: string;
+  body: string;
+  eventType: string;
+}
+
+/**
+ * 关键信息通知过滤器：
+ * 仅在需要人工介入（存疑复核）、出现异常/阻断暂停、或整批阅卷完成时触发 Windows 桌面通知与专属提示音，
+ * 避免对正常的批量全自动批改过程造成持续弹窗与声音轰炸。
+ */
+export function getCriticalNotificationDetails(event: PipelineEvent): CriticalNotificationDetails | null {
+  const reason = cleanPipelineError(event.reason);
+  switch (event.type) {
+    case "page_review_flagged": {
+      const scoreText = event.score != null && event.maxScore != null ? `（${event.score}/${event.maxScore} 分）` : "";
+      const countText = event.reviewCount ? `，共 ${event.reviewCount} 项疑点` : "";
+      return {
+        title: "衡准 · 存疑复核标记",
+        body: `答卷已标记复核${scoreText}${countText}，流水线继续进行，请留存人工审计。`,
+        eventType: event.type
+      };
+    }
+    case "pipeline_paused":
+    case "pipeline_paused_stale_answer":
+    case "pipeline_question_mismatch_stopped":
+    case "pipeline_force_stopped":
+      return {
+        title: "衡准 · 流水线已安全暂停",
+        body: reason ? `流水线已暂停：${reason}` : "检测到需人工核对的情况，流水线已安全暂停等待处理。",
+        eventType: event.type
+      };
+    case "page_failed":
+    case "plugin_preflight_failed":
+    case "pipeline_start_rejected":
+    case "pipeline_question_mismatch_rejected":
+    case "browser_load_failed":
+      return {
+        title: "衡准 · 异常阻断提醒",
+        body: reason ? `发生异常：${reason}` : "批改流水线遇到阻断异常，已停止自动处理。",
+        eventType: event.type
+      };
+    case "pipeline_completed":
+    case "pipeline_completed_after_skip":
+      return {
+        title: "衡准 · 批次阅卷完成",
+        body: "目标任务批次答卷已全部处理完毕，已提交保存。",
+        eventType: event.type
+      };
+    default:
+      return null;
+  }
+}
+
+
 /**
  * 简洁版系统日志过滤器（用于运行日志全量流筛选）：
  * 1. 严格过滤任何非流水线的中间过程/进行中探针（如内部调起终审、正在评分等，绝不流入简洁版）

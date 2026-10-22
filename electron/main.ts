@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -36,6 +36,10 @@ import { PipelineTaskStore, type PersistedPipelineTaskSelection } from "./sessio
 import { configureStableUserData } from "./userData.js";
 
 app.commandLine.appendSwitch("disable-gpu-sandbox");
+
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.hengzhun.physics-grading");
+}
 
 const userDataConfiguration = configureStableUserData(app);
 
@@ -345,7 +349,8 @@ function createWindow() {
       additionalArguments: [`--hengzhun-api-token=${localApiToken}`],
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      backgroundThrottling: false
     }
   });
   hostWindow = window;
@@ -696,6 +701,33 @@ ipcMain.handle("pipeline:control", async (event, control: PipelineControl) => {
     throw new Error(reason);
   }
   return requireBrowserSession().controlPipeline(control);
+});
+
+ipcMain.handle("notification:show", (event, options: { title: string; body: string; silent?: boolean }) => {
+  requireHostSender(event);
+  if (!Notification.isSupported()) {
+    return { ok: false, message: "当前系统环境不支持系统桌面通知" };
+  }
+  try {
+    const notification = new Notification({
+      title: options?.title || "衡准自动改卷工作台",
+      body: options?.body || "",
+      silent: options?.silent !== false
+    });
+    notification.on("click", () => {
+      if (hostWindow && !hostWindow.isDestroyed()) {
+        if (hostWindow.isMinimized()) hostWindow.restore();
+        hostWindow.show();
+        hostWindow.focus();
+      }
+    });
+    notification.show();
+    return { ok: true };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    recordStartupLog("显示系统通知失败", err);
+    return { ok: false, message };
+  }
 });
 
 ipcMain.on("browser:set-surface", (event, bounds: BrowserSurfaceBounds) => {

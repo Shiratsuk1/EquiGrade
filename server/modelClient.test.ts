@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SAFE_LATEX_BACKSLASH_TOKEN } from "../shared/formulaProtocol.js";
 import type { ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
-import { callStructured, testModelConnection } from "./modelClient.js";
+import { callStructured, chatCompletionsEndpoint, testModelConnection } from "./modelClient.js";
 import {
   beginOperation,
   clearCompletedLogs,
@@ -905,5 +905,36 @@ describe("model call audit logging", () => {
     await expect(request).rejects.toThrow("任务已被用户强制停止");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getLogSnapshot(20).activeOperations.some((operation) => operation.id === operationId)).toBe(false);
+  });
+
+  it("normalizes Google Gemini official v1beta Base URL to include /openai and /chat/completions", () => {
+    expect(chatCompletionsEndpoint("https://generativelanguage.googleapis.com/v1beta"))
+      .toBe("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    expect(chatCompletionsEndpoint("https://generativelanguage.googleapis.com/v1beta/"))
+      .toBe("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    expect(chatCompletionsEndpoint("https://generativelanguage.googleapis.com/v1"))
+      .toBe("https://generativelanguage.googleapis.com/v1/openai/chat/completions");
+    expect(chatCompletionsEndpoint("https://generativelanguage.googleapis.com/v1beta/openai"))
+      .toBe("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    expect(chatCompletionsEndpoint("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"))
+      .toBe("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    expect(chatCompletionsEndpoint("https://api.openai.com/v1"))
+      .toBe("https://api.openai.com/v1/chat/completions");
+    expect(chatCompletionsEndpoint("https://api.openai.com/v1/chat/completions"))
+      .toBe("https://api.openai.com/v1/chat/completions");
+    expect(chatCompletionsEndpoint("https://my-proxy.com/v1beta/chat/completions?api-version=1"))
+      .toBe("https://my-proxy.com/v1beta/chat/completions?api-version=1");
+  });
+
+  it("provides helpful diagnostic message when a v1beta endpoint returns 404", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error: { code: 404, message: "Method not found.", status: "NOT_FOUND" }
+    }), { status: 404, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(testModelConnection({
+      ...config,
+      baseUrl: "https://my-proxy.test/v1beta"
+    }, "text")).rejects.toThrow("如果使用 Google Gemini 官方服务，OpenAI 兼容 Base URL 请配置为 https://generativelanguage.googleapis.com/v1beta/openai");
   });
 });

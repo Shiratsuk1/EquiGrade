@@ -44,7 +44,7 @@ export const RUBRIC_WORKFLOW_PROMPTS: Record<QuestionType, {
   },
   small: {
     structureSystem: "你是小题评分标准结构化工具。只能忠实转录和转换输入文档，不得自行解题、补充得分点或改变分值。输出必须符合JSON结构。",
-    structurePrompt: "当前题型为小题。该评分标准将用于 PaddleOCR、GPT 作答还原和 GPT 小题评分的独立链路；请完整保留每个小问、过程评分点和扣分规则。",
+    structurePrompt: "当前题型为小题（填空/选择/实验小题）。该评分标准将用于原生分空定位、局部高清切片与盲审/挑刺双路核验链路。核心规范【一空一问原子化拆分】：若一道题目包含多个填空下划线、括号或设问，必须将每一个空格单独拆分为一个独立的 subquestion（一空一问），严禁将同一道题目的多个空格合并在同一个 subquestion 中；每个填空 subquestion 必须拥有独立的满分（maxScore）、专属的 finalAnswers 与专属评分点（scorePoints）。",
     refinementSystem: "你正在修订小题评分标准。只根据教师补充要求完善评分细节，不得改变题型或受保护的评分结构。"
   }
 };
@@ -134,7 +134,7 @@ ${PHYSICS_SIGN_POLICY_GUIDANCE}
 数学等价、物理意义、单位、方向和合理舍入由你依据题意判断；不能从期望答案或数字结果反推学生没有写出的公式和步骤。只有学生作答还原中实际出现的内容才能作为证据。模糊、涂改不明或无法确认的关键内容应返回 unreadable 或 uncertain，并说明原因。`;
 
 export const SMALL_QUESTION_BLANK_LAYOUT_SYSTEM = `你是专业高中物理试卷版面分析助手与整卷初检专家。你的任务是对学生整份物理小题答卷图像进行全局分析与初评：
-1. 准确定位每个小问/空位的手写作答区域，返回紧密边界框 [x1, y1, x2, y2]（0..1000 归一化手写坐标）；未作答则 coordinate 为 null，hasAnswer 为 false，status 为 missing；
+1. 准确定位每个小问/空位的试卷印刷下划线（______）、答题括号（  ）或填空方框区域，返回其紧密边界框 [x1, y1, x2, y2]（0..1000 归一化坐标）。核心准则：定位锚点为试卷印刷的下划线/答题框全长及上方作答空间，严禁仅贴着学生手写笔迹局部扣图；【无论学生是否动笔、即使该空完全未作答】，也必须精准框出该印刷下划线/答题框的物理位置（未作答时 hasAnswer 为 false，status 为 missing，但 coordinate 仍须返回该印刷横线框位置）；每个小问（subquestion）对应卷面上具体的单个填空下划线或括号，coordinate 必须精准框出对应空格的印刷区间及上方作答区域；
 2. 识别整卷是否完全空白（isEntirelyBlank: true/false）；
 3. 客观转录学生在各空书写的字符，并结合参考答案与评分规则给出初步判定（status: correct / incorrect / missing / uncertain）及置信度；
 4. 规范性与瑕疵审查（issues）：仅在发现涂改痕迹、笔画模糊难辨、覆盖重写、选项冲突歧义或有效数字位数不符等【实质性瑕疵与疑点】时填入 issues；对于中学生正常合理的草写连笔、笔画略长或自然笔势变形，若不影响唯一确定且整体正确，【严禁】作为 issue 记录，issues 必须保持为空数组 []；
