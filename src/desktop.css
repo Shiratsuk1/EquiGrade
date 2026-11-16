@@ -2717,3 +2717,7 @@ body.electron-host { margin: 0; overflow: hidden; background: var(--prism-window
 
 .desktop-answer-loading { display: flex; flex: 1; min-height: 220px; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 32px; color: #e2e8f0; text-align: center; }
 .desktop-answer-loading button { padding: 8px 14px; border: 1px solid #475569; border-radius: 6px; background: #1e293b; color: #e2e8f0; cursor: pointer; }
+
+.desktop-browser-pane, .desktop-template-inspector { position: relative; }
+.desktop-evidence-content { display: grid; min-width: 0; min-height: 0; }
+.desktop-answer-switch-status { position: absolute; z-index: 3; top: 58px; right: 16px; padding: 6px 10px; border-radius: 6px; background: #1e293b; color: #f1f5f9; font-size: 12px; pointer-events: none; }

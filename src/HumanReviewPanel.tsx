@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -705,16 +705,21 @@ export function OpticalEvidenceStage({
   onReturnToBrowser?: () => void;
   onOpenFullRecord?: (recordId: string) => void;
 }) {
-  const [zoom, setZoom] = useState(1);
-  const [activeArtifact, setActiveArtifact] = useState<GradingArtifact | null>(null);
+  const [viewer, setViewer] = useState<{ recordId: string; zoom: number; artifact: GradingArtifact | null }>(
+    { recordId: record.id, zoom: 1, artifact: null });
+  const currentViewer = viewer.recordId === record.id ? viewer : { recordId: record.id, zoom: 1, artifact: null };
+  // Reset during render so returning to a record cannot restore another view's state.
+  if (viewer.recordId !== record.id) setViewer(currentViewer);
+  const canvas = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (canvas.current) { canvas.current.scrollTop = 0; canvas.current.scrollLeft = 0; }
+  }, [record.id]);
+  const { zoom, artifact: activeArtifact } = currentViewer;
+  const setZoom = (update: (zoom: number) => number) => setViewer({ ...currentViewer, zoom: update(zoom) });
+  const setActiveArtifact = (artifact: GradingArtifact | null) => setViewer({ ...currentViewer, artifact });
   const label = formatRecordTaskLabel(record, sequenceIndex);
   const previewArtifacts = (record.artifacts ?? []).filter((item) => item.mimeType.startsWith("image/") && item.url);
   const displayUrl = activeArtifact?.url || record.answerImage.url;
-
-  useEffect(() => {
-    setZoom(1);
-    setActiveArtifact(null);
-  }, [record.id]);
 
   return (
     <div className="optical-evidence-well">
@@ -747,7 +752,7 @@ export function OpticalEvidenceStage({
         </div>
       </header>
 
-      <div className="optical-evidence-canvas">
+      <div className="optical-evidence-canvas" ref={canvas}>
         <img
           src={displayUrl}
           alt={label.title}

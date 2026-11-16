@@ -1,5 +1,6 @@
+import { prepareAnswerImage } from "./answerImage";
 import { RecordDetailCache } from "./recordDetailCache";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Activity, AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, Bell, BookOpenCheck, Bot,
   Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay,
@@ -932,6 +933,7 @@ function TemplateInspector({
   inspectedRow,
   detailLoading,
   detailError,
+  showSwitchStatus,
   onRetryDetail,
   activeTab,
   onTabChange,
@@ -944,12 +946,15 @@ function TemplateInspector({
   inspectedRow: HistoryRecordDetailRow | null;
   detailLoading: boolean;
   detailError: string;
+  showSwitchStatus: boolean;
   onRetryDetail: () => void;
   activeTab: "rubric" | "review" | "capabilities";
   onTabChange: (tab: "rubric" | "review" | "capabilities") => void;
   onRecordUpdated: (row: HistoryRecordDetailRow) => void;
   onJumpToBrowser: () => void;
 }) {
+  const inspectorScroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (inspectorScroll.current) inspectorScroll.current.scrollTop = 0; }, [inspectedRow?.record.id]);
   const emptyState = <div className="desktop-inspector-empty" role="status"><BookOpenCheck size={24} /><strong>尚未加载评分标准</strong><span>选择或绑定评分标准后，这里会显示题目原文与逐点判分依据。</span></div>;
   return <aside id="workbench-rubric-anchor" className="desktop-template-inspector">
     <div className="desktop-inspector-head"><div><span>当前评分标准</span><strong>{template?.title || "正在读取模板"}</strong></div><b>{template?.rubric.totalScore ?? "--"} 分</b></div>
@@ -958,9 +963,9 @@ function TemplateInspector({
       <button type="button" className={activeTab === "review" ? "active" : ""} onClick={() => onTabChange("review")}>判分与复核</button>
       <button type="button" className={activeTab === "capabilities" ? "active" : ""} onClick={() => onTabChange("capabilities")}>动态与能力</button>
     </div>
-    <div className="desktop-inspector-scroll">
+    <div className="desktop-inspector-scroll" ref={inspectorScroll} inert={detailLoading && activeTab === "review"} aria-busy={detailLoading && activeTab === "review"}>
       {activeTab === "review" ? (
-        detailLoading || detailError ? (
+        (detailLoading && !inspectedRow) || detailError ? (
           <div className="desktop-inspector-empty" role={detailError ? "alert" : "status"}>
             {detailLoading && <LoaderCircle className="spin" size={24} />}
             <strong>{detailError || "正在加载所选答卷的判分详情…"}</strong>
@@ -1008,6 +1013,7 @@ function TemplateInspector({
         </div>
       )}
     </div>
+    {showSwitchStatus && inspectedRow && activeTab === "review" && <span className="desktop-answer-switch-status" role="status">正在切换答卷…</span>}
     <div className="desktop-inspector-foot"><BookOpenCheck size={13} /><span>{template?.ready ? `本次任务使用评分标准 v${template.rubric.version}` : "尚未选择评分标准"}</span></div>
   </aside>;
 }
@@ -1023,6 +1029,13 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
   const [inspectedRow, setInspectedRow] = useState<HistoryRecordDetailRow | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [showSwitchStatus, setShowSwitchStatus] = useState(false);
+  useEffect(() => {
+    setShowSwitchStatus(false);
+    if (!detailLoading) return;
+    const timer = window.setTimeout(() => setShowSwitchStatus(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [detailLoading, selectedRecordId]);
   const selectedRecordRef = useRef("");
   const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
   if (!detailCache.current) detailCache.current = new RecordDetailCache({
@@ -1034,6 +1047,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
       if (!row || row.record.id !== id) throw new Error("找不到所选答卷，请刷新任务流后重试");
       return { row, revision: data.revision };
     },
+    prepare: (row, signal) => prepareAnswerImage(row.record.answerImage.url, signal),
     publish: ({ row, loading, error }) => {
       setInspectedRow(row);
       setDetailLoading(loading);
@@ -1221,7 +1235,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
                   const clueLabel = formatRecordTaskLabel(record, seq);
                   const siteBadge = siteSubmissionBadge(record);
                   const revBadge = humanReviewBadge(record);
-                  const selected = selectedRecordId === record.id && stageView === "evidence";
+                  const selected = (inspectedRow?.record.id || selectedRecordId) === record.id && stageView === "evidence";
                   const showSiteTag = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
                   const showReviewTag = revBadge.tone !== "auto";
                   return (
@@ -1259,13 +1273,14 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         aria-busy={stageView === "evidence" && detailLoading}
       >
         {stageView === "evidence" ? (inspectedRow ? (
-          <OpticalEvidenceStage
-            key={inspectedRow.record.id}
-            record={inspectedRow.record}
-            sequenceIndex={selectedSequenceIndex}
-            onReturnToBrowser={() => setStageView("browser")}
-            onOpenFullRecord={(id) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`)}
-          />
+          <div className="desktop-evidence-content" inert={detailLoading}>
+            <OpticalEvidenceStage
+              record={inspectedRow.record}
+              sequenceIndex={selectedSequenceIndex}
+              onReturnToBrowser={() => setStageView("browser")}
+              onOpenFullRecord={(id) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`)}
+            />
+          </div>
         ) : (
           <div className="desktop-answer-loading" role={detailError ? "alert" : "status"}>
             {detailLoading && <LoaderCircle className="spin" size={28} />}
@@ -1284,6 +1299,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
             </footer>
           </>
         )}
+        {stageView === "evidence" && detailLoading && showSwitchStatus && inspectedRow && <span className="desktop-answer-switch-status" role="status">正在切换答卷…</span>}
       </section>
 
       <TemplateInspector
@@ -1293,6 +1309,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         inspectedRow={inspectedRow}
         detailLoading={detailLoading}
         detailError={detailError}
+        showSwitchStatus={detailLoading && showSwitchStatus}
         onRetryDetail={() => void selectRecord(selectedRecordId)}
         activeTab={inspectorTab}
         onTabChange={setInspectorTab}

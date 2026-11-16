@@ -2,6 +2,7 @@ export type DetailState<T> = { id: string; row: T | null; loading: boolean; erro
 type Dependencies<T> = {
   revision: (signal: AbortSignal) => Promise<string>;
   load: (id: string, signal: AbortSignal) => Promise<{ row: T; revision: string }>;
+  prepare?: (row: T, signal: AbortSignal) => Promise<void>;
   publish: (state: DetailState<T>) => void;
 };
 
@@ -13,6 +14,7 @@ export class RecordDetailCache<T> {
   private active?: AbortController;
   private selected = "";
   private loading = false;
+  private displayed: T | null = null;
 
   constructor(private readonly dependencies: Dependencies<T>, private readonly capacity = 40) {}
 
@@ -35,7 +37,9 @@ export class RecordDetailCache<T> {
     this.active = controller;
     this.loading = true;
     const current = () => request === this.request && !controller.signal.aborted;
-    this.dependencies.publish({ id, row: null, loading: true, error: "" });
+    // Keep the identified, disabled previous view until its replacement is ready.
+    // A loading interstitial here would flash even on a 2 ms cache validation.
+    this.dependencies.publish({ id, row: this.displayed, loading: true, error: "" });
     try {
       const revision = await this.dependencies.revision(controller.signal);
       if (!current()) return;
@@ -51,14 +55,20 @@ export class RecordDetailCache<T> {
         this.revision = loaded.revision;
         row = loaded.row;
       }
+      await this.dependencies.prepare?.(row, controller.signal);
+      if (!current()) return;
       // Touch LRU position only after checking that the selection is still current.
       this.entries.delete(id);
       this.entries.set(id, row);
       while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
+      this.displayed = row;
       this.dependencies.publish({ id, row, loading: false, error: "" });
     } catch (error) {
-      if (current()) this.dependencies.publish({ id, row: null, loading: false,
-        error: error instanceof Error ? error.message : "答卷详情读取失败，请重试" });
+      if (current()) {
+        this.displayed = null;
+        this.dependencies.publish({ id, row: null, loading: false,
+          error: error instanceof Error ? error.message : "答卷详情读取失败，请重试" });
+      }
     } finally { if (current()) this.loading = false; }
   }
 

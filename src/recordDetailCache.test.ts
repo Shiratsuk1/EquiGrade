@@ -13,12 +13,13 @@ function setup(capacity = 40) {
 }
 
 describe("answer detail selection cache", () => {
-  it("reuses details only after validating the version and clears old content while loading", async () => {
+  it("validates versions and preserves the identified previous view while switching", async () => {
     const { cache, dependencies, states } = setup();
     await cache.select("192"); await cache.select("193"); await cache.select("192");
     expect(dependencies.load).toHaveBeenCalledTimes(2);
     expect(dependencies.revision).toHaveBeenCalledTimes(3);
-    expect(states[2]).toEqual({ id: "193", row: null, loading: true, error: "" });
+    expect(states[2]).toEqual({ id: "193", row: { id: "192", version: "v1" }, loading: true, error: "" });
+    expect(states.slice(1).every(s => s.row !== null)).toBe(true);
     expect(states.at(-1)?.row?.id).toBe("192");
   });
 
@@ -54,6 +55,25 @@ describe("answer detail selection cache", () => {
     await cache.select("193");
     expect(states.at(-1)).toEqual({ id: "193", row: null, loading: false, error: "读取失败" });
     await cache.select("193"); expect(states.at(-1)?.row?.id).toBe("193");
+  });
+
+  it("switches only after the new image is ready and ignores obsolete preparation", async () => {
+    const { dependencies, states } = setup();
+    let finish!: () => void;
+    const prepare = vi.fn(async () => {});
+    const cache = new RecordDetailCache({ ...dependencies, prepare });
+    await cache.select("192");
+    prepare.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const pending = cache.select("193");
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+    expect(states.at(-1)?.row?.id).toBe("192");
+    expect(states.at(-1)?.loading).toBe(true);
+    await cache.select("194"); finish(); await pending;
+    expect(states.at(-1)?.row?.id).toBe("194");
+    expect(states.some(s => s.row?.id === "193")).toBe(false);
+    prepare.mockRejectedValueOnce(new Error("图片读取失败"));
+    await cache.select("195");
+    expect(states.at(-1)).toEqual({ id: "195", row: null, loading: false, error: "图片读取失败" });
   });
 
   it("bounds memory with LRU eviction and does not publish after unmount", async () => {
