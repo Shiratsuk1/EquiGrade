@@ -1,3 +1,4 @@
+import { RecordDetailCache } from "./recordDetailCache";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Activity, AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, Bell, BookOpenCheck, Bot,
@@ -929,6 +930,9 @@ function TemplateInspector({
   browser,
   summary,
   inspectedRow,
+  detailLoading,
+  detailError,
+  onRetryDetail,
   activeTab,
   onTabChange,
   onRecordUpdated,
@@ -938,6 +942,9 @@ function TemplateInspector({
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
   inspectedRow: HistoryRecordDetailRow | null;
+  detailLoading: boolean;
+  detailError: string;
+  onRetryDetail: () => void;
   activeTab: "rubric" | "review" | "capabilities";
   onTabChange: (tab: "rubric" | "review" | "capabilities") => void;
   onRecordUpdated: (row: HistoryRecordDetailRow) => void;
@@ -953,7 +960,13 @@ function TemplateInspector({
     </div>
     <div className="desktop-inspector-scroll">
       {activeTab === "review" ? (
-        inspectedRow ? (
+        detailLoading || detailError ? (
+          <div className="desktop-inspector-empty" role={detailError ? "alert" : "status"}>
+            {detailLoading && <LoaderCircle className="spin" size={24} />}
+            <strong>{detailError || "正在加载所选答卷的判分详情…"}</strong>
+            {detailError && <button type="button" onClick={onRetryDetail}>重新加载</button>}
+          </div>
+        ) : inspectedRow ? (
           <AiDecisionProcessPanel
             row={inspectedRow}
             onUpdated={onRecordUpdated}
@@ -1008,6 +1021,25 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
   const [streamRows, setStreamRows] = useState<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string>("");
   const [inspectedRow, setInspectedRow] = useState<HistoryRecordDetailRow | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const selectedRecordRef = useRef("");
+  const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
+  if (!detailCache.current) detailCache.current = new RecordDetailCache({
+    revision: async (signal) => (await api<{ revision: string }>("/api/history-revision", { signal, cache: "no-store" })).revision,
+    load: async (id, signal) => {
+      const data = await api<{ records: HistoryRecordDetailRow[]; revision: string }>(
+        `/api/history-records?recordId=${encodeURIComponent(id)}`, { signal, cache: "no-store" });
+      const row = data.records[0];
+      if (!row || row.record.id !== id) throw new Error("找不到所选答卷，请刷新任务流后重试");
+      return { row, revision: data.revision };
+    },
+    publish: ({ row, loading, error }) => {
+      setInspectedRow(row);
+      setDetailLoading(loading);
+      setDetailError(error);
+    }
+  });
   const [setupTourOpen, setSetupTourOpen] = useState(false);
 
   const loadStream = useCallback(async () => {
@@ -1023,7 +1055,11 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
 
   useEffect(() => {
     void loadStream();
-    const onUpdated = () => { void loadStream(); };
+    const onUpdated = () => {
+      detailCache.current!.invalidate();
+      if (selectedRecordRef.current) void detailCache.current!.select(selectedRecordRef.current);
+      void loadStream();
+    };
     window.addEventListener("hengzhun:history-updated", onUpdated);
     return () => window.removeEventListener("hengzhun:history-updated", onUpdated);
   }, [loadStream]);
@@ -1034,20 +1070,22 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
     }
   }, [summary.processed, loadStream]);
 
-  const selectRecord = useCallback(async (recordId: string) => {
+  useEffect(() => () => { detailCache.current!.cancel(); }, []);
+
+  useEffect(() => {
+    if (stageView !== "evidence" || !selectedRecordId) return;
+    const refresh = () => { void detailCache.current!.refresh(); };
+    const timer = window.setInterval(refresh, 2000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [stageView, selectedRecordId]);
+
+  const selectRecord = useCallback((recordId: string) => {
+    selectedRecordRef.current = recordId;
     setSelectedRecordId(recordId);
     setStageView("evidence");
     setInspectorTab("review");
-    try {
-      const data = await api<{ records: HistoryRecordDetailRow[] }>(
-        `/api/history-records?recordId=${encodeURIComponent(recordId)}`
-      );
-      if (data.records[0]) {
-        setInspectedRow(data.records[0]);
-      }
-    } catch {
-      // Leave previous detail intact on error.
-    }
+    return detailCache.current!.select(recordId);
   }, []);
 
   const questionAlignment = useMemo(() => {
@@ -1217,16 +1255,25 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
 
       <section
         id="workbench-browser-anchor"
-        className={stageView === "evidence" && inspectedRow ? "desktop-browser-pane evidence-mode" : "desktop-browser-pane"}
+        className={stageView === "evidence" ? "desktop-browser-pane evidence-mode" : "desktop-browser-pane"}
+        aria-busy={stageView === "evidence" && detailLoading}
       >
-        {stageView === "evidence" && inspectedRow ? (
+        {stageView === "evidence" ? (inspectedRow ? (
           <OpticalEvidenceStage
+            key={inspectedRow.record.id}
             record={inspectedRow.record}
             sequenceIndex={selectedSequenceIndex}
             onReturnToBrowser={() => setStageView("browser")}
             onOpenFullRecord={(id) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`)}
           />
         ) : (
+          <div className="desktop-answer-loading" role={detailError ? "alert" : "status"}>
+            {detailLoading && <LoaderCircle className="spin" size={28} />}
+            <strong>{detailError || "正在加载所选答卷…"}</strong>
+            {detailError && <button type="button" onClick={() => void selectRecord(selectedRecordId)}>重新加载</button>}
+            <button type="button" onClick={() => setStageView("browser")}>返回阅卷网页</button>
+          </div>
+        )) : (
           <>
             <BrowserToolbar browser={browser} compact />
             <BrowserSurface visible={!setupTourOpen && !diagOpen && stageView === "browser"} />
@@ -1244,10 +1291,14 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         browser={browser}
         summary={summary}
         inspectedRow={inspectedRow}
+        detailLoading={detailLoading}
+        detailError={detailError}
+        onRetryDetail={() => void selectRecord(selectedRecordId)}
         activeTab={inspectorTab}
         onTabChange={setInspectorTab}
         onRecordUpdated={(updatedRow) => {
-          setInspectedRow(updatedRow);
+          detailCache.current!.invalidate();
+          if (selectedRecordRef.current) void detailCache.current!.select(selectedRecordRef.current);
           setStreamRows((prev) =>
             prev.map((item) =>
               item.record.id === updatedRow.record.id

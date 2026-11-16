@@ -25,14 +25,14 @@ import { resolveGradingArtifactPath } from "./gradingArtifactStore.js";
 import {
   deleteGradingRecords,
   deleteTemplates,
-  findGradingRecord,
   getGradingRecordArtifacts,
   getRegradeContext,
   getTemplate,
   getGradingRecordModelCalls,
   getTemplateGradingContext,
   ensurePipelineFixtureTemplate,
-  listGradingRecords,
+  getHistoryRecordsSnapshot,
+  getHistoryRevision,
   listTemplates,
   normalizeUploadedFileName,
   resolveAssetPath,
@@ -289,16 +289,21 @@ app.delete("/api/history-records", asyncRoute(async (req, res) => {
 
 // 聚合历史记录列表：按批改时间倒序返回扁平行，避免前端逐个模板拉取详情的 N+1 请求。
 // 支持 ?recordId= 精确查找单条（按记录 id 或结果 id）。
+app.get("/api/history-revision", asyncRoute(async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ revision: await getHistoryRevision() });
+}));
+
 app.get("/api/history-records", asyncRoute(async (req, res) => {
   const rawRecordId = req.query.recordId;
   const recordId = typeof rawRecordId === "string" && rawRecordId.trim() ? rawRecordId.trim() : undefined;
   if (recordId) {
-    const found = await findGradingRecord(recordId);
-    if (!found) {
+    const snapshot = await getHistoryRecordsSnapshot(1, false, recordId);
+    if (!snapshot.records.length) {
       res.status(404).json({ error: "找不到该批改记录" });
       return;
     }
-    res.json({ records: [found] });
+    res.json(snapshot);
     return;
   }
   const rawLimit = req.query.limit;
@@ -310,8 +315,8 @@ app.get("/api/history-records", asyncRoute(async (req, res) => {
     }
   }
   const summaryOnly = req.query.summary !== "0" && req.query.summary !== "false";
-  const records = await listGradingRecords(limit, summaryOnly);
-  res.json({ records, total: records.length });
+  const snapshot = await getHistoryRecordsSnapshot(limit, summaryOnly);
+  res.json({ ...snapshot, total: snapshot.records.length });
 }));
 
 app.get("/api/history-records/:id/model-calls", asyncRoute(async (req, res) => {

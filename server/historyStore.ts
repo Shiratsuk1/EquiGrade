@@ -13,6 +13,7 @@ import type {
   SavedAsset,
   SiteSubmissionRecord
 } from "../shared/types.js";
+import { JsonFileCache } from "./jsonFileCache.js";
 import { demoQuestion, demoReference, demoRubric } from "./demoData.js";
 import { pipelineFixtureQuestion, pipelineFixtureReference, pipelineFixtureRubric } from "./pipelineFixtureData.js";
 import { deleteGradingArtifacts, saveGradingArtifacts, type GradingArtifactSource } from "./gradingArtifactStore.js";
@@ -142,14 +143,20 @@ export function normalizeLegacyReviewState(result: GradingResult): GradingResult
   };
 }
 
+const databaseCache = new JsonFileCache<HistoryDatabase>(databasePath, () => ({ templates: [] }),
+  (text) => migrateHistoryDatabase(JSON.parse(text) as HistoryDatabase));
+
 async function readDatabase(): Promise<HistoryDatabase> {
-  await mkdir(assetsDirectory, { recursive: true });
-  try {
-    return migrateHistoryDatabase(JSON.parse(await readFile(databasePath, "utf8")) as HistoryDatabase);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { templates: [] };
-    throw error;
-  }
+  return (await databaseCache.read()).value;
+}
+
+// Mutations own a detached draft: failed/unfinished writes cannot leak into cached reads.
+async function readDatabaseForUpdate(): Promise<HistoryDatabase> {
+  return structuredClone(await readDatabase());
+}
+
+export async function getHistoryRevision(): Promise<string> {
+  return databaseCache.revision();
 }
 
 function mutate<T>(operation: () => Promise<T>): Promise<T> {
@@ -248,7 +255,7 @@ function migratePipelineFixtureResult(result: GradingResult): GradingResult {
 
 export async function ensurePipelineFixtureTemplate(): Promise<GradingTemplateSummary> {
   return mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const existing = database.templates.find((item) => item.id === PIPELINE_FIXTURE_TEMPLATE_ID);
     if (existing) {
       if (!existing.builtIn || existing.rubric.version >= pipelineFixtureRubric.version) return toSummary(existing);
@@ -259,7 +266,7 @@ export async function ensurePipelineFixtureTemplate(): Promise<GradingTemplateSu
       existing.rubric = JSON.parse(JSON.stringify({ ...pipelineFixtureRubric, status: "locked" })) as Rubric;
       existing.records = [];
       existing.updatedAt = new Date().toISOString();
-      await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+      await databaseCache.write(database);
       return toSummary(existing);
     }
 
@@ -279,7 +286,7 @@ export async function ensurePipelineFixtureTemplate(): Promise<GradingTemplateSu
       records: []
     };
     database.templates.push(template);
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     return toSummary(template);
   });
 }
@@ -298,7 +305,7 @@ export async function saveTemplate(input: {
   operationId: string;
 }): Promise<GradingTemplateSummary> {
   return mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const questionImages = await Promise.all(input.questionImages.map((file) => saveAsset(id, file, "question")));
@@ -318,7 +325,7 @@ export async function saveTemplate(input: {
       records: []
     };
     database.templates.unshift(template);
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     logEvent(input.operationId, "storage", "template_saved", "评分标准已保存，后续仍可修改", {
       templateId: id,
       title: template.title,
@@ -335,7 +342,7 @@ export async function updateTemplateRubric(input: {
   operationId: string;
 }): Promise<GradingTemplateSummary> {
   return mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const template = database.templates.find((item) => item.id === input.templateId);
     if (!template) throw new Error("找不到要修改的评分标准");
     if (template.builtIn) throw new Error("内置测试评分标准不能修改");
@@ -354,7 +361,7 @@ export async function updateTemplateRubric(input: {
     template.title = template.rubric.title;
     template.totalScore = template.rubric.totalScore;
     template.updatedAt = new Date().toISOString();
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     logEvent(input.operationId, "storage", "template_updated", "评分标准修改已保存为新版本", {
       templateId: template.id,
       version: nextVersion,
@@ -375,7 +382,7 @@ export async function saveGradingRecord(input: {
   siteSubmission?: SiteSubmissionRecord;
 }): Promise<void> {
   await mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const template = database.templates.find((item) => item.id === input.templateId);
     if (!template) throw new Error("找不到当前批改模板，无法保存历史记录");
     const modelCalls = getOperationModelCalls(input.operationId);
@@ -405,7 +412,7 @@ export async function saveGradingRecord(input: {
       humanReview: { status: "unreviewed" }
     });
     template.updatedAt = new Date().toISOString();
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     releaseOperationModelCalls(input.operationId);
     logEvent(input.operationId, "storage", "grading_record_saved", "学生答卷与批改结果已写入历史记录", {
       templateId: template.id,
@@ -443,7 +450,7 @@ export async function getRegradeContext(templateId: string, resultId: string): P
     buffer: await readFile(path.join(assetsDirectory, template.id, asset.diskName))
   });
   return {
-    rubric: record.rubricSnapshot ?? template.rubric,
+    rubric: structuredClone(record.rubricSnapshot ?? template.rubric),
     questionText: template.questionText,
     referenceText: template.referenceText,
     questionImages: await Promise.all(template.questionImages.map(loadTemplateImage)),
@@ -453,7 +460,7 @@ export async function getRegradeContext(templateId: string, resultId: string): P
     mimeType: record.answerImage.mimeType,
     imageBuffer: await readFile(path.join(assetsDirectory, template.id, record.answerImage.diskName)),
     previousResultId: record.result.id,
-    ocrAudit: record.result.ocrAudit
+    ocrAudit: structuredClone(record.result.ocrAudit)
   };
 }
 
@@ -473,7 +480,7 @@ export async function getTemplateGradingContext(templateId: string): Promise<{
     buffer: await readFile(path.join(assetsDirectory, template.id, asset.diskName))
   });
   return {
-    rubric: template.rubric,
+    rubric: structuredClone(template.rubric),
     questionText: template.questionText,
     referenceText: template.referenceText,
     questionImages: await Promise.all(template.questionImages.map(loadImage)),
@@ -489,7 +496,7 @@ export async function saveRegradedRecord(input: {
   artifactSource?: GradingArtifactSource;
 }): Promise<void> {
   await mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const template = database.templates.find((item) => item.id === input.templateId);
     const sourceRecord = template?.records.find((item) => item.result.id === input.sourceResultId);
     if (!template || !sourceRecord) throw new Error("找不到要重判的历史批改记录");
@@ -510,7 +517,7 @@ export async function saveRegradedRecord(input: {
       humanReview: { status: "unreviewed" }
     });
     template.updatedAt = new Date().toISOString();
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     releaseOperationModelCalls(input.operationId);
     logEvent(input.operationId, "storage", "regraded_record_saved", "重判结果已作为新版本写入历史记录，原结果保持不变", {
       templateId: template.id,
@@ -533,14 +540,14 @@ export async function listTemplates(): Promise<GradingTemplateSummary[]> {
 export async function deleteTemplates(templateIds: string[]): Promise<{ deletedTemplates: number; deletedRecords: number }> {
   return mutate(async () => {
     const ids = new Set(templateIds);
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const targets = database.templates.filter((template) => ids.has(template.id));
     const protectedTemplate = targets.find((template) => template.builtIn);
     if (protectedTemplate) throw new Error(`内置评分标准“${protectedTemplate.title}”不能删除`);
     if (!targets.length) return { deletedTemplates: 0, deletedRecords: 0 };
 
     database.templates = database.templates.filter((template) => !ids.has(template.id));
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     await Promise.all(targets.map((template) => rm(path.join(assetsDirectory, template.id), { recursive: true, force: true })));
     await deleteGradingArtifacts(targets.flatMap((template) => template.records.map((record) => record.result.id)));
     return {
@@ -553,7 +560,7 @@ export async function deleteTemplates(templateIds: string[]): Promise<{ deletedT
 export async function deleteGradingRecords(recordIds: string[]): Promise<{ deletedRecords: number; deletedAssets: number }> {
   return mutate(async () => {
     const ids = new Set(recordIds);
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     const assetsToDelete: string[] = [];
     const artifactResultIds: string[] = [];
     let deletedRecords = 0;
@@ -575,7 +582,7 @@ export async function deleteGradingRecords(recordIds: string[]): Promise<{ delet
     }
 
     if (!deletedRecords) return { deletedRecords: 0, deletedAssets: 0 };
-    await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+    await databaseCache.write(database);
     await Promise.all(assetsToDelete.map((assetPath) => rm(assetPath, { force: true })));
     await deleteGradingArtifacts(artifactResultIds);
     return { deletedRecords, deletedAssets: assetsToDelete.length };
@@ -589,7 +596,7 @@ export async function getTemplate(id: string): Promise<GradingTemplateDetail | n
     ...toSummary(template),
     questionText: template.questionText,
     referenceText: template.referenceText,
-    rubric: template.rubric,
+    rubric: structuredClone(template.rubric),
     questionImages: template.questionImages.map(publicAsset),
     referenceImages: template.referenceImages.map(publicAsset),
     records: template.records.map(toPublicHistoryRecord)
@@ -598,17 +605,17 @@ export async function getTemplate(id: string): Promise<GradingTemplateDetail | n
 
 function toPublicHistoryRecord(record: StoredHistoryRecord): GradingHistoryRecord {
   const { modelCalls, ...publicRecord } = record;
-  return {
+  return structuredClone({
     ...publicRecord,
     answerImage: publicAsset(record.answerImage),
     result: normalizeLegacyReviewState({ ...record.result, fileName: normalizeUploadedFileName(record.result.fileName) }),
     modelCallCount: modelCalls?.length ?? 0
-  };
+  });
 }
 
 /** 为列表页提供轻量级投影，剥离巨型 OCR 原文/Markdown/思考日志与完整标准快照，提升列表拉取与解析性能 */
 function toSummaryHistoryRecord(record: StoredHistoryRecord): GradingHistoryRecord {
-  const { modelCalls, artifacts, result, ...publicRecord } = record;
+  const { modelCalls, artifacts, result, rubricSnapshot: _rubricSnapshot, ...publicRecord } = record;
   const minimalSubquestions = (result.subquestions || []).map((sq) => ({
     id: sq.id,
     title: sq.title,
@@ -631,7 +638,7 @@ function toSummaryHistoryRecord(record: StoredHistoryRecord): GradingHistoryReco
     .filter((l) => typeof l.confidence === "number" && l.confidence < 0.6)
     .map((l) => ({ id: l.id, text: "", confidence: l.confidence, status: l.status }));
 
-  return {
+  return structuredClone({
     ...publicRecord,
     answerImage: publicAsset(record.answerImage),
     artifacts: artifacts ? artifacts.map((a) => ({ id: a.id, fileName: a.fileName, mimeType: a.mimeType, bytes: a.bytes, category: a.category, url: "" })) : undefined,
@@ -656,7 +663,7 @@ function toSummaryHistoryRecord(record: StoredHistoryRecord): GradingHistoryReco
       subquestions: minimalSubquestions as any,
       evidence: { lines: minimalEvidenceLines as any, finalAnswers: [], ambiguities: [] }
     }
-  };
+  });
 }
 
 export interface HistoryRecordRow {
@@ -667,21 +674,21 @@ export interface HistoryRecordRow {
   rubric: Rubric;
 }
 
-function historyRecordRows(database: HistoryDatabase, match?: (record: StoredHistoryRecord) => boolean, summaryOnly = false): HistoryRecordRow[] {
-  const rows: HistoryRecordRow[] = [];
+function historyRecordRows(database: HistoryDatabase, match?: (record: StoredHistoryRecord) => boolean, summaryOnly = false, limit = 0): HistoryRecordRow[] {
+  const rows: Array<{ record: StoredHistoryRecord; template: StoredTemplate }> = [];
   for (const template of database.templates) {
     for (const record of template.records) {
-      if (match && !match(record)) continue;
-      rows.push({
-        record: summaryOnly ? toSummaryHistoryRecord(record) : toPublicHistoryRecord(record),
-        templateId: template.id,
-        templateTitle: template.title,
-        rubric: summaryOnly ? template.rubric : (record.rubricSnapshot ?? template.rubric)
-      });
+      if (!match || match(record)) rows.push({ record, template });
     }
   }
   rows.sort((left, right) => right.record.createdAt.localeCompare(left.record.createdAt));
-  return rows;
+  const selected = limit > 0 ? rows.slice(0, Math.min(limit, 10000)) : rows;
+  return selected.map(({ record, template }) => ({
+    record: summaryOnly ? toSummaryHistoryRecord(record) : toPublicHistoryRecord(record),
+    templateId: template.id,
+    templateTitle: template.title,
+    rubric: structuredClone(summaryOnly ? template.rubric : (record.rubricSnapshot ?? template.rubric))
+  }));
 }
 
 /** 聚合历史记录列表（按批改时间倒序），避免前端逐个模板拉取详情的 N+1 请求。
@@ -689,9 +696,14 @@ function historyRecordRows(database: HistoryDatabase, match?: (record: StoredHis
  */
 export async function listGradingRecords(limit = 0, summaryOnly = false): Promise<HistoryRecordRow[]> {
   const database = await readDatabase();
-  const rows = historyRecordRows(database, undefined, summaryOnly);
-  if (limit <= 0) return rows;
-  return rows.slice(0, Math.min(limit, 10000));
+  return historyRecordRows(database, undefined, summaryOnly, limit);
+}
+
+/** The response revision always describes exactly the returned snapshot. */
+export async function getHistoryRecordsSnapshot(limit: number, summaryOnly: boolean, recordId?: string): Promise<{ records: HistoryRecordRow[]; revision: string }> {
+  const { value, revision } = await databaseCache.read();
+  const records = historyRecordRows(value, recordId ? (record) => record.id === recordId || record.result.id === recordId : undefined, summaryOnly, recordId ? 1 : limit);
+  return { records, revision };
 }
 
 /** 按记录 id 或结果 id 精确查找一条历史记录。 */
@@ -725,7 +737,7 @@ export async function updateHistoryRecordSiteSubmission(input: {
   submission: SiteSubmissionRecord;
 }): Promise<HistoryRecordRow | null> {
   return mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     for (const template of database.templates) {
       const record = template.records.find((item) => item.id === input.recordId || item.result.id === input.recordId);
       if (!record) continue;
@@ -734,7 +746,7 @@ export async function updateHistoryRecordSiteSubmission(input: {
         submittedAt: input.submission.submittedAt ?? new Date().toISOString()
       };
       template.updatedAt = new Date().toISOString();
-      await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+      await databaseCache.write(database);
       return {
         record: toPublicHistoryRecord(record),
         templateId: template.id,
@@ -754,7 +766,7 @@ export async function updateHistoryRecordHumanReview(input: {
   };
 }): Promise<HistoryRecordRow | null> {
   return mutate(async () => {
-    const database = await readDatabase();
+    const database = await readDatabaseForUpdate();
     for (const template of database.templates) {
       const record = template.records.find((item) => item.id === input.recordId || item.result.id === input.recordId);
       if (!record) continue;
@@ -781,7 +793,7 @@ export async function updateHistoryRecordHumanReview(input: {
         ...(manualSiteEditConfirmedAt ? { manualSiteEditConfirmedAt } : {})
       };
       template.updatedAt = now;
-      await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+      await databaseCache.write(database);
       return {
         record: toPublicHistoryRecord(record),
         templateId: template.id,
