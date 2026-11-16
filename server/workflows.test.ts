@@ -1243,6 +1243,27 @@ describe("large-question staged answer triage and conditional reviews", () => {
     expect(result.subquestions[0].decisions.every((decision) => decision.status === "unreadable")).toBe(true);
     expect(result.reviewReasons.join("\n")).toContain("缺失审验依据");
   });
+
+  it("小分判空正常说明未写出内容时按0分完成批改不强制复核", async () => {
+    const normalMissingPointReview = pointReviewResponse();
+    for (const decision of normalMissingPointReview.data.reviews[0].decisions) {
+      decision.evidenceBlockIds = ["block-00"];
+      decision.reason = "答卷中未解出B点支持力大小的最终结果";
+    }
+    installStagedResponses({
+      triage: triageResponse("missing", "", ["block-01"]),
+      local: localReviewResponse("未写出最终答案"),
+      point: normalMissingPointReview
+    });
+
+    const { result } = await runCase("staged-missing-with-normal-audit");
+
+    expect(result.status).toBe("completed");
+    expect(result.subquestions[0].decisions.every((decision) => decision.status === "not_present")).toBe(true);
+    expect(result.subquestions[0].decisions.every((decision) => decision.requiresReview === false)).toBe(true);
+    expect(result.reviewReasons).toHaveLength(0);
+    expect(result.score).toBe(0);
+  });
 });
 
 describe("large-question workflow selector", () => {

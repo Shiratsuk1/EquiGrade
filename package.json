@@ -14,6 +14,7 @@
     "build:electron": "tsc -p tsconfig.electron.json && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/electron/preload.cjs && esbuild electron/targetPreload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/electron/targetPreload.cjs",
     "electron:dev": "npm run build:electron && node scripts/run-dev.mjs electron",
     "electron:run": "electron dist-electron/electron/main.js",
+    "ui:inspect": "node scripts/ui-inspect.mjs",
     "package:win": "npm run build && npm run build:server && npm run build:electron && electron-builder --win --x64",
     "build": "tsc -b && vite build",
     "start": "tsx server/index.ts",

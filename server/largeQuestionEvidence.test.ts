@@ -62,11 +62,136 @@ describe("hasExplicitMissingAudit", () => {
     expect(hasExplicitMissingAudit("通读全卷，学生未单独列出支持力方程。")).toBe(true);
     expect(hasExplicitMissingAudit("遍历所有区块，未给出牛顿第二定律表达式。")).toBe(true);
     expect(hasExplicitMissingAudit("核对答卷各区块，未见相关推导过程。")).toBe(true);
+    // Real-world cases previously rejected by overly rigid regex
+    expect(hasExplicitMissingAudit("在第(2)问作答区域block-04及后续空白区域block-05中，未检索到滑块从B到C段的动能定理方程。")).toBe(true);
+    expect(hasExplicitMissingAudit("在第(2)问作答区域block-04及后续空白区域block-05中，未求得B点支持力大小")).toBe(true);
+    expect(hasExplicitMissingAudit("在作答区域中未发现圆心角\\theta的求解过程或结果。")).toBe(true);
+    expect(hasExplicitMissingAudit("在答题区域未写出轨道半径r")).toBe(true);
+    expect(hasExplicitMissingAudit("答卷中未解出B点支持力大小的最终结果")).toBe(true);
+    expect(hasExplicitMissingAudit("答卷中未列出从B到C段的动能定理方程")).toBe(true);
+    expect(hasExplicitMissingAudit("答卷中未写出竖直位移几何关系与C点速度相关推导")).toBe(true);
+    expect(hasExplicitMissingAudit("答卷中未求解圆心角theta")).toBe(true);
   });
 
   it("rejects absence statements that lack explicit search scope or absence claim", () => {
     expect(hasExplicitMissingAudit("学生未综合写出外力的大小范围")).toBe(false);
     expect(hasExplicitMissingAudit("检查整页答卷，学生写出了 F=20N")).toBe(false);
     expect(hasExplicitMissingAudit("")).toBe(false);
+  });
+});
+
+import type { Rubric } from "../shared/types.js";
+import { normalizeLargeQuestionAnswerTriage } from "./largeQuestionGrading.js";
+
+describe("normalizeLargeQuestionAnswerTriage point review target preservation", () => {
+  const testRubric: Rubric = {
+    version: 1,
+    title: "测试大题",
+    recognizedQuestionText: "题干",
+    status: "locked" as const,
+    warnings: [],
+    totalScore: 10,
+    questionType: "large",
+    subquestions: [
+      {
+        id: "1",
+        title: "(1)",
+        maxScore: 3,
+        finalAnswerPolicy: "full_credit" as const,
+        finalAnswers: [{ expression: "2 m/s", signPolicy: "unspecified" }],
+        scorePoints: [{ id: "1-1", title: "公式", description: "写出速度公式", expected: "v=2", score: 3, type: "formula" }],
+        deductions: []
+      },
+      {
+        id: "2",
+        title: "(2)",
+        maxScore: 7,
+        finalAnswerPolicy: "full_credit" as const,
+        finalAnswers: [{ expression: "3mg", signPolicy: "unspecified" }],
+        scorePoints: [{ id: "2-1", title: "向心力方程", description: "向心力方程", expected: "F_N-mg=m*v^2/r", score: 7, type: "formula" }],
+        deductions: []
+      }
+    ]
+  };
+
+  const testOcr = audit([
+    block("block-01", "handwriting", [10, 10, 50, 50]),
+    block("block-02", "handwriting", [10, 60, 50, 90])
+  ]);
+
+  it("ensures subquestions with process handwriting in blocks enter pointReviewTargets even if final answer is missing", () => {
+    const triageData = {
+      answers: [
+        {
+          subquestionId: "1",
+          blockIds: ["block-01"],
+          status: "correct" as const,
+          answerPresence: "confirmed_answer" as const,
+          studentAnswer: "2 m/s",
+          coordinate: [100, 100, 200, 200],
+          confidence: 0.98,
+          reason: "第一问正确"
+        },
+        {
+          subquestionId: "2",
+          blockIds: ["block-02"],
+          status: "missing" as const,
+          answerPresence: "no_effective_answer" as const,
+          studentAnswer: "",
+          coordinate: null,
+          confidence: 0.95,
+          reason: "学生仅列出向心力方程，未给出最终支持力大小数值结果"
+        }
+      ],
+      transcription: {
+        lines: [
+          { blockId: "block-01", text: "v = 2 m/s", latex: "v = 2 \text{ m/s}", status: "active" as const, confidence: 0.98, alternatives: [] },
+          { blockId: "block-02", text: "F_N - mg = m v^2 / r", latex: "F_N - mg = m \frac{v^2}{r}", status: "active" as const, confidence: 0.95, alternatives: [] }
+        ]
+      }
+    };
+
+    const result = normalizeLargeQuestionAnswerTriage(triageData, testRubric, testOcr);
+    expect(result.pointReviewTargets.map((t) => t.subquestion.id)).toContain("2");
+    const q2Answer = result.answers.find((a) => a.subquestionId === "2");
+    expect(q2Answer?.answerPresence).toBe("confirmed_answer");
+    expect(q2Answer?.evidenceLineIds.length).toBeGreaterThan(0);
+    const q2EvidenceLine = result.evidence.lines.find((l) => l.id.includes("block-02"));
+    expect(q2EvidenceLine?.text).toContain("F_N - mg = m v^2 / r");
+  });
+
+  it("safely skips pointReviewTargets for completely blank subquestions without block evidence", () => {
+    const triageDataBlank = {
+      answers: [
+        {
+          subquestionId: "1",
+          blockIds: ["block-01"],
+          status: "correct" as const,
+          answerPresence: "confirmed_answer" as const,
+          studentAnswer: "2 m/s",
+          coordinate: [100, 100, 200, 200],
+          confidence: 0.98,
+          reason: "第一问正确"
+        },
+        {
+          subquestionId: "2",
+          blockIds: [],
+          status: "missing" as const,
+          answerPresence: "no_effective_answer" as const,
+          studentAnswer: "",
+          coordinate: null,
+          confidence: 0.99,
+          reason: "答题区域完全空白未作答"
+        }
+      ],
+      transcription: {
+        lines: [
+          { blockId: "block-01", text: "v = 2 m/s", latex: "v = 2 \text{ m/s}", status: "active" as const, confidence: 0.98, alternatives: [] }
+        ]
+      }
+    };
+
+    const resultBlank = normalizeLargeQuestionAnswerTriage(triageDataBlank, testRubric, testOcr);
+    expect(resultBlank.pointReviewTargets.map((t) => t.subquestion.id)).not.toContain("2");
   });
 });

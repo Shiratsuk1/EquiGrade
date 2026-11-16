@@ -463,11 +463,37 @@ export function ModelCallDetails({ details, compact = false }: { details: ModelC
 }
 
 export function ModelCallHistory({ calls }: { calls: ModelCallHistoryEntry[] }) {
+  const intervals = calls.map((call) => {
+    const end = new Date(call.timestamp).getTime();
+    const duration = call.details?.durationMs ?? 0;
+    const start = duration > 0 ? end - duration : end;
+    return { start, end, duration };
+  });
+
+  const isConcurrent = (index: number) => {
+    const current = intervals[index];
+    if (!current || current.duration <= 0) return false;
+    return intervals.some((other, i) => i !== index && other.duration > 0 && other.start < current.end && current.start < other.end);
+  };
+
   return <section className="model-call-history">
     <div className="model-call-history-heading"><div><strong>本题模型调用摘要</strong></div><span>{calls.length} 次 · 原始内容已保留</span></div>
-    {calls.length > 0 ? calls.map((call, index) => <article key={call.id} className={`model-call-history-entry ${call.level}`}>
-      <div><span>调用 {index + 1}</span><strong>{call.message}</strong><small>{new Date(call.timestamp).toLocaleString("zh-CN", { hour12: false })} · {modelStepLabel(call.details)}</small></div>
-      <ModelCallDetails details={call.details} />
-    </article>) : <div className="model-call-history-empty">该历史记录创建时尚未保存模型调用原始数据。</div>}
+    {calls.length > 0 ? calls.map((call, index) => {
+      const concurrent = isConcurrent(index);
+      const duration = intervals[index]?.duration ?? 0;
+      return <article key={call.id} className={`model-call-history-entry ${call.level}`}>
+        <div>
+          <span>调用 {index + 1}{concurrent ? "（并发）" : ""}</span>
+          <strong>{call.message}</strong>
+          <small>
+            {new Date(call.timestamp).toLocaleString("zh-CN", { hour12: false })}
+            {duration > 0 ? ` · 耗时 ${(duration / 1000).toFixed(1)}s` : ""}
+            {concurrent ? " · 并发执行" : ""}
+            {" · "}{modelStepLabel(call.details)}
+          </small>
+        </div>
+        <ModelCallDetails details={call.details} />
+      </article>;
+    }) : <div className="model-call-history-empty">该历史记录创建时尚未保存模型调用原始数据。</div>}
   </section>;
 }

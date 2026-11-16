@@ -39,6 +39,8 @@ type BrowserSessionOptions = {
   window: BrowserWindow;
   preloadPath: string;
   homeUrl: string;
+  /** Hidden development inspection only; normal site sessions keep native rendering. */
+  offscreenRendering?: boolean;
 };
 
 type CdpFrame = {
@@ -193,7 +195,7 @@ export class EmbeddedBrowserSession {
     timer: ReturnType<typeof setTimeout>;
   }>();
 
-  constructor({ window, preloadPath, homeUrl }: BrowserSessionOptions) {
+  constructor({ window, preloadPath, homeUrl, offscreenRendering = false }: BrowserSessionOptions) {
     this.window = window;
     this.homeUrl = homeUrl;
     this.view = new WebContentsView({
@@ -202,7 +204,9 @@ export class EmbeddedBrowserSession {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
-        partition: "persist:hengzhun-target"
+        partition: "persist:hengzhun-target",
+        offscreen: offscreenRendering,
+        backgroundThrottling: !offscreenRendering
       }
     });
     this.targetSession = this.view.webContents.session;

@@ -118,6 +118,8 @@ flowchart TD
 - 运行时：Node.js 20+（推荐 Node.js 22+）
 
 ### 2. 本地安装与开发
+
+**Agent 后台界面调试入口**：`npm run ui:inspect -- start` → `npm run ui:inspect -- scan --scroll` → `npm run ui:inspect -- stop`。真实 Electron 隐藏运行，支持截图、切页、布局查询和独立数据快照，不占用前台键鼠。完整用法见 [后台前端检查文档](docs/background-ui-inspection.md)。
 ```powershell
 # 1. 安装依赖
 npm install

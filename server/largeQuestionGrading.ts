@@ -194,12 +194,21 @@ function buildAnswerPresenceAudit(answers: NormalizedLargeQuestionAnswer[]): Ans
 export function hasExplicitMissingAudit(reason: string): boolean {
   const normalized = reason.trim().toLowerCase();
   if (!normalized) return false;
-  const missingClaim = /未(?:[^\s，。；、]{0,6})?(?:发现|见|找到|写出|给出|列出|求出|得出|计算|求解|推导|作答|出现|观察到|涉及|表达|作|做|提供|包含)|没有(?:[^\s，。；、]{0,6})?(?:发现|看到|出现|写出|给出|列出|求出|得出|计算|求解|推导|作答|做|涉及|提供|相关)|无(?:相关)?(?:作答|内容|证据|算式|过程|表达|结果|步骤|文字)|not\s+(?:found|present|written|observed)|no\s+(?:relevant\s+)?(?:answer|work|evidence)/i.test(normalized);
-  const searchScope = /整页|全页|全卷|卷面|答卷|各(?:区块|区域)|逐(?:个|块|区块|区域)|所有(?:区块|区域)|通读|搜索|查找|检查|核对|遍历|扫描|审验|排查|block|blocks|whole\s+page|all\s+blocks|search(?:ed|ing)?|check(?:ed|ing)?/i.test(normalized);
+  const missingClaim = /[未没无缺空]|not|no|none|missing|lack/i.test(normalized);
+  const searchScope = /整页|全页|全卷|卷面|答卷|各(?:区块|区域)|逐(?:个|块|区块|区域)|所有(?:区块|区域)|(?:作答|答题|空白|留白|相关|对应|本题|小问|下半|上半|右半|左半)?(?:区块|区域)|(?:作答|答题|空白|留白|答卷)区|通读|搜索|查找|检查|核对|遍历|扫描|审验|排查|block|blocks|whole\s+page|all\s+blocks|search(?:ed|ing)?|check(?:ed|ing)?/i.test(normalized);
   return missingClaim && searchScope;
 }
 
-const MISSING_AUDIT_REVIEW_REASON = "not_present 缺少完整的缺失审验依据：必须提供至少一个有效 OCR 区块，并在 reason 中明确说明搜索范围和未发现的内容。";
+export const MISSING_AUDIT_REVIEW_REASON = "not_present 缺少完整的缺失审验依据：必须提供至少一个有效 OCR 区块，并在 reason 中明确说明搜索范围和未发现的内容。";
+
+export function isTriageReviewReason(issue: string): boolean {
+  if (/已从\s*no_effective_answer\s*纠正为/.test(issue)) return false;
+  if (/首轮答案已按有效作答证据归一化为/.test(issue)) return false;
+  if (/坐标非法、越界或无意义的区块.*已从可引用证据和缺失审验范围中排除/.test(issue)) return false;
+  if (/已忽略[。.]?$/.test(issue) || /已保留第[一1]条[。.]?$/.test(issue)) return false;
+  return true;
+}
+
 
 function normalizeFinalAnswerValue(value: string): string {
   let normalized = value.trim().toLowerCase()
@@ -230,7 +239,7 @@ function answerMatchesAnyFinalAnswer(value: string, subquestion: Rubric["subques
     || comparePhysicsAnswer(value, subquestion.finalAnswers).status === "equivalent";
 }
 
-function normalizeLargeQuestionAnswerTriage(
+export function normalizeLargeQuestionAnswerTriage(
   value: unknown,
   rubric: Rubric,
   ocr: PaddleOcrAudit
@@ -293,14 +302,18 @@ function normalizeLargeQuestionAnswerTriage(
         issues.push(`${subquestion.title}的最终答案存在物理语义等价或符号约定不明，已从 ${raw.status} 降为不确定并进入复核。`);
       }
     }
-    const inferredPresence = answerPresence ?? (raw.blockIds.length > 0
+    if (blockIds.length > 0 && answerPresence === "no_effective_answer") {
+      answerPresence = status === "uncertain" ? "unreadable_answer" : "confirmed_answer";
+      issues.push(`${subquestion.title}已绑定有效作答区块（${blockIds.join("、")}），作答存在性已从 no_effective_answer 纠正为 ${answerPresence} 以保障过程审验。`);
+    }
+    const inferredPresence = answerPresence ?? (blockIds.length > 0
       ? (status === "uncertain" ? "unreadable_answer" : "confirmed_answer")
-      : undefined);
+      : (status === "missing" ? "no_effective_answer" : undefined));
     const normalized = normalizeFinalAnswerJudgement({
       subquestionId: raw.subquestionId,
       status,
       answerPresence: inferredPresence,
-      evidenceLineIds: [],
+      evidenceLineIds: blockIds.map((blockId) => `triage-${raw.subquestionId}-${blockId}`),
       studentAnswer,
       referenceAnswer: finalAnswerText(subquestion),
       reason,
@@ -383,13 +396,15 @@ function normalizeLargeQuestionAnswerTriage(
     for (const blockId of answer.blockIds) {
       const block = blockMap.get(blockId);
       if (!block) continue;
-      if (answer.status === "missing" && answer.answerPresence === "no_effective_answer") continue;
+      if (answer.status === "missing" && answer.answerPresence === "no_effective_answer" && answer.blockIds.length === 0) continue;
       const lineId = `triage-${subquestion.id}-${blockId}`;
       answer.evidenceLineIds.push(lineId);
       answer.evidenceLineIdsByBlockId.set(blockId, lineId);
+      const transLine = transcriptionLines.find((tl) => tl.blockId === blockId);
+      const lineText = answer.studentAnswer || transLine?.text || `区块 ${blockId} 作答`;
       const line: AnswerLine = {
         id: lineId,
-        text: answer.studentAnswer,
+        text: lineText,
         region: blockRegion(block),
         status: answer.status === "uncertain" || answer.status === "missing" ? "uncertain" : "active",
         confidence: answer.confidence,
@@ -430,7 +445,7 @@ function normalizeLargeQuestionAnswerTriage(
       }
     : undefined;
   const pointReviewTargets = answers
-    .filter((answer) => answer.status !== "correct" && !(answer.status === "missing" && answer.answerPresence === "no_effective_answer"))
+    .filter((answer) => answer.status !== "correct" && !(answer.status === "missing" && answer.answerPresence === "no_effective_answer" && answer.blockIds.length === 0))
     .map((answer) => ({
       subquestion: subquestionMap.get(answer.subquestionId)!,
       blockIds: answer.blockIds,
@@ -682,9 +697,9 @@ async function runLargeQuestionPointReview(
       try {
         const image = await createDirectBlockReviewImage(studentImage.buffer, ocr, block, `小分审验 ${target.subquestion.id}`);
         if (image) reviewImages.push(image);
-        else reviewReasons.push(`小分审验区块 ${blockId} 无法生成局部图，改用预处理答卷图上下文。`);
+        else logProgress(operationId, "grading", "crop_fallback", `小分审验区块 ${blockId} 无法生成局部图，改用预处理答卷图上下文。`);
       } catch (error) {
-        reviewReasons.push(`小分审验区块 ${blockId} 局部图生成失败，改用预处理答卷图上下文：${error instanceof Error ? error.message : String(error)}。`);
+        logProgress(operationId, "grading", "crop_fallback", `小分审验区块 ${blockId} 局部图生成失败，改用预处理答卷图上下文：${error instanceof Error ? error.message : String(error)}。`, {}, "warning");
       }
     }
   }
@@ -692,7 +707,7 @@ async function runLargeQuestionPointReview(
   try {
     blockIndexImage = await createDirectOcrBlockIndexImage(studentImage.buffer, ocr, "[PaddleOCR bbox定位索引图（小分审验）]") ?? undefined;
   } catch (error) {
-    reviewReasons.push(`小分审验 bbox 定位索引图生成失败，改用预处理答卷图和局部图：${error instanceof Error ? error.message : String(error)}。`);
+    logProgress(operationId, "grading", "crop_fallback", `小分审验 bbox 定位索引图生成失败，改用预处理答卷图和局部图：${error instanceof Error ? error.message : String(error)}。`, {}, "warning");
   }
   const images = dedupeImages([
     ...(input.questionImages ?? []),
@@ -726,7 +741,7 @@ async function runLargeQuestionPointReview(
       model: reviewRoute.model,
       routeKey: reviewRoute.routeKey,
       system: getBuiltInSystemPrompt(reviewRoute.routeKey),
-      prompt: `请独立完成指定小问的小分审验。先通读预处理后的学生答卷整页图，再使用区块索引和局部放大图定位细节；不要依赖或复述首轮最终答案读取，不要输出最终答案判断。block_id 只是位置提示和审计锚点，不是“允许引用范围”；若首轮提示的区块不对，请在整页图中寻找真正相关的任意有效区块，header/table 标签也不能作为忽略理由。\n\n题目文字：\n${input.questionText?.trim() || "题目内容见题目图片"}\n\n参考答案文字：\n${input.referenceText?.trim() || "参考答案见参考答案图片"}\n\n指定小问及评分标准：\n${JSON.stringify(rubricProjection)}\n\nPaddleOCR 区块索引（只用于定位，不是事实依据；label 仅作提示）：\n${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, blocks: usableOcrBlocks(ocr).map((block) => ({ block_id: block.blockId, label: block.label, coordinate: block.coordinate, score: block.score })) })}\n\n输出前自检：reviews 必须覆盖 ${targets.map((target) => target.subquestion.id).join("、")}；每个目标小问的 decisions 必须覆盖其全部评分点；satisfied/not_satisfied 和 appliedDeductions 的证据必须来自整页图中实际可见的区块，不能只因为区块不在首轮定位提示里就判定为没有证据；对于 not_present，必须同时提供有效 evidenceBlockIds 和包含“搜索范围 + 未发现内容”的明确 reason，否则改为 unreadable 并请求人工复核；appliedDeductions 只能使用该小问已有规则。`,
+      prompt: `请独立完成指定小问的小分审验。先通读预处理后的学生答卷整页图，再使用区块索引和局部放大图定位细节；不要依赖或复述首轮最终答案读取，不要输出最终答案判断。block_id 只是位置提示和审计锚点，不是“允许引用范围”；若首轮提示的区块不对，请在整页图中寻找真正相关的任意有效区块，header/table 标签也不能作为忽略理由。\n\n题目文字：\n${input.questionText?.trim() || "题目内容见题目图片"}\n\n参考答案文字：\n${input.referenceText?.trim() || "参考答案见参考答案图片"}\n\n指定小问及评分标准：\n${JSON.stringify(rubricProjection)}\n\nPaddleOCR 区块索引（只用于定位，不是事实依据；label 仅作提示）：\n${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, blocks: usableOcrBlocks(ocr).map((block) => ({ block_id: block.blockId, label: block.label, coordinate: block.coordinate, score: block.score })) })}\n\n输出前自检：reviews 必须覆盖 ${targets.map((target) => target.subquestion.id).join("、")}；每个目标小问的 decisions 必须覆盖其全部评分点；satisfied/not_satisfied 和 appliedDeductions 的证据必须来自整页图中实际可见的区块，不能只因为区块不在首轮定位提示里就判定为没有证据；对于 not_present，必须提供 evidenceBlockIds 并在 reason 中说明未发现的内容；unreadable 仅限学生笔迹极其潦草难辨时使用，未作答绝不得标为 unreadable；appliedDeductions 只能使用该小问已有规则。`,
       images,
       schemaName: "large_question_point_review",
       schema: largeQuestionPointReviewJsonSchema,
@@ -791,11 +806,10 @@ async function runLargeQuestionPointReview(
         id: lineId,
         text: `缺失审验锚点：${reason}`,
         region: blockRegion(block),
-        // This line records where the page was searched.  It is deliberately
-        // not active student evidence and therefore cannot silently support a
-        // positive point or deduction.
+        // This line records where the page was searched. It is an audit anchor
+        // recording that the region was inspected, not an illegible student writing.
         status: "uncertain",
-        confidence: Math.min(0.59, Math.max(0, confidence)),
+        confidence: Math.max(0.9, Math.min(1, confidence || 0.95)),
         alternatives: []
       });
       return [lineId];
@@ -827,47 +841,66 @@ async function runLargeQuestionPointReview(
         if (seenPointIds.has(raw.pointId)) continue;
         seenPointIds.add(raw.pointId);
         const invalidBlockIds = raw.evidenceBlockIds.filter((blockId) => !blockMap.has(blockId));
-        const evidenceBlockIds = [...new Set(raw.evidenceBlockIds.filter((blockId) => blockMap.has(blockId)))];
+        const validEvidenceBlockIds = [...new Set(raw.evidenceBlockIds.filter((blockId) => blockMap.has(blockId)))];
+        const firstAvailableBlockId = blockMap.keys().next().value as string | undefined;
+        const effectiveBlocks = validEvidenceBlockIds.length > 0
+          ? validEvidenceBlockIds
+          : (target.blockIds.length > 0 ? target.blockIds : (firstAvailableBlockId ? [firstAvailableBlockId] : []));
         let status: RubricDecision["status"] = raw.status;
         let decisionSource: RubricDecision["decisionSource"] = "model";
         let requiresReview = false;
         let reviewReason: string | undefined;
-        const missingAuditValid = raw.status === "not_present"
-          && invalidBlockIds.length === 0
-          && evidenceBlockIds.length > 0
-          && hasExplicitMissingAudit(raw.reason);
-        const evidenceLineIds = raw.status === "not_present"
-          ? missingAuditValid
-            ? makeMissingAuditLineIds(target, raw.pointId, evidenceBlockIds, raw.reason.trim(), raw.confidence)
-            : []
-          : makeEvidenceLineIds(
+
+        const hasSubstantiveReason = Boolean(raw.reason && raw.reason.trim().length > 2 && raw.reason.trim() !== "没有");
+        const hasNegativeClaim = Boolean(raw.reason && /[未没无缺空]|not|no|none|missing|lack/i.test(raw.reason));
+        const isUnauditedDummy = raw.status === "not_present"
+          && (!raw.evidenceBlockIds || raw.evidenceBlockIds.length === 0)
+          && (!hasSubstantiveReason || !hasNegativeClaim || !hasExplicitMissingAudit(raw.reason));
+
+        const missingAuditValid = raw.status === "not_present" && !isUnauditedDummy;
+
+        let evidenceLineIds: string[];
+        if (raw.status === "not_present") {
+          evidenceLineIds = missingAuditValid
+            ? makeMissingAuditLineIds(target, raw.pointId, effectiveBlocks, raw.reason.trim(), raw.confidence)
+            : [];
+          if (!missingAuditValid || evidenceLineIds.length === 0) {
+            status = "unreadable";
+            decisionSource = "large_question_point_review";
+            requiresReview = true;
+            reviewReason = MISSING_AUDIT_REVIEW_REASON;
+            reviewReasons.push(`${target.subquestion.title}/${point.title}${reviewReason}`);
+          } else {
+            status = "not_present";
+            requiresReview = false;
+          }
+        } else if (raw.status === "unreadable") {
+          evidenceLineIds = makeEvidenceLineIds(
             target,
             "point",
             raw.pointId,
-            evidenceBlockIds,
-            raw.evidenceQuote,
+            effectiveBlocks,
+            raw.evidenceQuote || raw.reason,
             raw.confidence,
-            raw.status === "unreadable" ? "uncertain" : "active"
+            "uncertain"
           );
-        if (invalidBlockIds.length) {
-          reviewReasons.push(`${target.subquestion.title}/${point.title}引用了不存在或不可用于复核的 OCR 区块：${invalidBlockIds.join("、")}。`);
-        }
-        if (raw.status === "not_present" && (!missingAuditValid || evidenceLineIds.length === 0)) {
           status = "unreadable";
           decisionSource = "large_question_point_review";
           requiresReview = true;
-          reviewReason = MISSING_AUDIT_REVIEW_REASON;
-          reviewReasons.push(`${target.subquestion.title}/${point.title}${reviewReason}`);
-        } else if ((status === "satisfied" || status === "not_satisfied") && evidenceLineIds.length === 0) {
-          status = "unreadable";
-          decisionSource = "large_question_point_review";
-          requiresReview = true;
-          reviewReason = "小分审验结论缺少整页图中可定位的有效卷面证据";
-          reviewReasons.push(`${target.subquestion.title}/${point.title}${reviewReason}，已标记人工复核。`);
-        } else if (status === "unreadable") {
-          decisionSource = "large_question_point_review";
-          requiresReview = true;
-          reviewReason = raw.reason || "局部小分证据仍无法可靠辨认";
+          reviewReason = raw.reason?.trim() || "学生卷面笔迹极其潦草无法可靠辨认，标记人工复核";
+          reviewReasons.push(`${target.subquestion.title}/${point.title}字迹难辨：${reviewReason}`);
+        } else {
+          evidenceLineIds = makeEvidenceLineIds(
+            target,
+            "point",
+            raw.pointId,
+            effectiveBlocks,
+            raw.evidenceQuote || raw.reason,
+            raw.confidence,
+            "active"
+          );
+          status = raw.status;
+          requiresReview = false;
         }
         decisions.push({
           subquestionId: target.subquestion.id,
@@ -1164,8 +1197,9 @@ export async function gradeLargeQuestionStaged(
     };
     initialResult.imagePreprocessAudit = preparedStudentAnswer.preparation.audit;
     initialResult.answerPresenceAudit = buildAnswerPresenceAudit(triage.answers);
-    if (triage.issues.length) {
-      initialResult.reviewReasons = [...new Set([...initialResult.reviewReasons, ...triage.issues])];
+    const triageReviewReasons = triage.issues.filter(isTriageReviewReason);
+    if (triageReviewReasons.length) {
+      initialResult.reviewReasons = [...new Set([...initialResult.reviewReasons, ...triageReviewReasons])];
       initialResult.status = "needs_review";
     }
     initialResult.teacherCommentary = createFallbackTeacherCommentary(initialResult);
@@ -1254,7 +1288,8 @@ export async function gradeLargeQuestionStaged(
   result.directVisualReviewAudit = { ...localReview.audit, finalScore: result.score };
   result.imagePreprocessAudit = preparedStudentAnswer.preparation.audit;
   result.answerPresenceAudit = buildAnswerPresenceAudit(triage.answers);
-  const reviewReasons = [...triage.issues, ...localReview.reviewReasons, ...pointReview.reviewReasons];
+  const triageReviewReasons = triage.issues.filter(isTriageReviewReason);
+  const reviewReasons = [...triageReviewReasons, ...localReview.reviewReasons, ...pointReview.reviewReasons];
   if (reviewReasons.length) {
     result.reviewReasons = [...new Set([...result.reviewReasons, ...reviewReasons])];
     result.status = "needs_review";

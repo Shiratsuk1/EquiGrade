@@ -814,6 +814,57 @@ export interface GradingTemplateDetail extends GradingTemplateSummary {
   records: GradingHistoryRecord[];
 }
 
+export type SourceType = "web_adapter" | "local_images" | "pdf_bundle" | "proprietary_exam";
+
+export type AdapterSupportTier = "official" | "experimental_unverified" | "test_only" | "planned";
+
+export interface AnswerSourceContext {
+  sourceType: SourceType;
+  adapterId: string;
+  adapterName?: string;
+  supportTier?: AdapterSupportTier;
+  isSimulated?: boolean;
+  pageKey?: string;
+  questionLabel?: string;
+  markingProgressCompleted?: number;
+  markingProgressTotal?: number;
+  targetUrl?: string;
+}
+
+export type SiteSubmissionStatus = "not_submitted" | "submitted_verified" | "submit_uncertain";
+
+export interface SiteSubmissionRecord {
+  status: SiteSubmissionStatus;
+  adapterId?: string;
+  submittedScore?: number;
+  submittedMaxScore?: number;
+  markedExcellent?: boolean;
+  submittedAt?: string;
+  pageKey?: string;
+  imageHash?: string;
+  verificationSummary?: string;
+}
+
+export type HumanReviewStatus =
+  | "unreviewed"
+  | "confirmed_ai"
+  | "suggested_change"
+  | "manual_site_edit_confirmed";
+
+export interface HumanReviewRecord {
+  status: HumanReviewStatus;
+  /** 人工建议修正分数（仅本地复核保存，绝不会自动回写智学网） */
+  suggestedScore?: number;
+  /** 人工标记为存疑的小问 ID */
+  flaggedSubquestionIds?: string[];
+  /** 人工复核意见与改分备注 */
+  reviewNote?: string;
+  /** 本机复核更新时间 */
+  reviewedAt?: string;
+  /** 教师人工确认已在智学网原生网页手动完成改分的时间（仅可由教师手动勾选确认） */
+  manualSiteEditConfirmedAt?: string;
+}
+
 export interface GradingHistoryRecord {
   id: string;
   createdAt: string;
@@ -823,6 +874,9 @@ export interface GradingHistoryRecord {
   modelCallCount: number;
   modelCalls?: ModelCallHistoryEntry[];
   artifacts?: GradingArtifact[];
+  sourceContext?: AnswerSourceContext;
+  siteSubmission?: SiteSubmissionRecord;
+  humanReview?: HumanReviewRecord;
 }
 
 export interface LocalPipelineAnswer {

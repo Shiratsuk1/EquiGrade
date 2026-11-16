@@ -22,6 +22,7 @@ describe("model prompt catalog", () => {
 
   it("shows the actual safeguards for the active grading stages", () => {
     expect(getBuiltInSystemPrompt("large_question_answer_triage")).toContain("PaddleOCR");
+    expect(getBuiltInSystemPrompt("large_question_answer_triage")).toContain("关键作答存在性规则");
     expect(getBuiltInSystemPrompt("large_question_point_review")).toContain("awardedScore");
     expect(getBuiltInSystemPrompt("small_question_blank_layout")).toContain("版面分析助手");
     expect(getBuiltInSystemPrompt("small_question_blank_layout")).toContain("防拼接");

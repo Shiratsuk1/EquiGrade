@@ -15,7 +15,7 @@ function hasMeaningfulAnswer(judgement: Pick<FinalAnswerJudgement, "studentAnswe
 
 function inferPresence(judgement: Pick<FinalAnswerJudgement, "status" | "studentAnswer" | "evidenceLineIds" | "reason" | "answerPresence">): AnswerPresence {
   if (judgement.answerPresence) return judgement.answerPresence;
-  if (judgement.status === "missing" && !judgement.studentAnswer.trim()) return "no_effective_answer";
+  if (judgement.status === "missing" && !judgement.studentAnswer.trim() && judgement.evidenceLineIds.length === 0) return "no_effective_answer";
   if (judgement.status === "uncertain" && (judgement.studentAnswer.trim() || judgement.evidenceLineIds.length)) return "unreadable_answer";
   if (hasMeaningfulAnswer(judgement)) return judgement.status === "correct" || judgement.status === "incorrect" ? "confirmed_answer" : "probable_answer";
   if (judgement.status === "uncertain") return ARTIFACT_PATTERN.test(judgement.reason) ? "no_effective_answer" : "unreadable_answer";
@@ -58,7 +58,7 @@ export function normalizeFinalAnswerJudgement(judgement: FinalAnswerJudgement): 
   const next: FinalAnswerJudgement = {
     ...judgement,
     status,
-    answerPresence: judgement.answerPresence ?? (status === "missing" ? "no_effective_answer" : presence),
+    answerPresence: judgement.answerPresence ?? (status === "missing" && !evidenceLineIds.length ? "no_effective_answer" : presence),
     studentAnswer,
     evidenceLineIds,
     reason: reasons.length ? `${judgement.reason.trim()}；后端归一化：${reasons.join("、")}` : judgement.reason

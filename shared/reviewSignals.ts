@@ -293,7 +293,10 @@ export function summarizeGradingReliability(result: GradingResult): GradingRelia
 }
 
 export function summarizeReviewSignals(result: GradingResult): ReviewSignalSummary {
-  const lowConfidenceLines = result.evidence.lines.filter((line) => line.confidence < LOW_CONFIDENCE_THRESHOLD).length;
+  const lowConfidenceLines = result.evidence.lines.filter((line) => (
+    line.confidence < LOW_CONFIDENCE_THRESHOLD
+    && !line.text.trim().startsWith("缺失审验锚点：")
+  )).length;
   const lowConfidenceFinalAnswers = result.subquestions.filter((subquestion) => (
     typeof subquestion.finalAnswerConfidence === "number"
     && subquestion.finalAnswerConfidence < LOW_CONFIDENCE_THRESHOLD

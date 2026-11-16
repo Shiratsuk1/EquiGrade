@@ -2,13 +2,16 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type {
+  AnswerSourceContext,
   GradingArtifact,
   GradingHistoryRecord,
   GradingResult,
   GradingTemplateDetail,
   GradingTemplateSummary,
+  HumanReviewRecord,
   Rubric,
-  SavedAsset
+  SavedAsset,
+  SiteSubmissionRecord
 } from "../shared/types.js";
 import { demoQuestion, demoReference, demoRubric } from "./demoData.js";
 import { pipelineFixtureQuestion, pipelineFixtureReference, pipelineFixtureRubric } from "./pipelineFixtureData.js";
@@ -368,6 +371,8 @@ export async function saveGradingRecord(input: {
   rubricSnapshot: Rubric;
   operationId: string;
   artifactSource?: GradingArtifactSource;
+  sourceContext?: AnswerSourceContext;
+  siteSubmission?: SiteSubmissionRecord;
 }): Promise<void> {
   await mutate(async () => {
     const database = await readDatabase();
@@ -394,7 +399,10 @@ export async function saveGradingRecord(input: {
       result: persistedResult,
       rubricSnapshot: structuredClone(input.rubricSnapshot),
       modelCalls,
-      ...(artifacts ? { artifacts } : {})
+      ...(artifacts ? { artifacts } : {}),
+      ...(input.sourceContext ? { sourceContext: structuredClone(input.sourceContext) } : {}),
+      siteSubmission: input.siteSubmission ? structuredClone(input.siteSubmission) : { status: "not_submitted" },
+      humanReview: { status: "unreviewed" }
     });
     template.updatedAt = new Date().toISOString();
     await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
@@ -496,7 +504,10 @@ export async function saveRegradedRecord(input: {
       result: input.result,
       rubricSnapshot: structuredClone(sourceRecord.rubricSnapshot ?? template.rubric),
       modelCalls,
-      ...(artifacts ? { artifacts } : {})
+      ...(artifacts ? { artifacts } : {}),
+      ...(sourceRecord.sourceContext ? { sourceContext: structuredClone(sourceRecord.sourceContext) } : {}),
+      siteSubmission: { status: "not_submitted" },
+      humanReview: { status: "unreviewed" }
     });
     template.updatedAt = new Date().toISOString();
     await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
@@ -706,6 +717,80 @@ export async function getGradingRecordArtifacts(recordId: string): Promise<Gradi
     if (record) return structuredClone(record.artifacts ?? []);
   }
   return null;
+}
+
+/** 记录或更新目标站点真实写分与提交校验结果（仅在站点校验后写入，不修改 AI 判分或人工复核状态）。 */
+export async function updateHistoryRecordSiteSubmission(input: {
+  recordId: string;
+  submission: SiteSubmissionRecord;
+}): Promise<HistoryRecordRow | null> {
+  return mutate(async () => {
+    const database = await readDatabase();
+    for (const template of database.templates) {
+      const record = template.records.find((item) => item.id === input.recordId || item.result.id === input.recordId);
+      if (!record) continue;
+      record.siteSubmission = {
+        ...input.submission,
+        submittedAt: input.submission.submittedAt ?? new Date().toISOString()
+      };
+      template.updatedAt = new Date().toISOString();
+      await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+      return {
+        record: toPublicHistoryRecord(record),
+        templateId: template.id,
+        templateTitle: template.title,
+        rubric: record.rubricSnapshot ?? template.rubric
+      };
+    }
+    return null;
+  });
+}
+
+/** 更新本机人工复核记录（建议修正分、存疑小问、复核意见及教师人工确认改分标记）。严禁修改站点真实提交分数或 AI 计算分数。 */
+export async function updateHistoryRecordHumanReview(input: {
+  recordId: string;
+  review: Omit<HumanReviewRecord, "reviewedAt" | "manualSiteEditConfirmedAt"> & {
+    confirmManualSiteEdit?: boolean;
+  };
+}): Promise<HistoryRecordRow | null> {
+  return mutate(async () => {
+    const database = await readDatabase();
+    for (const template of database.templates) {
+      const record = template.records.find((item) => item.id === input.recordId || item.result.id === input.recordId);
+      if (!record) continue;
+      const now = new Date().toISOString();
+      const maxScore = record.result.maxScore;
+      const sanitizedSuggestedScore = typeof input.review.suggestedScore === "number" && Number.isFinite(input.review.suggestedScore)
+        ? Math.min(maxScore, Math.max(0, Math.round(input.review.suggestedScore * 2) / 2))
+        : undefined;
+      const status = input.review.confirmManualSiteEdit
+        ? "manual_site_edit_confirmed"
+        : input.review.status === "manual_site_edit_confirmed"
+          ? (sanitizedSuggestedScore !== undefined ? "suggested_change" : "confirmed_ai")
+          : input.review.status;
+      const manualSiteEditConfirmedAt = status === "manual_site_edit_confirmed"
+        ? (record.humanReview?.manualSiteEditConfirmedAt ?? now)
+        : undefined;
+
+      record.humanReview = {
+        status,
+        ...(sanitizedSuggestedScore !== undefined ? { suggestedScore: sanitizedSuggestedScore } : {}),
+        ...(input.review.flaggedSubquestionIds?.length ? { flaggedSubquestionIds: [...new Set(input.review.flaggedSubquestionIds)] } : {}),
+        ...(input.review.reviewNote?.trim() ? { reviewNote: input.review.reviewNote.trim().slice(0, 2000) } : {}),
+        reviewedAt: now,
+        ...(manualSiteEditConfirmedAt ? { manualSiteEditConfirmedAt } : {})
+      };
+      template.updatedAt = now;
+      await writeFile(databasePath, JSON.stringify(database, null, 2), "utf8");
+      return {
+        record: toPublicHistoryRecord(record),
+        templateId: template.id,
+        templateTitle: template.title,
+        rubric: record.rubricSnapshot ?? template.rubric
+      };
+    }
+    return null;
+  });
 }
 
 export function resolveAssetPath(templateId: string, diskName: string): string | null {

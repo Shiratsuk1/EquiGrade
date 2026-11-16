@@ -1,4 +1,4 @@
-import type { Rubric } from "./types.js";
+import type { Rubric, SiteSubmissionStatus } from "./types.js";
 
 export type BrowserSecurityState = "local" | "secure" | "insecure" | "unknown";
 
@@ -293,12 +293,25 @@ export interface PipelineTemplateContext {
   rubric: Rubric;
 }
 
+export interface PipelineSubmissionRecordInput {
+  resultId: string;
+  status: SiteSubmissionStatus;
+  adapterId: string;
+  submittedScore?: number;
+  submittedMaxScore?: number;
+  markedExcellent?: boolean;
+  pageKey?: string;
+  imageHash?: string;
+  verificationSummary?: string;
+}
+
 export interface PipelineEvent extends Record<string, unknown> {
   type: string;
   timestamp?: string;
   phase?: PluginPhase;
   pageKey?: string;
   sourcePageKey?: string;
+  resultId?: string;
   reason?: string;
   message?: string;
   score?: number;

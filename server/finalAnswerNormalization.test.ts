@@ -51,4 +51,16 @@ describe("final answer presence normalization", () => {
     expect(result.judgement.status).toBe("missing");
     expect(result.judgement.evidenceLineIds).toEqual([]);
   });
+
+  it("does not force missing into no_effective_answer when candidate evidence lines exist", () => {
+    const result = normalizeFinalAnswerJudgement(judgement({
+      status: "missing",
+      studentAnswer: "",
+      evidenceLineIds: ["triage-2-block-03"],
+      reason: "学生仅列出部分过程方程，未给出最终支持力大小数值结果"
+    }));
+    expect(result.judgement.status).toBe("missing");
+    expect(result.judgement.answerPresence).not.toBe("no_effective_answer");
+    expect(result.judgement.evidenceLineIds).toEqual(["triage-2-block-03"]);
+  });
 });

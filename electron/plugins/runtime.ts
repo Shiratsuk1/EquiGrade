@@ -15,7 +15,8 @@ import type {
   UiMonoFontFamily
 } from "../../shared/electron.js";
 import { EMPTY_PLUGIN_STATUS } from "../../shared/electron.js";
-import type { GradingResult } from "../../shared/types.js";
+import { getSourceAdapterDescriptor } from "../../shared/gradingPlatform.js";
+import type { AnswerSourceContext, GradingResult } from "../../shared/types.js";
 import {
   pluginFontStacks,
   pluginMonoFontStacks,
@@ -46,6 +47,7 @@ import {
 import type { ExtractedAnswer, ScoreWritePayload, SiteAdapter } from "./types.js";
 
 type GradingResponse = {
+  jobId?: string;
   score: number;
   maxScore: number;
   status: string;
@@ -314,13 +316,31 @@ function readableRemoteError(error: unknown, fallback: string) {
     .trim() || fallback;
 }
 
-async function gradeCurrent(answer: ExtractedAnswer) {
+async function buildAnswerSourceContext(answer: ExtractedAnswer): Promise<AnswerSourceContext> {
+  const descriptor = getSourceAdapterDescriptor(adapter.manifest.id);
+  const inspected = await adapter.inspectSetup().catch(() => null);
+  return {
+    sourceType: descriptor.sourceType,
+    adapterId: adapter.manifest.id,
+    adapterName: descriptor.name,
+    supportTier: descriptor.supportTier,
+    isSimulated: descriptor.supportTier === "test_only",
+    pageKey: answer.sourcePageKey ?? answer.pageKey,
+    questionLabel: inspected?.questionLabel || adapter.currentQuestionLabel?.(),
+    markingProgressCompleted: inspected?.progress?.completed,
+    markingProgressTotal: inspected?.progress?.total,
+    targetUrl: window.location.href
+  };
+}
+
+async function gradeCurrent(answer: ExtractedAnswer, sourceContext: AnswerSourceContext) {
   phase("grading", "教师模型正在直接查看学生答卷图片", { pageKey: answer.sourcePageKey ?? answer.pageKey });
   return await ipcRenderer.invoke("pipeline:grade-image", {
     pageKey: answer.pageKey,
     imageHash: answer.imageHash,
     sourcePageKey: answer.sourcePageKey,
-    imageDataUrl: answer.imageDataUrl
+    imageDataUrl: answer.imageDataUrl,
+    sourceContext
   }) as GradingResponse;
 }
 
@@ -440,10 +460,11 @@ async function runPipeline(explicitRubricTitle?: string) {
 
       let answer: ExtractedAnswer | null = null;
       let commitStage: PipelineCommitStage = "untouched";
+      let gradedResultId: string | undefined;
       const fallbackPageKey = adapter.currentPageKey() ?? "unknown";
       try {
         checkInterruption();
-        phase("extracting", "正在读取当前学生答卷原始图像", { pageKey: fallbackPageKey });
+        phase("extracting", "正在读取当前答卷原始图像", { pageKey: fallbackPageKey });
         answer = await adapter.getCurrentAnswer();
         const currentAnswerPageKey = answer.sourcePageKey ?? answer.pageKey;
         if (currentAnswerPageKey !== lastHandledPageKey) {
@@ -461,7 +482,9 @@ async function runPipeline(explicitRubricTitle?: string) {
           imageMimeType: answer.imageMimeType
         });
         checkInterruption();
-        const grading = await gradeCurrent(answer);
+        const sourceContext = await buildAnswerSourceContext(answer);
+        const grading = await gradeCurrent(answer, sourceContext);
+        gradedResultId = grading.jobId ?? grading.result?.id;
         checkInterruption();
         if (!canCommitGradingResult(grading)) throw new Error("教师模型未返回可写入的有效分数");
         if (grading.imageHash && grading.imageHash !== answer.imageHash) throw new Error("批改结果与当前答卷图像哈希不一致");
@@ -511,8 +534,22 @@ async function runPipeline(explicitRubricTitle?: string) {
         phase("verifying", "正在验证网页已接收分数", { pageKey: transitionKey });
         await adapter.verifySubmission(score);
         commitStage = "verified";
+        if (gradedResultId) {
+          await ipcRenderer.invoke("pipeline:record-submission", {
+            resultId: gradedResultId,
+            status: "submitted_verified",
+            adapterId: adapter.manifest.id,
+            submittedScore: grading.score,
+            submittedMaxScore: grading.maxScore,
+            markedExcellent: Boolean(reviewRequired && status.capabilities.markExcellent),
+            pageKey: answer.sourcePageKey ?? answer.pageKey,
+            imageHash: grading.imageHash ?? answer.imageHash,
+            verificationSummary: "目标网页保存提交与变更已通过校验"
+          }).catch(() => null);
+        }
         record({
           type: "page_completed",
+          resultId: gradedResultId,
           pageKey: answer.pageKey,
           sourcePageKey: answer.sourcePageKey,
           imageHash: grading.imageHash ?? answer.imageHash,
@@ -538,6 +575,10 @@ async function runPipeline(explicitRubricTitle?: string) {
         await runPreflight();
       } catch (error) {
         const reason = readableRemoteError(error, "当前答卷处理失败");
+        // 未真正向站点发起提交前即被阻断/中断的运行，不得在本地留下假“已完成”记录。
+        if (gradedResultId && (commitStage === "untouched" || commitStage === "write_started" || commitStage === "score_written")) {
+          await ipcRenderer.invoke("pipeline:discard-unsubmitted", { resultId: gradedResultId }).catch(() => null);
+        }
         if (stopRequested || reason === "任务已被用户强制停止") {
           phase("idle", "流水线已强制停止");
           record({ type: "pipeline_force_stopped", pageKey: answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey });
@@ -559,6 +600,16 @@ async function runPipeline(explicitRubricTitle?: string) {
         if (failureRequiresPause(commitStage)) {
           const currentKey = answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
           const message = commitFailureMessage(commitStage, reason);
+          if (gradedResultId && (commitStage === "submit_started" || commitStage === "score_written")) {
+            await ipcRenderer.invoke("pipeline:record-submission", {
+              resultId: gradedResultId,
+              status: "submit_uncertain",
+              adapterId: adapter.manifest.id,
+              pageKey: currentKey,
+              imageHash: answer?.imageHash,
+              verificationSummary: message
+            }).catch(() => null);
+          }
           phase("paused", message, { pageKey: currentKey });
           record({
             type: "pipeline_paused_commit_uncertain",
@@ -689,7 +740,7 @@ async function runDryRun(options: PipelineDryRunOptions): Promise<PipelineDryRun
     imageMimeType: answer.imageMimeType
   });
   phase("grading", "试运行：教师模型正在评分，不会提交成绩", { pageKey: answer.sourcePageKey ?? answer.pageKey });
-  const grading = await gradeCurrent(answer);
+  const grading = await gradeCurrent(answer, await buildAnswerSourceContext(answer));
   if (!canCommitGradingResult(grading)) throw new Error("教师模型未返回可写入的有效分数");
   if (grading.imageHash && grading.imageHash !== answer.imageHash) throw new Error("批改结果与当前答卷图像哈希不一致");
   await confirmCurrentAnswer(answer);

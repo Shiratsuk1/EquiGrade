@@ -7,6 +7,9 @@ const webPort = Number(process.env.VITE_PORT ?? 5173);
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: {
+    entries: ["index.html"]
+  },
   build: {
     rollupOptions: {
       output: {
@@ -18,6 +21,17 @@ export default defineConfig({
     host: "127.0.0.1",
     port: webPort,
     strictPort: true,
+    watch: {
+      ignored: [
+        "**/tmp/**",
+        "**/.data/**",
+        "**/grading-artifacts/**",
+        "**/dist/**",
+        "**/dist-electron/**",
+        "**/dist-server/**",
+        "**/release/**"
+      ]
+    },
     proxy: {
       "/api": {
         target: `http://127.0.0.1:${apiPort}`,

@@ -431,4 +431,56 @@ describe("aggregated history record queries", () => {
       expect(defaultRows).toHaveLength(3);
     });
   });
+
+  it("keeps siteSubmission and local humanReview strictly separated and preserves AI score", async () => {
+    await withTempStore(async (store) => {
+      const saved = await saveSampleRecord(store, { resultId: "result-review-split" });
+      const initialRow = await store.findGradingRecord("result-review-split");
+      expect(initialRow?.record.siteSubmission?.status).toBe("not_submitted");
+      expect(initialRow?.record.humanReview?.status).toBe("unreviewed");
+
+      const submittedRow = await store.updateHistoryRecordSiteSubmission({
+        recordId: saved.result.id,
+        submission: {
+          status: "submitted_verified",
+          adapterId: "zhixue-grading",
+          submittedScore: saved.result.score,
+          submittedMaxScore: saved.result.maxScore,
+          markedExcellent: true,
+          pageKey: "zhixue:test-page"
+        }
+      });
+      expect(submittedRow?.record.siteSubmission?.status).toBe("submitted_verified");
+      expect(submittedRow?.record.siteSubmission?.submittedScore).toBe(saved.result.score);
+
+      const reviewedRow = await store.updateHistoryRecordHumanReview({
+        recordId: saved.result.id,
+        review: {
+          status: "suggested_change",
+          suggestedScore: 1.5,
+          flaggedSubquestionIds: ["Q1"],
+          reviewNote: "人工复核建议补回过程分"
+        }
+      });
+      expect(reviewedRow?.record.result.score).toBe(saved.result.score);
+      expect(reviewedRow?.record.siteSubmission?.submittedScore).toBe(saved.result.score);
+      expect(reviewedRow?.record.humanReview?.status).toBe("suggested_change");
+      expect(reviewedRow?.record.humanReview?.suggestedScore).toBe(1.5);
+      expect(reviewedRow?.record.humanReview?.manualSiteEditConfirmedAt).toBeUndefined();
+
+      const confirmedRow = await store.updateHistoryRecordHumanReview({
+        recordId: saved.result.id,
+        review: {
+          status: "suggested_change",
+          suggestedScore: 1.5,
+          flaggedSubquestionIds: ["Q1"],
+          reviewNote: "已在智学网原生页手动改分",
+          confirmManualSiteEdit: true
+        }
+      });
+      expect(confirmedRow?.record.humanReview?.status).toBe("manual_site_edit_confirmed");
+      expect(confirmedRow?.record.humanReview?.manualSiteEditConfirmedAt).toBeTruthy();
+      expect(confirmedRow?.record.siteSubmission?.submittedScore).toBe(saved.result.score);
+    });
+  });
 });

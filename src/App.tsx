@@ -1091,11 +1091,14 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
   const highRisk = detectHighRiskDeductions(result, rubric);
   const transcriptLines = result.ocrTranscription?.lines.length ? result.ocrTranscription.lines : result.evidence.lines;
   const activeRegion = transcriptLines.find((line) => line.id === activeLineId)?.region;
+  const displayClueTitle = result.studentId?.startsWith("网页答卷")
+    ? `智学网匿名答卷（页面线索 ${result.studentId.replace(/^网页答卷\s*/, "")}）`
+    : result.studentId || "答卷判分报告";
   return <div className="result-detail">
     <div className="detail-header">
       <div>
-        <p className="eyebrow">逐点评分报告</p>
-        <h3>{result.studentId}</h3>
+        <p className="eyebrow">逐点评分报告（仅 AI 计算依据）</p>
+        <h3>{displayClueTitle}</h3>
         <span>{result.fileName} · 评分标准 v{result.rubricVersion} · {result.modelName}</span>
         {(result.gradingEngineVersion || result.teacherJudgementVersion) && <span className="engine-version">计分引擎 {result.gradingEngineVersion ?? "旧版"} · 教师判定 {result.teacherJudgementVersion ?? "旧版"}</span>}
         {(result.gradingPipeline || result.gradingMode) && <span className="engine-version">批改链路：{gradingFlowLabel(result)}</span>}
@@ -1146,67 +1149,69 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
       </section>
     )}
     {result.responsesAgentAudit && <ResponsesAgentAuditPanel audit={result.responsesAgentAudit} artifacts={artifacts} onPreview={onPreviewArtifact ?? (() => undefined)} />}
-    <GradingReliabilityPanel result={result} rubric={rubric} artifacts={artifacts} onPreviewArtifact={onPreviewArtifact} />
     <div className="detail-columns">
-      <div className="grading-report">{result.subquestions.map((subquestion) => {
-        const teacherDecision = Boolean(subquestion.finalAnswerDecisionSource);
-        const grantsFullCredit = subquestion.decisions.length > 0 && subquestion.decisions.every((decision) => decision.scoringDisposition === "not_deducted_by_final_answer");
-        const rubricSubquestion = rubric?.subquestions.find((candidate) => candidate.id === subquestion.id);
-        const highRiskItem = highRisk.items.find((item) => item.subquestionId === subquestion.id);
-        return <div className="report-question" key={subquestion.id}>
-          <div className="report-question-title"><strong>{subquestion.title}</strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
-          <div className={`final-verdict ${subquestion.finalAnswerStatus}`}>
-            <div className="final-verdict-title">
-            {subquestion.finalAnswerStatus === "correct" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
-            <strong>{finalAnswerLabel(subquestion.finalAnswerStatus, teacherDecision, subquestion.answerPresence)}</strong>
-              <span>{subquestion.finalAnswerDecisionSource === "teacher_model" ? `教师模型 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "visual_local_review" ? `局部视觉复查 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "unreadable_local_review" ? `局部视觉复查 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "local_numeric_review" ? "审验模型冲突" : subquestion.finalAnswerDecisionSource === "missing_teacher_judgement" ? "教师判定缺失" : "旧版结果"}</span>
-            </div>
-            {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><MathText value={finalAnswerReasonForDisplay(subquestion)} formulaByDefault /></div>}
-            {(subquestion.studentFinalAnswer || subquestion.referenceFinalAnswer) && <div className="answer-comparison">
-              <div><span className="answer-label">学生答案</span><MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault /></div>
-              <div><span className="answer-label">参考答案</span><MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault /></div>
-            </div>}
-            {highRiskItem && (
-              <div className={`subquestion-high-risk-callout ${highRiskItem.isExtractedMatch ? "critical" : ""}`}>
-                <AlertTriangle size={14} />
-                <span>
-                  {highRiskItem.isExtractedMatch
-                    ? `⚠️ 高风险提示：提取答案与参考答案一致（${highRiskItem.studentAnswer}），但因卷面涂改或字迹存疑被判 0 分已提交！`
-                    : `⚠️ 存疑扣分提示：该小问因机器存疑被扣除 ${highRiskItem.lostScore} 分已提交！`}
-                </span>
+      <div className="detail-report-column">
+        <GradingReliabilityPanel result={result} rubric={rubric} artifacts={artifacts} onPreviewArtifact={onPreviewArtifact} />
+        <div className="grading-report">{result.subquestions.map((subquestion) => {
+          const teacherDecision = Boolean(subquestion.finalAnswerDecisionSource);
+          const grantsFullCredit = subquestion.decisions.length > 0 && subquestion.decisions.every((decision) => decision.scoringDisposition === "not_deducted_by_final_answer");
+          const rubricSubquestion = rubric?.subquestions.find((candidate) => candidate.id === subquestion.id);
+          const highRiskItem = highRisk.items.find((item) => item.subquestionId === subquestion.id);
+          return <div className="report-question" key={subquestion.id}>
+            <div className="report-question-title"><strong>{subquestion.title}</strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
+            <div className={`final-verdict ${subquestion.finalAnswerStatus}`}>
+              <div className="final-verdict-title">
+              {subquestion.finalAnswerStatus === "correct" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+              <strong>{finalAnswerLabel(subquestion.finalAnswerStatus, teacherDecision, subquestion.answerPresence)}</strong>
+                <span>{subquestion.finalAnswerDecisionSource === "teacher_model" ? `教师模型 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "visual_local_review" ? `局部视觉复查 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "unreadable_local_review" ? `局部视觉复查 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "local_numeric_review" ? "审验模型冲突" : subquestion.finalAnswerDecisionSource === "missing_teacher_judgement" ? "教师判定缺失" : "旧版结果"}</span>
               </div>
-            )}
-            {grantsFullCredit && teacherDecision && <p className="full-credit-note">最终答案正确且评分标准允许省略过程，该小问保持满分；过程审验问题仅供查看。</p>}
-          </div>
-          {subquestion.processAuditSummary && <div className="process-audit-summary"><span>过程审验 {subquestion.processAuditSummary.totalPoints} 项</span><b className="audit-passed">{subquestion.processAuditSummary.satisfied} 项通过</b><b className="audit-failed">{subquestion.processAuditSummary.notSatisfied} 项错误</b>{(subquestion.processAuditSummary.notPresent ?? 0) > 0 && <b className="audit-missing">{subquestion.processAuditSummary.notPresent} 项未作答</b>}{(subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain) > 0 && <b className="audit-unreadable">{subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain} 项无法辨认</b>}{subquestion.processAuditSummary.reviewRequired > 0 && <strong>{subquestion.processAuditSummary.reviewRequired} 项待复核</strong>}</div>}
-          {subquestion.decisions.map((decision) => {
-            const scorePoint = rubricSubquestion?.scorePoints.find((candidate) => candidate.id === decision.pointId);
-            return <div className="decision-row" key={decision.pointId}>
-              <span className={`decision-icon ${decision.status}`}>{decision.status === "satisfied" ? <Check size={14} /> : decision.status === "not_satisfied" || decision.status === "not_present" ? <XCircle size={14} /> : <AlertTriangle size={14} />}</span>
-              <div>
-                <div className="decision-heading"><strong>{decision.pointId}</strong><span className={`decision-audit-status ${decision.status}`}>{decisionAuditLabel(decision.status)}</span><small className={confidenceClass(decision.confidence)}>置信度 {percent(decision.confidence)}</small></div>
-                <p className="decision-reason"><MathText value={decision.reason} formulaByDefault /></p>
-                <div className="decision-reference-grid">
-                  <div className="decision-reference-card evidence">
-                    <span className="decision-reference-label">卷面证据</span>
-                    {decision.evidenceQuote ? <MathText value={decision.evidenceQuote} formulaByDefault /> : <p>未找到可引用的卷面证据</p>}
-                  </div>
-                  {scorePoint && <div className="decision-reference-card standard">
-                    <span className="decision-reference-label">评分标准 · {scorePoint.score} 分</span>
-                    <strong>{scorePoint.title}</strong>
-                    {scorePoint.description && <MathText value={scorePoint.description} formulaByDefault />}
-                    {scorePoint.expected && <div className="decision-standard-expected"><span>判分依据</span><MathText value={scorePoint.expected} formulaByDefault /></div>}
-                    <ScorePointGuidance point={scorePoint} />
-                  </div>}
+              {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><MathText value={finalAnswerReasonForDisplay(subquestion)} formulaByDefault /></div>}
+              {(subquestion.studentFinalAnswer || subquestion.referenceFinalAnswer) && <div className="answer-comparison">
+                <div><span className="answer-label">卷面作答</span><MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault /></div>
+                <div><span className="answer-label">参考答案</span><MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault /></div>
+              </div>}
+              {highRiskItem && (
+                <div className={`subquestion-high-risk-callout ${highRiskItem.isExtractedMatch ? "critical" : ""}`}>
+                  <AlertTriangle size={14} />
+                  <span>
+                    {highRiskItem.isExtractedMatch
+                      ? `⚠️ 高风险提示：提取答案与参考答案一致（${highRiskItem.studentAnswer}），但因卷面涂改或字迹存疑被判 0 分已提交！`
+                      : `⚠️ 存疑扣分提示：该小问因机器存疑被扣除 ${highRiskItem.lostScore} 分已提交！`}
+                  </span>
                 </div>
-                <small className={`decision-scoring ${decision.scoringDisposition ?? "legacy"}`}>{scoringDispositionLabel(decision.scoringDisposition, decision.requiresReview, decision.status)}{decision.status === "insufficient_evidence" && decision.uncertainScore ? `；旧版待复核 ${decision.uncertainScore} 分` : ""}</small>
-              </div>
-              <b>{decisionScoreLabel(decision)}</b>
-            </div>;
-          })}
-          {subquestion.auditDeductions && subquestion.auditDeductions.length > 0 && <div className="audit-deduction-list"><strong>扣分点审验</strong>{subquestion.auditDeductions.map((deduction) => <p key={deduction.ruleId}><b>{deduction.ruleId}</b>：<MathText value={deduction.reason} formulaByDefault />；{deduction.scoringDisposition === "not_deducted_by_final_answer" ? "最终答案正确，本次不扣分" : deduction.scoringDisposition === "not_deducted_by_score_floor" ? "当前已无可扣分值，本次不扣分" : `扣 ${deduction.deductedScore} 分`}；置信度 {percent(deduction.confidence)}</p>)}</div>}
-        </div>;
-      })}</div>
+              )}
+              {grantsFullCredit && teacherDecision && <p className="full-credit-note">最终答案正确且评分标准允许省略过程，该小问保持满分；过程审验问题仅供查看。</p>}
+            </div>
+            {subquestion.processAuditSummary && <div className="process-audit-summary"><span>过程审验 {subquestion.processAuditSummary.totalPoints} 项</span><b className="audit-passed">{subquestion.processAuditSummary.satisfied} 项通过</b><b className="audit-failed">{subquestion.processAuditSummary.notSatisfied} 项错误</b>{(subquestion.processAuditSummary.notPresent ?? 0) > 0 && <b className="audit-missing">{subquestion.processAuditSummary.notPresent} 项未作答</b>}{(subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain) > 0 && <b className="audit-unreadable">{subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain} 项无法辨认</b>}{subquestion.processAuditSummary.reviewRequired > 0 && <strong>{subquestion.processAuditSummary.reviewRequired} 项待复核</strong>}</div>}
+            {subquestion.decisions.map((decision) => {
+              const scorePoint = rubricSubquestion?.scorePoints.find((candidate) => candidate.id === decision.pointId);
+              return <div className="decision-row" key={decision.pointId}>
+                <span className={`decision-icon ${decision.status}`}>{decision.status === "satisfied" ? <Check size={14} /> : decision.status === "not_satisfied" || decision.status === "not_present" ? <XCircle size={14} /> : <AlertTriangle size={14} />}</span>
+                <div>
+                  <div className="decision-heading"><strong>{decision.pointId}</strong><span className={`decision-audit-status ${decision.status}`}>{decisionAuditLabel(decision.status)}</span><small className={confidenceClass(decision.confidence)}>置信度 {percent(decision.confidence)}</small></div>
+                  <p className="decision-reason"><MathText value={decision.reason} formulaByDefault /></p>
+                  <div className="decision-reference-grid">
+                    <div className="decision-reference-card evidence">
+                      <span className="decision-reference-label">卷面证据</span>
+                      {decision.evidenceQuote ? <MathText value={decision.evidenceQuote} formulaByDefault /> : <p>未找到可引用的卷面证据</p>}
+                    </div>
+                    {scorePoint && <div className="decision-reference-card standard">
+                      <span className="decision-reference-label">评分标准 · {scorePoint.score} 分</span>
+                      <strong>{scorePoint.title}</strong>
+                      {scorePoint.description && <MathText value={scorePoint.description} formulaByDefault />}
+                      {scorePoint.expected && <div className="decision-standard-expected"><span>判分依据</span><MathText value={scorePoint.expected} formulaByDefault /></div>}
+                      <ScorePointGuidance point={scorePoint} />
+                    </div>}
+                  </div>
+                  <small className={`decision-scoring ${decision.scoringDisposition ?? "legacy"}`}>{scoringDispositionLabel(decision.scoringDisposition, decision.requiresReview, decision.status)}{decision.status === "insufficient_evidence" && decision.uncertainScore ? `；旧版待复核 ${decision.uncertainScore} 分` : ""}</small>
+                </div>
+                <b>{decisionScoreLabel(decision)}</b>
+              </div>;
+            })}
+            {subquestion.auditDeductions && subquestion.auditDeductions.length > 0 && <div className="audit-deduction-list"><strong>扣分点审验</strong>{subquestion.auditDeductions.map((deduction) => <p key={deduction.ruleId}><b>{deduction.ruleId}</b>：<MathText value={deduction.reason} formulaByDefault />；{deduction.scoringDisposition === "not_deducted_by_final_answer" ? "最终答案正确，本次不扣分" : deduction.scoringDisposition === "not_deducted_by_score_floor" ? "当前已无可扣分值，本次不扣分" : `扣 ${deduction.deductedScore} 分`}；置信度 {percent(deduction.confidence)}</p>)}</div>}
+          </div>;
+        })}</div>
+      </div>
       <aside className="transcript-panel">
         <div className="transcript-title answer-sheet-title"><ImagePlus size={16} /><strong>学生答卷</strong><span>{result.fileName}</span></div>
         <AnswerImageViewer imageUrl={answerImageUrl} fileName={result.fileName} region={activeRegion} />

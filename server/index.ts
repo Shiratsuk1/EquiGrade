@@ -39,6 +39,8 @@ import {
   saveGradingRecord,
   saveRegradedRecord,
   saveTemplate,
+  updateHistoryRecordHumanReview,
+  updateHistoryRecordSiteSubmission,
   updateTemplateRubric
 } from "./historyStore.js";
 import {
@@ -330,6 +332,52 @@ app.get("/api/history-records/:id/artifacts", asyncRoute(async (req, res) => {
   res.json(artifacts);
 }));
 
+const siteSubmissionSchema = z.object({
+  status: z.enum(["not_submitted", "submitted_verified", "submit_uncertain"]),
+  adapterId: z.string().trim().min(1).max(80).optional(),
+  submittedScore: z.number().finite().min(0).max(500).optional(),
+  submittedMaxScore: z.number().finite().min(0).max(500).optional(),
+  markedExcellent: z.boolean().optional(),
+  submittedAt: z.string().trim().max(64).optional(),
+  pageKey: z.string().trim().max(200).optional(),
+  imageHash: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
+  verificationSummary: z.string().trim().max(500).optional()
+});
+
+app.post("/api/history-records/:id/site-submission", asyncRoute(async (req, res) => {
+  const submission = siteSubmissionSchema.parse(req.body);
+  const updated = await updateHistoryRecordSiteSubmission({
+    recordId: String(req.params.id),
+    submission
+  });
+  if (!updated) {
+    res.status(404).json({ error: "找不到该批改记录" });
+    return;
+  }
+  res.json(updated);
+}));
+
+const humanReviewSchema = z.object({
+  status: z.enum(["unreviewed", "confirmed_ai", "suggested_change", "manual_site_edit_confirmed"]),
+  suggestedScore: z.number().finite().min(0).max(500).optional(),
+  flaggedSubquestionIds: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+  reviewNote: z.string().max(2000).optional(),
+  confirmManualSiteEdit: z.boolean().optional()
+});
+
+app.patch("/api/history-records/:id/review", asyncRoute(async (req, res) => {
+  const review = humanReviewSchema.parse(req.body);
+  const updated = await updateHistoryRecordHumanReview({
+    recordId: String(req.params.id),
+    review
+  });
+  if (!updated) {
+    res.status(404).json({ error: "找不到该批改记录" });
+    return;
+  }
+  res.json(updated);
+}));
+
 app.get("/api/pipeline/fixture", asyncRoute(async (_req, res) => {
   const summary = await ensurePipelineFixtureTemplate();
   const template = await getTemplate(summary.id);
@@ -538,6 +586,19 @@ app.post("/api/templates/:templateId/grade", upload.single("image"), asyncRoute(
   res.json(grading.result);
 }));
 
+const pipelineSourceContextSchema = z.object({
+  sourceType: z.enum(["web_adapter", "local_images", "pdf_bundle", "proprietary_exam"]),
+  adapterId: z.string().trim().min(1).max(80),
+  adapterName: z.string().trim().max(120).optional(),
+  supportTier: z.enum(["official", "experimental_unverified", "test_only", "planned"]).optional(),
+  isSimulated: z.boolean().optional(),
+  pageKey: z.string().trim().max(200).optional(),
+  questionLabel: z.string().trim().max(240).optional(),
+  markingProgressCompleted: z.number().int().min(0).max(100000).optional(),
+  markingProgressTotal: z.number().int().min(0).max(100000).optional(),
+  targetUrl: z.string().trim().max(2000).optional()
+});
+
 app.post("/api/pipeline/grade", upload.single("image"), asyncRoute(async (req, res) => {
   const templateId = z.string().min(1).parse(req.body.templateId);
   const pageKey = z.string().min(1).max(200).parse(req.body.pageKey);
@@ -545,6 +606,10 @@ app.post("/api/pipeline/grade", upload.single("image"), asyncRoute(async (req, r
   const sourcePageKey = z.string().max(200).optional().parse(req.body.sourcePageKey);
   const studentId = z.string().trim().min(1).max(100).optional().parse(req.body.studentId);
   const sourceFileName = z.string().trim().min(1).max(255).optional().parse(req.body.fileName);
+  const sourceContextRaw = typeof req.body.sourceContext === "string" && req.body.sourceContext.trim()
+    ? JSON.parse(req.body.sourceContext)
+    : undefined;
+  const sourceContext = sourceContextRaw ? pipelineSourceContextSchema.parse(sourceContextRaw) : undefined;
   const answerImage = req.file;
   if (!answerImage || !answerImage.mimetype.startsWith("image/")) throw new Error("没有收到有效的网页答卷图片");
   const actualImageHash = createHash("sha256").update(answerImage.buffer).digest("hex");
@@ -571,7 +636,15 @@ app.post("/api/pipeline/grade", upload.single("image"), asyncRoute(async (req, r
     referenceImages: context.referenceImages.map((file, index) => toModelImage(file, `[参考答案图片 ${index + 1}：${file.fileName}]`))
   });
   try {
-    await saveGradingRecord({ templateId, answerImage, result: grading.result, rubricSnapshot: context.rubric, operationId: grading.operationId, artifactSource: grading.artifactSource });
+    await saveGradingRecord({
+      templateId,
+      answerImage,
+      result: grading.result,
+      rubricSnapshot: context.rubric,
+      operationId: grading.operationId,
+      artifactSource: grading.artifactSource,
+      sourceContext
+    });
   } finally {
     releaseOperationModelCalls(grading.operationId);
   }

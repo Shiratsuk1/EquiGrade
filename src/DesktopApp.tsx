@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import {
   Activity, AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, Bell, BookOpenCheck, Bot,
   Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay,
-  Code2, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus, KeyRound,
-  LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, Plug, Plus, RefreshCw,
-  RotateCcw, Save, Search, Settings, ShieldCheck, SkipForward, SlidersHorizontal,
-  Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, WifiOff, X, XCircle
+  Code2, Eye, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus, KeyRound,
+  Layers, LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen,
+  Plug, Plus, RefreshCw, RotateCcw, Save, Search, Settings, ShieldCheck, SkipForward,
+  SlidersHorizontal, Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, WifiOff, X, XCircle
 } from "lucide-react";
 import type {
   BrowserAction, EmbeddedBrowserState, ElectronHostBridge, PipelineControl,
@@ -39,11 +39,31 @@ import { ScorePointGuidance } from "./ScorePointGuidance";
 import { directionFromPopState, pushRoute, runRouteTransition } from "./navigation";
 import {
   detectStartUrlPreset,
+  OFFICIAL_START_URL_PRESETS,
   readStartUrl,
   saveStartUrl,
-  START_URL_PRESETS,
   type StartUrlPresetId
 } from "../shared/startUrl";
+import {
+  EXPERIMENTAL_AND_TEST_ADAPTERS,
+  OFFICIAL_SOURCE_ADAPTERS,
+  PIPELINE_ARCHITECTURE_STAGES,
+  PLANNED_FUTURE_SOURCES,
+  formatRecordTaskLabel,
+  getEffectiveHumanReview,
+  getSourceAdapterDescriptor,
+  inferSourceContextFromRecord,
+  isOfficialAdapter,
+  isRecordPendingHumanReview
+} from "../shared/gradingPlatform";
+import {
+  AiDecisionProcessPanel,
+  HumanReviewPanel,
+  OpticalEvidenceStage,
+  humanReviewBadge,
+  siteSubmissionBadge,
+  type HistoryRecordDetailRow
+} from "./HumanReviewPanel";
 import { ModelRoutingSettings } from "./ModelRoutingSettings";
 
 type DesktopRoute = {
@@ -90,7 +110,7 @@ type DesktopFontWeight = typeof desktopFontWeights[number];
 const fontFamilyStacks = pluginFontStacks;
 const monoFontStacks = pluginMonoFontStacks;
 const typographyDefaultsVersionKey = "hengzhun.typographyDefaultsVersion";
-const typographyDefaultsVersion = "noto-sans-sc-110-v1";
+const typographyDefaultsVersion = "platinum-optical-v2";
 
 type DesktopPreferences = PluginUiPreferences & {
   fontSize: DesktopFontSize;
@@ -112,19 +132,20 @@ type DesktopPreferences = PluginUiPreferences & {
   notificationSoundEnabled: boolean;
 };
 
-const defaultDesktopPreferences: DesktopPreferences = {  fontSize: "comfortable",
+const defaultDesktopPreferences: DesktopPreferences = {
+  fontSize: "comfortable",
   density: "comfortable",
   fontFamily: "noto-sans-sc",
   monoFontFamily: "cascadia",
-  fontWeight: 500,
-  fontScale: 1.1,
+  fontWeight: 400,
+  fontScale: 1,
   lineHeight: 1.5,
   letterSpacing: 0,
-  accent: "teal",
+  accent: "blue",
   reduceMotion: false,
   materialMode: "mica",
   motionIntensity: "comfortable",
-  surfaceOpacity: 86,
+  surfaceOpacity: 94,
   blurStrength: 20,
   showLiveMessages: true,
   autoOpenStartUrl: true,
@@ -152,14 +173,17 @@ function readDesktopPreferences(): DesktopPreferences {
     };
     const hasOwn = (key: string) => Object.prototype.hasOwnProperty.call(saved, key);
     const hasTypographyPreferences = ["fontFamily", "monoFontFamily", "fontWeight", "fontScale", "lineHeight", "letterSpacing"].some(hasOwn);
-    const hasLegacyTypographyDefaults = (!hasOwn("fontFamily") || saved.fontFamily === "system")
+    const hasLegacyTypographyDefaults = (!hasOwn("fontFamily") || saved.fontFamily === "system" || saved.fontFamily === "noto-sans-sc")
       && (!hasOwn("monoFontFamily") || saved.monoFontFamily === "cascadia")
       && (!hasOwn("fontWeight") || Number(saved.fontWeight) === 500)
-      && (!hasOwn("fontScale") || Number(saved.fontScale) === 1)
+      && (!hasOwn("fontScale") || Number(saved.fontScale) === 1 || Number(saved.fontScale) === 1.1)
       && (!hasOwn("lineHeight") || Number(saved.lineHeight) === 1.5)
       && (!hasOwn("letterSpacing") || Number(saved.letterSpacing) === 0);
     const shouldMigrateTypographyDefaults = localStorage.getItem(typographyDefaultsVersionKey) !== typographyDefaultsVersion
       && (!hasTypographyPreferences || hasLegacyTypographyDefaults);
+    const hasLegacyTealAccent = !hasOwn("accent") || saved.accent === "teal";
+    const shouldMigrateThemeDefaults = localStorage.getItem(typographyDefaultsVersionKey) !== typographyDefaultsVersion
+      && hasLegacyTealAccent;
     const normalized: DesktopPreferences = {
       ...defaultDesktopPreferences,
       ...saved,
@@ -167,21 +191,23 @@ function readDesktopPreferences(): DesktopPreferences {
       density: saved.density === "compact" ? "compact" : "comfortable",
       fontFamily: shouldMigrateTypographyDefaults ? "noto-sans-sc" : fontFamilies.includes(saved.fontFamily as UiFontFamily) ? saved.fontFamily as UiFontFamily : "noto-sans-sc",
       monoFontFamily: monoFontFamilies.includes(saved.monoFontFamily as UiMonoFontFamily) ? saved.monoFontFamily as UiMonoFontFamily : "cascadia",
-      fontWeight: desktopFontWeights.includes(Number(saved.fontWeight) as DesktopFontWeight) ? Number(saved.fontWeight) as DesktopFontWeight : 500,
-      fontScale: shouldMigrateTypographyDefaults ? 1.1 : numericPreference(saved.fontScale, 1.1, 0.9, 1.2),
+      fontWeight: shouldMigrateTypographyDefaults ? 400 : desktopFontWeights.includes(Number(saved.fontWeight) as DesktopFontWeight) ? Number(saved.fontWeight) as DesktopFontWeight : 400,
+      fontScale: shouldMigrateTypographyDefaults ? 1 : numericPreference(saved.fontScale, 1, 0.9, 1.2),
       lineHeight: numericPreference(saved.lineHeight, 1.5, 1.3, 1.9),
       letterSpacing: numericPreference(saved.letterSpacing, 0, -0.02, 0.06),
-      accent: accents.includes(saved.accent as PluginAccent) ? saved.accent as PluginAccent : "teal",
+      accent: shouldMigrateThemeDefaults ? "blue" : accents.includes(saved.accent as PluginAccent) ? saved.accent as PluginAccent : "blue",
       position: positions.includes(saved.position as PluginPosition) ? saved.position as PluginPosition : "bottom-right",
       materialMode: materials.includes(saved.materialMode as WindowMaterial) ? saved.materialMode as WindowMaterial : "mica",
       motionIntensity: motionIntensities.includes(saved.motionIntensity as MotionIntensity) ? saved.motionIntensity as MotionIntensity : "comfortable",
-      surfaceOpacity: numericPreference(saved.surfaceOpacity, 86, 50, 100),
+      surfaceOpacity: shouldMigrateTypographyDefaults ? 94 : numericPreference(saved.surfaceOpacity, 94, 50, 100),
       blurStrength: numericPreference(saved.blurStrength, 20, 12, 28),
       windowsNotificationEnabled: saved.windowsNotificationEnabled !== false,
       notificationSoundEnabled: saved.notificationSoundEnabled !== false
     };
     localStorage.setItem(typographyDefaultsVersionKey, typographyDefaultsVersion);
-    if (shouldMigrateTypographyDefaults) localStorage.setItem("hengzhun.desktopPreferences", JSON.stringify(normalized));
+    if (shouldMigrateTypographyDefaults || shouldMigrateThemeDefaults) {
+      localStorage.setItem("hengzhun.desktopPreferences", JSON.stringify(normalized));
+    }
     return normalized;
   } catch {
     return { ...defaultDesktopPreferences };
@@ -423,50 +449,172 @@ function useElectronState() {
   return { browser, summary };
 }
 
-function NavLink({ route, current, icon, label, badge }: { route: DesktopRoute; current: DesktopRoute; icon: React.ReactNode; label: string; badge?: React.ReactNode }) {
-  const sectionActive = (route.id === "templates" && current.id === "template") || (route.id === "history" && current.id === "record");
-  const workbenchActive = route.id === "dashboard" && (current.id === "jobs" || (current.id === "job" && current.parameter !== "new"));
-  const active = sectionActive || workbenchActive || (route.id === current.id && (!route.parameter || route.parameter === current.parameter));
-  return <a className={active ? "desktop-nav-link active" : "desktop-nav-link"} href={navigatePath(route)} aria-current={active ? "page" : undefined}>
-    {icon}<span>{label}</span>{badge}{active && <i />}
-  </a>;
+function TopNavLink({
+  route,
+  active,
+  icon,
+  label,
+  badge
+}: {
+  route: DesktopRoute;
+  active: boolean;
+  icon: React.ReactNode;
+  label: string;
+  badge?: React.ReactNode;
+}) {
+  return (
+    <a
+      className={active ? "optical-top-tab active" : "optical-top-tab"}
+      href={navigatePath(route)}
+      aria-current={active ? "page" : undefined}
+    >
+      {icon}
+      <span>{label}</span>
+      {badge}
+    </a>
+  );
 }
 
-function DesktopSidebar({ route, browser }: { route: DesktopRoute; browser: EmbeddedBrowserState }) {
-  const isPipelineActive = Boolean(browser.plugin.connected && ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase));
-  return <aside className="desktop-sidebar">
-    <a className="desktop-brand" href="/?electron=1">
-      <span className="desktop-brand-icon"><ShieldCheck size={19} /></span>
-      <span><strong>衡准</strong><small>智能阅卷</small></span>
-    </a>
-    <nav aria-label="桌面端主导航">
-      <span className="desktop-nav-group">阅卷工作</span>
-      <NavLink route={{ id: "dashboard" }} current={route} icon={<LayoutDashboard size={17} />} label="工作台" />
-      <span className="desktop-nav-group">资料与记录</span>
-      <NavLink route={{ id: "templates" }} current={route} icon={<BookOpenCheck size={17} />} label="评分标准" />
-      <NavLink
-        route={{ id: "history" }}
-        current={route}
-        icon={<History size={17} />}
-        label="批改记录"
-        badge={isPipelineActive ? (
-          <span className="desktop-nav-badge-live" title="流水线批改中 · 记录实时同步">
-            <span className="desktop-live-dot online pulse" />
+function DesktopTopChrome({
+  route,
+  browser,
+  pendingReviewCount,
+  diagOpen,
+  onDiagOpenChange
+}: {
+  route: DesktopRoute;
+  browser: EmbeddedBrowserState;
+  pendingReviewCount: number;
+  diagOpen: boolean;
+  onDiagOpenChange: (next: boolean) => void;
+}) {
+  const diagRef = useRef<HTMLDivElement>(null);
+  const official = isOfficialAdapter(browser.plugin.adapterId);
+  const isPipelineActive = Boolean(
+    browser.plugin.connected
+    && ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase)
+  );
+  const workbenchActive = route.id === "dashboard" || route.id === "jobs" || route.id === "job";
+  const recordsActive = route.id === "history" || route.id === "record";
+  const templatesActive = route.id === "templates" || route.id === "template";
+  const settingsActive = route.id === "models" || route.id === "settings";
+  const diagActive = route.id === "logs" || route.id === "browser-debug" || route.id === "plugins-debug";
+
+  useEffect(() => {
+    onDiagOpenChange(false);
+  }, [route.id, route.parameter, onDiagOpenChange]);
+
+  useEffect(() => {
+    if (!diagOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!diagRef.current?.contains(event.target as Node)) {
+        onDiagOpenChange(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [diagOpen, onDiagOpenChange]);
+
+  return (
+    <header className="optical-top-chrome">
+      <a className="optical-brand" href="/?electron=1">
+        <span className="optical-brand-emblem"><ShieldCheck size={16} /></span>
+        <div>
+          <strong>衡准</strong>
+          <small>智学网物理评分台</small>
+        </div>
+      </a>
+
+      <nav className="optical-top-tabs" aria-label="主工作区导航">
+        <TopNavLink
+          route={{ id: "dashboard" }}
+          active={workbenchActive}
+          icon={<LayoutDashboard size={14} />}
+          label="阅卷工作台"
+          badge={isPipelineActive ? <span className="desktop-live-dot online pulse" title="自动批改运行中" /> : undefined}
+        />
+        <TopNavLink
+          route={{ id: "history" }}
+          active={recordsActive}
+          icon={<History size={14} />}
+          label="记录与复核"
+          badge={pendingReviewCount > 0 ? <em className="optical-tab-count">{pendingReviewCount}</em> : undefined}
+        />
+        <TopNavLink
+          route={{ id: "templates" }}
+          active={templatesActive}
+          icon={<BookOpenCheck size={14} />}
+          label="评分标准"
+        />
+        <TopNavLink
+          route={{ id: "models" }}
+          active={settingsActive}
+          icon={<Bot size={14} />}
+          label="模型与设置"
+        />
+      </nav>
+
+      <div className="optical-top-right">
+        <span className={`optical-adapter-chip ${browser.plugin.connected ? "official" : "idle"}`}>
+          <span className={browser.plugin.connected ? "desktop-live-dot online" : "desktop-live-dot"} />
+          <b>{browser.plugin.connected ? (official ? "智学网已连接" : "网页已连接") : "等待智学网页面"}</b>
+        </span>
+
+        {browser.plugin.questionLabel && (
+          <span className="optical-question-chip">
+            {browser.plugin.questionLabel}
           </span>
-        ) : undefined}
-      />
-      <span className="desktop-nav-group">开发工具</span>
-      <NavLink route={{ id: "logs" }} current={route} icon={<FileClock size={17} />} label="运行日志" />
-      <NavLink route={{ id: "models" }} current={route} icon={<Bot size={17} />} label="教师模型" />
-      <NavLink route={{ id: "browser-debug" }} current={route} icon={<Globe2 size={17} />} label="浏览器诊断" />
-      <NavLink route={{ id: "plugins-debug" }} current={route} icon={<Plug size={17} />} label="插件诊断" />
-      <NavLink route={{ id: "settings" }} current={route} icon={<Settings size={17} />} label="应用设置" />
-    </nav>
-    <div className="desktop-sidebar-status">
-      <span className={browser.plugin.connected ? "desktop-live-dot online" : "desktop-live-dot"} />
-      <div><strong>{browser.plugin.connected ? "目标阅卷网站已连接" : "等待连接目标阅卷网站"}</strong><small>{browser.plugin.connected ? "登录状态已保存" : "打开阅卷页面后自动连接"}</small></div>
-    </div>
-  </aside>;
+        )}
+
+        <div className="optical-diag-menu" ref={diagRef}>
+          <button
+            type="button"
+            className={diagActive || diagOpen ? "optical-diag-trigger active" : "optical-diag-trigger"}
+            onClick={() => onDiagOpenChange(!diagOpen)}
+            aria-expanded={diagOpen}
+          >
+            <TerminalSquare size={14} />
+            <span>诊断与日志</span>
+            <ChevronDown size={13} />
+          </button>
+          {diagOpen && (
+            <div className="optical-diag-popover" role="menu">
+              <a href="/logs?electron=1" role="menuitem"><FileClock size={14} />运行日志</a>
+              <a href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</a>
+              <a href="/debug/plugins?electron=1" role="menuitem"><Plug size={14} />插件与能力矩阵</a>
+              <a href="/settings?electron=1" role="menuitem"><Settings size={14} />应用与外观设置</a>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function DesktopTelemetryBar({
+  browser,
+  summary
+}: {
+  browser: EmbeddedBrowserState;
+  summary: PipelineSummary;
+}) {
+  return (
+    <footer className="optical-telemetry-bar" aria-label="系统运行状态栏">
+      <div className="optical-telemetry-left">
+        <span className="optical-telemetry-pill">
+          <i className={browser.plugin.connected ? "ok" : ""} />
+          {browser.plugin.connected ? "阅卷页面已连接" : "未连接阅卷页面"}
+        </span>
+        <span>阶段：{phaseLabel(browser.plugin.phase)}</span>
+        <span>本轮已批 <b>{summary.processed}</b></span>
+        <span>需人工复核 <b>{summary.reviewed}</b></span>
+        <span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span>
+      </div>
+      <div className="optical-telemetry-right">
+        <a href="/logs?electron=1">运行日志</a>
+      </div>
+    </footer>
+  );
 }
 
 function PageHeader({ route, browser }: { route: DesktopRoute; browser: EmbeddedBrowserState }) {
@@ -475,9 +623,16 @@ function PageHeader({ route, browser }: { route: DesktopRoute; browser: Embedded
     : route.id === "job" && route.parameter === "new"
     ? { eyebrow: "批改任务", title: "新建批改任务", description: "按照引导完成模型、评分标准、阅卷页面和安全试运行检查。" }
     : routeTitles[route.id];
+  const isSettingsPair = route.id === "models" || route.id === "settings";
   return <header className="desktop-page-header">
     <div><span>{details.eyebrow}</span><h1>{details.title}</h1><p>{details.description}</p></div>
     <div className="desktop-header-status">
+      {isSettingsPair && (
+        <div className="optical-subroute-switch" role="navigation" aria-label="模型与应用设置切换">
+          <a className={route.id === "models" ? "active" : ""} href="/models?electron=1">教师与审验模型</a>
+          <a className={route.id === "settings" ? "active" : ""} href="/settings?electron=1">平台与外观设置</a>
+        </div>
+      )}
       <span className={browser.plugin.connected ? "connected" : "disconnected"}>{browser.plugin.connected ? <Wifi size={14} /> : <WifiOff size={14} />}{browser.plugin.connected ? "页面已连接" : "页面未连接"}</span>
       <span><Activity size={14} />{phaseLabel(browser.plugin.phase)}</span>
     </div>
@@ -724,40 +879,177 @@ function PipelineStageRail({ phase }: { phase: PluginPhase }) {
   </div>;
 }
 
-function TemplateInspector({ template, browser, summary }: { template: TemplateContext | null; browser: EmbeddedBrowserState; summary: PipelineSummary }) {
-  const [tab, setTab] = useState<"question" | "rubric" | "activity">("rubric");
+function CapabilityMatrixList({ adapterId }: { adapterId?: string }) {
+  const descriptor = getSourceAdapterDescriptor(adapterId);
+  const items = [
+    { label: "自动读取真实学生姓名 / 学号", supported: descriptor.capabilities.supportsStudentIdentity, note: descriptor.identityBoundaryNote },
+    { label: "读取当前题目名称与页内进度", supported: descriptor.capabilities.supportsQuestionLabel && descriptor.capabilities.supportsBatchProgress, note: "从网页可观测控件读取，不推算学生档案" },
+    { label: "自动写入总分并提交校验", supported: descriptor.capabilities.supportsAutoSubmit, note: descriptor.capabilities.supportsSegmentWriteBack ? "支持分小问写分" : "智学网仅支持写入最终总分框（可选“优”标记）" },
+    { label: "人工复核后自动回写智学网", supported: descriptor.capabilities.supportsPostReviewWriteBack, note: descriptor.postReviewNote },
+    { label: "未批完跳过当前答卷", supported: descriptor.capabilities.supportsSkip, note: "智学网规则：未保存当前份前禁用“下一份”" }
+  ];
+  return (
+    <div className="optical-capabilities-tab">
+      <div className="optical-capability-banner">
+        <strong>{descriptor.name}</strong>
+        <span>{descriptor.badgeLabel}</span>
+        <p>{descriptor.summary}</p>
+      </div>
+      <ul className="optical-capability-list">
+        {items.map((item) => (
+          <li key={item.label} className={item.supported ? "yes" : "no"}>
+            <div>
+              <strong>{item.label}</strong>
+              <b>{item.supported ? "支持" : "不支持"}</b>
+            </div>
+            <small>{item.note}</small>
+          </li>
+        ))}
+      </ul>
+      <div className="optical-architecture-strip">
+        <span>解耦流水线（已预留本地图片 / PDF / 自有系统扩展）</span>
+        <ol>
+          {PIPELINE_ARCHITECTURE_STAGES.map((stage, idx) => (
+            <li key={stage.id}>
+              <i>0{idx + 1}</i>
+              <div>
+                <strong>{stage.label}</strong>
+                <small>{stage.currentRole}</small>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function TemplateInspector({
+  template,
+  browser,
+  summary,
+  inspectedRow,
+  activeTab,
+  onTabChange,
+  onRecordUpdated,
+  onJumpToBrowser
+}: {
+  template: TemplateContext | null;
+  browser: EmbeddedBrowserState;
+  summary: PipelineSummary;
+  inspectedRow: HistoryRecordDetailRow | null;
+  activeTab: "rubric" | "review" | "capabilities";
+  onTabChange: (tab: "rubric" | "review" | "capabilities") => void;
+  onRecordUpdated: (row: HistoryRecordDetailRow) => void;
+  onJumpToBrowser: () => void;
+}) {
   const emptyState = <div className="desktop-inspector-empty" role="status"><BookOpenCheck size={24} /><strong>尚未加载评分标准</strong><span>选择或绑定评分标准后，这里会显示题目原文与逐点判分依据。</span></div>;
   return <aside id="workbench-rubric-anchor" className="desktop-template-inspector">
     <div className="desktop-inspector-head"><div><span>当前评分标准</span><strong>{template?.title || "正在读取模板"}</strong></div><b>{template?.rubric.totalScore ?? "--"} 分</b></div>
     <div className="desktop-segmented" role="tablist">
-      <button className={tab === "question" ? "active" : ""} onClick={() => setTab("question")}>题目原文</button>
-      <button className={tab === "rubric" ? "active" : ""} onClick={() => setTab("rubric")}>评分标准</button>
-      <button className={tab === "activity" ? "active" : ""} onClick={() => setTab("activity")}>批改动态</button>
+      <button type="button" className={activeTab === "rubric" ? "active" : ""} onClick={() => onTabChange("rubric")}>题目与标准</button>
+      <button type="button" className={activeTab === "review" ? "active" : ""} onClick={() => onTabChange("review")}>判分与复核</button>
+      <button type="button" className={activeTab === "capabilities" ? "active" : ""} onClick={() => onTabChange("capabilities")}>动态与能力</button>
     </div>
     <div className="desktop-inspector-scroll">
-      {tab === "activity" ? <div className="desktop-workbench-activity">
-        <section className="desktop-workbench-latest">
-          <span>最近完成</span>
-          <strong>{summary.lastScore === undefined ? "等待首份答卷" : `${summary.lastScore} / ${summary.lastMaxScore ?? "--"} 分`}</strong>
-          <small>{summary.processed} 份已完成 · {summary.reviewed} 份待复核</small>
-          <small className="desktop-workbench-current-state">当前网页：{browser.plugin.connected ? browser.plugin.adapterName || "已连接" : "未连接"} · {phaseLabel(browser.plugin.phase)}</small>
-        </section>
-        <RecentEvents events={summary.events} limit={12} />
-        <a href="/logs?electron=1">查看完整运行日志<ChevronRight size={13} /></a>
-      </div> : !template ? emptyState : tab === "question" ? <div className="desktop-question-copy"><MathText value={template.questionText || "题目原文尚未加载"} formulaByDefault /></div> : <div className="desktop-rubric-copy">
-        {template.rubric.subquestions.map((question) => <details key={question.id} open>
-          <summary><div><strong>{question.id} · {question.title}</strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b><ChevronDown size={14} /></summary>
-          <ol>{question.scorePoints.map((point) => <li key={point.id}><div><span>{point.id}</span><b>{point.score} 分</b></div><strong>{point.title}</strong>{point.description && <MathText value={point.description} formulaByDefault />}{point.expected && <div className="desktop-rubric-expected"><span>判分依据</span><MathText value={point.expected} formulaByDefault /></div>}<ScorePointGuidance point={point} /></li>)}</ol>
-        </details>)}
-      </div>}
+      {activeTab === "review" ? (
+        inspectedRow ? (
+          <AiDecisionProcessPanel
+            row={inspectedRow}
+            onUpdated={onRecordUpdated}
+            onJumpToBrowser={onJumpToBrowser}
+          />
+        ) : (
+          <div className="desktop-inspector-empty" role="status">
+            <Eye size={24} />
+            <strong>尚未选择待核查答卷</strong>
+            <span>从左侧「答卷任务流」点击任意一条答卷，即可立即查看 AI 逐小问判分过程、公式推导依据与扣分明细。</span>
+          </div>
+        )
+      ) : activeTab === "capabilities" ? (
+        <div className="desktop-workbench-activity">
+          <section className="desktop-workbench-latest">
+            <span>最近自动提交</span>
+            <strong>{summary.lastScore === undefined ? "等待首份答卷" : `${summary.lastScore} / ${summary.lastMaxScore ?? "--"} 分`}</strong>
+            <small>本轮已提交 {summary.processed} 份 · AI 标复核 {summary.reviewed} 份</small>
+            <small className="desktop-workbench-current-state">当前网页：{browser.plugin.connected ? browser.plugin.adapterName || "已连接" : "未连接"} · {phaseLabel(browser.plugin.phase)}</small>
+          </section>
+          <CapabilityMatrixList adapterId={browser.plugin.adapterId} />
+          <RecentEvents events={summary.events} limit={8} />
+          <a href="/logs?electron=1">查看完整运行日志<ChevronRight size={13} /></a>
+        </div>
+      ) : !template ? emptyState : (
+        <div className="optical-rubric-bundle">
+          {template.questionText && (
+            <details className="optical-question-fold">
+              <summary><span>题目原文（点击展开）</span><ChevronDown size={14} /></summary>
+              <div className="desktop-question-copy"><MathText value={template.questionText} formulaByDefault /></div>
+            </details>
+          )}
+          <div className="desktop-rubric-copy">
+            {template.rubric.subquestions.map((question) => <details key={question.id} open>
+              <summary><div><strong>{question.id} · {question.title}</strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b><ChevronDown size={14} /></summary>
+              <ol>{question.scorePoints.map((point) => <li key={point.id}><div><span>{point.id}</span><b>{point.score} 分</b></div><strong>{point.title}</strong>{point.description && <MathText value={point.description} formulaByDefault />}{point.expected && <div className="desktop-rubric-expected"><span>判分依据</span><MathText value={point.expected} formulaByDefault /></div>}<ScorePointGuidance point={point} /></li>)}</ol>
+            </details>)}
+          </div>
+        </div>
+      )}
     </div>
     <div className="desktop-inspector-foot"><BookOpenCheck size={13} /><span>{template?.ready ? `本次任务使用评分标准 v${template.rubric.version}` : "尚未选择评分标准"}</span></div>
   </aside>;
 }
 
-function ActiveJobPage({ browser, summary, template, preferences }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; preferences: DesktopPreferences }) {
+function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; preferences: DesktopPreferences; diagOpen: boolean }) {
   const [view, setView] = useState<"split" | "focus" | "inspector">("split");
+  const [stageView, setStageView] = useState<"browser" | "evidence">("browser");
+  const [inspectorTab, setInspectorTab] = useState<"rubric" | "review" | "capabilities">("rubric");
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [streamFilter, setStreamFilter] = useState<"all" | "pending_review">("all");
+  const [streamRows, setStreamRows] = useState<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
+  const [selectedRecordId, setSelectedRecordId] = useState<string>("");
+  const [inspectedRow, setInspectedRow] = useState<HistoryRecordDetailRow | null>(null);
   const [setupTourOpen, setSetupTourOpen] = useState(false);
+
+  const loadStream = useCallback(async () => {
+    try {
+      const payload = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }> }>(
+        "/api/history-records?limit=200&summary=true"
+      );
+      setStreamRows(payload.records ?? []);
+    } catch {
+      // Keep previous stream rows if transient network error occurs.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStream();
+    const onUpdated = () => { void loadStream(); };
+    window.addEventListener("hengzhun:history-updated", onUpdated);
+    return () => window.removeEventListener("hengzhun:history-updated", onUpdated);
+  }, [loadStream]);
+
+  useEffect(() => {
+    if (summary.processed > 0 || summary.events.length > 0) {
+      void loadStream();
+    }
+  }, [summary.processed, loadStream]);
+
+  const selectRecord = useCallback(async (recordId: string) => {
+    setSelectedRecordId(recordId);
+    setStageView("evidence");
+    setInspectorTab("review");
+    try {
+      const data = await api<{ records: HistoryRecordDetailRow[] }>(
+        `/api/history-records?recordId=${encodeURIComponent(recordId)}`
+      );
+      if (data.records[0]) {
+        setInspectedRow(data.records[0]);
+      }
+    } catch {
+      // Leave previous detail intact on error.
+    }
+  }, []);
+
   const questionAlignment = useMemo(() => {
     if (!template) return null;
     return verifyQuestionAlignment({
@@ -767,30 +1059,73 @@ function ActiveJobPage({ browser, summary, template, preferences }: { browser: E
     });
   }, [template, browser.plugin.questionLabel, browser.title]);
 
+  const recentStreamRows = useMemo(() => streamRows.slice(0, 40), [streamRows]);
+
+  const visibleStreamRows = useMemo(() => {
+    if (streamFilter === "pending_review") {
+      return streamRows.filter((row) => isRecordPendingHumanReview(row.record));
+    }
+    return recentStreamRows;
+  }, [streamRows, recentStreamRows, streamFilter]);
+
+  const pendingCount = useMemo(
+    () => streamRows.filter((row) => isRecordPendingHumanReview(row.record)).length,
+    [streamRows]
+  );
+
   const pageReady = Boolean(template?.ready) && hasCompletePluginCapabilities(browser.plugin.capabilities) && browser.plugin.phase === "ready" && (!questionAlignment || questionAlignment.ok);
-  return <div className="desktop-job-page" data-view={view}>
+  const selectedSequenceIndex = useMemo(() => {
+    const idx = streamRows.findIndex((row) => row.record.id === inspectedRow?.record.id);
+    return idx >= 0 ? streamRows.length - idx : undefined;
+  }, [streamRows, inspectedRow?.record.id]);
+
+  return <div className="desktop-job-page" data-view={view} data-rail-collapsed={railCollapsed ? "true" : "false"}>
     <header className="desktop-workbench-cockpit">
       <div className="desktop-workbench-identity">
         <span>当前阅卷任务</span>
-        <strong>{template?.title || browser.plugin.questionLabel || "选择评分标准并打开阅卷题目"}</strong>
-        <small>{browser.plugin.adapterName || "等待连接阅卷网站"}{browser.plugin.questionLabel ? ` · ${browser.plugin.questionLabel}` : ""}{template ? ` · 满分 ${template.rubric.totalScore} 分` : ""}</small>
+        <strong>{template?.title || browser.plugin.questionLabel || "选择评分标准并打开智学网阅卷题目"}</strong>
+        <small>
+          {browser.plugin.questionLabel ? `题目：${browser.plugin.questionLabel}` : "等待识别网页题目"}
+          {template ? ` · 满分 ${template.rubric.totalScore} 分 (v${template.rubric.version})` : ""}
+        </small>
       </div>
       <div className="desktop-workbench-status" aria-live="polite">
-        <span className={browser.plugin.connected ? "connected" : ""}><i />{browser.plugin.connected ? "网页已连接" : "未连接"}</span>
-        <span className={questionAlignment && !questionAlignment.ok ? "warning" : pageReady ? "connected" : ""}><i />{questionAlignment && !questionAlignment.ok ? "题目不匹配" : !template?.ready ? "请选择评分标准" : pageReady ? "可以开始" : phaseLabel(browser.plugin.phase)}</span>
+        <span className={browser.plugin.connected ? "connected" : ""}><i />{browser.plugin.connected ? "智学网已连接" : "未连接"}</span>
+        <span className={questionAlignment && !questionAlignment.ok ? "warning" : pageReady ? "connected" : ""}><i />{questionAlignment && !questionAlignment.ok ? "题目不匹配" : !template?.ready ? "请先绑定评分标准" : pageReady ? "就绪可批改" : phaseLabel(browser.plugin.phase)}</span>
       </div>
       <div className="desktop-workbench-actions">
+        <div className="desktop-workbench-view stage-mode" role="group" aria-label="中心光学舞台模式">
+          <button type="button" aria-pressed={stageView === "browser"} onClick={() => setStageView("browser")}>智学网实时网页</button>
+          <button
+            type="button"
+            aria-pressed={stageView === "evidence"}
+            disabled={!inspectedRow && !streamRows.length}
+            onClick={() => {
+              if (!inspectedRow && streamRows[0]) {
+                void selectRecord(streamRows[0].record.id);
+              } else {
+                setStageView("evidence");
+                setInspectorTab("review");
+              }
+            }}
+          >
+            答卷图像与复核
+          </button>
+        </div>
         <button id="workbench-config-guide" className="desktop-workbench-guide-link" type="button" onClick={() => setSetupTourOpen(true)} title="查看配置步骤并进入六步安全向导">
-          <ListChecks size={14} />配置引导
+          <ListChecks size={14} />引导
         </button>
         <div className="desktop-workbench-view" role="group" aria-label="工作台布局">
-          <button type="button" aria-pressed={view === "split"} onClick={() => setView("split")}>分屏</button>
-          <button type="button" aria-pressed={view === "focus"} onClick={() => setView("focus")}>专注网页</button>
-          <button type="button" aria-pressed={view === "inspector"} onClick={() => setView("inspector")}>核对面板</button>
+          <button type="button" aria-pressed={view === "split"} onClick={() => setView("split")}>三栏</button>
+          <button type="button" aria-pressed={view === "focus"} onClick={() => setView("focus")}>专注</button>
+          <button type="button" aria-pressed={view === "inspector"} onClick={() => setView("inspector")}>核对</button>
         </div>
       </div>
     </header>
-    <PipelineControls browser={browser} confirmBeforeStart={preferences.confirmBeforeStart} template={template} />
+    <div className="optical-control-ribbon">
+      <PipelineControls browser={browser} confirmBeforeStart={preferences.confirmBeforeStart} template={template} />
+      <PipelineStageRail phase={browser.plugin.phase} />
+    </div>
     {questionAlignment && !questionAlignment.ok && (
       <div className="desktop-callout desktop-question-mismatch-callout" role="alert">
         <AlertTriangle size={18} />
@@ -800,14 +1135,129 @@ function ActiveJobPage({ browser, summary, template, preferences }: { browser: E
         </div>
       </div>
     )}
-    <PipelineStageRail phase={browser.plugin.phase} />
-    <div className="desktop-workbench">
-      <section id="workbench-browser-anchor" className="desktop-browser-pane">
-        <BrowserToolbar browser={browser} compact />
-        <BrowserSurface visible={!setupTourOpen} />
-        <footer className="desktop-workbench-footer"><span>已提交 <b>{summary.processed}</b></span><span>跳过 <b>{summary.skipped}</b></span><span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span><span className="right">目标页与模型密钥保持进程隔离</span></footer>
+    <div className="desktop-workbench optical-workbench-grid">
+      <aside className={railCollapsed ? "optical-stream-rail collapsed" : "optical-stream-rail"} aria-label="答卷任务与近期复核流">
+        <header className="optical-rail-header">
+          {!railCollapsed && (
+            <div>
+              <strong>答卷任务流</strong>
+              <small>按时间倒序 · 仅异常需复核打标</small>
+            </div>
+          )}
+          <button
+            type="button"
+            className="optical-rail-collapse"
+            title={railCollapsed ? "展开左侧答卷流" : "收起左侧答卷流"}
+            onClick={() => setRailCollapsed((prev) => !prev)}
+          >
+            {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+          </button>
+        </header>
+        {!railCollapsed && (
+          <>
+            <div className="optical-rail-filters">
+              <button
+                type="button"
+                className={streamFilter === "all" ? "active" : ""}
+                onClick={() => setStreamFilter("all")}
+              >
+                全部 ({recentStreamRows.length})
+              </button>
+              <button
+                type="button"
+                className={streamFilter === "pending_review" ? "active" : ""}
+                onClick={() => setStreamFilter("pending_review")}
+              >
+                需人工复核 ({pendingCount})
+              </button>
+            </div>
+            <div className="optical-rail-list">
+              {visibleStreamRows.length === 0 ? (
+                <div className="optical-rail-empty">
+                  <Layers size={18} />
+                  <span>{streamFilter === "pending_review" ? "近期记录均为 AI 自动决断，暂无待复核项" : "等待自动批改产生答卷记录"}</span>
+                </div>
+              ) : (
+                visibleStreamRows.map(({ record }, index) => {
+                  const seq = streamRows.length - streamRows.findIndex((r) => r.record.id === record.id);
+                  const clueLabel = formatRecordTaskLabel(record, seq);
+                  const siteBadge = siteSubmissionBadge(record);
+                  const revBadge = humanReviewBadge(record);
+                  const selected = selectedRecordId === record.id && stageView === "evidence";
+                  const showSiteTag = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
+                  const showReviewTag = revBadge.tone !== "auto";
+                  return (
+                    <button
+                      key={record.id}
+                      type="button"
+                      className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
+                      onClick={() => void selectRecord(record.id)}
+                    >
+                      <div className="optical-stream-top">
+                        <strong>{clueLabel.title}</strong>
+                        <b className="optical-stream-score">{record.result.score}/{record.result.maxScore}</b>
+                      </div>
+                      <small className="optical-stream-clue">{clueLabel.clue}</small>
+                      {(clueLabel.isSimulated || showSiteTag || showReviewTag) && (
+                        <div className="optical-stream-tags">
+                          {clueLabel.isSimulated && <i className="sim">模拟</i>}
+                          {showSiteTag && <i className={`site-${siteBadge.tone}`}>{siteBadge.compactLabel}</i>}
+                          {showReviewTag && <i className={`rev-${revBadge.tone}`}>{revBadge.label}</i>}
+                        </div>
+                      )}
+                      <span className="optical-stream-time">{formatTime(record.createdAt)} · #{index + 1}</span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+
+      <section
+        id="workbench-browser-anchor"
+        className={stageView === "evidence" && inspectedRow ? "desktop-browser-pane evidence-mode" : "desktop-browser-pane"}
+      >
+        {stageView === "evidence" && inspectedRow ? (
+          <OpticalEvidenceStage
+            record={inspectedRow.record}
+            sequenceIndex={selectedSequenceIndex}
+            onReturnToBrowser={() => setStageView("browser")}
+            onOpenFullRecord={(id) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`)}
+          />
+        ) : (
+          <>
+            <BrowserToolbar browser={browser} compact />
+            <BrowserSurface visible={!setupTourOpen && !diagOpen && stageView === "browser"} />
+            <footer className="desktop-workbench-footer">
+              <span>已批改 <b>{summary.processed}</b></span>
+              <span>跳过 <b>{summary.skipped}</b></span>
+              <span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span>
+            </footer>
+          </>
+        )}
       </section>
-      <TemplateInspector template={template} browser={browser} summary={summary} />
+
+      <TemplateInspector
+        template={template}
+        browser={browser}
+        summary={summary}
+        inspectedRow={inspectedRow}
+        activeTab={inspectorTab}
+        onTabChange={setInspectorTab}
+        onRecordUpdated={(updatedRow) => {
+          setInspectedRow(updatedRow);
+          setStreamRows((prev) =>
+            prev.map((item) =>
+              item.record.id === updatedRow.record.id
+                ? { ...item, record: updatedRow.record }
+                : item
+            )
+          );
+        }}
+        onJumpToBrowser={() => setStageView("browser")}
+      />
     </div>
     {setupTourOpen && <WorkbenchSetupTour onClose={() => setSetupTourOpen(false)} onEnter={() => pushRoute("/jobs/new?electron=1")} />}
   </div>;
@@ -1061,7 +1511,7 @@ function GuidedSetupPage({ browser }: { browser: EmbeddedBrowserState }) {
     </>;
   } else if (step === 3) {
     content = <>
-      <div className="desktop-guide-heading"><span>步骤 4</span><h2>核对网页总分与模板</h2><p>网页接收总分框中的最终分数；睿芽云多评页面会按小问顺序写入，小问逐点评审保留在批改历史与运行日志中。</p></div>
+      <div className="desktop-guide-heading"><span>步骤 4</span><h2>核对网页总分与模板</h2><p>智学网（当前唯一正式支持平台）只写入总分框中的最终总分；小问逐点评审保留在本机批改记录与复核台中，不会分项回写网站。</p></div>
       {alignment && <div className="desktop-table-wrap"><table className="desktop-table desktop-guide-alignment"><thead><tr><th>网页输入</th><th>网页满分</th><th>本地匹配项</th><th>模板满分</th><th>状态</th></tr></thead><tbody>{alignment.rows.map((row) => <tr key={row.targetId}><td>{row.targetLabel}<small>{row.targetId}</small></td><td>{row.targetMaxScore ?? "--"}</td><td>{row.sourceLabel || "未匹配"}<small>{row.sourceId || "--"}</small></td><td>{row.sourceMaxScore ?? "--"}</td><td><GuideCheck ok={row.matched}>{row.matched ? "匹配" : "不一致"}</GuideCheck></td></tr>)}</tbody></table></div>}
       {alignment?.issues.map((issue) => <p className="desktop-guide-warning" key={issue}><AlertTriangle size={14} />{issue}</p>)}
       {questionAlignment?.issues.map((issue) => <p className="desktop-guide-warning" key={issue}><AlertTriangle size={14} />{issue}</p>)}
@@ -1387,7 +1837,7 @@ function ManualTemplateGrade({ templateId }: { templateId: string }) {
         {preview ? <img src={preview} alt="待评分试卷预览" /> : <><ImagePlus size={24} /><strong>选择试卷图片</strong><span>JPG、PNG、WEBP，最大 15 MB</span></>}
       </button>
       <div className="desktop-template-grade-fields">
-        <label><span>学生标识</span><input value={studentId} maxLength={100} placeholder="例如：张三 / 学号 202601" onChange={(event) => setStudentId(event.target.value)} /></label>
+        <label><span>本机测试备注（选填）</span><input value={studentId} maxLength={100} placeholder="例如：实验补测样卷 #01（非平台身份）" onChange={(event) => setStudentId(event.target.value)} /></label>
         <div className="desktop-template-grade-file"><span>答卷文件</span><strong>{file?.name || "尚未选择"}</strong>{file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}</div>
         {error && <div className="desktop-template-grade-error"><AlertTriangle size={14} />{error}</div>}
         <div className="desktop-template-grade-actions"><button className="desktop-secondary-action" disabled={busy} onClick={() => inputRef.current?.click()}><ImagePlus size={14} />{file ? "更换图片" : "选择图片"}</button><button className="desktop-save-button" disabled={!file || busy} onClick={() => void grade()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{busy ? "正在调用模型评分" : "开始评分"}</button></div>
@@ -1617,7 +2067,8 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
     let result = rows.filter((row) => {
       // 1. 关键字搜索
       if (q) {
-        const text = `${row.record.result.fileName} ${row.record.result.studentId} ${row.templateTitle}`.toLowerCase();
+        const clue = formatRecordTaskLabel(row.record);
+        const text = `${row.record.result.fileName} ${clue.title} ${clue.clue} ${row.templateTitle}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       // 2. 评分标准
@@ -1770,7 +2221,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
 
     <section className="desktop-section">
       <div className="desktop-section-heading">
-        <div><span>学生答卷</span><h2>逐份批改记录</h2></div>
+        <div><span>任务证据与复核队列</span><h2>批改记录与人工复核</h2><p className="desktop-section-description">智学网不提供学生姓名或学号，列表以页面指纹、题目线索与图像哈希组织；人工复核仅在本机保存建议分，不会自动回写智学网。</p></div>
         <div className="desktop-history-heading-status">
           {isPipelineActive && (
             <span className="desktop-status-label active" title="全自动流水线正在执行，答卷提交后将立即自动更新此列表">
@@ -1789,7 +2240,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索答卷、学生编号或评分标准"
+            placeholder="搜索页面线索、图像哈希或评分标准"
           />
           {query && (
             <button
@@ -2059,16 +2510,21 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                   />
                 </td>
                 <td>
-                  <strong>
-                    {record.result.fileName}
+                  <strong className="desktop-history-filename" title={record.result.fileName}>
+                    {formatRecordTaskLabel(record).title}
+                    {inferSourceContextFromRecord(record).isSimulated && (
+                      <span className="optical-sim-pill">模拟</span>
+                    )}
                     {isNewlyAdded && (
                       <span className="desktop-history-badge-new" title="刚刚完成批改">
                         <Sparkles size={11} />NEW
                       </span>
                     )}
                   </strong>
-                  <small>{record.result.studentId || record.id}</small>
-                  {record.artifacts && <small>{record.artifacts.length} 个批改产物</small>}
+                  <small className="desktop-history-submeta" title={formatRecordTaskLabel(record).clue}>
+                    {formatRecordTaskLabel(record).clue}
+                    {record.artifacts ? ` · ${record.artifacts.length} 产物` : ""}
+                  </small>
                 </td>
                 <td>
                   <span>
@@ -2077,8 +2533,13 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                 </td>
                 <td>
                   <b className="desktop-history-score">
-                    {record.result.score} / {record.result.maxScore}
+                    AI {record.result.score} / {record.result.maxScore}
                   </b>
+                  {getEffectiveHumanReview(record).suggestedScore !== undefined && (
+                    <span className="desktop-score-lost-tag" title="本机人工建议修正分数（不会自动回写智学网）">
+                      建议改 {getEffectiveHumanReview(record).suggestedScore} 分
+                    </span>
+                  )}
                   {highRisk.totalLostScore > 0 && (
                     <span className="desktop-score-lost-tag" title="因机器无法确认作答而暂扣、待人工核实的分值">
                       待核 -{highRisk.totalLostScore}分
@@ -2095,8 +2556,22 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                     ) : (
                       <span className={`desktop-status-label ${record.result.status === "completed" ? "locked" : "warning"}`}>
                         {record.result.status === "completed" ? <Check size={12} /> : <AlertTriangle size={12} />}
-                        {record.result.status === "completed" ? "已完成" : record.result.status === "needs_review" ? "待复核" : "失败"}
+                        {record.result.status === "completed" ? "AI 已完成" : record.result.status === "needs_review" ? "AI 建议复核" : "失败"}
                       </span>
+                    )}
+                    {(siteSubmissionBadge(record).tone === "uncertain" || siteSubmissionBadge(record).tone === "unsubmitted" || humanReviewBadge(record).tone !== "auto") && (
+                      <div className="optical-history-dual-pills">
+                        {(siteSubmissionBadge(record).tone === "uncertain" || siteSubmissionBadge(record).tone === "unsubmitted") && (
+                          <span className={`optical-mini-pill site-${siteSubmissionBadge(record).tone}`}>
+                            {siteSubmissionBadge(record).label}
+                          </span>
+                        )}
+                        {humanReviewBadge(record).tone !== "auto" && (
+                          <span className={`optical-mini-pill rev-${humanReviewBadge(record).tone}`}>
+                            {humanReviewBadge(record).label}
+                          </span>
+                        )}
+                      </div>
                     )}
                     {highRisk.isHighRisk ? (
                       <small className="desktop-history-high-risk-summary" title={highRisk.items.map((i: { reason: string }) => i.reason).join("\n")}>
@@ -2289,12 +2764,20 @@ function RecordPage({ recordId }: { recordId?: string }) {
   return <div className="desktop-page-body desktop-record-detail-page">
     <section className="desktop-record-overview">
       <div><span>评分标准</span><strong style={sharedElementStyle(sharedElementName("prism-record-template", record.id))}>{templateTitle}</strong></div>
+      <div><span>页面与来源线索</span><strong>{formatRecordTaskLabel(record).clue}</strong></div>
       <div><span>批改时间</span><strong>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })}</strong></div>
       <div><span>规则覆盖率</span><strong>{Math.round(record.result.metrics.ruleCoverage * 100)}%</strong></div>
       <div><span>证据可追溯</span><strong>{Math.round(record.result.metrics.evidenceTraceability * 100)}%</strong></div>
-      <div><span>自动决策率</span><strong>{Math.round(record.result.metrics.autoDecisionRate * 100)}%</strong></div>
       <div><span>批改耗时</span><strong>{(record.result.metrics.durationMs / 1000).toFixed(1)} 秒</strong></div>
     </section>
+    <HumanReviewPanel
+      record={record}
+      onUpdated={(updated) => {
+        setRecord(updated.record);
+        setRubric(updated.rubric);
+      }}
+      onJumpToBrowser={() => pushRoute("/jobs/current?electron=1")}
+    />
     <section className="desktop-section desktop-record-audit">
       <ResultDetail
         result={record.result}
@@ -2460,7 +2943,7 @@ function CurrentGradingFlow({ workflow, stagedLayoutEngine }: { workflow?: Model
         <article className={`desktop-grading-flow-branch large ${isAgent ? "agent" : ""}`}>
           <header><span>大题</span><strong>{isAgent ? "整页视觉 → 自主局部工具" : (isModelNative ? "模型原生分块 → 教师首轮答案判定与切图" : "教师模型首轮判定与逐小问切图")}</strong></header>
           <p>{isAgent ? "无 OCR 的视觉转录和最终答案判定" : "首轮转录、作答存在性归一化并提取小问答案切图；全对直接快速满分提交"}</p>
-          <div><b>{isAgent ? "之后" : "按需"}</b><span>{isAgent ? "可选独立审验（全新上下文）" : "仅对真实疑似作答或图像不可用的小问复核；扫描阴影锁定为未作答，评分点只保留审计占位，不产生复核阻断"}</span></div>
+          <div><b>{isAgent ? "之后" : "按需"}</b><span>{isAgent ? "可选独立审验（全新上下文）" : "含手写过程或真实错误的小问并行进入小分审验与复核；纯空白无作答小问跳过审验"}</span></div>
         </article>
         <article className="desktop-grading-flow-branch small">
           <header><span>小题</span><strong>整卷初检定位 · 满分/空卷极速放行</strong></header>
@@ -2533,6 +3016,14 @@ function ModelsPage() {
         <div className="desktop-model-service-panel desktop-model-teacher-service">
           <div className="desktop-model-service-heading"><div><span>主服务</span><h3>教师模型 API</h3><p>用于评分标准、答案判定、作答还原和小题评分。</p></div><KeyRound size={16} /></div>
           <div className="desktop-form-grid"><label><span>配置名称</span><input value={form.name} onChange={(event) => update("name", event.target.value)} /></label><label className="wide"><span>API Base URL</span><input value={form.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} placeholder="https://api.example.com/v1" /></label><label className="wide"><span>API Key</span><div className="desktop-input-with-icon"><KeyRound size={14} /><input type="password" value={form.apiKey || ""} onChange={(event) => update("apiKey", event.target.value)} placeholder={current?.hasApiKey ? `保留现有密钥 ${current.apiKeyMasked}` : "输入教师服务密钥"} /></div></label><label><span>默认视觉模型</span><input value={form.visionModel} onChange={(event) => update("visionModel", event.target.value)} placeholder="用于视觉路由的默认模型" /></label><label><span>默认文本模型</span><input value={form.textModel} onChange={(event) => update("textModel", event.target.value)} placeholder="用于文字路由的默认模型" /></label></div>
+          <div className="desktop-model-inline-actions">
+            <div className="desktop-model-inline-buttons">
+              <button type="button" className="desktop-secondary-action" disabled={!canTest || saving || Boolean(testing)} onClick={() => void test("text")}>{testing === "text" ? <LoaderCircle className="spin" size={14} /> : <Code2 size={14} />}测试文本</button>
+              <button type="button" className="desktop-secondary-action" disabled={!canTest || saving || Boolean(testing)} onClick={() => void test("vision")}>{testing === "vision" ? <LoaderCircle className="spin" size={14} /> : <Wifi size={14} />}测试连接（多模态）</button>
+              <button type="button" className="desktop-save-button" disabled={saving || Boolean(testing)} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}保存并全局应用</button>
+            </div>
+            <small className="desktop-model-inline-hint">快捷保存或验证主服务连通性；测试前会自动应用当前填写的配置。</small>
+          </div>
         </div>
         <CurrentGradingFlow workflow={form.largeQuestionWorkflow} stagedLayoutEngine={form.stagedLayoutEngine} />
       </div>
@@ -2629,7 +3120,7 @@ function BrowserDebugPage({ browser }: { browser: EmbeddedBrowserState }) {
       <div className="desktop-plugin-test-actions">
         <button disabled={busy || !diagnosticsAvailable || !diagnosticsReady} onClick={() => void runDiagnostic("extract-image")}><ImageDown size={15} />提取并保存图像</button>
         <button title="尝试调用并勾选网页上的“优”控件（存疑卷标记）" disabled={busy || !diagnosticsAvailable || !diagnosticsReady} onClick={() => void runDiagnostic("mark-excellent")}><Star size={15} />测试“优”控件</button>
-        <div className="desktop-plugin-page-actions"><button title={independentNavigation ? "测试独立翻页控件" : "睿芽云提交当前分数后自动装载下一份"} disabled={busy || !diagnosticsAvailable || !diagnosticsReady || !independentNavigation} onClick={() => void runDiagnostic("previous-page")}><ArrowLeft size={15} />上一份</button><button title={independentNavigation ? "测试独立翻页控件" : "睿芽云提交当前分数后自动装载下一份"} disabled={busy || !diagnosticsAvailable || !diagnosticsReady || !independentNavigation} onClick={() => void runDiagnostic("next-page")}>下一份<ArrowRight size={15} /></button></div>
+        <div className="desktop-plugin-page-actions"><button title={independentNavigation ? "测试独立翻页控件" : "当前站点提交后自动装载下一份，不支持独立翻页"} disabled={busy || !diagnosticsAvailable || !diagnosticsReady || !independentNavigation} onClick={() => void runDiagnostic("previous-page")}><ArrowLeft size={15} />上一份</button><button title={independentNavigation ? "测试独立翻页控件" : "当前站点提交后自动装载下一份，不支持独立翻页"} disabled={busy || !diagnosticsAvailable || !diagnosticsReady || !independentNavigation} onClick={() => void runDiagnostic("next-page")}>下一份<ArrowRight size={15} /></button></div>
       </div>
       <div className="desktop-plugin-score-test"><label><span>测试总分{inspection?.fullScore !== undefined ? `（满分 ${inspection.fullScore}）` : ""}</span><input type="number" min={0} max={inspection?.fullScore} step="0.5" value={score} onChange={(event) => setScore(event.target.value)} placeholder="输入分数" /></label><div><button disabled={busy || !diagnosticsAvailable || !diagnosticsReady || !singleDiagnosticScore || !score.trim()} onClick={() => void runDiagnostic("write-score")}>写入</button><button title="清空网页最终总分框" disabled={busy || !diagnosticsAvailable || !diagnosticsReady || !singleDiagnosticScore} onClick={() => void runDiagnostic("clear-score")}><XCircle size={14} /></button></div><small>{singleDiagnosticScore ? "只修改最终总分框，不点击提交。" : "当前是多评页面，诊断写分需在安全试运行中按小问结果验证，不使用单一总分。"}</small></div>
       <div className="desktop-plugin-test-log"><span>最近操作</span>{records.length ? records.map((record) => <article className={record.ok ? "ok" : "failed"} key={record.id}><div>{record.ok ? <Check size={13} /> : <XCircle size={13} />}<strong>{record.title}</strong></div><p>{record.message}</p>{record.detail && <code>{record.detail}</code>}</article>) : <p className="empty">尚未执行插件行为测试</p>}</div>
@@ -2642,19 +3133,21 @@ function PluginsDebugPage({ browser }: { browser: EmbeddedBrowserState }) {
   const capabilities = browser.plugin.capabilities;
   const isZhixue = browser.plugin.adapterId === "zhixue-grading";
   const isRuiya = browser.plugin.adapterId === "ruiya-grading";
+  const descriptor = getSourceAdapterDescriptor(browser.plugin.adapterId);
   const specialized = isZhixue || isRuiya;
-  const imageSelector = isZhixue ? "#topicImgContent 原始作答图" : isRuiya ? "#imageFullScreen（睿芽云学生原图）" : "[data-grading-answer-image] / img / canvas";
-  const scoreSelector = isZhixue ? "可见总分/满分输入框（只写最终总分）" : isRuiya ? "#panelKey .ipt_score（按小题顺序写入最终总分）" : "[data-grading-score]";
-  const submitSelector = isZhixue ? "#bnt_save" : isRuiya ? "#submitMark" : "[data-grading-submit]";
-  const nextSelector = isZhixue ? "a[title='下一份']" : isRuiya ? "提交后由睿芽云自动装载下一份" : "[data-grading-next]";
+  const imageSelector = isZhixue ? "#topicImgContent 原始作答图" : isRuiya ? "#imageFullScreen（未正式验收）" : "[data-grading-answer-image] / img / canvas";
+  const scoreSelector = isZhixue ? "可见总分/满分输入框（只写最终总分）" : isRuiya ? "#panelKey .ipt_score（未正式验收）" : "[data-grading-score]";
+  const submitSelector = isZhixue ? "#bnt_save" : isRuiya ? "#submitMark（未正式验收）" : "[data-grading-submit]";
+  const nextSelector = isZhixue ? "a[title='下一份']" : isRuiya ? "未正式验收" : "[data-grading-next]";
   const skipSelector = specialized ? "不支持（批完当前份前无法进入下一份）" : "未批完可翻页即支持";
-  const nextLabel = isRuiya ? "提交后续接" : "下一份按钮";
+  const nextLabel = isRuiya ? "提交后续接（实验）" : "下一份按钮";
   const [pending, setPending] = useState(false);
   const preflight = async () => { setPending(true); try { await getHost()?.controlPipeline("preflight"); } finally { window.setTimeout(() => setPending(false), 300); } };
+  const allRegistryAdapters = [...OFFICIAL_SOURCE_ADAPTERS, ...EXPERIMENTAL_AND_TEST_ADAPTERS, ...PLANNED_FUTURE_SOURCES];
   return <div className="desktop-page-body desktop-plugin-debug">
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>当前适配器</span><h2>{browser.plugin.adapterName}</h2></div><span className={browser.plugin.connected ? "desktop-status-label locked" : "desktop-status-label warning"}>{browser.plugin.connected ? <Plug size={13} /> : <Unplug size={13} />}{phaseLabel(browser.plugin.phase)}</span></div><div className="desktop-plugin-meta"><div><span>ID</span><strong>{browser.plugin.adapterId}</strong></div><div><span>版本</span><strong>{browser.plugin.adapterVersion}</strong></div><div><span>页面线索</span><strong title="非学生 ID，仅用于判断阅卷页面是否切换">{browser.plugin.pageKey || "未识别"}</strong></div><div><span>更新时间</span><strong>{formatTime(browser.plugin.updatedAt)}</strong></div></div><div className="desktop-form-actions"><button className="desktop-save-button" disabled={pending} onClick={() => void preflight()}>{pending ? <LoaderCircle className="spin" size={15} /> : <ListChecks size={15} />}重新执行页面检查</button><button className="desktop-secondary-action" onClick={() => void getHost()?.runBrowserAction("reload_plugin")}><RotateCcw size={14} />重载插件</button></div></section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>DOM 能力</span><h2>自动化控件检查</h2></div></div><div className="desktop-capability-grid"><Capability label="学生答卷图像" value={capabilities.answerImage} selector={imageSelector} /><Capability label="最终总分输入框" value={capabilities.scoreInput} selector={scoreSelector} /><Capability label="提交按钮" value={capabilities.submit} selector={submitSelector} /><Capability label={nextLabel} value={capabilities.next} selector={nextSelector} /><Capability label="跳过当前答卷" value={capabilities.skip} selector={skipSelector} />{isZhixue && <Capability label="“优”存疑标记控件" value={Boolean(capabilities.markExcellent)} selector="智学网工具栏 [★ 优] 控件（存疑卷自动勾选）" />}</div></section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>适配顺序</span><h2>预置插件</h2></div></div><div className="desktop-adapter-list"><div><span>01</span><div><strong>zhixue-grading</strong><p>智学网专用适配器；按小题分步写分、提交并进入下一份。</p></div><b>默认</b></div><div><span>02</span><div><strong>ruiya-grading</strong><p>睿芽云专用适配器；识别学生原图、按小题顺序写入最终总分框，并等待提交后自动装载下一份。</p></div><b>专用</b></div><div><span>03</span><div><strong>mock-grading</strong><p>通用 `data-grading-*` 控件测试站，保留用于通用适配器回归。</p></div><b>启用</b></div><div><span>04</span><div><strong>generic-data-attributes</strong><p>真实网站通用适配器，使用稳定 data 属性定位答卷、写分与翻页控件。</p></div><b>后备</b></div></div></section>
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>当前适配器</span><h2>{browser.plugin.adapterName}（{descriptor.badgeLabel}）</h2></div><span className={browser.plugin.connected ? "desktop-status-label locked" : "desktop-status-label warning"}>{browser.plugin.connected ? <Plug size={13} /> : <Unplug size={13} />}{phaseLabel(browser.plugin.phase)}</span></div><div className="desktop-plugin-meta"><div><span>ID</span><strong>{browser.plugin.adapterId}</strong></div><div><span>版本</span><strong>{browser.plugin.adapterVersion}</strong></div><div><span>页面线索</span><strong title="非学生 ID，仅用于判断阅卷页面是否切换">{browser.plugin.pageKey || "未识别"}</strong></div><div><span>更新时间</span><strong>{formatTime(browser.plugin.updatedAt)}</strong></div></div><div className="desktop-form-actions"><button className="desktop-save-button" disabled={pending} onClick={() => void preflight()}>{pending ? <LoaderCircle className="spin" size={15} /> : <ListChecks size={15} />}重新执行页面检查</button><button className="desktop-secondary-action" onClick={() => void getHost()?.runBrowserAction("reload_plugin")}><RotateCcw size={14} />重载插件</button></div></section>
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>DOM 能力</span><h2>自动化控件检查</h2></div></div><div className="desktop-capability-grid"><Capability label="答卷原始图像" value={capabilities.answerImage} selector={imageSelector} /><Capability label="最终总分输入框" value={capabilities.scoreInput} selector={scoreSelector} /><Capability label="提交按钮" value={capabilities.submit} selector={submitSelector} /><Capability label={nextLabel} value={capabilities.next} selector={nextSelector} /><Capability label="跳过当前答卷" value={capabilities.skip} selector={skipSelector} />{isZhixue && <Capability label="“优”存疑标记控件" value={Boolean(capabilities.markExcellent)} selector="智学网工具栏 [★ 优] 控件（存疑卷自动勾选）" />}</div></section>
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>支持级别与可扩展源</span><h2>来源与输出适配器注册表</h2><p className="desktop-section-description">当前仅「智学网个人阅卷」经过完整实测与正式支持；其余实验适配器与未来规划来源均明确标注能力边界。</p></div></div><div className="desktop-adapter-list">{allRegistryAdapters.map((item, idx) => <div key={item.id}><span>{String(idx + 1).padStart(2, "0")}</span><div><strong>{item.id} · {item.name}</strong><p>{item.summary}</p></div><b>{item.badgeLabel}</b></div>)}</div></section>
   </div>;
 }
 
@@ -2663,6 +3156,7 @@ function Capability({ label, value, selector }: { label: string; value: boolean;
 }
 
 function SettingsPage({ preferences, onPreferencesChange }: { preferences: DesktopPreferences; onPreferencesChange: (patch: Partial<DesktopPreferences>) => void }) {
+  const [settingsTab, setSettingsTab] = useState<"all" | "workspace" | "appearance" | "notifications">("all");
   const [startUrl, setStartUrl] = useState(() => readStartUrl(localStorage));
   const [saved, setSaved] = useState(false);
   const [opening, setOpening] = useState(false);
@@ -2675,12 +3169,12 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
     window.setTimeout(() => setSaved(false), 1800);
   };
   const handleSelectPreset = (presetId: StartUrlPresetId) => {
-    const preset = START_URL_PRESETS.find((item) => item.id === presetId);
+    const preset = OFFICIAL_START_URL_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
     setStartUrl(preset.url);
     saveStartUrl(localStorage, preset.url);
     setSaved(true);
-    setOpenMessage(`已切换为${preset.name}预设地址并保存`);
+    setOpenMessage(`已切换为${preset.name}正式平台地址并保存`);
     window.setTimeout(() => setSaved(false), 1800);
   };
   const activePreset = detectStartUrlPreset(startUrl);
@@ -2706,7 +3200,7 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
   const fontFamilyOptions: Array<{ value: UiFontFamily; label: string; description: string; preview: string }> = [
     { value: "system", label: "Windows 系统", description: "Segoe UI + 微软雅黑 UI", preview: "衡准 · Segoe UI" },
     { value: "inter", label: "Inter", description: "现代、清晰的中性无衬线", preview: "衡准 · Inter" },
-    { value: "noto-sans-sc", label: "Noto Sans SC", description: "中英文均衡，适合长文本", preview: "衡准 · Noto Sans" },
+    { value: "noto-sans-sc", label: "复合光学排版", description: "Segoe UI Variable × Noto Sans SC", preview: "衡准 · 28.5/30" },
     { value: "source-han-sans", label: "思源黑体", description: "中文笔画稳定、信息密度高", preview: "衡准 · 思源黑体" },
     { value: "microsoft-yahei", label: "微软雅黑 UI", description: "Windows 中文界面风格", preview: "衡准 · 微软雅黑" }
   ];
@@ -2722,10 +3216,10 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
     { value: 700, label: "粗体 700" }
   ];
   const accentOptions: Array<{ value: PluginAccent; label: string; color: string }> = [
-    { value: "teal", label: "青绿", color: "#13a8a2" },
-    { value: "blue", label: "海蓝", color: "#397fe8" },
-    { value: "green", label: "松绿", color: "#2d8b68" },
-    { value: "graphite", label: "石墨", color: "#4f6572" }
+    { value: "blue", label: "蓝宝石", color: "#3b5bdb" },
+    { value: "teal", label: "翡翠绿", color: "#0ca678" },
+    { value: "green", label: "松石绿", color: "#12b886" },
+    { value: "graphite", label: "钛晶灰", color: "#334155" }
   ];
   const materialOptions: Array<{ value: WindowMaterial; label: string; description: string }> = [
     { value: "solid", label: "纯色", description: "稳定、低占用的纯色回退" },
@@ -2737,37 +3231,28 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
     { value: "comfortable", label: "舒适", description: "适合长时间阅卷" },
     { value: "lively", label: "绚丽", description: "加强关键状态反馈" }
   ];
+  const showWorkspace = settingsTab === "all" || settingsTab === "workspace";
+  const showAppearance = settingsTab === "all" || settingsTab === "appearance";
+  const showNotifications = settingsTab === "all" || settingsTab === "notifications";
   return <div className="desktop-page-body desktop-settings-page">
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>外观</span><h2>界面显示</h2></div><span className="desktop-status-label active">即时生效</span></div>
-      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>强调色</strong><span>同步应用到工作台和目标阅卷页面内的阅卷插件。</span></div><div className="desktop-accent-picker" role="group" aria-label="界面强调色">{accentOptions.map((option) => <button key={option.value} className={preferences.accent === option.value ? "active" : ""} aria-pressed={preferences.accent === option.value} onClick={() => onPreferencesChange({ accent: option.value })}><i style={{ background: option.color }} /><span>{option.label}</span>{preferences.accent === option.value && <Check size={13} />}</button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>Windows 11 优先使用原生 Mica；不支持时自动保持不透明浅灰回退。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => onPreferencesChange({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>动效强度</strong><span>动效集中在页面切换、状态变化和关键操作反馈，不改变控件尺寸。</span></div><div className="desktop-font-size-picker prism-motion-picker" role="group" aria-label="动效强度">{motionOptions.map((option) => <button key={option.value} className={preferences.motionIntensity === option.value ? "active" : ""} aria-pressed={preferences.motionIntensity === option.value} onClick={() => onPreferencesChange({ motionIntensity: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block prism-range-grid"><label><span>透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => onPreferencesChange({ surfaceOpacity: Number(event.target.value) })} /><output>{preferences.surfaceOpacity}%</output></label><label><span>模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => onPreferencesChange({ blurStrength: Number(event.target.value) })} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色模式，透明与模糊不生效；切换为 Mica 或 Acrylic 后启用。</p> : <p className="desktop-setting-hint">透明度与模糊作用于整个页面（侧栏、页头、内容卡片与表格），向下拖动可透出背景光斑。</p>}</div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体大小</strong><span>按屏幕尺寸和阅读习惯选择，不会缩放网页答卷。</span></div><div className="desktop-font-size-picker" role="group" aria-label="界面字体大小">{fontOptions.map((option) => <button key={option.value} className={preferences.fontSize === option.value ? "active" : ""} aria-pressed={preferences.fontSize === option.value} onClick={() => onPreferencesChange({ fontSize: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体族</strong><span>只使用本机已经安装的字体；未安装时会自动按字体栈回退，不会影响程序启动。</span></div><div className="desktop-font-family-picker" role="group" aria-label="界面字体族">{fontFamilyOptions.map((option) => <button key={option.value} className={preferences.fontFamily === option.value ? "active" : ""} aria-pressed={preferences.fontFamily === option.value} onClick={() => onPreferencesChange({ fontFamily: option.value })} style={{ fontFamily: fontFamilyStacks[option.value] }}><strong>{option.preview}</strong><span>{option.label} · {option.description}</span></button>)}</div></div>
-      <div className="desktop-typography-grid">
-        <label><span>正文粗细</span><select value={preferences.fontWeight} onChange={(event) => onPreferencesChange({ fontWeight: Number(event.target.value) as DesktopFontWeight })}>{fontWeightOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-        <label><span>等宽字体</span><select value={preferences.monoFontFamily} onChange={(event) => onPreferencesChange({ monoFontFamily: event.target.value as UiMonoFontFamily })}>{monoFontOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.description}</option>)}</select></label>
-        <label><span>细节缩放</span><input type="range" min="0.9" max="1.2" step="0.05" value={preferences.fontScale} onChange={(event) => onPreferencesChange({ fontScale: Number(event.target.value) })} /><output>{Math.round(preferences.fontScale * 100)}%</output></label>
-        <label><span>正文行高</span><input type="range" min="1.3" max="1.9" step="0.05" value={preferences.lineHeight} onChange={(event) => onPreferencesChange({ lineHeight: Number(event.target.value) })} /><output>{preferences.lineHeight.toFixed(2)}</output></label>
-        <label><span>字间距</span><input type="range" min="-0.02" max="0.06" step="0.01" value={preferences.letterSpacing} onChange={(event) => onPreferencesChange({ letterSpacing: Number(event.target.value) })} /><output>{preferences.letterSpacing > 0 ? "+" : ""}{preferences.letterSpacing.toFixed(2)}em</output></label>
+    <div className="desktop-settings-toolbar">
+      <div className="desktop-settings-tabs" role="tablist" aria-label="应用设置分类">
+        <button type="button" role="tab" aria-selected={settingsTab === "all"} className={settingsTab === "all" ? "active" : ""} onClick={() => setSettingsTab("all")}>全部设置</button>
+        <button type="button" role="tab" aria-selected={settingsTab === "workspace"} className={settingsTab === "workspace" ? "active" : ""} onClick={() => setSettingsTab("workspace")}>工作区与安全</button>
+        <button type="button" role="tab" aria-selected={settingsTab === "appearance"} className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}>轻奢外观与字体</button>
+        <button type="button" role="tab" aria-selected={settingsTab === "notifications"} className={settingsTab === "notifications" ? "active" : ""} onClick={() => setSettingsTab("notifications")}>通知与声音</button>
       </div>
-      <div className="desktop-font-preview" style={{ fontFamily: fontFamilyStacks[preferences.fontFamily], fontWeight: preferences.fontWeight, lineHeight: preferences.lineHeight, letterSpacing: `${preferences.letterSpacing}em` }}><div><span>字体实时预览</span><strong>衡准自动改卷工作台</strong><p>高中物理 · 评分标准 · Newton's second law: F = ma</p></div><code style={{ fontFamily: monoFontStacks[preferences.monoFontFamily] }}>score = 8 / 10</code></div>
-      <div className="desktop-form-actions desktop-typography-actions"><button className="desktop-secondary-action" onClick={() => onPreferencesChange({ fontFamily: "noto-sans-sc", monoFontFamily: "cascadia", fontWeight: 500, fontScale: 1.1, lineHeight: 1.5, letterSpacing: 0 })}><RotateCcw size={14} />恢复字体默认</button><span className="desktop-setting-hint">字体设置会同时作用于工作台和网页中的衡准控制插件；答卷网页自身的字体不被修改。</span></div>
-      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>界面密度</strong><span>控制页面留白和列表行高，字体大小保持不变。</span></div><div className="desktop-segment-control" role="group" aria-label="界面密度"><button className={preferences.density === "comfortable" ? "active" : ""} aria-pressed={preferences.density === "comfortable"} onClick={() => onPreferencesChange({ density: "comfortable" })}>舒适</button><button className={preferences.density === "compact" ? "active" : ""} aria-pressed={preferences.density === "compact"} onClick={() => onPreferencesChange({ density: "compact" })}>紧凑</button></div></div>
-      <label className="desktop-setting-switch"><div><strong>减少界面动效</strong><span>关闭状态脉冲和非必要过渡，适合长时间阅卷；也会自动跟随 Windows 的减少动态效果设置。</span></div><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => onPreferencesChange({ reduceMotion: event.target.checked })} /><i /></label>
-      <div className="prism-preview-card" data-material={preferences.materialMode} data-motion={preferences.motionIntensity}><div className="prism-preview-sheen" /><div><span>实时预览</span><strong>晶透工作台 · Prism Mica</strong><p>页面内容保持近乎不透明，导航与浮层保留适度材质层次。</p></div><div className="prism-preview-actions"><i /><i /><i /></div></div>
-    </section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>工作区</span><h2>启动与任务信息</h2></div></div>
+    </div>
+    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>工作区</span><h2>启动与任务信息</h2></div><span className="desktop-status-label locked">核心运行</span></div>
       <label className="desktop-setting-switch"><div><strong>显示实时任务消息</strong><span>在当前批改页面顶部展示最近四条流水线状态。</span></div><input type="checkbox" checked={preferences.showLiveMessages} onChange={(event) => onPreferencesChange({ showLiveMessages: event.target.checked })} /><i /></label>
       <label className="desktop-setting-switch"><div><strong>启动时打开默认阅卷网站</strong><span>关闭后保留嵌入式浏览器当前状态，只有手动操作才会导航。</span></div><input type="checkbox" checked={preferences.autoOpenStartUrl} onChange={(event) => onPreferencesChange({ autoOpenStartUrl: event.target.checked })} /><i /></label>
       <div className="desktop-setting-block">
         <div className="desktop-setting-copy">
-          <strong>阅卷平台预设</strong>
-          <span>一键切换智学网或睿芽网预设地址；切换后自动保存，点击下方「立即打开」即可载入。</span>
+          <strong>正式支持平台预设</strong>
+          <span>当前仅正式支持「智学网」阅卷流程；恢复默认预设后点击「立即打开」即可载入。</span>
         </div>
-        <div className="desktop-segment-control" role="group" aria-label="阅卷平台预设">
-          {START_URL_PRESETS.map((preset) => (
+        <div className="desktop-segment-control" role="group" aria-label="正式支持平台预设">
+          {OFFICIAL_START_URL_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
@@ -2775,7 +3260,7 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
               aria-pressed={activePreset === preset.id}
               onClick={() => handleSelectPreset(preset.id)}
             >
-              {preset.name}
+              {preset.name}（唯一正式支持）
             </button>
           ))}
         </div>
@@ -2783,7 +3268,7 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
       <div className="desktop-setting-block vertical">
         <div className="desktop-setting-copy">
           <strong>默认阅卷网站</strong>
-          <span>用于主页按钮和启用自动打开时的启动地址，支持自定义学校具体任务网址。</span>
+          <span>用于主页按钮和启用自动打开时的启动地址，支持填入学校实际的智学网具体任务网址。</span>
         </div>
         <div className="desktop-form-grid">
           <label className="wide">
@@ -2803,19 +3288,38 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
           {openMessage && <span className="desktop-setting-hint">{openMessage}</span>}
         </div>
         <div className="desktop-setting-hint">
-          {activePreset === "zhixue" && "当前匹配：智学网专用适配器（zhixue-grading），支持多小题逐题分步写分、提交与翻页。"}
-          {activePreset === "ruiya" && "当前匹配：睿芽云专用适配器（ruiya-grading），支持单题总分写入与提交后自动换卷。"}
-          {!activePreset && "当前为自定义地址，系统将根据访问域名自动匹配对应的专用或通用适配器。"}
+          {activePreset === "zhixue" && "当前匹配：智学网唯一正式适配器（zhixue-grading）— 仅自动写入最终总分、可选标“优”并提交翻页；无法获取学生姓名，人工复核需在智学网原生页手动改分。"}
+          {activePreset !== "zhixue" && "当前为自定义或非正式平台地址，系统未对该地址做正式阅卷流程验收。"}
         </div>
       </div>
-    </section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>网页插件</span><h2>浮动控制器</h2></div><span className="desktop-status-label locked">跟随全局配色</span></div>
+    </section>}
+    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>网页插件</span><h2>浮动控制器</h2></div><span className="desktop-status-label locked">跟随全局配色</span></div>
       <label className="desktop-setting-switch"><div><strong>在阅卷网页中显示插件</strong><span>隐藏后仍可从工作台控制批改流程。</span></div><input type="checkbox" checked={preferences.visible} onChange={(event) => onPreferencesChange({ visible: event.target.checked })} /><i /></label>
       <label className="desktop-setting-switch"><div><strong>插件默认折叠</strong><span>只保留标题栏，减少对答卷和评分区的遮挡。</span></div><input type="checkbox" checked={preferences.defaultCollapsed} onChange={(event) => onPreferencesChange({ defaultCollapsed: event.target.checked })} /><i /></label>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => onPreferencesChange({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => onPreferencesChange({ position: "bottom-right" })}>右下角</button></div></div>
       <label className="desktop-setting-switch"><div><strong>开始批改前再次确认</strong><span>同时作用于工作台和网页插件，防止误触后提交真实分数。</span></div><input type="checkbox" checked={preferences.confirmBeforeStart} onChange={(event) => onPreferencesChange({ confirmBeforeStart: event.target.checked })} /><i /></label>
-    </section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>系统通知</span><h2>Windows 关键信息提示</h2></div><span className="desktop-status-label active">即时生效</span></div>
+    </section>}
+    {showAppearance && <section className="desktop-section"><div className="desktop-section-heading"><div><span>外观</span><h2>界面显示</h2></div><span className="desktop-status-label active">即时生效</span></div>
+      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>强调色</strong><span>同步应用到工作台和目标阅卷页面内的阅卷插件。</span></div><div className="desktop-accent-picker" role="group" aria-label="界面强调色">{accentOptions.map((option) => <button key={option.value} className={preferences.accent === option.value ? "active" : ""} aria-pressed={preferences.accent === option.value} onClick={() => onPreferencesChange({ accent: option.value })}><i style={{ background: option.color }} /><span>{option.label}</span>{preferences.accent === option.value && <Check size={13} />}</button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>Windows 11 优先使用原生 Mica；不支持时自动保持不透明浅灰回退。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => onPreferencesChange({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>动效强度</strong><span>动效集中在页面切换、状态变化和关键操作反馈，不改变控件尺寸。</span></div><div className="desktop-font-size-picker prism-motion-picker" role="group" aria-label="动效强度">{motionOptions.map((option) => <button key={option.value} className={preferences.motionIntensity === option.value ? "active" : ""} aria-pressed={preferences.motionIntensity === option.value} onClick={() => onPreferencesChange({ motionIntensity: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block prism-range-grid"><label><span>透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => onPreferencesChange({ surfaceOpacity: Number(event.target.value) })} /><output>{preferences.surfaceOpacity}%</output></label><label><span>模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => onPreferencesChange({ blurStrength: Number(event.target.value) })} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色模式，透明与模糊不生效；切换为 Mica 或 Acrylic 后启用。</p> : <p className="desktop-setting-hint">透明度与模糊作用于整个页面（侧栏、页头、内容卡片与表格），向下拖动可透出背景光斑。</p>}</div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体大小</strong><span>按屏幕尺寸和阅读习惯选择，不会缩放网页答卷。</span></div><div className="desktop-font-size-picker" role="group" aria-label="界面字体大小">{fontOptions.map((option) => <button key={option.value} className={preferences.fontSize === option.value ? "active" : ""} aria-pressed={preferences.fontSize === option.value} onClick={() => onPreferencesChange({ fontSize: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体族</strong><span>只使用本机已经安装的字体；未安装时会自动按字体栈回退，不会影响程序启动。</span></div><div className="desktop-font-family-picker" role="group" aria-label="界面字体族">{fontFamilyOptions.map((option) => <button key={option.value} className={preferences.fontFamily === option.value ? "active" : ""} aria-pressed={preferences.fontFamily === option.value} onClick={() => onPreferencesChange({ fontFamily: option.value })} style={{ fontFamily: fontFamilyStacks[option.value] }}><strong>{option.preview}</strong><span>{option.label} · {option.description}</span></button>)}</div></div>
+      <div className="desktop-typography-grid">
+        <label><span>正文粗细</span><select value={preferences.fontWeight} onChange={(event) => onPreferencesChange({ fontWeight: Number(event.target.value) as DesktopFontWeight })}>{fontWeightOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+        <label><span>等宽字体</span><select value={preferences.monoFontFamily} onChange={(event) => onPreferencesChange({ monoFontFamily: event.target.value as UiMonoFontFamily })}>{monoFontOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.description}</option>)}</select></label>
+        <label><span>细节缩放</span><input type="range" min="0.9" max="1.2" step="0.05" value={preferences.fontScale} onChange={(event) => onPreferencesChange({ fontScale: Number(event.target.value) })} /><output>{Math.round(preferences.fontScale * 100)}%</output></label>
+        <label><span>正文行高</span><input type="range" min="1.3" max="1.9" step="0.05" value={preferences.lineHeight} onChange={(event) => onPreferencesChange({ lineHeight: Number(event.target.value) })} /><output>{preferences.lineHeight.toFixed(2)}</output></label>
+        <label><span>字间距</span><input type="range" min="-0.02" max="0.06" step="0.01" value={preferences.letterSpacing} onChange={(event) => onPreferencesChange({ letterSpacing: Number(event.target.value) })} /><output>{preferences.letterSpacing > 0 ? "+" : ""}{preferences.letterSpacing.toFixed(2)}em</output></label>
+      </div>
+      <div className="desktop-font-preview" style={{ fontFamily: fontFamilyStacks[preferences.fontFamily], fontWeight: preferences.fontWeight, lineHeight: preferences.lineHeight, letterSpacing: `${preferences.letterSpacing}em` }}><div><span>字体实时预览</span><strong>衡准自动改卷工作台</strong><p>高中物理 · 评分标准 · Newton's second law: F = ma</p></div><code style={{ fontFamily: monoFontStacks[preferences.monoFontFamily] }}>score = 8 / 10</code></div>
+      <div className="desktop-form-actions desktop-typography-actions"><button className="desktop-secondary-action" onClick={() => onPreferencesChange({ fontFamily: "noto-sans-sc", monoFontFamily: "cascadia", fontWeight: 400, fontScale: 1, lineHeight: 1.5, letterSpacing: 0 })}><RotateCcw size={14} />恢复字体默认</button><span className="desktop-setting-hint">字体设置会同时作用于工作台和网页中的衡准控制插件；答卷网页自身的字体不被修改。</span></div>
+      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>界面密度</strong><span>控制页面留白和列表行高，字体大小保持不变。</span></div><div className="desktop-segment-control" role="group" aria-label="界面密度"><button className={preferences.density === "comfortable" ? "active" : ""} aria-pressed={preferences.density === "comfortable"} onClick={() => onPreferencesChange({ density: "comfortable" })}>舒适</button><button className={preferences.density === "compact" ? "active" : ""} aria-pressed={preferences.density === "compact"} onClick={() => onPreferencesChange({ density: "compact" })}>紧凑</button></div></div>
+      <label className="desktop-setting-switch"><div><strong>减少界面动效</strong><span>关闭状态脉冲和非必要过渡，适合长时间阅卷；也会自动跟随 Windows 的减少动态效果设置。</span></div><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => onPreferencesChange({ reduceMotion: event.target.checked })} /><i /></label>
+      <div className="prism-preview-card" data-material={preferences.materialMode} data-motion={preferences.motionIntensity}><div className="prism-preview-sheen" /><div><span>实时预览</span><strong>铂金光学检视台 · Prism Mica</strong><p>页面内容保持近乎不透明，导航与浮层保留适度材质层次。</p></div><div className="prism-preview-actions"><i /><i /><i /></div></div>
+    </section>}
+    {showNotifications && <section className="desktop-section"><div className="desktop-section-heading"><div><span>系统通知</span><h2>Windows 关键信息提示</h2></div><span className="desktop-status-label active">即时生效</span></div>
       <label className="desktop-setting-switch"><div><strong>启用 Windows 关键信息桌面通知</strong><span>在流水线需要人工复核、出现阻断暂停或整批完成等关键时刻，向 Windows 操作中心发送桌面通知横幅。</span></div><input type="checkbox" checked={preferences.windowsNotificationEnabled} onChange={(event) => onPreferencesChange({ windowsNotificationEnabled: event.target.checked })} /><i /></label>
       <label className="desktop-setting-switch"><div><strong>播放专属独特提示音</strong><span>使用晶透双重奏专属音频（而非 Windows 默认通用提示音），在后台静音或窗口最小化时清晰辨识。</span></div><input type="checkbox" checked={preferences.notificationSoundEnabled} onChange={(event) => onPreferencesChange({ notificationSoundEnabled: event.target.checked })} /><i /></label>
       <div className="desktop-setting-block vertical">
@@ -2864,9 +3368,9 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
         </div>
         <div className="desktop-setting-hint">仅在“答卷需存疑复核”、“流水线安全暂停/阻断”、“处理失败”以及“整批答卷批改完成”等关键节点发出提示，普通正常批改不打扰。</div>
       </div>
-    </section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>异常策略</span><h2>流水线保护</h2></div></div><div className="desktop-policy-list"><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div><div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听回环地址，并在启动时分配受保护端口</strong></div></div></section>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>安全边界</span><h2>进程隔离</h2></div></div><div className="desktop-callout"><ShieldCheck size={17} /><div><strong>目标网页仅运行站点插件</strong><p>模型 URL、API Key、评分模板和历史数据均由本地主进程与 API 服务持有，不注入真实阅卷网站的 JavaScript 上下文。</p></div></div></section>
+    </section>}
+    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>异常策略</span><h2>流水线保护</h2></div></div><div className="desktop-policy-list"><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div><div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听回环地址，并在启动时分配受保护端口</strong></div></div></section>}
+    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>安全边界</span><h2>进程隔离</h2></div></div><div className="desktop-callout"><ShieldCheck size={17} /><div><strong>目标网页仅运行站点插件</strong><p>模型 URL、API Key、评分模板和历史数据均由本地主进程与 API 服务持有，不注入真实阅卷网站的 JavaScript 上下文。</p></div></div></section>}
   </div>;
 }
 
@@ -2874,19 +3378,20 @@ function DesktopLoading({ label }: { label: string }) {
   return <div className="desktop-page-body"><div className="desktop-loading"><LoaderCircle className="spin" size={20} /><span>{label}</span></div></div>;
 }
 
-function DesktopPage({ route, browser, summary, template, preferences, onPreferencesChange, onBindTemplate }: {
+function DesktopPage({ route, browser, summary, template, preferences, diagOpen, onPreferencesChange, onBindTemplate }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
   template: TemplateContext | null;
   preferences: DesktopPreferences;
+  diagOpen: boolean;
   onPreferencesChange: (patch: Partial<DesktopPreferences>) => void;
   onBindTemplate: (templateId: string) => Promise<TemplateContext>;
 }) {
   switch (route.id) {
-    case "dashboard": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} />;
-    case "jobs": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} />;
-    case "job": return route.parameter === "new" ? <GuidedSetupPage browser={browser} /> : <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} />;
+    case "dashboard": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} />;
+    case "jobs": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} />;
+    case "job": return route.parameter === "new" ? <GuidedSetupPage browser={browser} /> : <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} />;
     case "templates": return <TemplatesPage template={template} onBindTemplate={onBindTemplate} />;
     case "template": return route.parameter === "new" ? <TemplateCreatePage /> : <TemplateDetailPage templateId={route.parameter} />;
     case "history": return <HistoryPage browser={browser} />;
@@ -2902,6 +3407,7 @@ function DesktopPage({ route, browser, summary, template, preferences, onPrefere
 export default function DesktopApp() {
   const [route, setRoute] = useState(() => parseDesktopRoute(window.location.pathname));
   const [preferences, setPreferences] = useState<DesktopPreferences>(readDesktopPreferences);
+  const [diagOpen, setDiagOpen] = useState(false);
   const startupNavigationStarted = useRef(false);
   const systemReducedMotion = useSystemReducedMotion();
   const { browser, summary } = useElectronState();
@@ -3023,15 +3529,37 @@ export default function DesktopApp() {
     "--desktop-line-height": String(preferences.lineHeight),
     "--desktop-letter-spacing": `${preferences.letterSpacing}em`
   } as CSSProperties;
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
+  useEffect(() => {
+    let active = true;
+    const refreshPending = async () => {
+      try {
+        const data = await api<{ records: Array<{ record: GradingHistoryRecord }> }>("/api/history-records?limit=200&summary=true");
+        if (!active) return;
+        setPendingReviewCount((data.records ?? []).filter((row) => isRecordPendingHumanReview(row.record)).length);
+      } catch {
+        // Ignore transient fetch failure for badge counter.
+      }
+    };
+    void refreshPending();
+    const onUpdated = () => { void refreshPending(); };
+    window.addEventListener("hengzhun:history-updated", onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("hengzhun:history-updated", onUpdated);
+    };
+  }, [summary.processed]);
+
   const reduceMotion = preferences.reduceMotion || systemReducedMotion || preferences.motionIntensity === "off";
   return <div className={browserPage ? "desktop-shell browser-active" : "desktop-shell"} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
-    <DesktopSidebar route={route} browser={browser} />
+    <DesktopTopChrome route={route} browser={browser} pendingReviewCount={pendingReviewCount} diagOpen={diagOpen} onDiagOpenChange={setDiagOpen} />
     <main className="desktop-main">
       {!workbenchPage && <PageHeader route={route} browser={browser} />}
       {templateError && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
       <div className="desktop-route-stage">
-        <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} />
+        <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} />
       </div>
     </main>
+    <DesktopTelemetryBar browser={browser} summary={summary} />
   </div>;
 }

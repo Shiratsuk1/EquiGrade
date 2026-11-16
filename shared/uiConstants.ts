@@ -18,24 +18,24 @@ export const uiMonoFontFamilies: UiMonoFontFamily[] = ["cascadia", "consolas", "
 export const uiFontWeights = [400, 500, 600, 700] as const;
 
 export const pluginThemes: Record<PluginAccent, { accent: string; hover: string; soft: string; ring: string }> = {
-  teal: { accent: "#13a8a2", hover: "#0d8c88", soft: "#e8f8f6", ring: "rgba(19,168,162,.14)" },
-  blue: { accent: "#397fe8", hover: "#2868c9", soft: "#edf4ff", ring: "rgba(57,127,232,.14)" },
-  green: { accent: "#2d8b68", hover: "#237255", soft: "#eaf6f0", ring: "rgba(45,139,104,.14)" },
-  graphite: { accent: "#4f6572", hover: "#394d59", soft: "#edf2f4", ring: "rgba(79,101,114,.14)" }
+  teal: { accent: "#0ca678", hover: "#099268", soft: "rgba(12,166,120,.10)", ring: "rgba(12,166,120,.16)" },
+  blue: { accent: "#3b5bdb", hover: "#2b4acb", soft: "rgba(59,91,219,.10)", ring: "rgba(59,91,219,.16)" },
+  green: { accent: "#12b886", hover: "#0ca678", soft: "rgba(18,184,134,.10)", ring: "rgba(18,184,134,.16)" },
+  graphite: { accent: "#334155", hover: "#1e293b", soft: "rgba(51,65,85,.10)", ring: "rgba(51,65,85,.16)" }
 };
 
 export const pluginFontStacks: Record<UiFontFamily, string> = {
-  system: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", Arial, sans-serif',
-  inter: 'Inter, "Segoe UI Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
-  "noto-sans-sc": '"Noto Sans SC", "Noto Sans CJK SC", "Segoe UI", "Microsoft YaHei UI", sans-serif',
-  "source-han-sans": '"Source Han Sans SC", "思源黑体", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
-  "microsoft-yahei": '"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif'
+  system: '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  inter: '"Segoe UI Variable Text", Inter, "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  "noto-sans-sc": '"Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif',
+  "source-han-sans": '"Segoe UI Variable Text", "Source Han Sans SC", "思源黑体", "Noto Sans SC", "Microsoft YaHei UI", sans-serif',
+  "microsoft-yahei": '"Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif'
 };
 
 export const pluginMonoFontStacks: Record<UiMonoFontFamily, string> = {
-  cascadia: '"Cascadia Code", "Cascadia Mono", Consolas, monospace',
-  consolas: 'Consolas, "Cascadia Mono", monospace',
-  system: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+  cascadia: '"Cascadia Code", "Cascadia Mono", "Noto Sans SC", Consolas, monospace',
+  consolas: 'Consolas, "Cascadia Mono", "Noto Sans SC", monospace',
+  system: 'ui-monospace, "Cascadia Code", Consolas, "Noto Sans SC", monospace'
 };
 
 /** 流水线阶段的中文标签（插件悬浮窗与桌面端共用）。 */

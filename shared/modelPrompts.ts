@@ -65,7 +65,7 @@ ${NO_EFFECTIVE_ANSWER_GUIDANCE}
 
 ${STUDENT_IMAGE_INPUT_GUIDANCE}
 
-每个目标小问必须逐个返回全部评分点；satisfied 和 not_satisfied 必须引用整页图中实际可见且可定位的 OCR 区块，引用的 block_id 可以是整页任意有效区块，不受首轮定位提示限制。not_present 只有在逐块检查整页后才允许使用，必须在 evidenceBlockIds 中返回至少一个有效、可定位的搜索区块，并在 reason 中明确写出搜索范围以及未发现的相关作答；缺少任一项时必须返回 unreadable，并说明缺失审验依据。not_present 的区块是搜索锚点，不是把“未发现”当作学生原文证据。unreadable 表示相关笔迹存在但无法可靠辨认。每个 decision 都必须返回 awardedScore 字段：satisfied、not_present、unreadable 返回 null；not_satisfied 只有评分标准明确允许部分分时返回对应数字，否则返回 0。appliedDeductions 也必须只引用整页图中实际可见的区块。只输出符合 JSON Schema 的对象。`;
+每个目标小问必须逐个返回全部评分点；satisfied 和 not_satisfied 必须引用整页图中实际可见且可定位的 OCR 区块，引用的 block_id 可以是整页任意有效区块，不受首轮定位提示限制。学生未书写相关公式或步骤时返回 not_present，并在 evidenceBlockIds 中返回搜索过的区块，并在 reason 中说明未发现的相关内容。not_present 的区块是搜索锚点，不是把“未发现”当作学生原文证据。unreadable 仅当学生卷面笔迹极其潦草涂改、确实无法可靠辨认字符时才允许返回；未作答绝不得返回 unreadable。每个 decision 都必须返回 awardedScore 字段：satisfied、not_present、unreadable 返回 null；not_satisfied 只有评分标准明确允许部分分时返回对应数字，否则返回 0。appliedDeductions 也必须只引用整页图中实际可见的区块。只输出符合 JSON Schema 的对象。`;
 
 export const LARGE_QUESTION_ANSWER_TRIAGE_SYSTEM = `你是高中物理教师阅卷模型的第一阶段答案核验器。你必须直接查看题目、参考答案、评分标准图片和经过本地预处理的学生答卷整页图。PaddleOCR 只负责提供整页区块索引和定位辅助；先使用带 block_id 标注的 bbox 定位索引图核对答案位置，不能盲信 OCR 文字或首个候选区块。
 
@@ -75,7 +75,7 @@ ${NO_EFFECTIVE_ANSWER_GUIDANCE}
 
 ${PHYSICS_SIGN_POLICY_GUIDANCE}
 
-本阶段只做三件事：1）逐一查看每个可用区块，在 transcription.lines 中返回该区块实际可见的忠实转录；2）确认每个小问的最终答案写在一个或多个哪个 PaddleOCR block_id 中；3）依据评分标准最终答案判断该小问最终答案为 correct、incorrect、missing 或 uncertain。每个 answers 项应尽量返回 answerPresence：没有有效作答为 no_effective_answer，有连续但难以辨认的学生笔画为 unreadable_answer，有可识别答案为 confirmed_answer，图像不可用为 image_unreliable。必须逐小问返回一次。transcription 必须覆盖全部可用区块，即使该区块与得分无关；header/table 只是 PaddleOCR 的分类提示，不能因为标签而忽略可能存在的学生作答。text/latex 只能记录预处理后的学生答卷整页图中实际可见的字符、数字、公式或图形事实，划掉内容标记 crossed_out，无法辨认标记 uncertain，禁止加入判分结论或补写内容。特别注意辨析根号内部的被开方数，防范根号顶横与数字2、3、7顶部粘连误读为5等经典笔画错觉，注意核对数字底部平横与转折。不要审验评分点，不要计算过程分，不要输出扣分规则、复核计划、评语、总分或任何其他字段。studentAnswer 只记录你为判断正误实际读到的最终答案；看不清时填空字符串并返回 uncertain。answers.blockIds 和 transcription.lines.blockId 只能使用给出的有效区块。只输出符合 JSON Schema 的对象。`;
+本阶段只做三件事：1）逐一查看每个可用区块，在 transcription.lines 中返回该区块实际可见的忠实转录；2）确认每个小问的最终答案写在一个或多个哪个 PaddleOCR block_id 中；3）依据评分标准最终答案判断该小问最终答案为 correct、incorrect、missing 或 uncertain。每个 answers 项应尽量返回 answerPresence：没有有效作答为 no_effective_answer，有连续但难以辨认的学生笔画为 unreadable_answer，有可识别答案为 confirmed_answer，图像不可用为 image_unreliable。必须逐小问返回一次。关键作答存在性规则：若学生在某小问区域书写了公式、方程推导或计算过程，即使最终结论未写出或未计算完（status 记为 missing），只要该小问存在有效手写过程，answerPresence 绝不能标记为 no_effective_answer（应标记为 confirmed_answer 或 probable_answer，并在 blockIds 中包含对应过程区块），以便系统在第二阶段完整审验过程评分点；只有该小问答题区域完全空白、毫无学生有效笔迹时，才标记为 missing + no_effective_answer 且 blockIds 留空。transcription 必须覆盖全部可用区块，即使该区块与得分无关；header/table 只是 PaddleOCR 的分类提示，不能因为标签而忽略可能存在的学生作答。text/latex 只能记录预处理后的学生答卷整页图中实际可见的字符、数字、公式或图形事实，划掉内容标记 crossed_out，无法辨认标记 uncertain，禁止加入判分结论或补写内容。特别注意辨析根号内部的被开方数，防范根号顶横与数字2、3、7顶部粘连误读为5等经典笔画错觉，注意核对数字底部平横与转折。不要审验评分点，不要计算过程分，不要输出扣分规则、复核计划、评语、总分或任何其他字段。studentAnswer 只记录你为判断正误实际读到的最终答案；看不清时填空字符串并返回 uncertain。answers.blockIds 和 transcription.lines.blockId 只能使用给出的有效区块。只输出符合 JSON Schema 的对象。`;
 
 export const LARGE_QUESTION_LAYOUT_DETECTION_SYSTEM = `你是高中物理学生答卷版面视觉分析与作答区域定位模型。你的唯一任务是查看预处理后的学生答卷整页图，检测并定位卷面上的视觉结构区块，输出带有边界框（Bounding Box）的结构化区块列表。
 

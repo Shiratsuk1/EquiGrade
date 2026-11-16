@@ -22,6 +22,7 @@ export interface StartUrlPreset {
   url: string;
   description: string;
   adapterId: string;
+  official: boolean;
 }
 
 export const START_URL_PRESETS: readonly StartUrlPreset[] = [
@@ -29,17 +30,23 @@ export const START_URL_PRESETS: readonly StartUrlPreset[] = [
     id: "zhixue",
     name: "智学网",
     url: ZHIXUE_DEFAULT_START_URL,
-    description: "智学网个人阅卷页（多小题分布写分、提交与翻页）",
-    adapterId: "zhixue-grading"
+    description: "当前唯一正式支持平台：智学网个人阅卷页（总分自动写入、可选“优”标记、提交校验与自动下一份）",
+    adapterId: "zhixue-grading",
+    official: true
   },
   {
     id: "ruiya",
-    name: "睿芽网",
+    name: "睿芽网（未完成正式适配）",
     url: RUIYA_DEFAULT_START_URL,
-    description: "睿芽考试服务云阅卷页（单题总分写入与自动进入下一份）",
-    adapterId: "ruiya-grading"
+    description: "历史实验预留配置，未经真实环境验收，当前不作为正式支持平台",
+    adapterId: "ruiya-grading",
+    official: false
   }
 ] as const;
+
+export const OFFICIAL_START_URL_PRESETS: readonly StartUrlPreset[] = START_URL_PRESETS.filter(
+  (preset) => preset.official
+);
 
 export type StartUrlStorage = {
   getItem(key: string): string | null;

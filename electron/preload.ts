@@ -22,6 +22,13 @@ function subscribe<T>(channel: string, callback: (payload: T) => void) {
 const apiTokenArgument = process.argv.find((value) => value.startsWith("--hengzhun-api-token="));
 const apiToken = apiTokenArgument?.slice("--hengzhun-api-token=".length) ?? "";
 
+// Only the explicitly enabled, isolated inspection window receives this argument.
+// Seed before React mounts so its normal startup effect cannot navigate to a real site.
+if (process.argv.includes("--hengzhun-ui-inspection") && !localStorage.getItem("hengzhun.uiInspectionInitialized")) {
+  localStorage.setItem("hengzhun.desktopPreferences", JSON.stringify({ autoOpenStartUrl: false, windowsNotificationEnabled: false, notificationSoundEnabled: false, reduceMotion: true, motionIntensity: "off" }));
+  localStorage.setItem("hengzhun.uiInspectionInitialized", "1");
+}
+
 contextBridge.exposeInMainWorld("electronHost", {
   isElectron: true,
   version: process.versions.electron,

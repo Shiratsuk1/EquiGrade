@@ -12,6 +12,7 @@ import type {
   ModelSetupStatus,
   PipelineControl,
   PipelineDryRunOptions,
+  PipelineSubmissionRecordInput,
   PipelineTaskSelection,
   PipelineTemplateContext,
   PluginDiagnosticRequest,
@@ -34,6 +35,7 @@ import {
 import { EmbeddedBrowserSession } from "./browserSession.js";
 import { PipelineTaskStore, type PersistedPipelineTaskSelection } from "./sessionPersistence.js";
 import { configureStableUserData } from "./userData.js";
+import { readUiInspectionOptions, startUiInspection } from "./uiInspection.js";
 
 app.commandLine.appendSwitch("disable-gpu-sandbox");
 
@@ -41,6 +43,8 @@ if (process.platform === "win32") {
   app.setAppUserModelId("com.hengzhun.physics-grading");
 }
 
+const uiInspection = readUiInspectionOptions(process.env, app.isPackaged);
+if (uiInspection) app.setPath("appData", path.join(uiInspection.directory, "profile"));
 const userDataConfiguration = configureStableUserData(app);
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
@@ -116,6 +120,7 @@ async function reportStartupFailure(error: unknown) {
   recordStartupLog("工作台启动失败", error);
   await startupLogQueue;
   const logPath = startupLogPath();
+  if (uiInspection) { app.exit(1); return; }
   try {
     dialog.showErrorBox(
       "衡准工作台无法启动",
@@ -336,6 +341,8 @@ async function waitForHostServer() {
 
 function createWindow() {
   const window = new BrowserWindow({
+    show: !uiInspection,
+    skipTaskbar: Boolean(uiInspection),
     width: 1560,
     height: 960,
     minWidth: 1180,
@@ -346,7 +353,7 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(currentDirectory, "preload.cjs"),
-      additionalArguments: [`--hengzhun-api-token=${localApiToken}`],
+      additionalArguments: [`--hengzhun-api-token=${localApiToken}`, ...(uiInspection ? ["--hengzhun-ui-inspection"] : [])],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -357,7 +364,8 @@ function createWindow() {
   browserSession = new EmbeddedBrowserSession({
     window,
     preloadPath: path.join(currentDirectory, "targetPreload.cjs"),
-    homeUrl: DEFAULT_START_URL
+    homeUrl: uiInspection ? `${localBaseUrl()}/zhixue-mock` : DEFAULT_START_URL,
+    offscreenRendering: Boolean(uiInspection)
   });
   browserSession.view.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 
@@ -580,6 +588,7 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
   imageDataUrl: string;
   studentId?: string;
   fileName?: string;
+  sourceContext?: Record<string, unknown>;
 }) => {
   const session = requireBrowserSession();
   if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许提交答卷图像");
@@ -604,6 +613,7 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
   if (payload.sourcePageKey) form.append("sourcePageKey", payload.sourcePageKey);
   if (payload.studentId) form.append("studentId", payload.studentId);
   if (payload.fileName) form.append("fileName", payload.fileName);
+  if (payload.sourceContext) form.append("sourceContext", JSON.stringify(payload.sourceContext));
   form.append("image", blob, payload.fileName || `${payload.imageHash}.png`);
   const response = await fetch(`http://127.0.0.1:${apiPort}/api/pipeline/grade`, {
     method: "POST",
@@ -613,6 +623,37 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
   const body = await response.json().catch(() => ({})) as { error?: string; [key: string]: unknown };
   if (!response.ok) throw new Error(body.error || `批改服务返回 ${response.status}`);
   return body;
+});
+
+ipcMain.handle("pipeline:record-submission", async (event, payload: PipelineSubmissionRecordInput) => {
+  const session = requireBrowserSession();
+  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许写入站点提交状态");
+  if (!payload?.resultId) return null;
+  const response = await fetch(`http://127.0.0.1:${apiPort}/api/history-records/${encodeURIComponent(payload.resultId)}/site-submission`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hengzhun-Token": localApiToken
+    },
+    body: JSON.stringify(payload)
+  });
+  return response.ok ? await response.json().catch(() => null) : null;
+});
+
+ipcMain.handle("pipeline:discard-unsubmitted", async (event, payload: { resultId?: string }) => {
+  const session = requireBrowserSession();
+  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许清理未提交记录");
+  const resultId = payload?.resultId?.trim();
+  if (!resultId) return null;
+  const response = await fetch(`http://127.0.0.1:${apiPort}/api/history-records`, {
+    method: "DELETE",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Hengzhun-Token": localApiToken
+    },
+    body: JSON.stringify({ ids: [resultId] })
+  });
+  return response.ok ? await response.json().catch(() => null) : null;
 });
 
 ipcMain.on("pipeline:event", (event, payload: Record<string, unknown>) => {
@@ -751,6 +792,9 @@ app.whenReady().then(async () => {
   await startPackagedServer();
   await waitForHostServer();
   createWindow();
+  if (uiInspection && hostWindow) {
+    await startUiInspection(uiInspection, hostWindow, () => requireBrowserSession().view, () => app.quit());
+  }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
