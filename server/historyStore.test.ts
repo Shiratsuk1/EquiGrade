@@ -830,4 +830,200 @@ describe("aggregated history record queries", () => {
       expect(store.getShardCacheSizeForTests()).toBeLessThanOrEqual(16);
     });
   });
+
+  it("isolates corrupted shard blast radius so healthy templates stay writable, and supports quarantine + backup recovery", async () => {
+    await withTempStore(async (store) => {
+      const tplBad = await saveSampleRecord(store, { resultId: "bad-tpl-res-1" });
+      const tplHealthy = await saveSampleRecord(store, { resultId: "healthy-tpl-res-1" });
+      const badShardPath = path.join(tempDirectory, "history-records", `${tplBad.summary.id}.json`);
+      const corruptedBody = "{truncated-during-power-loss";
+      await writeFile(badShardPath, corruptedBody, "utf8");
+
+      // Healthy template mutations MUST NOT be blocked by unrelated corrupted shard.
+      const reviewed = await store.updateHistoryRecordHumanReview({
+        recordId: "healthy-tpl-res-1",
+        review: { status: "confirmed_ai", reviewNote: "健康模板不受坏分片影响" }
+      });
+      expect(reviewed?.record.humanReview?.status).toBe("confirmed_ai");
+
+      const submitted = await store.updateHistoryRecordSiteSubmission({
+        recordId: "healthy-tpl-res-1",
+        submission: { status: "submitted_verified", submittedScore: 1, submittedMaxScore: 2 }
+      });
+      expect(submitted?.record.siteSubmission?.status).toBe("submitted_verified");
+
+      // Health report accurately identifies the damaged shard and its valid backup.
+      const health = await store.inspectHistoryStorageHealth();
+      expect(health.indexHealthy).toBe(true);
+      expect(health.degradedShards).toHaveLength(1);
+      expect(health.degradedShards[0]).toMatchObject({
+        templateId: tplBad.summary.id,
+        hasValidBackup: true,
+        backupRecordCount: 1
+      });
+
+      // Quarantine corrupted shard (preserving forensic evidence) and recover from backup.
+      const recovery = await store.quarantineAndRecoverCorruptedShard(tplBad.summary.id);
+      expect(recovery.status).toBe("recovered_from_backup");
+      expect(recovery.restoredRecordCount).toBe(1);
+      expect(recovery.quarantinedPath).toBeTruthy();
+      expect(await readFile(recovery.quarantinedPath!, "utf8")).toBe(corruptedBody);
+
+      // Recovered template is immediately readable and writable again.
+      const recoveredDetail = await store.getTemplate(tplBad.summary.id);
+      expect(recoveredDetail?.records.map((r) => r.result.id)).toEqual(["bad-tpl-res-1"]);
+      const afterHealth = await store.inspectHistoryStorageHealth();
+      expect(afterHealth.degradedShards).toEqual([]);
+    });
+  });
+
+  it("auto-recovers corrupted top-level history.json index from backup while quarantining damaged file", async () => {
+    await withTempStore(async (store) => {
+      const saved = await saveSampleRecord(store, { resultId: "index-recover-res-1" });
+      const indexPath = path.join(tempDirectory, "history.json");
+      await writeFile(indexPath, "{corrupted-index-json", "utf8");
+
+      const templates = await store.listTemplates();
+      expect(templates.some((t) => t.id === saved.summary.id)).toBe(true);
+      const found = await store.findGradingRecord("index-recover-res-1");
+      expect(found?.templateId).toBe(saved.summary.id);
+    });
+  });
+
+  it("handles high-concurrency multi-template grading writes and reviews without losing records or leaving .tmp files", async () => {
+    await withTempStore(async (store) => {
+      const tplA = await saveSampleRecord(store, { resultId: "conc-a-0" });
+      const tplB = await saveSampleRecord(store, { resultId: "conc-b-0" });
+
+      const ops: Array<Promise<unknown>> = [];
+      for (let i = 1; i <= 15; i += 1) {
+        const target = i % 2 === 0 ? tplA : tplB;
+        const resultId = `conc-${i % 2 === 0 ? "a" : "b"}-${i}`;
+        ops.push(store.saveGradingRecord({
+          templateId: target.summary.id,
+          answerImage: {
+            buffer: Buffer.from(`png-bytes-${i}`),
+            originalname: `ans-${i}.png`,
+            mimetype: "image/png"
+          } as Express.Multer.File,
+          result: { ...target.result, id: resultId, studentId: `S-${i}` },
+          rubricSnapshot: target.rubric,
+          operationId: crypto.randomUUID()
+        }));
+      }
+      ops.push(store.updateHistoryRecordHumanReview({
+        recordId: "conc-a-0",
+        review: { status: "confirmed_ai", reviewNote: "并发复核" }
+      }));
+      ops.push(store.updateHistoryRecordSiteSubmission({
+        recordId: "conc-b-0",
+        submission: { status: "submitted_verified", submittedScore: 1, submittedMaxScore: 2 }
+      }));
+
+      await Promise.all(ops);
+
+      const detailA = await store.getTemplate(tplA.summary.id);
+      const detailB = await store.getTemplate(tplB.summary.id);
+      expect(detailA?.records).toHaveLength(8); // 1 initial + 7 even (2,4,6,8,10,12,14)
+      expect(detailB?.records).toHaveLength(9); // 1 initial + 8 odd (1,3,5,7,9,11,13,15)
+
+      const templates = await store.listTemplates();
+      expect(templates.find((t) => t.id === tplA.summary.id)?.gradingCount).toBe(8);
+      expect(templates.find((t) => t.id === tplB.summary.id)?.gradingCount).toBe(9);
+
+      const { readdir } = await import("node:fs/promises");
+      const shardFiles = await readdir(path.join(tempDirectory, "history-records"));
+      expect(shardFiles.some((name) => name.endsWith(".tmp"))).toBe(false);
+    });
+  });
+
+  it("safely migrates a large monolithic inline history.json with pre-migration backup and shrinks index size", async () => {
+    tempDirectory = await mkdtemp(path.join(os.tmpdir(), "hz-history-monolith-"));
+    process.env.APP_DATA_DIR = tempDirectory;
+    try {
+      const now = new Date().toISOString();
+      const makeHeavyRecord = (tplId: string, idx: number) => ({
+        id: `rec-${tplId}-${idx}`,
+        createdAt: now,
+        answerImage: {
+          id: `asset-${tplId}-${idx}`,
+          fileName: `ans-${idx}.png`,
+          mimeType: "image/png",
+          diskName: `answer-${idx}.png`,
+          url: `/api/history-assets/${tplId}/answer-${idx}.png`
+        },
+        result: {
+          id: `res-${tplId}-${idx}`,
+          studentId: `S-${idx}`,
+          fileName: `ans-${idx}.png`,
+          score: 2,
+          maxScore: 2,
+          status: "completed",
+          reviewReasons: [],
+          evidence: { lines: [], finalAnswers: [], ambiguities: [] },
+          subquestions: [],
+          metrics: { ruleCoverage: 1, evidenceTraceability: 1, autoDecisionRate: 1, ambiguityRate: 0, durationMs: 1 },
+          modelName: "teacher",
+          rubricVersion: 1,
+          ocrAudit: {
+            provider: "paddleocr",
+            model: "PaddleOCR-VL-1.6",
+            jobId: `job-${idx}`,
+            rawJsonl: "z".repeat(4_000),
+            markdownText: "m".repeat(2_000),
+            durationMs: 10
+          }
+        },
+        rubricSnapshot: smallRubric,
+        siteSubmission: { status: "not_submitted" },
+        humanReview: { status: "unreviewed" }
+      });
+
+      const monolithTemplates = [1, 2, 3].map((n) => ({
+        id: `monolith-tpl-${n}`,
+        title: `单体大模板-${n}`,
+        totalScore: 2,
+        builtIn: false,
+        createdAt: now,
+        updatedAt: now,
+        questionText: "题干",
+        referenceText: "标答",
+        rubric: smallRubric,
+        questionImages: [],
+        referenceImages: [],
+        records: Array.from({ length: 5 }, (_, idx) => makeHeavyRecord(`monolith-tpl-${n}`, idx))
+      }));
+
+      await writeFile(
+        path.join(tempDirectory, "history.json"),
+        JSON.stringify({ templates: monolithTemplates }, null, 2),
+        "utf8"
+      );
+
+      const store = await loadStore();
+      const healthBefore = await store.inspectHistoryStorageHealth();
+      expect(healthBefore.inlineTemplatesPendingMigration).toBe(3);
+
+      const migration = await store.migrateMonolithicHistoryToShards();
+      expect(migration.migratedTemplates).toBe(3);
+      expect(migration.migratedRecords).toBe(15);
+      expect(migration.backupPath).toBeTruthy();
+      expect(existsSync(migration.backupPath!)).toBe(true);
+      expect(migration.indexBytesAfter).toBeLessThan(migration.indexBytesBefore / 5);
+
+      const healthAfter = await store.inspectHistoryStorageHealth();
+      expect(healthAfter.inlineTemplatesPendingMigration).toBe(0);
+      expect(healthAfter.degradedShards).toEqual([]);
+
+      // Second invocation is an idempotent no-op.
+      const secondRun = await store.migrateMonolithicHistoryToShards();
+      expect(secondRun.migratedTemplates).toBe(0);
+
+      const listed = await store.listTemplates();
+      expect(listed.map((t) => t.gradingCount)).toEqual([5, 5, 5]);
+    } finally {
+      delete process.env.APP_DATA_DIR;
+      await rm(tempDirectory, { recursive: true, force: true });
+    }
+  });
 });

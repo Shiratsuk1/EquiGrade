@@ -5,9 +5,19 @@ import sharp from "sharp";
 import { robustPartitionedCrop } from "./robustPartitionedCrop.js";
 
 describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", () => {
-  const db = JSON.parse(fs.readFileSync(".data/history.json", "utf8"));
-  const t13 = db.templates.find((item: any) => item.id === "fa8f8055-aec7-4ec7-956e-9bb2be632cf8");
-  const t12 = db.templates.find((item: any) => item.id === "6e4e5525-1da2-4e42-a7d4-1aea3828b86b");
+  const historyIndexPath = ".data/history.json";
+  const db = fs.existsSync(historyIndexPath)
+    ? (() => {
+        try {
+          return JSON.parse(fs.readFileSync(historyIndexPath, "utf8"));
+        } catch {
+          return { templates: [] };
+        }
+      })()
+    : { templates: [] };
+  const templates: any[] = Array.isArray(db?.templates) ? db.templates : [];
+  const t13 = templates.find((item: any) => item.id === "fa8f8055-aec7-4ec7-956e-9bb2be632cf8");
+  const t12 = templates.find((item: any) => item.id === "6e4e5525-1da2-4e42-a7d4-1aea3828b86b");
 
   function loadTemplateRecords(templateId: string, inlineRecords?: any[]): any[] {
     if (Array.isArray(inlineRecords) && inlineRecords.length > 0) return inlineRecords;
@@ -25,6 +35,12 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
 
   const t13Records = loadTemplateRecords(t13?.id ?? "fa8f8055-aec7-4ec7-956e-9bb2be632cf8", t13?.records);
   const t12Records = loadTemplateRecords(t12?.id ?? "6e4e5525-1da2-4e42-a7d4-1aea3828b86b", t12?.records);
+  const q12BlankRecord = t12Records.find((r: any) => r.result?.studentId?.includes("1c6b8b64")) ?? t12Records[1];
+  const q13BlankRecord = t13Records.find((r: any) => r.result?.studentId?.includes("b30ee88c"));
+  const q13LatestRecord = t13Records[t13Records.length - 1];
+  const hasQ12Fixture = Boolean(t12 && q12BlankRecord?.answerImage?.diskName && fs.existsSync(path.join(".data/history-assets", t12.id, q12BlankRecord.answerImage.diskName)));
+  const hasQ13BlankFixture = Boolean(t13 && q13BlankRecord?.answerImage?.diskName && fs.existsSync(path.join(".data/history-assets", t13.id, q13BlankRecord.answerImage.diskName)));
+  const hasQ13LatestFixture = Boolean(t13 && q13LatestRecord?.answerImage?.diskName && fs.existsSync(path.join(".data/history-assets", t13.id, q13LatestRecord.answerImage.diskName)));
 
   const q13Blanks = [
     { subquestionId: "1", title: "(1) 选择题", coordinate: [116, 25, 292, 115] as [number, number, number, number] },
@@ -40,9 +56,9 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     { subquestionId: "sub_2_2", title: "第(2)空 第2小问", coordinate: [574, 180, 885, 670] as [number, number, number, number] }
   ];
 
-  it("【关键防御 1】：旧题留白未作答第 3 空绝对禁止借调第 2 空笔迹（错配率必须为 0）", async () => {
+  it.skipIf(!hasQ12Fixture)("【关键防御 1】：旧题留白未作答第 3 空绝对禁止借调第 2 空笔迹（错配率必须为 0）", async () => {
     // 动态定位第 3 空留白未作答但第 2 空有作答的典型答卷 (zhixue:1c6b8b64)
-    const rBlank = t12Records.find((r: any) => r.result?.studentId?.includes("1c6b8b64")) ?? t12Records[1];
+    const rBlank = q12BlankRecord;
     expect(rBlank).toBeDefined();
 
     const imgPath = path.join(".data/history-assets", t12.id, rBlank.answerImage.diskName);
@@ -61,9 +77,9 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     expect(res["sub_2_2"].left).toBeGreaterThanOrEqual(res["sub_2_1"].slotRight);
   });
 
-  it("【关键防御 2】：新题 Q13 考生留白未作答原长 l_0 绝对判空且不借调左侧 k 答案", async () => {
+  it.skipIf(!hasQ13BlankFixture)("【关键防御 2】：新题 Q13 考生留白未作答原长 l_0 绝对判空且不借调左侧 k 答案", async () => {
     // 动态定位考生 zhixue:b30ee88c (该卷 2_3 留白未作答)
-    const rBlank = t13Records.find((r: any) => r.result?.studentId?.includes("b30ee88c"));
+    const rBlank = q13BlankRecord;
     expect(rBlank).toBeDefined();
 
     const imgPath = path.join(".data/history-assets", t13.id, rBlank.answerImage.diskName);
@@ -82,9 +98,9 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     expect(res["2_3"].left).toBeGreaterThanOrEqual(res["2_2"].slotRight);
   });
 
-  it("【关键防御 3】：新题多行排布的垂直行间波谷分割，上下行墨迹相互侵入为 0", async () => {
+  it.skipIf(!hasQ13LatestFixture)("【关键防御 3】：新题多行排布的垂直行间波谷分割，上下行墨迹相互侵入为 0", async () => {
     // 针对 Q13 最新第 73 份答卷
-    const r73 = t13Records[t13Records.length - 1];
+    const r73 = q13LatestRecord;
     const imgPath = path.join(".data/history-assets", t13.id, r73.answerImage.diskName);
     const imgBuf = fs.readFileSync(imgPath);
 
@@ -109,8 +125,8 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     expect(graphBottom).toBeLessThanOrEqual(kBox.top + 2);
   });
 
-  it("【关键防御 4】：高分辨率与缩放等比例自适应，不写死绝对像素", async () => {
-    const r73 = t13Records[t13Records.length - 1];
+  it.skipIf(!hasQ13LatestFixture)("【关键防御 4】：高分辨率与缩放等比例自适应，不写死绝对像素", async () => {
+    const r73 = q13LatestRecord;
     const imgPath = path.join(".data/history-assets", t13.id, r73.answerImage.diskName);
     const origBuf = fs.readFileSync(imgPath);
     const origMeta = await sharp(origBuf).metadata();
@@ -127,6 +143,30 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     const origKRatio = origRes["2_2"].left / (origMeta.width ?? 942);
     const scaledKRatio = scaledRes["2_2"].left / scaledWidth;
     expect(Math.abs(origKRatio - scaledKRatio)).toBeLessThan(0.04);
+  });
+
+  it("【关键防御 6】：空 Buffer 与空配置数组快速短路返回空对象，且合成并排槽位留白绝不借调邻空墨迹", async () => {
+    expect(await robustPartitionedCrop(Buffer.alloc(0), q12Blanks)).toEqual({});
+    const blankRowBuf = await sharp({
+      create: { width: 600, height: 120, channels: 3, background: { r: 255, g: 255, b: 255 } }
+    })
+      .composite([{
+        input: Buffer.from(`<svg width="600" height="120"><line x1="80" y1="35" x2="150" y2="85" stroke="black" stroke-width="8"/></svg>`)
+      }])
+      .png()
+      .toBuffer();
+
+    expect(await robustPartitionedCrop(blankRowBuf, [])).toEqual({});
+
+    const res = await robustPartitionedCrop(blankRowBuf, [
+      { subquestionId: "left_filled", title: "左空有字", coordinate: [100, 200, 320, 800] },
+      { subquestionId: "right_blank", title: "右空留白", coordinate: [550, 200, 850, 800] }
+    ]);
+    expect(res["left_filled"].isBlank).toBe(false);
+    expect(res["left_filled"].totalSlotInk).toBeGreaterThan(20);
+    expect(res["right_blank"].isBlank).toBe(true);
+    expect(res["right_blank"].totalSlotInk).toBe(0);
+    expect(res["right_blank"].left).toBeGreaterThanOrEqual(res["left_filled"].slotRight);
   });
 
   it("【关键防御 5】：支持单通道灰度图与 RGBA 透明图，且重叠/贴边界坐标绝不抛出 RangeError 或越界", async () => {

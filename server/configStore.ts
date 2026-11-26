@@ -1,7 +1,7 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { atomicRenameWithRetry } from "./jsonFileCache.js";
+import { atomicWriteFile, readFileWithRetry } from "./jsonFileCache.js";
 import {
   DEFAULT_GRADING_MODE,
   DEFAULT_GRADING_WORKFLOW_VERSION,
@@ -57,6 +57,8 @@ const dataDirectory = process.env.APP_DATA_DIR
   : path.resolve(".data");
 const keyPath = path.join(dataDirectory, "master.key");
 const configPath = path.join(dataDirectory, "model-config.enc.json");
+const configBackupDirectory = path.join(dataDirectory, "config-backups");
+const configBackupPath = path.join(configBackupDirectory, "model-config.enc.bak.json");
 let configMutationQueue: Promise<unknown> = Promise.resolve();
 
 function mutateConfig<T>(operation: () => Promise<T>): Promise<T> {
@@ -96,15 +98,9 @@ async function getEncryptionKey(): Promise<Buffer> {
 }
 
 async function writeEncryptedConfigAtomic(config: StoredConfig): Promise<void> {
-  await mkdir(dataDirectory, { recursive: true });
   const encryptedJson = JSON.stringify(await encrypt(config));
-  const temporary = `${configPath}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, encryptedJson, { encoding: "utf8", mode: 0o600 });
-    await atomicRenameWithRetry(temporary, configPath);
-  } finally {
-    await rm(temporary, { force: true }).catch(() => undefined);
-  }
+  await atomicWriteFile(configPath, encryptedJson, { mode: 0o600, fsync: true });
+  await atomicWriteFile(configBackupPath, encryptedJson, { mode: 0o600, fsync: false }).catch(() => undefined);
 }
 
 async function encrypt(value: StoredConfig): Promise<EncryptedPayload> {
@@ -299,12 +295,47 @@ function withConfigDefaults(config: StoredConfig): StoredConfig {
   };
 }
 
-export async function readModelConfig(): Promise<ActiveModelConfig | null> {
+let configRecoveryInFlight: Promise<ActiveModelConfig | null> | null = null;
+
+async function tryRecoverModelConfigFromBackup(rawCorruptedContent: string): Promise<ActiveModelConfig | null> {
+  // Always validate master.key first so a damaged master.key is never masked by backup recovery.
+  await readValidatedEncryptionKey();
+  let backupRaw: string;
   try {
-    const payload = JSON.parse(await readFile(configPath, "utf8")) as EncryptedPayload;
-    return withConfigDefaults(await decrypt(payload));
+    backupRaw = await readFileWithRetry(configBackupPath);
+  } catch {
+    return null;
+  }
+  const backupPayload = JSON.parse(backupRaw) as EncryptedPayload;
+  const recovered = withConfigDefaults(await decrypt(backupPayload));
+  const quarantinePath = path.join(configBackupDirectory, `model-config.corrupt.${Date.now()}.json`);
+  await atomicWriteFile(quarantinePath, rawCorruptedContent, { mode: 0o600, fsync: true }).catch(() => undefined);
+  await atomicWriteFile(configPath, backupRaw, { mode: 0o600, fsync: true });
+  return recovered;
+}
+
+export async function readModelConfig(): Promise<ActiveModelConfig | null> {
+  let raw: string;
+  try {
+    raw = await readFileWithRetry(configPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const payload = JSON.parse(raw) as EncryptedPayload;
+    return withConfigDefaults(await decrypt(payload));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("主密钥文件长度无效")) {
+      throw error;
+    }
+    if (!configRecoveryInFlight) {
+      configRecoveryInFlight = tryRecoverModelConfigFromBackup(raw)
+        .catch(() => null)
+        .finally(() => { configRecoveryInFlight = null; });
+    }
+    const recovered = await configRecoveryInFlight;
+    if (recovered) return recovered;
     throw error;
   }
 }

@@ -432,4 +432,29 @@ describe("睿芽云页面适配器", () => {
     await expect(target.verifySubmission(payload)).rejects.toThrow("页面反馈分数与待写分数不一致");
     await expect(target.verifySubmission(payload)).rejects.toThrow("待校验分数与已写入分数不一致");
   });
+
+  it("does not roll back old paper value into a reused SPA input if Ruiya switches student during post-write wait", async () => {
+    const page = installPage();
+    page.scoreInput.value = "1";
+    const target = createRuiyaAdapter();
+    const preflight = await target.preflight();
+
+    page.scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") {
+        page.selectorMap["#hdMarkPic"]!.value = "student-next";
+        page.scoreInput.value = "2";
+      }
+      return true;
+    });
+
+    await expect(target.writeScore({
+      score: 1.5,
+      maxScore: 2,
+      segments: [],
+      expectedPageKey: preflight.pageKey
+    })).rejects.toThrow("睿芽云页面已经切换");
+
+    // Reused input now belonging to student-next MUST NOT be overwritten with student-1's previous value "1".
+    expect(page.scoreInput.value).toBe("2");
+  });
 });

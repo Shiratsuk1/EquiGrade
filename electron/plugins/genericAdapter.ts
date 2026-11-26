@@ -279,7 +279,9 @@ export function createGenericAdapter(manifest: AdapterManifest, selectors: Adapt
           message: "分数写入与回读成功，已恢复原值"
         };
       } finally {
-        if (input.isConnected !== false) {
+        const stillSamePage = (!preWritePageKey || currentPageKey() === preWritePageKey)
+          && (!preWritePageToken || currentPageToken() === preWritePageToken);
+        if (input.isConnected !== false && stillSamePage) {
           setInputValue(input, previous);
         }
       }

@@ -570,6 +570,15 @@ export function createRuiyaAdapter(): SiteAdapter {
     const preWritePageToken = currentPageToken(doc);
     let restored = false;
     const restore = async () => {
+      const currentDoc = gradingDocument();
+      const currentKey = currentDoc ? pageFingerprint(currentDoc) : undefined;
+      const currentToken = currentPageToken(currentDoc);
+      // 严禁在页面已经切换后向 SPA 复用的下一份输入框回写旧卷原值（防串卷）。
+      if (!currentDoc
+        || (preWritePageKey && currentKey !== preWritePageKey)
+        || (preWritePageToken && currentToken !== preWritePageToken)) {
+        return;
+      }
       inputs.forEach((input, index) => {
         if (input.isConnected !== false) setInputValue(input, previousValues[index]);
       });
@@ -629,7 +638,7 @@ export function createRuiyaAdapter(): SiteAdapter {
       }
       return result;
     } catch (error) {
-      if (!restored) await restore().catch(() => undefined);
+      if (!restored && !(error instanceof StaleAnswerError)) await restore().catch(() => undefined);
       throw error;
     }
   };

@@ -204,11 +204,21 @@ async function candidateToBlob(candidate: ImageCandidate, image: HTMLImageElemen
       : undefined;
     const response = await fetch(candidate.url, { credentials: "include", signal });
     if (!response.ok) throw new Error(`图片请求返回 ${response.status}`);
+    const contentLengthHeader = response.headers?.get("content-length");
+    if (contentLengthHeader) {
+      const declaredBytes = Number(contentLengthHeader);
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_EXTRACTED_IMAGE_BYTES) {
+        assertExtractedImageSize(declaredBytes);
+      }
+    }
     const contentType = response.headers?.get("content-type")?.toLowerCase() ?? "";
     if (contentType && (contentType.includes("text/html") || contentType.includes("application/json"))) {
       throw new Error(`图片请求返回了非图片内容（${contentType}）`);
     }
     const blob = await response.blob();
+    if (blob.size > MAX_EXTRACTED_IMAGE_BYTES) {
+      assertExtractedImageSize(blob.size);
+    }
     const headBytes = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
     const detectedMime = detectImageMagicMime(headBytes);
     if (!detectedMime) {
@@ -237,9 +247,16 @@ async function extractRemoteImage(candidate: ImageCandidate, context: AnswerImag
     url: candidate.url,
     documentUrl
   }) as RemoteImageResult;
-  if (!result?.dataUrl?.startsWith("data:image/") || !/^[a-f0-9]{64}$/i.test(result.sha256) || result.bytes <= 0) {
+  if (
+    !result?.dataUrl?.startsWith("data:image/")
+    || /^data:image\/svg/i.test(result.dataUrl)
+    || !/^[a-f0-9]{64}$/i.test(result.sha256)
+    || !Number.isFinite(result.bytes)
+    || result.bytes <= 0
+  ) {
     throw new Error("主进程返回的答卷图片无效");
   }
+  assertExtractedImageSize(result.bytes);
   return { ...result, source: `electron.network:${candidate.source}` };
 }
 
