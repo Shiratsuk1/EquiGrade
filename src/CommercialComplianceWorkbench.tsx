@@ -1,0 +1,606 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  BarChart3,
+  BookOpenCheck,
+  Check,
+  CheckCircle2,
+  Eye,
+  ImagePlus,
+  Layers,
+  LoaderCircle,
+  Lock,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Upload
+} from "lucide-react";
+import {
+  COMMERCIAL_COMPLIANCE_BANNER,
+  isExternalWebGradingDisabled,
+  type ProductMode,
+  type ResolvedProductMode
+} from "../shared/productMode";
+import type {
+  GradingHistoryRecord,
+  GradingResult,
+  GradingTemplateSummary
+} from "../shared/types";
+import { MAX_IMAGE_BYTES } from "../shared/uiConstants";
+import { formatRecordTaskLabel, isRecordPendingHumanReview } from "../shared/gradingPlatform";
+import { prepareAnswerImage } from "./answerImage";
+import { api } from "./api";
+import {
+  AiDecisionProcessPanel,
+  OpticalEvidenceStage,
+  cleanRecordDisplayTitle,
+  humanReviewBadge,
+  stripRawFingerprintClue,
+  type HistoryRecordDetailRow
+} from "./HumanReviewPanel";
+import { pushRoute } from "./navigation";
+import { RecordDetailCache } from "./recordDetailCache";
+
+function formatShortTime(value: unknown): string {
+  if (typeof value !== "string") return "--:--:--";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "--:--:--" : date.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+export function ComplianceStatusChip({ productMode }: { productMode: ResolvedProductMode }) {
+  return (
+    <span
+      className="optical-adapter-chip commercial-compliance-chip"
+      title={productMode.complianceSubtitle}
+      data-product-mode={productMode.mode}
+    >
+      <ShieldCheck size={13} />
+      <b>{productMode.complianceBannerText || COMMERCIAL_COMPLIANCE_BANNER}</b>
+    </span>
+  );
+}
+
+export function ProductModeSettingsCard({
+  productMode,
+  onProductModeChanged
+}: {
+  productMode: ResolvedProductMode;
+  onProductModeChanged: (next: ResolvedProductMode) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const isCommercial = isExternalWebGradingDisabled(productMode);
+
+  const switchMode = async (nextMode: ProductMode) => {
+    if (productMode.lockedByEnv || saving || nextMode === productMode.mode) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const updated = await api<ResolvedProductMode>("/api/product-mode", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productMode: nextMode,
+          compliance: {
+            disableExternalWebGrading: nextMode === "standalone_commercial"
+          }
+        })
+      });
+      const win = window as Window & { electronHost?: { syncProductMode?: () => Promise<ResolvedProductMode> } };
+      const synced = win.electronHost?.syncProductMode
+        ? await win.electronHost.syncProductMode().catch(() => updated)
+        : updated;
+      onProductModeChanged(synced);
+      setFeedback({
+        tone: "ok",
+        text: nextMode === "standalone_commercial"
+          ? "已切换为对外商业独立合规模式：第三方网阅注入与自动提交已立即物理隔离。"
+          : "已切换为内部全功能模式；如需恢复嵌入式浏览器窗口，请重启桌面工作台。"
+      });
+    } catch (error) {
+      setFeedback({
+        tone: "error",
+        text: error instanceof Error ? error.message : "切换运行模式失败"
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="desktop-section commercial-mode-card" data-product-mode={productMode.mode}>
+      <div className="desktop-section-heading">
+        <div>
+          <span>商业合规与运行模式</span>
+          <h2>{productMode.displayName}</h2>
+        </div>
+        <span className={isCommercial ? "desktop-status-label active" : "desktop-status-label locked"}>
+          {productMode.lockedByEnv ? (
+            <>
+              <Lock size={12} />
+              环境变量锁定 ({productMode.envVarName})
+            </>
+          ) : isCommercial ? (
+            <>
+              <ShieldCheck size={12} />
+              零第三方网阅注入
+            </>
+          ) : (
+            "内部调试可用"
+          )}
+        </span>
+      </div>
+
+      <p className="commercial-mode-summary">{productMode.complianceSubtitle}</p>
+
+      <div className="desktop-setting-block vertical">
+        <div className="desktop-setting-copy">
+          <strong>模式切换（支持环境变量 <code>HENGZHUN_COMMERCIAL_MODE=1</code> 强制锁定）</strong>
+          <span>
+            {productMode.lockedByEnv
+              ? `当前进程已通过环境变量 ${productMode.envVarName} 强制锁定为「${productMode.displayName}」，界面切换已禁用以防合规降级。`
+              : "对外商业交付时请开启独立合规模式：彻底禁用智学网/睿芽云等第三方页面 DOM 注入、写分回填与自动提交，仅保留本地批改、风险分流与教师终审放行。"}
+          </span>
+        </div>
+        <div className="desktop-segment-control" role="group" aria-label="产品运行模式">
+          <button
+            type="button"
+            className={isCommercial ? "active" : ""}
+            aria-pressed={isCommercial}
+            disabled={productMode.lockedByEnv || saving}
+            onClick={() => void switchMode("standalone_commercial")}
+          >
+            对外商业独立合规模式
+          </button>
+          <button
+            type="button"
+            className={!isCommercial ? "active" : ""}
+            aria-pressed={!isCommercial}
+            disabled={productMode.lockedByEnv || saving}
+            onClick={() => void switchMode("full_internal")}
+          >
+            内部全功能模式
+          </button>
+        </div>
+      </div>
+
+      <div className="desktop-policy-list">
+        <div>
+          <span>第三方网阅 DOM 注入</span>
+          <strong>{productMode.compliance.disableThirdPartyDomInjection ? "已物理禁用（IPC + 运行时双拦截）" : "内部调试启用"}</strong>
+        </div>
+        <div>
+          <span>自动填分与自动提交</span>
+          <strong>{productMode.compliance.disableAutoScoreSubmission ? "已禁止（返回 E_COMMERCIAL_COMPLIANCE_BLOCKED）" : "内部可控启用"}</strong>
+        </div>
+        <div>
+          <span>成绩裁定边界</span>
+          <strong>{productMode.compliance.requireTeacherFinalSignoff ? COMMERCIAL_COMPLIANCE_BANNER : "教师核对与人工复核留痕"}</strong>
+        </div>
+        <div>
+          <span>本地独立闭环能力</span>
+          <strong>评分标准建标 · 本地传图批改 · 风险分流复核 · 学情讲评导出（100% 独立可用）</strong>
+        </div>
+      </div>
+
+      {feedback && (
+        <div className={`commercial-mode-feedback ${feedback.tone}`} role="status">
+          {feedback.tone === "ok" ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function StandaloneCommercialWorkbench({
+  productMode
+}: {
+  productMode: ResolvedProductMode;
+}) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [templates, setTemplates] = useState<GradingTemplateSummary[]>([]);
+  const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [gradingProgress, setGradingProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
+  const [uploadError, setUploadError] = useState("");
+  const [uploadNotice, setUploadNotice] = useState("");
+
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [streamFilter, setStreamFilter] = useState<"all" | "pending_review">("all");
+  const [streamRows, setStreamRows] = useState<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
+  const [selectedRecordId, setSelectedRecordId] = useState("");
+  const [inspectedRow, setInspectedRow] = useState<HistoryRecordDetailRow | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
+  const selectedRecordRef = useRef("");
+  const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
+
+  if (!detailCache.current) {
+    detailCache.current = new RecordDetailCache({
+      revision: async (signal) =>
+        (await api<{ revision: string }>("/api/history-revision", { signal, cache: "no-store" })).revision,
+      load: async (id, signal) => {
+        const data = await api<{ records: HistoryRecordDetailRow[]; revision: string }>(
+          `/api/history-records?recordId=${encodeURIComponent(id)}`,
+          { signal, cache: "no-store" }
+        );
+        const row = data.records[0];
+        if (!row || row.record.id !== id) throw new Error("找不到所选答卷，请刷新列表后重试");
+        return { row, revision: data.revision };
+      },
+      prepare: (row, signal) => prepareAnswerImage(row.record.answerImage.url, signal),
+      publish: ({ row, loading, error }) => {
+        setInspectedRow(row);
+        setDetailLoading(loading);
+        setDetailError(error);
+      }
+    });
+  }
+
+  const loadTemplates = useCallback(async () => {
+    try {
+      const items = await api<GradingTemplateSummary[]>("/api/templates");
+      setTemplates(items);
+      setSelectedTemplateId((prev) => (prev && items.some((item) => item.id === prev) ? prev : items[0]?.id ?? ""));
+    } catch {
+      // Non-blocking: user can still navigate to /templates.
+    }
+  }, []);
+
+  const loadStream = useCallback(async () => {
+    try {
+      const payload = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }> }>(
+        "/api/history-records?limit=200&summary=true"
+      );
+      setStreamRows(payload.records ?? []);
+    } catch {
+      // Keep previous stream rows on transient error.
+    }
+  }, []);
+
+  const selectRecord = useCallback((recordId: string) => {
+    selectedRecordRef.current = recordId;
+    setSelectedRecordId(recordId);
+    return detailCache.current!.select(recordId);
+  }, []);
+
+  useEffect(() => {
+    void loadTemplates();
+    void loadStream();
+    const onUpdated = (event: Event) => {
+      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+      if (detailId) detailCache.current?.invalidate(detailId);
+      else detailCache.current?.invalidate();
+      if (selectedRecordRef.current) void detailCache.current?.select(selectedRecordRef.current);
+      void loadStream();
+    };
+    window.addEventListener("hengzhun:history-updated", onUpdated);
+    return () => {
+      window.removeEventListener("hengzhun:history-updated", onUpdated);
+      detailCache.current?.cancel({ silent: true });
+    };
+  }, [loadTemplates, loadStream]);
+
+  useEffect(() => {
+    if (!selectedRecordId && streamRows.length > 0) {
+      void selectRecord(streamRows[0]!.record.id);
+    }
+  }, [selectedRecordId, streamRows, selectRecord]);
+
+  const handleSelectFiles = (fileList: FileList | null) => {
+    setUploadError("");
+    setUploadNotice("");
+    if (!fileList?.length) return;
+    const files = Array.from(fileList);
+    const valid: File[] = [];
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) {
+        setUploadError(`「${file.name}」不是 JPG、PNG 或 WEBP 图片文件`);
+        return;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        setUploadError(`「${file.name}」超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB 安全上限`);
+        return;
+      }
+      valid.push(file);
+    }
+    setQueuedFiles(valid);
+  };
+
+  const runLocalGradingBatch = async () => {
+    if (!selectedTemplateId) {
+      setUploadError("请先选择一个评分标准，或点击新建评分标准");
+      return;
+    }
+    if (!queuedFiles.length || gradingProgress) return;
+    setUploadError("");
+    setUploadNotice("");
+    let lastResultId = "";
+    let succeeded = 0;
+    let needsReview = 0;
+    try {
+      for (let i = 0; i < queuedFiles.length; i += 1) {
+        const file = queuedFiles[i]!;
+        setGradingProgress({ current: i + 1, total: queuedFiles.length, fileName: file.name });
+        const form = new FormData();
+        form.append("image", file, file.name);
+        form.append("studentId", file.name.replace(/\.[^.]+$/, ""));
+        const result = await api<GradingResult>(`/api/templates/${encodeURIComponent(selectedTemplateId)}/grade`, {
+          method: "POST",
+          body: form
+        });
+        succeeded += 1;
+        if (result.status === "needs_review") needsReview += 1;
+        lastResultId = result.id;
+        window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: result.id } }));
+      }
+      setQueuedFiles([]);
+      setUploadNotice(
+        `已完成 ${succeeded} 份本地 AI 证据级预判分（其中 ${needsReview} 份自动分流至待教师终审队列），请在下方核对证据并终审放行。`
+      );
+      await loadStream();
+      if (lastResultId) {
+        await selectRecord(lastResultId);
+      }
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "本地预判分执行失败");
+    } finally {
+      setGradingProgress(null);
+    }
+  };
+
+  const recentStreamRows = useMemo(() => streamRows.slice(0, 60), [streamRows]);
+  const visibleStreamRows = useMemo(() => {
+    if (streamFilter === "pending_review") {
+      return streamRows.filter((row) => isRecordPendingHumanReview(row.record));
+    }
+    return recentStreamRows;
+  }, [streamRows, recentStreamRows, streamFilter]);
+  const pendingCount = useMemo(
+    () => streamRows.filter((row) => isRecordPendingHumanReview(row.record)).length,
+    [streamRows]
+  );
+  const selectedSequenceIndex = useMemo(() => {
+    const idx = streamRows.findIndex((row) => row.record.id === inspectedRow?.record.id);
+    return idx >= 0 ? streamRows.length - idx : undefined;
+  }, [streamRows, inspectedRow?.record.id]);
+
+  return (
+    <div className="desktop-job-page commercial-workbench" data-product-mode={productMode.mode}>
+      <section className="commercial-compliance-banner" role="status" aria-label="商业独立合规工作台状态">
+        <div className="commercial-compliance-banner-main">
+          <span className="commercial-compliance-badge">
+            <ShieldCheck size={14} />
+            {productMode.complianceBannerText}
+          </span>
+          <h2>衡准对外商业独立合规工作台</h2>
+          <p>{productMode.complianceSubtitle}</p>
+        </div>
+        <div className="commercial-compliance-quicklinks">
+          <a className="desktop-secondary-action" href="/templates/new?electron=1">
+            <Plus size={14} />新建评分标准
+          </a>
+          <a className="desktop-secondary-action" href="/analytics?electron=1">
+            <BarChart3 size={14} />学情诊断与讲评
+          </a>
+        </div>
+      </section>
+
+      <section className="commercial-local-upload-card" aria-label="本地答卷上传与预判分">
+        <div className="commercial-upload-controls">
+          <label className="commercial-template-select">
+            <span>当前评分标准</span>
+            <select
+              aria-label="选择本地批改评分标准"
+              value={selectedTemplateId}
+              disabled={Boolean(gradingProgress)}
+              onChange={(event) => setSelectedTemplateId(event.target.value)}
+            >
+              {templates.length === 0 ? (
+                <option value="">暂无已保存评分标准，请先新建</option>
+              ) : (
+                templates.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}（满分 {item.totalScore} 分 · 已批 {item.gradingCount} 份）
+                  </option>
+                ))
+              )}
+            </select>
+          </label>
+
+          <div className="commercial-upload-buttons">
+            <button
+              type="button"
+              className="desktop-secondary-action"
+              disabled={Boolean(gradingProgress)}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <ImagePlus size={14} />
+              {queuedFiles.length > 0 ? `已选 ${queuedFiles.length} 份答卷` : "选择本地答卷图片"}
+            </button>
+            <button
+              type="button"
+              className="desktop-save-button"
+              disabled={!selectedTemplateId || queuedFiles.length === 0 || Boolean(gradingProgress)}
+              onClick={() => void runLocalGradingBatch()}
+            >
+              {gradingProgress ? <LoaderCircle className="spin" size={14} /> : <Sparkles size={14} />}
+              {gradingProgress
+                ? `预判分中 (${gradingProgress.current}/${gradingProgress.total})`
+                : "开始本地 AI 证据级预判分"}
+            </button>
+          </div>
+          <input
+            ref={fileInputRef}
+            className="desktop-visually-hidden"
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(event) => {
+              handleSelectFiles(event.target.files);
+              event.currentTarget.value = "";
+            }}
+          />
+        </div>
+        {uploadError && (
+          <div className="commercial-mode-feedback error" role="alert">
+            <AlertTriangle size={14} />
+            <span>{uploadError}</span>
+          </div>
+        )}
+        {uploadNotice && (
+          <div className="commercial-mode-feedback ok" role="status">
+            <Check size={14} />
+            <span>{uploadNotice}</span>
+          </div>
+        )}
+      </section>
+
+      <div className="desktop-workbench optical-workbench-grid">
+        <aside className={railCollapsed ? "optical-stream-rail collapsed" : "optical-stream-rail"} aria-label="本地预判与风险分流队列">
+          <header className="optical-rail-header">
+            {!railCollapsed && (
+              <div>
+                <strong>风险分流与复核流</strong>
+                <small>教师核对证据后本地终审放行</small>
+              </div>
+            )}
+            <button
+              type="button"
+              className="optical-rail-collapse"
+              title={railCollapsed ? "展开队列" : "收起队列"}
+              onClick={() => setRailCollapsed((prev) => !prev)}
+            >
+              {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+            </button>
+          </header>
+          {!railCollapsed && (
+            <>
+              <div className="optical-rail-filters">
+                <button
+                  type="button"
+                  className={streamFilter === "all" ? "active" : ""}
+                  onClick={() => setStreamFilter("all")}
+                >
+                  全部 ({recentStreamRows.length})
+                </button>
+                <button
+                  type="button"
+                  className={streamFilter === "pending_review" ? "active" : ""}
+                  onClick={() => setStreamFilter("pending_review")}
+                >
+                  待教师终审 ({pendingCount})
+                </button>
+              </div>
+              <div className="optical-rail-list">
+                {visibleStreamRows.length === 0 ? (
+                  <div className="optical-rail-empty">
+                    <Layers size={18} />
+                    <span>
+                      {streamFilter === "pending_review"
+                        ? "当前无待复核异常卷，所有高风险项均已终审"
+                        : "上传本地答卷图片即可开启 AI 证据级预判分"}
+                    </span>
+                  </div>
+                ) : (
+                  visibleStreamRows.map(({ record }, index) => {
+                    const seq = streamRows.length - streamRows.findIndex((r) => r.record.id === record.id);
+                    const clueLabel = formatRecordTaskLabel(record, seq);
+                    const revBadge = humanReviewBadge(record);
+                    const selected = selectedRecordId === record.id;
+                    return (
+                      <button
+                        key={record.id}
+                        type="button"
+                        className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
+                        title={clueLabel.clue}
+                        onClick={() => void selectRecord(record.id)}
+                      >
+                        <div className="optical-stream-top">
+                          <strong>{cleanRecordDisplayTitle(clueLabel.title)}</strong>
+                          <b className="optical-stream-score">
+                            <span className="teacher-score-value">{record.result.score}</span>
+                            <span className="teacher-score-max">/{record.result.maxScore}</span>
+                          </b>
+                        </div>
+                        {stripRawFingerprintClue(clueLabel.clue) && (
+                          <small className="optical-stream-clue">{stripRawFingerprintClue(clueLabel.clue)}</small>
+                        )}
+                        <div className="optical-stream-tags">
+                          <i className={`rev-${revBadge.tone}`}>{revBadge.label}</i>
+                        </div>
+                        <span className="optical-stream-time">{formatShortTime(record.createdAt)} · #{index + 1}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+        </aside>
+
+        <section className="desktop-browser-pane evidence-mode" aria-busy={detailLoading}>
+          {inspectedRow ? (
+            <div className="desktop-evidence-content" inert={detailLoading}>
+              <OpticalEvidenceStage
+                record={inspectedRow.record}
+                sequenceIndex={selectedSequenceIndex}
+                onOpenFullRecord={(id) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`)}
+              />
+            </div>
+          ) : (
+            <div className="desktop-answer-loading" role={detailError ? "alert" : "status"}>
+              {detailLoading ? <LoaderCircle className="spin" size={28} /> : <Upload size={28} />}
+              <strong>{detailError || (detailLoading ? "正在加载所选答卷…" : "请选择或上传答卷以查看原卷证据切片")}</strong>
+              {!detailLoading && (
+                <button type="button" className="desktop-secondary-action" onClick={() => fileInputRef.current?.click()}>
+                  <ImagePlus size={14} />选择本地答卷图片
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        <aside className="desktop-template-inspector">
+          <div className="desktop-inspector-head">
+            <div>
+              <span>AI 证据级预判分 · 教师终审</span>
+              <strong>{inspectedRow ? inspectedRow.templateTitle : "等待选择待复核答卷"}</strong>
+            </div>
+            {inspectedRow && <b>{inspectedRow.record.result.score} / {inspectedRow.record.result.maxScore} 分</b>}
+          </div>
+          <div className="desktop-inspector-scroll">
+            {inspectedRow ? (
+              <AiDecisionProcessPanel
+                key={inspectedRow.record.id}
+                row={inspectedRow}
+                commercialStandalone
+                onUpdated={(updatedRow) => {
+                  detailCache.current?.invalidate(updatedRow.record.id);
+                  setInspectedRow(updatedRow);
+                  setStreamRows((prev) =>
+                    prev.map((item) =>
+                      item.record.id === updatedRow.record.id ? { ...item, record: updatedRow.record } : item
+                    )
+                  );
+                }}
+              />
+            ) : (
+              <div className="desktop-inspector-empty">
+                <Eye size={24} />
+                <strong>独立合规终审就绪</strong>
+                <span>选择左侧已预判答卷，即可核对逐小问公式依据、超清笔迹切片与扣分理由，并由教师一键确认放行。</span>
+                <a className="desktop-save-button" href="/templates?electron=1">
+                  <BookOpenCheck size={14} />管理评分标准
+                </a>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

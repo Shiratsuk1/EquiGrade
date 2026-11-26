@@ -26,6 +26,7 @@ import {
   pluginThemes
 } from "../../shared/uiConstants.js";
 import { verifyQuestionAlignment } from "../../shared/pipelineSetup.js";
+import { isTargetPluginRuntimeBlocked } from "../complianceGuard.js";
 import { createGenericDataAdapter } from "./genericDataAdapter.js";
 import { createMockAdapter } from "./mockAdapter.js";
 import { createRuiyaAdapter } from "./ruiyaAdapter.js";
@@ -1214,6 +1215,12 @@ async function control(command: PipelineControl, options?: PipelineStartOptions)
 }
 
 export function bootPluginRuntime() {
+  if (isTargetPluginRuntimeBlocked(
+    typeof process !== "undefined" ? process.env : undefined,
+    typeof process !== "undefined" ? process.argv : []
+  )) {
+    return;
+  }
   status = {
     ...status,
     phase: "handshaking",

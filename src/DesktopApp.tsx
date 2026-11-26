@@ -20,6 +20,12 @@ import type {
 } from "../shared/electron";
 import type { MotionIntensity, WindowMaterial } from "../shared/electron";
 import { EMPTY_PLUGIN_STATUS } from "../shared/electron";
+import {
+  resolveCommercialUiCapabilities,
+  resolveEffectiveDesktopRoute,
+  resolveProductMode,
+  type ResolvedProductMode
+} from "../shared/productMode";
 import { buildPipelineScoreAlignment, parseQuestionNumber, verifyQuestionAlignment } from "../shared/pipelineSetup";
 import { composeCanonicalRubricTitle, isCanonicalRubricTitle, isPlaceholderMaterialText, parseLooseQuestionNumber } from "../shared/rubricTitle";
 import { MAX_IMAGE_BYTES, pluginFontStacks, pluginMonoFontStacks, teacherUiTokens } from "../shared/uiConstants";
@@ -112,6 +118,11 @@ import { ModelCredentialsHub, type AutoSaveStatus } from "./ModelCredentialsHub"
 import { prepareModelConfigSavePayload } from "./modelConfigAutoSave";
 import { LearningAnalyticsPage } from "./LearningAnalyticsPage";
 import { GradingFlowDemo } from "./GradingFlowDemo";
+import {
+  ComplianceStatusChip,
+  ProductModeSettingsCard,
+  StandaloneCommercialWorkbench
+} from "./CommercialComplianceWorkbench";
 
 type DesktopRoute = {
   id: "dashboard" | "jobs" | "job" | "templates" | "template" | "analytics" | "history" | "record" | "logs" | "ambient" | "models" | "browser-debug" | "plugins-debug" | "settings";
@@ -820,20 +831,24 @@ function TopNavLink({
 function DesktopTopChrome({
   route,
   browser,
+  productMode,
   pendingReviewCount,
   diagOpen,
   onDiagOpenChange
 }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
+  productMode: ResolvedProductMode;
   pendingReviewCount: number;
   diagOpen: boolean;
   onDiagOpenChange: (next: boolean) => void;
 }) {
   const diagRef = useRef<HTMLDivElement>(null);
+  const uiCapabilities = resolveCommercialUiCapabilities(productMode);
   const official = isOfficialAdapter(browser.plugin.adapterId);
   const isPipelineActive = Boolean(
-    browser.plugin.connected
+    uiCapabilities.showExternalWebConnector
+    && browser.plugin.connected
     && ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase)
   );
   const workbenchActive = route.id === "dashboard" || route.id === "jobs" || route.id === "job";
@@ -903,12 +918,16 @@ function DesktopTopChrome({
       </nav>
 
       <div className="optical-top-right">
-        <span className={`optical-adapter-chip ${browser.plugin.connected ? "official" : "idle"}`}>
-          <span className={browser.plugin.connected ? "desktop-live-dot online" : "desktop-live-dot"} />
-          <b>{browser.plugin.connected ? (official ? "智学网已连接" : "网页已连接") : "等待智学网页面"}</b>
-        </span>
+        {uiCapabilities.showExternalWebConnector ? (
+          <span className={`optical-adapter-chip ${browser.plugin.connected ? "official" : "idle"}`}>
+            <span className={browser.plugin.connected ? "desktop-live-dot online" : "desktop-live-dot"} />
+            <b>{browser.plugin.connected ? (official ? "智学网已连接" : "网页已连接") : "等待智学网页面"}</b>
+          </span>
+        ) : (
+          <ComplianceStatusChip productMode={productMode} />
+        )}
 
-        {browser.plugin.questionLabel && !workbenchActive && route.id !== "ambient" && (
+        {uiCapabilities.showExternalWebConnector && browser.plugin.questionLabel && !workbenchActive && route.id !== "ambient" && (
           <span className="optical-question-chip">
             {browser.plugin.questionLabel}
           </span>
@@ -938,8 +957,12 @@ function DesktopTopChrome({
             <div className="optical-diag-popover" role="menu">
               <a href="/ambient?electron=1" role="menuitem"><Compass size={14} />氛围工坊（全屏仪表）</a>
               <a href="/logs?electron=1" role="menuitem"><FileClock size={14} />运行日志</a>
-              <a href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</a>
-              <a href="/debug/plugins?electron=1" role="menuitem"><Plug size={14} />插件与能力矩阵</a>
+              {uiCapabilities.showBrowserDebugRoutes && (
+                <a href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</a>
+              )}
+              {uiCapabilities.showPluginDebugRoutes && (
+                <a href="/debug/plugins?electron=1" role="menuitem"><Plug size={14} />插件与能力矩阵</a>
+              )}
 
             </div>
           )}
@@ -951,22 +974,38 @@ function DesktopTopChrome({
 
 function DesktopTelemetryBar({
   browser,
-  summary
+  summary,
+  productMode
 }: {
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
+  productMode: ResolvedProductMode;
 }) {
+  const uiCapabilities = resolveCommercialUiCapabilities(productMode);
   return (
     <footer className="optical-telemetry-bar" aria-label="系统运行状态栏">
       <div className="optical-telemetry-left">
-        <span className="optical-telemetry-pill">
-          <i className={browser.plugin.connected ? "ok" : ""} />
-          {browser.plugin.connected ? "阅卷页面已连接" : "未连接阅卷页面"}
-        </span>
-        <span>阶段：{phaseLabel(browser.plugin.phase)}</span>
-        <span>本轮已批 <b>{summary.processed}</b></span>
-        {summary.reviewed > 0 && <a className="teacher-exception-link" href="/history?electron=1&review=pending">待处理异常 <b>{summary.reviewed}</b></a>}
-        <span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span>
+        {uiCapabilities.isCommercialStandalone ? (
+          <>
+            <span className="optical-telemetry-pill">
+              <i className="ok" />
+              {productMode.displayName}
+            </span>
+            <span>{productMode.complianceBannerText}</span>
+            <span>零第三方网阅 DOM 注入 · 零自动提交</span>
+          </>
+        ) : (
+          <>
+            <span className="optical-telemetry-pill">
+              <i className={browser.plugin.connected ? "ok" : ""} />
+              {browser.plugin.connected ? "阅卷页面已连接" : "未连接阅卷页面"}
+            </span>
+            <span>阶段：{phaseLabel(browser.plugin.phase)}</span>
+            <span>本轮已批 <b>{summary.processed}</b></span>
+            {summary.reviewed > 0 && <a className="teacher-exception-link" href="/history?electron=1&review=pending">待处理异常 <b>{summary.reviewed}</b></a>}
+            <span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span>
+          </>
+        )}
       </div>
       <div className="optical-telemetry-right">
         <a href="/ambient?electron=1">氛围工坊</a>
@@ -1983,10 +2022,11 @@ function GuidedSetupPage({ browser }: { browser: EmbeddedBrowserState }) {
   </div>;
 }
 
-function TemplateTable({ activeTemplateId, onBind, onEmpty }: {
+function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone = false }: {
   activeTemplateId?: string;
   onBind: (templateId: string) => Promise<TemplateContext>;
   onEmpty?: () => void;
+  commercialStandalone?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [questionType, setQuestionType] = useState<"all" | "large" | "small">("all");
@@ -2056,17 +2096,21 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty }: {
   return <>{error && <div className="desktop-error-state desktop-template-bind-error"><AlertTriangle size={18} />{error}</div>}
     <div className="teacher-template-tools"><label><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="查找题目或评分标准" aria-label="搜索评分标准" /></label><select aria-label="按题型筛选评分标准" value={questionType} onChange={(event) => setQuestionType(event.target.value as "all" | "large" | "small")}><option value="all">全部题型</option><option value="large">大题</option><option value="small">小题</option></select><span>{visibleTemplates.length} 项评分标准</span></div>
     {selectedIds.size > 0 && <div className="desktop-bulk-toolbar"><label><input type="checkbox" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /><span>全选可删除项</span></label><span>已选择 {selectedIds.size} 项</span><button className="desktop-danger-action" disabled={!selectedIds.size || deleting} onClick={() => void removeSelected()}>{deleting ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}{deleting ? "正在删除" : "删除所选"}</button></div>}
-    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>状态</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th><th>当前任务</th><th /></tr></thead><tbody>
+    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>状态</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th>{!commercialStandalone && <th>当前任务</th>}<th /></tr></thead><tbody>
     {visibleTemplates.map((item) => {
-      const active = activeTemplateId === item.id;
-      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}>{item.title}</strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td><td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td><td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
+      const active = !commercialStandalone && activeTemplateId === item.id;
+      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}>{item.title}</strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
     })}
-    {!visibleTemplates.length && <tr><td colSpan={9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : "还没有评分标准，先新建本次阅卷题目的标准。"}</td></tr>}
+    {!visibleTemplates.length && <tr><td colSpan={commercialStandalone ? 8 : 9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : "还没有评分标准，先新建本次阅卷题目的标准。"}</td></tr>}
   </tbody></table></div></>;
 }
 
-function TemplatesPage({ template, onBindTemplate }: { template: TemplateContext | null; onBindTemplate: (templateId: string) => Promise<TemplateContext> }) {
-  return <div className="desktop-page-body"><section className="desktop-section"><div className="desktop-section-heading"><div><span>本地模板库</span><h2>已保存的评分标准</h2><p className="desktop-section-description">评分标准可以继续修改；绑定后流水线固定使用当时选定的版本。</p></div><a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={15} />新建评分标准</a></div><TemplateTable activeTemplateId={template?.templateId} onBind={onBindTemplate} /></section></div>;
+function TemplatesPage({ template, onBindTemplate, commercialStandalone = false }: {
+  template: TemplateContext | null;
+  onBindTemplate: (templateId: string) => Promise<TemplateContext>;
+  commercialStandalone?: boolean;
+}) {
+  return <div className="desktop-page-body"><section className="desktop-section"><div className="desktop-section-heading"><div><span>本地模板库</span><h2>已保存的评分标准</h2><p className="desktop-section-description">{commercialStandalone ? "在独立商业合规模式下，点击任意评分标准即可直接上传本地答卷执行 AI 证据级预判分。" : "评分标准可以继续修改；绑定后流水线固定使用当时选定的版本。"}</p></div><a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={15} />新建评分标准</a></div><TemplateTable activeTemplateId={template?.templateId} onBind={onBindTemplate} commercialStandalone={commercialStandalone} /></section></div>;
 }
 
 function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, onText, onImages, onDocument, onNotice }: {
@@ -4493,7 +4537,7 @@ function HistoryPage({
   </div>;
 }
 
-function RecordPage({ recordId }: { recordId?: string }) {
+function RecordPage({ recordId, commercialStandalone = false }: { recordId?: string; commercialStandalone?: boolean }) {
   const [recordOrder, setRecordOrder] = useState<GradingHistoryRecord[]>([]);
   const orderAbortRef = useRef<AbortController | null>(null);
   const reloadRecordOrder = useCallback(() => {
@@ -4653,7 +4697,7 @@ function RecordPage({ recordId }: { recordId?: string }) {
     <div className="teacher-record-context"><strong>{templateTitle}</strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
     <div className="teacher-record-grid">
       <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
-      <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && <AiDecisionProcessPanel key={record.id} row={{ record, templateId, templateTitle, rubric }} onUpdated={(updated) => { setRecord(updated.record); setRubric(updated.rubric); setRecordOrder((items) => items.map((item) => item.id === updated.record.id ? updated.record : item)); }} onJumpToBrowser={() => pushRoute("/jobs/current?electron=1")} />}</section>
+      <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && <AiDecisionProcessPanel key={record.id} row={{ record, templateId, templateTitle, rubric }} commercialStandalone={commercialStandalone} onUpdated={(updated) => { setRecord(updated.record); setRubric(updated.rubric); setRecordOrder((items) => items.map((item) => item.id === updated.record.id ? updated.record : item)); }} onJumpToBrowser={commercialStandalone ? undefined : () => pushRoute("/jobs/current?electron=1")} />}</section>
     </div>
     <details className="teacher-technical-audit"><summary><FileText size={15} /><div><strong>完整报告与调用记录</strong><span>重新批改、逐点评分、模型调用与历史证据文件</span></div><ChevronDown size={15} /></summary>
     <section className="desktop-section desktop-record-audit">
@@ -5473,7 +5517,18 @@ function Capability({ label, value, selector }: { label: string; value: boolean;
   return <article className={value ? "ok" : "failed"}>{value ? <Check size={17} /> : <XCircle size={17} />}<div><strong>{label}</strong><code>{selector}</code></div><span>{value ? "已找到" : "缺失"}</span></article>;
 }
 
-function SettingsPage({ preferences, onPreferencesChange }: { preferences: DesktopPreferences; onPreferencesChange: (patch: Partial<DesktopPreferences>) => void }) {
+function SettingsPage({
+  preferences,
+  productMode,
+  onPreferencesChange,
+  onProductModeChanged
+}: {
+  preferences: DesktopPreferences;
+  productMode: ResolvedProductMode;
+  onPreferencesChange: (patch: Partial<DesktopPreferences>) => void;
+  onProductModeChanged: (next: ResolvedProductMode) => void;
+}) {
+  const uiCapabilities = resolveCommercialUiCapabilities(productMode);
   const [settingsTab, setSettingsTab] = useState<"workspace" | "appearance" | "notifications">("workspace");
   const [startUrl, setStartUrl] = useState(() => readStartUrl(localStorage));
   const [urlSaveState, setUrlSaveState] = useState<"idle" | "saved">("idle");
@@ -5628,7 +5683,8 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
         <button type="button" role="tab" aria-selected={settingsTab === "notifications"} className={settingsTab === "notifications" ? "active" : ""} onClick={() => setSettingsTab("notifications")}>通知与声音</button>
       </div>
     </div>
-    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>工作区</span><h2>启动与任务信息</h2></div><span className="desktop-status-label locked">核心运行</span></div>
+    {showWorkspace && <ProductModeSettingsCard productMode={productMode} onProductModeChanged={onProductModeChanged} />}
+    {showWorkspace && uiCapabilities.showExternalSiteSettings && <section className="desktop-section"><div className="desktop-section-heading"><div><span>工作区</span><h2>启动与任务信息</h2></div><span className="desktop-status-label locked">核心运行</span></div>
       <label className="desktop-setting-switch"><div><strong>显示实时任务消息</strong><span>在当前批改页面顶部展示最近四条流水线状态。</span></div><input type="checkbox" checked={preferences.showLiveMessages} onChange={(event) => updatePreferences({ showLiveMessages: event.target.checked })} /><i /></label>
       <label className="desktop-setting-switch"><div><strong>启动时打开默认阅卷网站</strong><span>关闭后保留嵌入式浏览器当前状态，只有手动操作才会导航。</span></div><input type="checkbox" checked={preferences.autoOpenStartUrl} onChange={(event) => updatePreferences({ autoOpenStartUrl: event.target.checked })} /><i /></label>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>阅卷平台：智学网</strong><span>修改下方网址后会自动保存。</span></div><button className="desktop-secondary-action" onClick={() => handleSelectPreset("zhixue")}>恢复默认地址</button></div>
@@ -5664,7 +5720,7 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
         </div>
       </div>
     </section>}
-    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>网页插件</span><h2>浮动控制器</h2></div><span className="desktop-status-label locked">跟随全局配色</span></div>
+    {showWorkspace && uiCapabilities.showExternalSiteSettings && <section className="desktop-section"><div className="desktop-section-heading"><div><span>网页插件</span><h2>浮动控制器</h2></div><span className="desktop-status-label locked">跟随全局配色</span></div>
       <label className="desktop-setting-switch"><div><strong>在阅卷网页中显示插件</strong><span>隐藏后仍可从工作台控制批改流程。</span></div><input type="checkbox" checked={preferences.visible} onChange={(event) => updatePreferences({ visible: event.target.checked })} /><i /></label>
       <label className="desktop-setting-switch"><div><strong>插件默认折叠</strong><span>只保留标题栏，减少对答卷和评分区的遮挡。</span></div><input type="checkbox" checked={preferences.defaultCollapsed} onChange={(event) => updatePreferences({ defaultCollapsed: event.target.checked })} /><i /></label>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => updatePreferences({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => updatePreferences({ position: "bottom-right" })}>右下角</button></div></div>
@@ -5756,39 +5812,72 @@ function DesktopLoading({ label }: { label: string }) {
   return <div className="desktop-page-body"><div className="desktop-loading"><LoaderCircle className="spin" size={20} /><span>{label}</span></div></div>;
 }
 
-function DesktopPage({ route, browser, summary, template, preferences, diagOpen, startRequestSeq, historyFilters, onHistoryFiltersChange, onPreferencesChange, onBindTemplate }: {
+function DesktopPage({ route, browser, summary, template, preferences, productMode, diagOpen, startRequestSeq, historyFilters, onHistoryFiltersChange, onPreferencesChange, onProductModeChanged, onBindTemplate }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
   template: TemplateContext | null;
   preferences: DesktopPreferences;
+  productMode: ResolvedProductMode;
   diagOpen: boolean;
   startRequestSeq: number;
   historyFilters: HistoryFilterState;
   onHistoryFiltersChange: (updater: HistoryFilterState | ((current: HistoryFilterState) => HistoryFilterState)) => void;
   onPreferencesChange: (patch: Partial<DesktopPreferences>) => void;
+  onProductModeChanged: (next: ResolvedProductMode) => void;
   onBindTemplate: (templateId: string) => Promise<TemplateContext>;
 }) {
-  switch (route.id) {
-    case "dashboard": return <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
-    case "jobs": return <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
-    case "job": return route.parameter === "new" ? <GuidedSetupPage browser={browser} /> : <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
-    case "templates": return <TemplatesPage template={template} onBindTemplate={onBindTemplate} />;
-    case "template": return route.parameter === "new" ? <TemplateCreatePage browser={browser} onBindTemplate={onBindTemplate} /> : <TemplateDetailPage templateId={route.parameter} activeTemplateId={template?.templateId} browser={browser} onBindTemplate={onBindTemplate} />;
-    case "analytics": return <LearningAnalyticsPage templateId={route.parameter} activeTemplateId={template?.templateId} />;
+  const uiCapabilities = resolveCommercialUiCapabilities(productMode);
+  const { route: effectiveRoute } = resolveEffectiveDesktopRoute(route, productMode);
+  const effectiveBindTemplate = uiCapabilities.showExternalWebConnector ? onBindTemplate : undefined;
+  switch (effectiveRoute.id) {
+    case "dashboard":
+      return uiCapabilities.showEmbeddedBrowser
+        ? <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />
+        : <StandaloneCommercialWorkbench productMode={productMode} />;
+    case "jobs":
+      return uiCapabilities.showEmbeddedBrowser
+        ? <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />
+        : <StandaloneCommercialWorkbench productMode={productMode} />;
+    case "job":
+      if (!uiCapabilities.showEmbeddedBrowser) {
+        return <StandaloneCommercialWorkbench productMode={productMode} />;
+      }
+      return effectiveRoute.parameter === "new"
+        ? <GuidedSetupPage browser={browser} />
+        : <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
+    case "templates":
+      return <TemplatesPage template={template} onBindTemplate={onBindTemplate} commercialStandalone={uiCapabilities.isCommercialStandalone} />;
+    case "template":
+      return effectiveRoute.parameter === "new"
+        ? <TemplateCreatePage browser={uiCapabilities.showExternalWebConnector ? browser : undefined} onBindTemplate={effectiveBindTemplate} />
+        : <TemplateDetailPage templateId={effectiveRoute.parameter} activeTemplateId={uiCapabilities.showExternalWebConnector ? template?.templateId : undefined} browser={uiCapabilities.showExternalWebConnector ? browser : undefined} onBindTemplate={effectiveBindTemplate} />;
+    case "analytics": return <LearningAnalyticsPage templateId={effectiveRoute.parameter} activeTemplateId={template?.templateId} />;
     case "history": return <HistoryPage browser={browser} filters={historyFilters} onFiltersChange={onHistoryFiltersChange} />;
-    case "record": return <RecordPage recordId={route.parameter} />;
+    case "record": return <RecordPage recordId={effectiveRoute.parameter} commercialStandalone={uiCapabilities.isCommercialStandalone} />;
     case "logs": return <LogsPage browser={browser} />;
     case "ambient": return <AmbientWorkshopPage browser={browser} />;
     case "models": return <ModelsPage />;
     case "browser-debug": return <BrowserDebugPage browser={browser} />;
     case "plugins-debug": return <PluginsDebugPage browser={browser} />;
-    case "settings": return <SettingsPage preferences={preferences} onPreferencesChange={onPreferencesChange} />;
+    case "settings":
+      return (
+        <SettingsPage
+          preferences={preferences}
+          productMode={productMode}
+          onPreferencesChange={onPreferencesChange}
+          onProductModeChanged={onProductModeChanged}
+        />
+      );
   }
 }
 
 export default function DesktopApp() {
   const [route, setRoute] = useState(() => parseDesktopRoute(window.location.pathname));
+  const [productMode, setProductMode] = useState<ResolvedProductMode>(
+    () => getHost()?.initialProductMode ?? resolveProductMode()
+  );
+  const uiCapabilities = useMemo(() => resolveCommercialUiCapabilities(productMode), [productMode]);
   const [historyFilters, setHistoryFilters] = useState<HistoryFilterState>(() => {
     const initialRoute = parseDesktopRoute(window.location.pathname);
     return readHistoryFilterState(
@@ -5804,6 +5893,18 @@ export default function DesktopApp() {
   const { browser, summary } = useElectronState();
   const { template, error: templateError, bind: bindTemplate } = useTemplateContext();
   useEffect(() => {
+    let active = true;
+    const host = getHost();
+    const loader = host?.getProductMode
+      ? host.getProductMode().catch(() => api<ResolvedProductMode>("/api/product-mode"))
+      : api<ResolvedProductMode>("/api/product-mode");
+    void loader.then((resolved) => {
+      if (active && resolved) setProductMode(resolved);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!uiCapabilities.showExternalWebConnector) return;
     const host = getHost();
     if (!host?.onPipelineStartRequest) return;
     return host.onPipelineStartRequest(() => {
@@ -5814,7 +5915,7 @@ export default function DesktopApp() {
       }
       setStartRequestSeq((prev) => prev + 1);
     });
-  }, []);
+  }, [uiCapabilities.showExternalWebConnector]);
   useEffect(() => {
     writeHistoryFilterState(typeof window !== "undefined" ? window.sessionStorage : undefined, historyFilters);
   }, [historyFilters]);
@@ -5826,6 +5927,7 @@ export default function DesktopApp() {
   useEffect(() => {
     if (startupNavigationStarted.current) return;
     startupNavigationStarted.current = true;
+    if (!uiCapabilities.showEmbeddedBrowser) return;
     const startUrl = readStartUrl(localStorage);
     const host = getHost();
     if (!preferences.autoOpenStartUrl || !host) return;
@@ -5836,9 +5938,10 @@ export default function DesktopApp() {
         // 打开默认阅卷网站后自动进入“当前批改”页。
         pushRoute("/jobs/current?electron=1");
       });
-    });
-  }, [preferences.autoOpenStartUrl]);
+    }).catch(() => undefined);
+  }, [preferences.autoOpenStartUrl, uiCapabilities.showEmbeddedBrowser]);
   useEffect(() => {
+    if (!uiCapabilities.showExternalWebConnector) return;
     const pluginPreferences: PluginUiPreferences = {
       accent: preferences.accent,
       visible: preferences.visible,
@@ -5857,8 +5960,8 @@ export default function DesktopApp() {
       windowsNotificationEnabled: preferences.windowsNotificationEnabled,
       notificationSoundEnabled: preferences.notificationSoundEnabled
     };
-    void getHost()?.setPluginPreferences(pluginPreferences);
-  }, [preferences.accent, preferences.visible, preferences.defaultCollapsed, preferences.position, preferences.confirmBeforeStart, preferences.materialMode, preferences.motionIntensity, preferences.reduceMotion, preferences.fontFamily, preferences.monoFontFamily, preferences.fontWeight, preferences.fontScale, preferences.lineHeight, preferences.letterSpacing, preferences.windowsNotificationEnabled, preferences.notificationSoundEnabled, systemReducedMotion]);
+    void getHost()?.setPluginPreferences(pluginPreferences).catch(() => undefined);
+  }, [uiCapabilities.showExternalWebConnector, preferences.accent, preferences.visible, preferences.defaultCollapsed, preferences.position, preferences.confirmBeforeStart, preferences.materialMode, preferences.motionIntensity, preferences.reduceMotion, preferences.fontFamily, preferences.monoFontFamily, preferences.fontWeight, preferences.fontScale, preferences.lineHeight, preferences.letterSpacing, preferences.windowsNotificationEnabled, preferences.notificationSoundEnabled, systemReducedMotion]);
   useEffect(() => {
     document.documentElement.dataset.reduceMotion = preferences.reduceMotion || systemReducedMotion || preferences.motionIntensity === "off"
       ? "true"
@@ -5939,8 +6042,9 @@ export default function DesktopApp() {
       return next;
     });
   }, []);
-  const workbenchPage = route.id === "dashboard" || route.id === "jobs" || (route.id === "job" && route.parameter !== "new");
-  const browserPage = workbenchPage || route.id === "browser-debug";
+  const effectiveRoute = resolveEffectiveDesktopRoute(route, productMode).route;
+  const workbenchPage = effectiveRoute.id === "dashboard" || effectiveRoute.id === "jobs" || (effectiveRoute.id === "job" && effectiveRoute.parameter !== "new");
+  const browserPage = uiCapabilities.showEmbeddedBrowser && (workbenchPage || effectiveRoute.id === "browser-debug");
   const motionFactor = preferences.motionIntensity === "off" ? 0 : preferences.motionIntensity === "lively" ? 0.85 : 1;
   const prismStyle = {
     ...teacherUiTokens,
@@ -5991,17 +6095,17 @@ export default function DesktopApp() {
     browserPage ? "browser-active" : "",
     isAmbientFullscreen ? "ambient-fullscreen" : ""
   ].filter(Boolean).join(" ");
-  return <div className={shellClass} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
-    <DesktopTopChrome route={route} browser={browser} pendingReviewCount={pendingReviewCount} diagOpen={diagOpen} onDiagOpenChange={setDiagOpen} />
+  return <div className={shellClass} data-product-mode={productMode.mode} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
+    <DesktopTopChrome route={effectiveRoute} browser={browser} productMode={productMode} pendingReviewCount={pendingReviewCount} diagOpen={diagOpen} onDiagOpenChange={setDiagOpen} />
     <main className="desktop-main">
-      {!workbenchPage && route.id !== "history" && !isAmbientFullscreen && <PageHeader route={route} browser={browser} />}
-      {templateError && !isAmbientFullscreen && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
+      {!workbenchPage && effectiveRoute.id !== "history" && !isAmbientFullscreen && <PageHeader route={effectiveRoute} browser={browser} />}
+      {templateError && uiCapabilities.showExternalWebConnector && !isAmbientFullscreen && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
       <div className="desktop-route-stage">
-        <WorkbenchPageBoundary pageKey={routePath(route)}>
-          <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} startRequestSeq={startRequestSeq} historyFilters={historyFilters} onHistoryFiltersChange={setHistoryFilters} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} />
+        <WorkbenchPageBoundary pageKey={routePath(effectiveRoute)}>
+          <DesktopPage route={effectiveRoute} browser={browser} summary={summary} template={template} preferences={preferences} productMode={productMode} diagOpen={diagOpen} startRequestSeq={startRequestSeq} historyFilters={historyFilters} onHistoryFiltersChange={setHistoryFilters} onPreferencesChange={changePreferences} onProductModeChanged={setProductMode} onBindTemplate={bindTemplate} />
         </WorkbenchPageBoundary>
       </div>
     </main>
-    <DesktopTelemetryBar browser={browser} summary={summary} />
+    <DesktopTelemetryBar browser={browser} summary={summary} productMode={productMode} />
   </div>;
 }

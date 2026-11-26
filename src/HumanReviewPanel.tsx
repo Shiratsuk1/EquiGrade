@@ -506,31 +506,41 @@ function isUnattemptedBlankSubquestion(sub: SubquestionResult): boolean {
  * 清晰展示“AI 计算分 / 智学网提交状态 / 人工建议修正分 / 教师原生改分确认”四重分离状态，
  * 避免将本地复核记录误认为已经回写智学网。
  */
-export function FourStateScoreCard({ record }: { record: GradingHistoryRecord }) {
+export function FourStateScoreCard({
+  record,
+  commercialStandalone = false
+}: {
+  record: GradingHistoryRecord;
+  commercialStandalone?: boolean;
+}) {
   const siteBadge = siteSubmissionBadge(record);
   const submission = record.siteSubmission;
   const review = getEffectiveHumanReview(record);
   const source = inferSourceContextFromRecord(record);
   const descriptor = getSourceAdapterDescriptor(source.adapterId);
-  const submittedText = submission?.status === "submitted_verified"
-    ? `${submission.submittedScore ?? "--"} / ${submission.submittedMaxScore ?? record.result.maxScore}`
-    : siteBadge.compactLabel;
+  const submittedText = commercialStandalone
+    ? "仅本地预判"
+    : submission?.status === "submitted_verified"
+      ? `${submission.submittedScore ?? "--"} / ${submission.submittedMaxScore ?? record.result.maxScore}`
+      : siteBadge.compactLabel;
 
   return (
-    <section className="optical-four-state-card" aria-label="判分与站点状态分离对照">
+    <section className="optical-four-state-card" aria-label={commercialStandalone ? "预判与教师终审状态对照" : "判分与站点状态分离对照"}>
       <div className="optical-four-state-grid">
         <article className="state-ai">
-          <span>AI 计算分数</span>
+          <span>{commercialStandalone ? "AI 预判分数" : "AI 计算分数"}</span>
           <strong>{record.result.score} <small>/ {record.result.maxScore}</small></strong>
-          <small>{record.result.status === "needs_review" ? "AI 建议复核" : "AI 自动决断"}</small>
+          <small>{record.result.status === "needs_review" ? "风险分流 · 待复核" : "高置信预判"}</small>
         </article>
-        <article className={`state-site ${submission?.status ?? siteBadge.tone}`}>
-          <span>智学网提交状态</span>
+        <article className={`state-site ${commercialStandalone ? "local" : (submission?.status ?? siteBadge.tone)}`}>
+          <span>{commercialStandalone ? "合规隔离边界" : "智学网提交状态"}</span>
           <strong>{submittedText}</strong>
           <small>
-            {submission?.status === "submitted_verified"
-              ? `${submission.markedExcellent ? "已标“优” · " : ""}${submission.submittedAt ? new Date(submission.submittedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "已校验"}`
-              : siteBadge.label}
+            {commercialStandalone
+              ? "独立商业模式 · 零第三方网阅回写"
+              : submission?.status === "submitted_verified"
+                ? `${submission.markedExcellent ? "已标“优” · " : ""}${submission.submittedAt ? new Date(submission.submittedAt).toLocaleTimeString("zh-CN", { hour12: false }) : "已校验"}`
+                : siteBadge.label}
           </small>
         </article>
         <article className={`state-suggested ${review.suggestedScore !== undefined ? "has-value" : ""}`}>
@@ -539,14 +549,20 @@ export function FourStateScoreCard({ record }: { record: GradingHistoryRecord })
           <small>仅本机记录 · 不自动回写</small>
         </article>
         <article className={`state-manual ${review.status === "manual_site_edit_confirmed" ? "confirmed" : ""}`}>
-          <span>智学网手动改分确认</span>
-          <strong>{review.status === "manual_site_edit_confirmed" ? "教师已确认修改" : "无改分登记"}</strong>
+          <span>{commercialStandalone ? "教师终审放行状态" : "智学网手动改分确认"}</span>
+          <strong>
+            {review.status === "manual_site_edit_confirmed"
+              ? (commercialStandalone ? "教师已终审放行" : "教师已确认修改")
+              : (commercialStandalone ? "待教师终审" : "无改分登记")}
+          </strong>
           <small>
             {review.manualSiteEditConfirmedAt
               ? new Date(review.manualSiteEditConfirmedAt).toLocaleString("zh-CN", { hour12: false })
-              : descriptor.capabilities.supportsPostReviewWriteBack
-                ? "等待回写"
-                : "如需改分请在智学网原生页操作"}
+              : commercialStandalone
+                ? "核对原卷证据后由教师本地终审放行"
+                : descriptor.capabilities.supportsPostReviewWriteBack
+                  ? "等待回写"
+                  : "如需改分请在智学网原生页操作"}
           </small>
         </article>
       </div>
@@ -561,12 +577,14 @@ export function HumanReviewPanel({
   record,
   onUpdated,
   onJumpToBrowser,
-  compact = false
+  compact = false,
+  commercialStandalone = false
 }: {
   record: GradingHistoryRecord;
   onUpdated: (row: HistoryRecordDetailRow) => void;
   onJumpToBrowser?: () => void;
   compact?: boolean;
+  commercialStandalone?: boolean;
 }) {
   const existing = getEffectiveHumanReview(record);
   const source = inferSourceContextFromRecord(record);
@@ -639,10 +657,14 @@ export function HumanReviewPanel({
       onUpdated(updated);
       setNotice(
         confirmManualSiteEdit
-          ? "已记录“教师已在智学网原生页手动完成改分”（本系统未向网页自动写分）"
+          ? (commercialStandalone
+              ? "已记录「教师终审放行」（成绩修改仅本地归档，不触发任何外部网阅写分）"
+              : "已记录“教师已在智学网原生页手动完成改分”（本系统未向网页自动写分）")
           : mode === "confirmed_ai"
-            ? "已在本机确认 AI 判分无误"
-            : "已保存本机复核建议（如需改分请在智学网原生页手动修改）"
+            ? "已在本机确认 AI 预判无误并放行"
+            : (commercialStandalone
+                ? "已保存教师终审修正建议（本地归档）"
+                : "已保存本机复核建议（如需改分请在智学网原生页手动修改）")
       );
     } catch (reason) {
       if (activeRecordIdRef.current !== targetRecordId) return;
@@ -667,7 +689,7 @@ export function HumanReviewPanel({
               {descriptor.badgeLabel}
             </span>
           </header>
-          <FourStateScoreCard record={record} />
+          <FourStateScoreCard record={record} commercialStandalone={commercialStandalone} />
         </>
       )}
 
@@ -744,9 +766,11 @@ export function HumanReviewPanel({
             onClick={() => void saveReview("manual_site_edit_confirmed", true)}
           >
             {saving === "manual" ? <LoaderCircle className="spin" size={14} /> : <ShieldCheck size={14} />}
-            {existing.status === "manual_site_edit_confirmed" ? "已确认原生改分" : "我已在智学网手动改分"}
+            {commercialStandalone
+              ? (existing.status === "manual_site_edit_confirmed" ? "已终审放行" : "教师终审确认放行")
+              : (existing.status === "manual_site_edit_confirmed" ? "已确认原生改分" : "我已在智学网手动改分")}
           </button>
-          {onJumpToBrowser && (
+          {onJumpToBrowser && !commercialStandalone && (
             <button
               type="button"
               className="desktop-secondary-action"
@@ -772,12 +796,14 @@ export function AiDecisionProcessPanel({
   row,
   onUpdated,
   onJumpToBrowser,
-  onSelectArtifact
+  onSelectArtifact,
+  commercialStandalone = false
 }: {
   row: HistoryRecordDetailRow;
   onUpdated: (row: HistoryRecordDetailRow) => void;
   onJumpToBrowser?: () => void;
   onSelectArtifact?: (artifact: GradingArtifact) => void;
+  commercialStandalone?: boolean;
 }) {
   const { record, rubric } = row;
   const revBadge = humanReviewBadge(record);
@@ -1097,7 +1123,7 @@ export function AiDecisionProcessPanel({
               {confirming ? "确认中" : "确认 AI 无误"}
             </button>
           )}
-          {onJumpToBrowser && (revBadge.needsAttention || hasCustomReview) && (
+          {onJumpToBrowser && !commercialStandalone && (revBadge.needsAttention || hasCustomReview) && (
             <button type="button" className="ai-quick-browser-btn" onClick={onJumpToBrowser} title="切回智学网网页">
               <Globe2 size={13} />去智学网
             </button>
@@ -1108,8 +1134,9 @@ export function AiDecisionProcessPanel({
             <HumanReviewPanel
               record={record}
               onUpdated={onUpdated}
-              onJumpToBrowser={onJumpToBrowser}
+              onJumpToBrowser={commercialStandalone ? undefined : onJumpToBrowser}
               compact
+              commercialStandalone={commercialStandalone}
             />
           </div>
         )}

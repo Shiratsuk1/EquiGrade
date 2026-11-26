@@ -33,6 +33,15 @@ import type {
   TeacherReasoningEffort
 } from "../shared/types.js";
 import {
+  normalizeProductModePreference,
+  parseEnvProductMode,
+  resolveProductMode,
+  type ProductCompliancePolicy,
+  type ProductCompliancePreference,
+  type ProductMode,
+  type ResolvedProductMode
+} from "../shared/productMode.js";
+import {
   DEFAULT_PADDLEOCR_JOB_URL,
   DEFAULT_PADDLEOCR_MODEL,
   DEFAULT_PADDLEOCR_POLL_INTERVAL_MS,
@@ -59,7 +68,49 @@ const keyPath = path.join(dataDirectory, "master.key");
 const configPath = path.join(dataDirectory, "model-config.enc.json");
 const configBackupDirectory = path.join(dataDirectory, "config-backups");
 const configBackupPath = path.join(configBackupDirectory, "model-config.enc.bak.json");
+const productModePath = path.join(dataDirectory, "product-mode.json");
 let configMutationQueue: Promise<unknown> = Promise.resolve();
+
+export class ProductModeEnvLockedError extends Error {
+  readonly code = "E_PRODUCT_MODE_LOCKED_BY_ENV" as const;
+  readonly statusCode = 409;
+  readonly envVarName: string;
+
+  constructor(envVarName: string, mode: ProductMode) {
+    super(`当前运行模式已由环境变量 ${envVarName} 锁定为 ${mode}，无法通过界面或接口覆盖。`);
+    this.name = "ProductModeEnvLockedError";
+    this.envVarName = envVarName;
+  }
+}
+
+interface PersistedProductModeFile extends ProductCompliancePreference {
+  updatedAt: string;
+}
+
+async function readPersistedProductModeFile(): Promise<PersistedProductModeFile | null> {
+  try {
+    const raw = JSON.parse(await readFileWithRetry(productModePath)) as Partial<PersistedProductModeFile>;
+    const normalized = normalizeProductModePreference({
+      productMode: raw?.productMode,
+      compliance: raw?.compliance
+    });
+    return {
+      ...normalized,
+      updatedAt: typeof raw?.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString()
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    return null;
+  }
+}
+
+async function writeProductModeFileAtomic(preference: ProductCompliancePreference): Promise<void> {
+  const payload: PersistedProductModeFile = {
+    ...preference,
+    updatedAt: new Date().toISOString()
+  };
+  await atomicWriteFile(productModePath, JSON.stringify(payload, null, 2), { mode: 0o600, fsync: true });
+}
 
 function mutateConfig<T>(operation: () => Promise<T>): Promise<T> {
   const result = configMutationQueue.then(operation, operation);
@@ -262,6 +313,10 @@ function withConfigDefaults(config: StoredConfig): StoredConfig {
   const maxOutputTokens = Number.isFinite(configuredMaxOutputTokens) && configuredMaxOutputTokens >= 256
     ? Math.min(65_536, Math.floor(configuredMaxOutputTokens))
     : 4_096;
+  const productModePreference = normalizeProductModePreference({
+    productMode: config.productMode,
+    compliance: config.compliance
+  });
   return {
     ...config,
     // The current grading contract only permits provider-enforced strict JSON
@@ -291,7 +346,9 @@ function withConfigDefaults(config: StoredConfig): StoredConfig {
     paddleOcr,
     responsesAgent,
     smallQuestionBlindReviewEnabled: config.smallQuestionBlindReviewEnabled !== false,
-    nextgenBlindPerceptionEnabled: config.nextgenBlindPerceptionEnabled !== false
+    nextgenBlindPerceptionEnabled: config.nextgenBlindPerceptionEnabled !== false,
+    productMode: productModePreference.productMode,
+    compliance: productModePreference.compliance
   };
 }
 
@@ -352,9 +409,71 @@ export async function requireModelConfig(): Promise<ActiveModelConfig> {
   return config;
 }
 
+export async function readEffectiveProductMode(
+  env: Record<string, string | undefined> = process.env
+): Promise<ResolvedProductMode> {
+  if (parseEnvProductMode(env)) {
+    return resolveProductMode({ env });
+  }
+  const persistedFile = await readPersistedProductModeFile();
+  if (persistedFile) {
+    return resolveProductMode({
+      env,
+      configuredMode: persistedFile.productMode,
+      configuredCompliance: persistedFile.compliance
+    });
+  }
+  const storedConfig = await readModelConfig().catch(() => null);
+  return resolveProductMode({
+    env,
+    configuredMode: storedConfig?.productMode,
+    configuredCompliance: storedConfig?.compliance
+  });
+}
+
+export async function saveProductModePreference(
+  input: {
+    productMode?: ProductMode;
+    compliance?: Partial<ProductCompliancePolicy>;
+  },
+  env: Record<string, string | undefined> = process.env
+): Promise<ResolvedProductMode> {
+  return mutateConfig(async () => {
+    const envLock = parseEnvProductMode(env);
+    if (envLock) {
+      throw new ProductModeEnvLockedError(envLock.envVarName, envLock.mode);
+    }
+    const preference = normalizeProductModePreference(input);
+    await writeProductModeFileAtomic(preference);
+    const current = await readModelConfig().catch(() => null);
+    if (current) {
+      const updated = withConfigDefaults({
+        ...current,
+        productMode: preference.productMode,
+        compliance: preference.compliance,
+        updatedAt: new Date().toISOString()
+      });
+      await writeEncryptedConfigAtomic(updated);
+    }
+    return resolveProductMode({
+      env,
+      configuredMode: preference.productMode,
+      configuredCompliance: preference.compliance
+    });
+  });
+}
+
 export async function saveModelConfig(input: ModelConfigInput): Promise<PublicModelConfig> {
   return mutateConfig(async () => {
     const current = await readModelConfig();
+    const persistedMode = await readPersistedProductModeFile();
+    const hasIncomingMode = input.productMode !== undefined || input.compliance !== undefined;
+    const productModePreference = hasIncomingMode
+      ? normalizeProductModePreference({ productMode: input.productMode, compliance: input.compliance })
+      : normalizeProductModePreference({
+          productMode: persistedMode?.productMode ?? current?.productMode,
+          compliance: persistedMode?.compliance ?? current?.compliance
+        });
     const apiKey = input.apiKey?.trim() || current?.apiKey || "";
     const reviewApiKey = input.reviewApiKey?.trim() || current?.reviewApiKey || "";
     const existingEndpointsById = new Map(
@@ -399,11 +518,16 @@ export async function saveModelConfig(input: ModelConfigInput): Promise<PublicMo
       reviewModel: input.reviewModel?.trim() ?? "",
       customEndpoints,
       ...(responsesAgent ? { responsesAgent } : {}),
+      productMode: productModePreference.productMode,
+      compliance: productModePreference.compliance,
       id: current?.id ?? crypto.randomUUID(),
       updatedAt: new Date().toISOString()
     };
     const normalized = withConfigDefaults(stored);
     await writeEncryptedConfigAtomic(normalized);
+    if (hasIncomingMode && !parseEnvProductMode(process.env)) {
+      await writeProductModeFileAtomic(productModePreference);
+    }
     return toPublicConfig(normalized);
   });
 }
@@ -468,7 +592,10 @@ export async function activateCustomEndpoint(endpointId: string): Promise<Public
   });
 }
 
-export function toPublicConfig(config: StoredConfig): PublicModelConfig {
+export function toPublicConfig(
+  config: StoredConfig,
+  env: Record<string, string | undefined> = process.env
+): PublicModelConfig {
   const apiKey = config.apiKey ?? "";
   const reviewApiKey = config.reviewApiKey ?? "";
   const primaryIsAgy = isAgyCliBaseUrl(config.baseUrl);
@@ -476,6 +603,11 @@ export function toPublicConfig(config: StoredConfig): PublicModelConfig {
   const agent = config.responsesAgent;
   const agentApiKey = agent?.apiKey ?? "";
   const verifierApiKey = agent?.verifierApiKey ?? "";
+  const resolvedProductMode = resolveProductMode({
+    env,
+    configuredMode: config.productMode,
+    configuredCompliance: config.compliance
+  });
   return {
     id: config.id,
     name: config.name,
@@ -496,6 +628,9 @@ export function toPublicConfig(config: StoredConfig): PublicModelConfig {
     teacherReasoningEffort: config.teacherReasoningEffort ?? DEFAULT_TEACHER_REASONING_EFFORT,
     reviewReasoningEffort: config.reviewReasoningEffort ?? DEFAULT_REVIEW_REASONING_EFFORT,
     modelRoutes: config.modelRoutes,
+    productMode: resolvedProductMode.mode,
+    compliance: resolvedProductMode.compliance,
+    resolvedProductMode,
     customEndpoints: (config.customEndpoints ?? []).map((ep) => {
       const epIsAgy = isAgyCliBaseUrl(ep.baseUrl);
       const epHasStoredKey = Boolean(ep.apiKey?.trim());

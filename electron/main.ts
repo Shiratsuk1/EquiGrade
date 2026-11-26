@@ -24,6 +24,7 @@ import type {
   PluginUiPreferences,
   WindowMaterial
 } from "../shared/electron.js";
+import { resolveProductMode, type ResolvedProductMode } from "../shared/productMode.js";
 import { DEFAULT_START_URL } from "../shared/startUrl.js";
 import {
   MAX_IMAGE_BYTES,
@@ -36,6 +37,12 @@ import {
   windowMaterials
 } from "../shared/uiConstants.js";
 import { EmbeddedBrowserSession } from "./browserSession.js";
+import {
+  assertElectronChannelAllowed,
+  createBlockedBrowserSessionHealth,
+  createBlockedEmbeddedBrowserState,
+  shouldMountEmbeddedBrowser
+} from "./complianceGuard.js";
 import { PipelineTaskStore, type PersistedPipelineTaskSelection } from "./sessionPersistence.js";
 import { configureStableUserData } from "./userData.js";
 import { readUiInspectionOptions, startUiInspection } from "./uiInspection.js";
@@ -68,6 +75,7 @@ let startupLogQueue: Promise<void> = Promise.resolve();
 let activeStartupLogPath: string | null = null;
 let hostWindow: BrowserWindow | null = null;
 let browserSession: EmbeddedBrowserSession | null = null;
+let activeProductMode: ResolvedProductMode = resolveProductMode({ env: process.env });
 let appQuitPending = false;
 let allowAppQuit = false;
 let activePipelineTask: {
@@ -144,6 +152,33 @@ function localBaseUrl() {
 function requireBrowserSession() {
   if (!browserSession) throw new Error("嵌入式浏览器尚未就绪");
   return browserSession;
+}
+
+async function syncProductModeFromServer(): Promise<ResolvedProductMode> {
+  try {
+    const serverMode = await apiJson<ResolvedProductMode>("/api/product-mode");
+    activeProductMode = resolveProductMode({
+      env: process.env,
+      configuredMode: serverMode.mode,
+      configuredCompliance: serverMode.compliance
+    });
+  } catch {
+    activeProductMode = resolveProductMode({ env: process.env });
+  }
+  if (!shouldMountEmbeddedBrowser(activeProductMode)) {
+    if (browserSession) {
+      browserSession.dispose();
+      browserSession = null;
+    }
+    activePipelineTask = null;
+    if (hostWindow && !hostWindow.isDestroyed() && !hostWindow.webContents.isDestroyed()) {
+      hostWindow.setTitle("衡准 · AI 证据级预判分独立工作台");
+      hostWindow.webContents.send("browser:state", createBlockedEmbeddedBrowserState(activeProductMode));
+    }
+  } else if (hostWindow && !hostWindow.isDestroyed()) {
+    hostWindow.setTitle("衡准自动改卷工作台");
+  }
+  return activeProductMode;
 }
 
 async function flushAllBrowserStorage() {
@@ -292,6 +327,7 @@ async function loadPipelineTemplate(selection: PipelineTaskSelection): Promise<P
 }
 
 async function restorePipelineTask() {
+  if (!shouldMountEmbeddedBrowser(activeProductMode)) return;
   if (activePipelineTask) return;
   if (pipelineTaskRestorePromise) return pipelineTaskRestorePromise;
   pipelineTaskRestorePromise = (async () => {
@@ -453,6 +489,7 @@ async function waitForHostServer() {
 }
 
 function createWindow() {
+  const allowEmbeddedBrowser = shouldMountEmbeddedBrowser(activeProductMode);
   const window = new BrowserWindow({
     show: !uiInspection,
     skipTaskbar: Boolean(uiInspection),
@@ -462,11 +499,18 @@ function createWindow() {
     minHeight: 720,
     backgroundColor: "#f5f8f8",
     backgroundMaterial: nativeWindowsMaterialSupported ? "mica" : "none",
-    title: "衡准自动改卷工作台",
+    title: allowEmbeddedBrowser ? "衡准自动改卷工作台" : "衡准 · AI 证据级预判分独立工作台",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(currentDirectory, "preload.cjs"),
-      additionalArguments: [`--hengzhun-api-token=${localApiToken}`, ...(uiInspection ? ["--hengzhun-ui-inspection"] : [])],
+      additionalArguments: [
+        `--hengzhun-api-token=${localApiToken}`,
+        `--hengzhun-product-mode=${activeProductMode.mode}`,
+        `--hengzhun-commercial-mode=${allowEmbeddedBrowser ? "0" : "1"}`,
+        `--hengzhun-product-mode-source=${activeProductMode.source}`,
+        ...(activeProductMode.envVarName ? [`--hengzhun-product-mode-env=${activeProductMode.envVarName}`] : []),
+        ...(uiInspection ? ["--hengzhun-ui-inspection"] : [])
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -474,13 +518,18 @@ function createWindow() {
     }
   });
   hostWindow = window;
-  browserSession = new EmbeddedBrowserSession({
-    window,
-    preloadPath: path.join(currentDirectory, "targetPreload.cjs"),
-    homeUrl: uiInspection ? `${localBaseUrl()}/zhixue-mock` : DEFAULT_START_URL,
-    offscreenRendering: Boolean(uiInspection)
-  });
-  browserSession.view.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  if (allowEmbeddedBrowser) {
+    browserSession = new EmbeddedBrowserSession({
+      window,
+      preloadPath: path.join(currentDirectory, "targetPreload.cjs"),
+      homeUrl: uiInspection ? `${localBaseUrl()}/zhixue-mock` : DEFAULT_START_URL,
+      offscreenRendering: Boolean(uiInspection)
+    });
+    browserSession.view.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  } else {
+    browserSession = null;
+    recordStartupLog(`商业独立合规模式已启用（source=${activeProductMode.source}${activeProductMode.envVarName ? `, env=${activeProductMode.envVarName}` : ""}）：已跳过第三方网阅嵌入式浏览器与注入脚本挂载`);
+  }
 
   let windowClosePending = false;
   let allowWindowClose = false;
@@ -534,28 +583,41 @@ function createWindow() {
       reason: error instanceof Error ? error.message : "工作台加载失败"
     });
   });
-  void browserSession.initialize().then((health) => {
-    recordPipelineEvent({
-      type: "browser_session_restored",
-      encryptionAvailable: health.encryptionAvailable,
-      vaultCookieCount: health.vaultCookieCount,
-      restoredCookieCount: health.restoredCookieCount,
-      liveTargetCookieCount: health.liveTargetCookieCount,
-      persistentCookieCount: health.persistentCookieCount,
-      sessionCookieCount: health.sessionCookieCount,
-      cookieNames: health.cookieNames,
-      lastTargetUrl: health.lastTargetUrl,
-      persistenceError: health.persistenceError
+  if (browserSession) {
+    void browserSession.initialize().then((health) => {
+      recordPipelineEvent({
+        type: "browser_session_restored",
+        encryptionAvailable: health.encryptionAvailable,
+        vaultCookieCount: health.vaultCookieCount,
+        restoredCookieCount: health.restoredCookieCount,
+        liveTargetCookieCount: health.liveTargetCookieCount,
+        persistentCookieCount: health.persistentCookieCount,
+        sessionCookieCount: health.sessionCookieCount,
+        cookieNames: health.cookieNames,
+        lastTargetUrl: health.lastTargetUrl,
+        persistenceError: health.persistenceError
+      });
+    }).catch((error: unknown) => {
+      recordPipelineEvent({
+        type: "browser_load_failed",
+        reason: error instanceof Error ? error.message : "目标网页加载失败"
+      });
     });
-  }).catch((error: unknown) => {
-    recordPipelineEvent({
-      type: "browser_load_failed",
-      reason: error instanceof Error ? error.message : "目标网页加载失败"
-    });
-  });
+  }
 }
 
+ipcMain.handle("product:get-mode", (event) => {
+  requireHostSender(event);
+  return activeProductMode;
+});
+
+ipcMain.handle("product:sync-mode", async (event) => {
+  requireHostSender(event);
+  return syncProductModeFromServer();
+});
+
 ipcMain.handle("pipeline:sha256", async (event, payload: { bytes?: Uint8Array | number[] }) => {
+  assertElectronChannelAllowed(activeProductMode, "pipeline:sha256");
   requireTargetMainFrameSender(event, "非目标网页主框架不允许计算答卷哈希");
   const raw = payload?.bytes;
   let buffer: Buffer;
@@ -576,6 +638,7 @@ ipcMain.handle("pipeline:sha256", async (event, payload: { bytes?: Uint8Array | 
 });
 
 ipcMain.handle("pipeline:read-target-image", async (event, payload: { url?: string; documentUrl?: string }) => {
+  assertElectronChannelAllowed(activeProductMode, "pipeline:read-target-image");
   const session = requireTargetMainFrameSender(event, "非目标网页主框架不允许读取答卷图片");
   if (typeof payload?.url !== "string" || typeof payload?.documentUrl !== "string") {
     throw new Error("答卷图片请求参数无效");
@@ -627,11 +690,13 @@ ipcMain.handle("pipeline:test-model", async (event): Promise<ModelConnectionTest
 
 ipcMain.handle("pipeline:inspect-target", async (event) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "pipeline:inspect-target");
   return requireBrowserSession().inspectTargetPage();
 });
 
 ipcMain.handle("pipeline:plugin-diagnostic", async (event, request: PluginDiagnosticRequest) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "pipeline:plugin-diagnostic");
   const result = await requireBrowserSession().runPluginDiagnostic(request);
   recordPipelineEvent({
     type: "plugin_diagnostic_completed",
@@ -647,6 +712,7 @@ ipcMain.handle("pipeline:plugin-diagnostic", async (event, request: PluginDiagno
 
 ipcMain.handle("pipeline:dry-run", async (event, options: PipelineDryRunOptions) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "pipeline:dry-run");
   await restorePipelineTask();
   if (!activePipelineTask?.context.ready) throw new Error("请先选择真实评分标准");
   return requireBrowserSession().dryRunCurrentAnswer({ verifyWrite: Boolean(options?.verifyWrite) });
@@ -654,6 +720,7 @@ ipcMain.handle("pipeline:dry-run", async (event, options: PipelineDryRunOptions)
 
 ipcMain.handle("pipeline:select-task", async (event, selection: PipelineTaskSelection) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "pipeline:select-task");
   if (!selection || (selection.mode !== "production" && selection.mode !== "test")) {
     throw new Error("批改任务类型无效");
   }
@@ -689,11 +756,13 @@ ipcMain.handle("pipeline:select-task", async (event, selection: PipelineTaskSele
 
 ipcMain.handle("pipeline:template-context", (event) => {
   requireHostSender(event);
+  if (!shouldMountEmbeddedBrowser(activeProductMode)) return null;
   return restorePipelineTask().then(() => activePipelineTask?.context ?? null);
 });
 
 ipcMain.handle("pipeline:assert-task", (event) => {
   return (async () => {
+    assertElectronChannelAllowed(activeProductMode, "pipeline:assert-task");
     requireTargetMainFrameSender(event, "非目标网页主框架不允许启动批改任务");
     await restorePipelineTask();
     if (!activePipelineTask?.context.ready) throw new Error("尚未选择批改任务，请先在工作台绑定评分标准");
@@ -715,6 +784,7 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
   fileName?: string;
   sourceContext?: Record<string, unknown>;
 }) => {
+  assertElectronChannelAllowed(activeProductMode, "pipeline:grade-image");
   requireTargetMainFrameSender(event, "非目标网页主框架不允许提交答卷图像");
   await restorePipelineTask();
   const task = activePipelineTask;
@@ -741,6 +811,7 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
 });
 
 ipcMain.handle("pipeline:record-submission", async (event, payload: PipelineSubmissionRecordInput) => {
+  assertElectronChannelAllowed(activeProductMode, "pipeline:record-submission");
   requireTargetMainFrameSender(event, "非目标网页主框架不允许写入站点提交状态");
   if (!payload?.resultId) return null;
   const response = await fetch(`http://127.0.0.1:${apiPort}/api/history-records/${encodeURIComponent(payload.resultId)}/site-submission`, {
@@ -755,6 +826,7 @@ ipcMain.handle("pipeline:record-submission", async (event, payload: PipelineSubm
 });
 
 ipcMain.handle("pipeline:discard-unsubmitted", async (event, payload: { resultId?: string }) => {
+  assertElectronChannelAllowed(activeProductMode, "pipeline:discard-unsubmitted");
   requireTargetMainFrameSender(event, "非目标网页主框架不允许清理未提交记录");
   const resultId = payload?.resultId?.trim();
   if (!resultId) return null;
@@ -770,44 +842,53 @@ ipcMain.handle("pipeline:discard-unsubmitted", async (event, payload: { resultId
 });
 
 ipcMain.on("pipeline:event", (event, payload: Record<string, unknown>) => {
-  if (!isTargetMainFrameSender(event)) return;
+  if (!shouldMountEmbeddedBrowser(activeProductMode) || !isTargetMainFrameSender(event)) return;
   recordPipelineEvent(payload);
 });
 
 ipcMain.on("plugin:status", (event, payload: PluginStatus) => {
-  if (!isTargetMainFrameSender(event)) return;
+  if (!shouldMountEmbeddedBrowser(activeProductMode) || !isTargetMainFrameSender(event)) return;
   browserSession?.updatePlugin(payload);
 });
 
 ipcMain.on("plugin:request-start", (event) => {
-  if (!isTargetMainFrameSender(event)) return;
+  if (!shouldMountEmbeddedBrowser(activeProductMode) || !isTargetMainFrameSender(event)) return;
   if (!hostWindow || hostWindow.isDestroyed()) return;
   hostWindow.webContents.send("pipeline:request-start");
 });
 
 ipcMain.on("plugin:response", (event, payload: PluginResponse) => {
-  if (!isTargetMainFrameSender(event)) return;
+  if (!shouldMountEmbeddedBrowser(activeProductMode) || !isTargetMainFrameSender(event)) return;
   browserSession?.resolvePluginResponse(payload);
 });
 
 ipcMain.handle("browser:get-state", (event) => {
   requireHostSender(event);
+  if (!shouldMountEmbeddedBrowser(activeProductMode)) {
+    return createBlockedEmbeddedBrowserState(activeProductMode);
+  }
   return requireBrowserSession().getState();
 });
 ipcMain.handle("browser:session-health", (event) => {
   requireHostSender(event);
+  if (!shouldMountEmbeddedBrowser(activeProductMode)) {
+    return createBlockedBrowserSessionHealth(app.getPath("userData"));
+  }
   return requireBrowserSession().getSessionHealth();
 });
 ipcMain.handle("browser:navigate", (event, url: string) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "browser:navigate");
   return requireBrowserSession().navigate(url);
 });
 ipcMain.handle("browser:action", (event, action: BrowserAction) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "browser:action");
   return requireBrowserSession().action(action);
 });
 ipcMain.handle("plugin:set-preferences", (event, preferences: PluginUiPreferences) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "plugin:set-preferences");
   const accents = new Set<string>(pluginAccents);
   const positions = new Set<string>(pluginPositions);
   const materials = new Set<string>(windowMaterials);
@@ -854,6 +935,7 @@ ipcMain.handle("window:set-material", (event, material: WindowMaterial) => {
 });
 ipcMain.handle("pipeline:control", async (event, control: PipelineControl, options?: PipelineStartOptions) => {
   requireHostSender(event);
+  assertElectronChannelAllowed(activeProductMode, "pipeline:control");
   if (control === "start") {
     await restorePipelineTask();
     if (!activePipelineTask) {
@@ -943,12 +1025,12 @@ ipcMain.handle("analytics:reveal-exported-pdf", (event, filePath: string) => {
 });
 
 ipcMain.on("browser:set-surface", (event, bounds: BrowserSurfaceBounds) => {
-  if (!isTrustedHostSender(event)) return;
+  if (!isTrustedHostSender(event) || !shouldMountEmbeddedBrowser(activeProductMode)) return;
   requireBrowserSession().setSurface(bounds);
 });
 
 ipcMain.on("browser:set-visible", (event, visible: boolean) => {
-  if (!isTrustedHostSender(event)) return;
+  if (!isTrustedHostSender(event) || !shouldMountEmbeddedBrowser(activeProductMode)) return;
   requireBrowserSession().setVisible(Boolean(visible));
 });
 
@@ -962,6 +1044,7 @@ app.whenReady().then(async () => {
   });
   await startPackagedServer();
   await waitForHostServer();
+  await syncProductModeFromServer();
   createWindow();
   if (uiInspection && hostWindow) {
     await startUiInspection(uiInspection, hostWindow, () => requireBrowserSession().view, () => app.quit());

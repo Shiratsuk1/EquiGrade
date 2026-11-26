@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { resolveProductMode } from "../shared/productMode.js";
 import type {
   AnalyticsPdfExportRequest,
   BrowserAction,
@@ -24,6 +25,22 @@ function subscribe<T>(channel: string, callback: (payload: T) => void) {
 const apiTokenArgument = process.argv.find((value) => value.startsWith("--hengzhun-api-token="));
 const apiToken = apiTokenArgument?.slice("--hengzhun-api-token=".length) ?? "";
 
+const productModeArg = process.argv.find((value) => value.startsWith("--hengzhun-product-mode="))
+  ?.slice("--hengzhun-product-mode=".length);
+const commercialFlagArg = process.argv.find((value) => value.startsWith("--hengzhun-commercial-mode="))
+  ?.slice("--hengzhun-commercial-mode=".length);
+const productModeSourceArg = process.argv.find((value) => value.startsWith("--hengzhun-product-mode-source="))
+  ?.slice("--hengzhun-product-mode-source=".length);
+const productModeEnvArg = process.argv.find((value) => value.startsWith("--hengzhun-product-mode-env="))
+  ?.slice("--hengzhun-product-mode-env=".length);
+
+const initialProductMode = resolveProductMode({
+  env: productModeSourceArg === "env"
+    ? { [productModeEnvArg || "HENGZHUN_COMMERCIAL_MODE"]: commercialFlagArg === "1" ? "1" : "0" }
+    : undefined,
+  configuredMode: productModeArg || (commercialFlagArg === "1" ? "standalone_commercial" : undefined)
+});
+
 // Only the explicitly enabled, isolated inspection window receives this argument.
 // Seed before React mounts so its normal startup effect cannot navigate to a real site.
 if (process.argv.includes("--hengzhun-ui-inspection")) {
@@ -41,6 +58,9 @@ contextBridge.exposeInMainWorld("electronHost", {
   isElectron: true,
   version: process.versions.electron,
   apiToken,
+  initialProductMode,
+  getProductMode: () => ipcRenderer.invoke("product:get-mode"),
+  syncProductMode: () => ipcRenderer.invoke("product:sync-mode"),
   getModelSetupStatus: () => ipcRenderer.invoke("pipeline:model-setup-status"),
   testModelConnection: () => ipcRenderer.invoke("pipeline:test-model"),
   inspectTargetPage: () => ipcRenderer.invoke("pipeline:inspect-target"),
