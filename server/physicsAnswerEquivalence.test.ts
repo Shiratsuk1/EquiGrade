@@ -146,5 +146,40 @@ describe("physics answer sign semantics", () => {
     expect(result.status).toBe("no_match");
     expect(result.candidateAudits[0]?.reason).toContain("数值大小");
   });
+
+  it("restricts magnitude_only to a single top-level leading sign and preserves exponent/binary minus signs", () => {
+    expect(
+      comparePhysicsAnswer("10^{-3}", [{ expression: "10^{3}", signPolicy: "magnitude_only" }]).status
+    ).toBe("contradictory");
+    expect(
+      comparePhysicsAnswer("v_0-2", [{ expression: "v_0+2", signPolicy: "magnitude_only" }]).status
+    ).toBe("contradictory");
+    expect(
+      comparePhysicsAnswer("a = -4 m/s^2", [{ expression: "a = 4", unit: "m/s^2", signPolicy: "magnitude_only" }]).status
+    ).toBe("equivalent");
+  });
+
+  it("enforces word boundaries for directions and prevents x-3 from triggering left direction", () => {
+    const exprResult = comparePhysicsAnswer("x-3", [{
+      expression: "x+3",
+      signPolicy: "direction_dependent"
+    }]);
+    expect(exprResult.candidateAudits[0]?.studentDirection).toBeUndefined();
+
+    const explicitAxisResult = comparePhysicsAnswer("v = 3 m/s, 沿 x- 方向", [{
+      expression: "v = -3",
+      unit: "m/s",
+      signPolicy: "direction_dependent",
+      positiveDirection: "沿 x+ 方向"
+    }]);
+    expect(explicitAxisResult.status).toBe("equivalent");
+    expect(explicitAxisResult.candidateAudits[0]?.studentDirection).toBe("left");
+  });
+
+  it("preserves case sensitivity when comparing non-numeric symbolic answers", () => {
+    expect(comparePhysicsAnswer("Mg", [{ expression: "mg" }]).status).toBe("no_match");
+    expect(comparePhysicsAnswer("IR", [{ expression: "Ir" }]).status).toBe("no_match");
+    expect(comparePhysicsAnswer("mg", [{ expression: "mg" }]).status).toBe("equivalent");
+  });
 });
 

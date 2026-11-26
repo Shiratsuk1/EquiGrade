@@ -528,6 +528,12 @@ export async function extractSubquestionAnswerCrops(
   const blocks = usableOcrBlocks(ocr);
   const blockMap = new Map(blocks.map((b) => [b.blockId, b]));
   const subquestionMap = new Map(rubric.subquestions.map((s) => [s.id, s]));
+  const blockUsageCount = new Map<string, number>();
+  for (const answer of answers) {
+    for (const blockId of new Set(answer.blockIds)) {
+      blockUsageCount.set(blockId, (blockUsageCount.get(blockId) ?? 0) + 1);
+    }
+  }
 
   for (const answer of answers) {
     const subquestion = subquestionMap.get(answer.subquestionId);
@@ -587,8 +593,9 @@ export async function extractSubquestionAnswerCrops(
         let width = right - left;
         let height = bottom - top;
 
-        // If block is tall (>200px), final answer is typically in bottom 45%
-        if (height > 200) {
+        // If block is tall (>200px) and owned exclusively by this subquestion, final answer is typically in bottom 45%
+        const isSharedBlock = (blockUsageCount.get(primaryBlock.blockId) ?? 0) > 1;
+        if (height > 200 && !isSharedBlock) {
           const cutTop = top + Math.floor(height * 0.55);
           top = cutTop;
           height = bottom - top;
@@ -854,7 +861,7 @@ async function runLargeQuestionPointReview(
         const hasSubstantiveReason = Boolean(raw.reason && raw.reason.trim().length > 2 && raw.reason.trim() !== "没有");
         const hasNegativeClaim = Boolean(raw.reason && /[未没无缺空]|not|no|none|missing|lack/i.test(raw.reason));
         const isUnauditedDummy = raw.status === "not_present"
-          && (!raw.evidenceBlockIds || raw.evidenceBlockIds.length === 0)
+          && validEvidenceBlockIds.length === 0
           && (!hasSubstantiveReason || !hasNegativeClaim || !hasExplicitMissingAudit(raw.reason));
 
         const missingAuditValid = raw.status === "not_present" && !isUnauditedDummy;
@@ -879,7 +886,7 @@ async function runLargeQuestionPointReview(
             target,
             "point",
             raw.pointId,
-            effectiveBlocks,
+            validEvidenceBlockIds.length > 0 ? validEvidenceBlockIds : effectiveBlocks,
             raw.evidenceQuote || raw.reason,
             raw.confidence,
             "uncertain"
@@ -887,20 +894,36 @@ async function runLargeQuestionPointReview(
           status = "unreadable";
           decisionSource = "large_question_point_review";
           requiresReview = true;
-          reviewReason = raw.reason?.trim() || "学生卷面笔迹极其潦草无法可靠辨认，标记人工复核";
-          reviewReasons.push(`${target.subquestion.title}/${point.title}字迹难辨：${reviewReason}`);
+          reviewReason = raw.reason?.trim() || "学生卷面笔迹极其潦草无法可靠辨认，待按复核阈值裁决";
         } else {
-          evidenceLineIds = makeEvidenceLineIds(
-            target,
-            "point",
-            raw.pointId,
-            effectiveBlocks,
-            raw.evidenceQuote || raw.reason,
-            raw.confidence,
-            "active"
-          );
-          status = raw.status;
-          requiresReview = false;
+          if (validEvidenceBlockIds.length === 0) {
+            evidenceLineIds = [];
+            status = "unreadable";
+            decisionSource = "large_question_point_review";
+            requiresReview = true;
+            reviewReason = invalidBlockIds.length > 0
+              ? `${target.subquestion.title}/${point.title}仅引用了无效 OCR 区块（${invalidBlockIds.join("、")}），缺少有效证据块，已降级为无法辨认并计 0 分`
+              : `${target.subquestion.title}/${point.title}未提供有效 OCR 证据区块，已降级为无法辨认并计 0 分`;
+          } else {
+            evidenceLineIds = makeEvidenceLineIds(
+              target,
+              "point",
+              raw.pointId,
+              validEvidenceBlockIds,
+              raw.evidenceQuote || raw.reason,
+              raw.confidence,
+              "active"
+            );
+            if (evidenceLineIds.length === 0) {
+              status = "unreadable";
+              decisionSource = "large_question_point_review";
+              requiresReview = true;
+              reviewReason = `${target.subquestion.title}/${point.title}缺少可定位的有效卷面证据，已降级为无法辨认并计 0 分`;
+            } else {
+              status = raw.status;
+              requiresReview = false;
+            }
+          }
         }
         decisions.push({
           subquestionId: target.subquestion.id,

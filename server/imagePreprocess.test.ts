@@ -98,6 +98,51 @@ describe("student answer image preprocessing", () => {
     const creasePixel = processedRaw[(50 * 100 + 50) * 3]!;
     expect(creasePixel).toBeGreaterThan(200);
   });
+
+  it("does not record normalize_contrast or blow out faint creases on RGBA transparent or light-only scans", async () => {
+    vi.stubEnv("HENGZHUN_STUDENT_IMAGE_PREPROCESSING", "enhanced");
+    // RGBA image with transparent pixels (alpha=0) and faint grey crease (rgb=230, alpha=255)
+    const raw = Buffer.alloc(60 * 60 * 4);
+    for (let i = 0; i < 60 * 60; i += 1) {
+      raw[i * 4] = 0;
+      raw[i * 4 + 1] = 0;
+      raw[i * 4 + 2] = 0;
+      raw[i * 4 + 3] = 0;
+    }
+    for (let x = 0; x < 60; x += 1) {
+      const idx = (30 * 60 + x) * 4;
+      raw[idx] = 230;
+      raw[idx + 1] = 230;
+      raw[idx + 2] = 230;
+      raw[idx + 3] = 255;
+    }
+    const rgbaInput = await sharp(raw, { raw: { width: 60, height: 60, channels: 4 } }).png().toBuffer();
+    const result = await preprocessStudentAnswerImage({ imageBuffer: rgbaInput, mimeType: "image/png" });
+
+    expect(result.audit.applied).toBe(true);
+    expect(result.audit.operations).toEqual(["flatten_white_background", "sharpen_1px"]);
+    expect(result.audit.operations).not.toContain("normalize_contrast");
+    const processedRaw = await sharp(result.buffer).raw().toBuffer();
+    const creaseVal = processedRaw[(30 * 60 + 30) * 3]!;
+    expect(creaseVal).toBeGreaterThan(200);
+  });
+
+  it("auto-orients EXIF-rotated scans before reporting width/height", async () => {
+    vi.stubEnv("HENGZHUN_STUDENT_IMAGE_PREPROCESSING", "enhanced");
+    const rotatedJpeg = await sharp({
+      create: { width: 120, height: 60, channels: 3, background: { r: 245, g: 245, b: 245 } }
+    })
+      .withMetadata({ orientation: 6 }) // 90 deg CW -> rendered 60x120
+      .jpeg()
+      .toBuffer();
+
+    const result = await preprocessStudentAnswerImage({ imageBuffer: rotatedJpeg, mimeType: "image/jpeg" });
+    const outMeta = await sharp(result.buffer).metadata();
+    expect(result.audit.width).toBe(60);
+    expect(result.audit.height).toBe(120);
+    expect(outMeta.width).toBe(60);
+    expect(outMeta.height).toBe(120);
+  });
 });
 
 describe("Responses Agent image preprocessing", () => {
@@ -142,5 +187,25 @@ describe("Responses Agent image preprocessing", () => {
     });
     expect(decoded.data[0]).toBeGreaterThan(decoded.data[1]! + 80);
     expect(decoded.data[0]).toBeGreaterThan(decoded.data[2]! + 80);
+  });
+
+  it("scales images exceeding the 16383px WebP dimension limit down proportionally instead of crashing", async () => {
+    const oversizedStrip = await sharp({
+      create: { width: 17000, height: 8, channels: 3, background: { r: 240, g: 240, b: 240 } }
+    }).png().toBuffer();
+
+    const result = await preprocessResponsesAgentImage({
+      imageBuffer: oversizedStrip,
+      mimeType: "image/png",
+      grayscale: true
+    });
+    const outMeta = await sharp(result.buffer).metadata();
+
+    expect(result.mimeType).toBe("image/webp");
+    expect(outMeta.format).toBe("webp");
+    expect(outMeta.width).toBeLessThanOrEqual(16383);
+    expect(result.audit.geometryPreserved).toBe(false);
+    expect(result.audit.operations).toContain("resize_webp_limit");
+    expect(result.audit.operations).not.toContain("normalize_contrast");
   });
 });

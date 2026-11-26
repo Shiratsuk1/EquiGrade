@@ -125,13 +125,29 @@ export const GRADING_ENGINE_VERSION = "2.5.1";
 export const TEACHER_JUDGEMENT_VERSION = "model-authority-v1";
 export const TEACHER_COMMENTARY_VERSION = "teacher-commentary-v3";
 
+const roundScore = (n: number): number => Math.round(n * 1000) / 1000;
+
+function summarizeSubquestionLossDetail(subquestion: GradingResult["subquestions"][number]): string {
+  const lostReasons = subquestion.decisions
+    .filter((d) => d.awardedScore < d.maxScore && (d.status === "not_satisfied" || d.status === "not_present" || d.status === "unreadable"))
+    .map((d) => d.reason.trim())
+    .filter(Boolean);
+  const raw = lostReasons[0] || subquestion.finalAnswerReason?.trim() || "";
+  const cleaned = raw
+    .replace(/^NextGen\s*阶段\d+[^：:]*[：:]?\s*/u, "")
+    .replace(/[。；;]+$/u, "")
+    .trim();
+  if (!cleaned) return "";
+  return cleaned.length > 38 ? `${cleaned.slice(0, 37)}…` : cleaned;
+}
+
 export function createFallbackTeacherCommentary(result: GradingResult): TeacherCommentary {
   const lostPoints = result.subquestions.flatMap((subquestion) => subquestion.decisions
     .filter((decision) => decision.awardedScore < decision.maxScore && (decision.status === "not_satisfied" || decision.status === "not_present"))
     .map((decision) => ({
       subquestionId: subquestion.id,
       pointId: decision.pointId,
-      scoreLost: decision.maxScore - decision.awardedScore,
+      scoreLost: roundScore(Math.max(0, decision.maxScore - decision.awardedScore)),
       reason: decision.reason,
       evidenceLineIds: decision.evidenceLineIds
     })));
@@ -146,13 +162,59 @@ export function createFallbackTeacherCommentary(result: GradingResult): TeacherC
     })));
   const strengths = result.subquestions.flatMap((subquestion) => subquestion.decisions
     .filter((decision) => decision.status === "satisfied")
-    .map((decision) => `${subquestion.title}：${decision.pointId}已满足评分要求`));
+    .map((decision) => `${subquestion.title}（${decision.pointId}）解答正确`));
   const reviewItems = result.reviewReasons;
-  const overallComment = result.score === result.maxScore
-      ? "本次作答最终得分为满分。过程审验已执行，存在的证据不足或过程问题仅作为人工复核提示，不影响最终得分。"
-      : result.reviewReasons.length
-        ? `本次作答当前确定得分为 ${result.score}/${result.maxScore} 分。待复核项目当前不计分，复核状态不形成分数区间。`
-        : `本次作答得分${result.score}/${result.maxScore}分。主要失分来自错误、未作答或没有有效卷面证据的评分点。`;
+
+  let overallComment: string;
+  const isFullCredit = result.maxScore > 0 && result.score >= result.maxScore;
+  const isConfirmedAllBlank =
+    result.score === 0
+    && result.subquestions.length > 0
+    && result.reviewReasons.length === 0
+    && result.subquestions.every(
+      (sq) => sq.finalAnswerStatus === "missing" && sq.answerPresence === "no_effective_answer"
+    );
+
+  if (isFullCredit) {
+    const baseFull = result.subquestions.length > 1
+      ? `各小问解答完整、结论准确，得满分（${result.score}/${result.maxScore} 分）。`
+      : `解答完整、结论准确，得满分（${result.score}/${result.maxScore} 分）。`;
+    overallComment = result.reviewReasons.length > 0
+      ? `${baseFull.slice(0, -1)}；个别卷面笔迹建议教师顺带核对。`
+      : baseFull;
+  } else if (isConfirmedAllBlank) {
+    overallComment = `未见有效作答内容，本卷得 0/${result.maxScore} 分。`;
+  } else {
+    const subParts = result.subquestions.map((sq) => {
+      if (sq.maxScore > 0 && sq.score >= sq.maxScore) {
+        return `${sq.title} 得满分 ${sq.score}/${sq.maxScore} 分`;
+      }
+      if (sq.finalAnswerStatus === "missing" && sq.score === 0 && sq.answerPresence === "no_effective_answer") {
+        return `${sq.title} 未作答（0/${sq.maxScore} 分）`;
+      }
+      const detail = summarizeSubquestionLossDetail(sq);
+      return detail
+        ? `${sq.title} 得 ${sq.score}/${sq.maxScore} 分（${detail}）`
+        : `${sq.title} 得 ${sq.score}/${sq.maxScore} 分`;
+    });
+
+    const baseSummary = subParts.length > 0
+      ? `本卷总分 ${result.score}/${result.maxScore} 分：${subParts.join("；")}。`
+      : `本卷总分 ${result.score}/${result.maxScore} 分。`;
+
+    if (result.reviewReasons.length > 0) {
+      const flaggedTitles = result.subquestions
+        .filter((sq) => sq.finalAnswerStatus === "uncertain" || sq.decisions.some((d) => d.requiresReview))
+        .map((sq) => sq.title);
+      const reviewNote = flaggedTitles.length > 0
+        ? `其中 ${flaggedTitles.join("、")} 笔迹存在涂改或辨识存疑，建议人工核对原卷。`
+        : "部分卷面笔迹存在辨识存疑，建议人工核对原卷。";
+      overallComment = `${baseSummary}${reviewNote}`;
+    } else {
+      overallComment = baseSummary;
+    }
+  }
+
   return {
     overallComment,
     strengths: [...new Set(strengths)].slice(0, 8),
@@ -286,6 +348,7 @@ export function calculateGrade(input: {
       const isExcludedFromProcessAudit = decision.decisionSource === "synthetic_missing" || decision.decisionSource === "final_answer_authority";
       const isUnauditedNotPresent = decision.status === "not_present"
         && !isExcludedFromProcessAudit
+        && !confirmedNoEffectiveAnswer
         && !hasAuditableNotPresentEvidence(input.evidence, decision.evidenceLineIds);
       if (isUnauditedNotPresent && !grantsFullCredit) {
         decision = {
@@ -312,28 +375,43 @@ export function calculateGrade(input: {
           : undefined;
       const hasScoreOverride = overrideValue !== undefined && Number.isFinite(overrideValue);
       const reviewedScore = hasScoreOverride
-        ? Math.max(0, Math.min(point.score, Number(overrideValue)))
+        ? roundScore(Math.max(0, Math.min(point.score, Number(overrideValue))))
         : undefined;
       const hasModelScore = decision.awardedScore !== undefined && Number.isFinite(decision.awardedScore);
       const modelScore = hasModelScore
-        ? Math.max(0, Math.min(point.score, Number(decision.awardedScore)))
+        ? roundScore(Math.max(0, Math.min(point.score, Number(decision.awardedScore))))
         : undefined;
+      const awardedScore = roundScore(
+        grantsFullCredit
+          ? point.score
+          : confirmedNoEffectiveAnswer
+            ? 0
+            : reviewedScore !== undefined
+              ? reviewedScore
+              : decision.status === "satisfied"
+                ? point.score
+                : decision.status === "not_satisfied"
+                  ? (modelScore ?? 0)
+                  : 0
+      );
       const scoringDisposition = grantsFullCredit
         ? "not_deducted_by_final_answer" as const
-        : reviewedScore !== undefined
-          ? reviewedScore > 0 ? "awarded_by_visual_review" as const : "not_awarded_by_visual_review" as const
-          : modelScore !== undefined
-            ? modelScore > 0 && modelScore < point.score ? "partially_awarded" as const : modelScore > 0 ? "awarded" as const : "not_awarded" as const
-          : decision.status === "satisfied"
-            ? "awarded" as const
-            : "not_awarded" as const;
+        : confirmedNoEffectiveAnswer
+          ? "not_awarded" as const
+          : reviewedScore !== undefined
+            ? reviewedScore > 0 ? "awarded_by_visual_review" as const : "not_awarded_by_visual_review" as const
+            : decision.status === "satisfied"
+              ? "awarded" as const
+              : decision.status === "not_satisfied" && modelScore !== undefined
+                ? modelScore > 0 && modelScore < point.score ? "partially_awarded" as const : modelScore > 0 ? "awarded" as const : "not_awarded" as const
+                : "not_awarded" as const;
       if (requiresReview) reviewReasons.add(decision.reviewReason || `${point.title}需要人工复核`);
       return {
         ...decision,
         requiresReview,
         scoringDisposition,
         maxScore: point.score,
-        awardedScore: grantsFullCredit ? point.score : reviewedScore ?? modelScore ?? (decision.status === "satisfied" ? point.score : 0),
+        awardedScore,
         uncertainScore: 0
       };
     });
@@ -376,20 +454,21 @@ export function calculateGrade(input: {
           const priorRule = subquestion.deductions.find((candidate) => candidate.id === item.ruleId);
           return priorRule?.exclusiveGroup === rule.exclusiveGroup;
         })) return items;
-        items.push({ ...deduction, deductedScore: rule.deduct });
+        const safeDeduct = Number.isFinite(rule.deduct) ? roundScore(Math.max(0, rule.deduct)) : 0;
+        items.push({ ...deduction, deductedScore: safeDeduct });
         return items;
       }, []);
-    const processScore = pointDecisions.reduce((sum, item) => sum + item.awardedScore, 0);
+    const processScore = roundScore(pointDecisions.reduce((sum, item) => sum + item.awardedScore, 0));
     const uncertainScore = 0;
     const scoreBeforeDeduction = grantsFullCredit
-      ? subquestion.maxScore
+      ? roundScore(subquestion.maxScore)
       : processScore;
-    let remainingDeductionBudget = Math.max(0, scoreBeforeDeduction);
+    let remainingDeductionBudget = roundScore(Math.max(0, scoreBeforeDeduction));
     const auditDeductions = uniqueDeductions.map((deduction) => {
       const deductedScore = grantsFullCredit
         ? 0
-        : Math.min(deduction.deductedScore, remainingDeductionBudget);
-      remainingDeductionBudget -= deductedScore;
+        : roundScore(Math.min(deduction.deductedScore, remainingDeductionBudget));
+      remainingDeductionBudget = roundScore(Math.max(0, remainingDeductionBudget - deductedScore));
       return {
         ...deduction,
         deductedScore,
@@ -403,8 +482,8 @@ export function calculateGrade(input: {
     const subDeductions = grantsFullCredit
       ? []
       : auditDeductions.filter((deduction) => deduction.deductedScore > 0);
-    const deductionTotal = subDeductions.reduce((sum, item) => sum + item.deductedScore, 0);
-    const score = Math.max(0, Math.min(subquestion.maxScore, scoreBeforeDeduction - deductionTotal));
+    const deductionTotal = roundScore(subDeductions.reduce((sum, item) => sum + item.deductedScore, 0));
+    const score = roundScore(Math.max(0, Math.min(subquestion.maxScore, roundScore(scoreBeforeDeduction - deductionTotal))));
     const maximumPossibleScore = score;
     if (input.operationId) {
       logEvent(input.operationId, "scoring", "subquestion_score", `${subquestion.title}：${score}/${subquestion.maxScore}分`, {
@@ -460,10 +539,10 @@ export function calculateGrade(input: {
       decision.status === "unreadable" || decision.status === "insufficient_evidence"
     ) && decision.awardedScore < decision.maxScore)
     .map((decision) => ({ subquestionId: subquestion.id, decision })));
-  const unreadableAffectedScore = Math.round(unreadableAffectedDecisions.reduce(
-    (sum, item) => sum + (item.decision.maxScore - item.decision.awardedScore),
+  const unreadableAffectedScore = roundScore(unreadableAffectedDecisions.reduce(
+    (sum, item) => sum + Math.max(0, item.decision.maxScore - item.decision.awardedScore),
     0
-  ) * 1000) / 1000;
+  ));
   const unreadableReviewTriggered = unreadableAffectedScore > 0
     && unreadableAffectedScore >= unreadableScoreThreshold;
 
@@ -527,7 +606,7 @@ export function calculateGrade(input: {
           && evidenceCheck.crossedOutLineIds.length === 0
           && evidenceCheck.uncertainLineIds.length === 0
           && evidenceCheck.lowConfidenceLineIds.length === 0;
-    return (item.decisionSource === "model" || item.decisionSource === "unreadable_local_review" || item.decisionSource === "visual_local_review")
+    return (item.decisionSource === "model" || item.decisionSource === "unreadable_local_review" || item.decisionSource === "visual_local_review" || item.decisionSource === "large_question_point_review")
       && !item.requiresReview
       && item.status !== "unreadable"
       && item.status !== "insufficient_evidence"
@@ -540,7 +619,8 @@ export function calculateGrade(input: {
       .filter((item) => item.scoreImpact !== "none" && item.lineId && input.evidence.lines.some((line) => line.id === item.lineId))
       .map((item) => item.lineId as string)
   ]);
-  const score = subquestions.reduce((sum, item) => sum + item.score, 0);
+  const rawTotalScore = subquestions.reduce((sum, item) => sum + item.score, 0);
+  const score = roundScore(Math.max(0, Math.min(input.rubric.totalScore, rawTotalScore)));
   const maximumPossibleScore = score;
   const scoreResolutionReasons = subquestions.flatMap((subquestion) => {
     if (subquestion.finalAnswerStatus === "correct") return [];

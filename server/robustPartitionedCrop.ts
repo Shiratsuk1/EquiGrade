@@ -31,14 +31,24 @@ export async function robustPartitionedCrop(
   imageBuffer: Buffer,
   blanksConfig: SubquestionBlankConfig[]
 ): Promise<Record<string, PartitionedCropResult>> {
-  const { data, info } = await sharp(imageBuffer).raw().toBuffer({ resolveWithObject: true });
-  const { width, height, channels } = info;
+  if (!imageBuffer || imageBuffer.length === 0 || !Array.isArray(blanksConfig) || blanksConfig.length === 0) {
+    return {};
+  }
+  const { data, info } = await sharp(imageBuffer)
+    .rotate()
+    .toColorspace("srgb")
+    .flatten({ background: { r: 255, g: 255, b: 255 } })
+    .greyscale()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const { width, height } = info;
+  if (!width || !height) return {};
+  const stride = info.channels || 1;
 
   // 1. 全图自适应亮度与二值化
   let sumBrightness = 0;
   for (let i = 0; i < width * height; i++) {
-    const idx = i * channels;
-    sumBrightness += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+    sumBrightness += data[i * stride]!;
   }
   const avgBg = sumBrightness / (width * height);
   const inkThreshold = Math.max(120, Math.min(195, avgBg * 0.78));
@@ -49,8 +59,7 @@ export async function robustPartitionedCrop(
   for (let y = 0; y < height; y++) {
     const row = new Uint8Array(width);
     for (let x = 0; x < width; x++) {
-      const idx = (y * width + x) * channels;
-      const b = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      const b = data[(y * width + x) * stride]!;
       if (b < inkThreshold) {
         row[x] = 1;
         rowInk[y]++;
@@ -135,6 +144,9 @@ export async function robustPartitionedCrop(
       safeBottom = Math.min(safeBottom, Math.round((rowMaxY + nextTop) / 2));
     }
 
+    safeTop = Math.max(0, Math.min(height - 1, safeTop));
+    safeBottom = Math.max(safeTop + 1, Math.min(height, safeBottom));
+
     r.top = safeTop;
     r.bottom = safeBottom;
     r.height = safeBottom - safeTop;
@@ -167,9 +179,17 @@ export async function robustPartitionedCrop(
         slotRight = Math.min(width, cur.pxRight + Math.max(36, Math.round(cur.pxWidth * 0.35)));
       }
 
+      slotLeft = Math.max(0, Math.min(width, Math.round(slotLeft)));
+      slotRight = Math.max(0, Math.min(width, Math.round(slotRight)));
+      if (slotRight < slotLeft) {
+        const mid = Math.max(0, Math.min(width, Math.round((slotLeft + slotRight) / 2)));
+        slotLeft = mid;
+        slotRight = mid;
+      }
+
       // 扫描该专属槽位内的纯手写笔迹
-      const scanTop = (r.top ?? 0) + Math.max(2, Math.round(lineH * 0.10));
-      const scanBottom = (r.top ?? 0) + Math.round(lineH * 0.78);
+      const scanTop = Math.max(0, Math.min(height - 1, (r.top ?? 0) + Math.max(2, Math.round(lineH * 0.10))));
+      const scanBottom = Math.max(scanTop, Math.min(height - 1, (r.top ?? 0) + Math.round(lineH * 0.78)));
 
       const colInk = new Array<number>(slotRight - slotLeft).fill(0);
       let totalSlotInk = 0;
@@ -227,13 +247,23 @@ export async function robustPartitionedCrop(
         }
       }
 
+      const clampedLeft = Math.max(0, Math.min(width - 1, Math.round(finalLeft)));
+      const maxCropW = width - clampedLeft;
+      const minCropW = Math.min(10, maxCropW);
+      const cropW = Math.max(minCropW, Math.min(maxCropW, Math.round(finalRight - clampedLeft)));
+
+      const clampedTop = Math.max(0, Math.min(height - 1, Math.round(r.top ?? 0)));
+      const maxCropH = height - clampedTop;
+      const minCropH = Math.min(10, maxCropH);
+      const cropH = Math.max(minCropH, Math.min(maxCropH, Math.round(r.height ?? 30)));
+
       cropResults[cur.subquestionId] = {
         subquestionId: cur.subquestionId,
         title: cur.title,
-        left: Math.round(finalLeft),
-        top: Math.round(r.top ?? 0),
-        width: Math.max(10, Math.round(finalRight - finalLeft)),
-        height: Math.max(10, Math.round(r.height ?? 30)),
+        left: clampedLeft,
+        top: clampedTop,
+        width: cropW,
+        height: cropH,
         isBlank: !hasHandwriting,
         totalSlotInk,
         slotLeft,

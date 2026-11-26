@@ -8,6 +8,7 @@ import type {
 
 const PREPROCESS_ENV = "HENGZHUN_STUDENT_IMAGE_PREPROCESSING";
 const DEFAULT_MODE: StudentAnswerImagePreprocessMode = "enhanced";
+const WEBP_MAX_DIMENSION = 16383;
 
 export interface StudentAnswerImagePreparation {
   buffer: Buffer;
@@ -58,9 +59,9 @@ function fallbackPreparation(
 
 /**
  * Apply conservative, geometry-preserving enhancement to a student answer image.
- * The input buffer is never modified. The output deliberately avoids crop,
- * rotate, resize, or threshold operations so OCR/model regions remain valid
- * after the processed image becomes the only downstream image.
+ * The input buffer is never modified. EXIF orientation is normalized before
+ * computing RGB channel statistics so rotated/RGBA/CMYK scans cannot defeat
+ * the faint-crease normalization guard.
  */
 export async function preprocessStudentAnswerImage(input: {
   imageBuffer: Buffer;
@@ -77,36 +78,50 @@ export async function preprocessStudentAnswerImage(input: {
       return fallbackPreparation(input.imageBuffer, mimeType, mode, "无法读取图片尺寸");
     }
 
-    const stats = await sharp(input.imageBuffer).stats();
-    const darkestPixel = Math.min(...stats.channels.map((channel) => channel.min));
+    const { data: baseRaw, info: baseInfo } = await sharp(input.imageBuffer)
+      .rotate()
+      .toColorspace("srgb")
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    const stats = await sharp(baseRaw, {
+      raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
+    }).stats();
+    const rgbChannels = stats.channels.slice(0, 3);
+    const darkestPixel = rgbChannels.length
+      ? Math.min(...rgbChannels.map((channel) => channel.min))
+      : 255;
     const shouldNormalize = darkestPixel <= 160;
 
-    const operations = [
-      "flatten_white_background",
-      "normalize_contrast",
-      "sharpen_1px"
-    ];
-    let builder = sharp(input.imageBuffer)
-      .flatten({ background: { r: 255, g: 255, b: 255 } });
+    const operations = ["flatten_white_background"];
+    let builder = sharp(baseRaw, {
+      raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
+    });
     if (shouldNormalize) {
       builder = builder.normalize({ lower: 0, upper: 100 });
+      operations.push("normalize_contrast");
     }
     builder = builder.sharpen({ sigma: 1 });
-    let outputBuffer = await builder
-      .png({ compressionLevel: 9, adaptiveFiltering: true })
+    operations.push("sharpen_1px");
+
+    const { data: enhancedRaw, info: enhancedInfo } = await builder
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+
+    let outputBuffer = await sharp(enhancedRaw, {
+      raw: { width: enhancedInfo.width, height: enhancedInfo.height, channels: enhancedInfo.channels }
+    })
+      .png({ compressionLevel: 6, adaptiveFiltering: true })
       .toBuffer();
     let outputMimeType = "image/png";
 
-    // Scanned pages can contain substantial background noise. Keep the enhanced
-    // image below the shared safety ceiling without changing its geometry.
+    // Scanned pages can contain substantial background noise. Reuse the enhanced
+    // intermediate buffer when falling back to JPEG so enhancement is never run twice.
     if (outputBuffer.length > MAX_IMAGE_BYTES) {
-      let fallbackBuilder = sharp(input.imageBuffer)
-        .flatten({ background: { r: 255, g: 255, b: 255 } });
-      if (shouldNormalize) {
-        fallbackBuilder = fallbackBuilder.normalize({ lower: 0, upper: 100 });
-      }
-      fallbackBuilder = fallbackBuilder.sharpen({ sigma: 1 });
-      outputBuffer = await fallbackBuilder
+      outputBuffer = await sharp(enhancedRaw, {
+        raw: { width: enhancedInfo.width, height: enhancedInfo.height, channels: enhancedInfo.channels }
+      })
         .jpeg({ quality: 88, mozjpeg: true })
         .toBuffer();
       outputMimeType = "image/jpeg";
@@ -128,8 +143,8 @@ export async function preprocessStudentAnswerImage(input: {
         outputMimeType,
         inputBytes: input.imageBuffer.length,
         outputBytes: outputBuffer.length,
-        width: metadata.width,
-        height: metadata.height,
+        width: enhancedInfo.width,
+        height: enhancedInfo.height,
         geometryPreserved: true,
         operations
       }
@@ -156,17 +171,55 @@ export async function preprocessResponsesAgentImage(input: {
   if (!input.imageBuffer.length) throw new Error("Responses Agent 输入图片为空");
   const metadata = await sharp(input.imageBuffer).metadata();
   if (!metadata.width || !metadata.height) throw new Error("Responses Agent 无法读取图片尺寸");
+
+  const orientedWidth = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8
+    ? metadata.height
+    : metadata.width;
+  const orientedHeight = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8
+    ? metadata.width
+    : metadata.height;
+  const exceedsWebpLimit = orientedWidth > WEBP_MAX_DIMENSION || orientedHeight > WEBP_MAX_DIMENSION;
+
   const operations = ["flatten_white_background"];
-  let pipeline = sharp(input.imageBuffer).flatten({ background: { r: 255, g: 255, b: 255 } });
+  let baseBuilder = sharp(input.imageBuffer)
+    .rotate()
+    .toColorspace("srgb")
+    .flatten({ background: { r: 255, g: 255, b: 255 } });
+  if (exceedsWebpLimit) {
+    baseBuilder = baseBuilder.resize({
+      width: WEBP_MAX_DIMENSION,
+      height: WEBP_MAX_DIMENSION,
+      fit: "inside",
+      withoutEnlargement: true
+    });
+    operations.push("resize_webp_limit");
+  }
+
+  const { data: baseRaw, info: baseInfo } = await baseBuilder
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  let pipeline = sharp(baseRaw, {
+    raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
+  });
   if (input.grayscale) {
-    const stats = await sharp(input.imageBuffer).stats();
-    const darkestPixel = Math.min(...stats.channels.map((channel) => channel.min));
+    const stats = await sharp(baseRaw, {
+      raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
+    }).stats();
+    const rgbChannels = stats.channels.slice(0, 3);
+    const darkestPixel = rgbChannels.length
+      ? Math.min(...rgbChannels.map((channel) => channel.min))
+      : 255;
+    const shouldNormalize = darkestPixel <= 160;
+
     pipeline = pipeline.grayscale();
-    if (darkestPixel <= 160) {
+    operations.push("grayscale");
+    if (shouldNormalize) {
       pipeline = pipeline.normalize({ lower: 0, upper: 100 });
+      operations.push("normalize_contrast");
     }
     pipeline = pipeline.sharpen({ sigma: 1 });
-    operations.push("grayscale", "normalize_contrast", "sharpen_1px");
+    operations.push("sharpen_1px");
   }
   operations.push("webp_q90");
   const outputBuffer = await pipeline.webp({ quality: 90 }).toBuffer();
@@ -181,11 +234,11 @@ export async function preprocessResponsesAgentImage(input: {
       outputMimeType: "image/webp",
       inputBytes: input.imageBuffer.length,
       outputBytes: outputBuffer.length,
-      width: metadata.width,
-      height: metadata.height,
+      width: baseInfo.width,
+      height: baseInfo.height,
       quality: 90,
       grayscale: input.grayscale,
-      geometryPreserved: true,
+      geometryPreserved: !exceedsWebpLimit,
       operations
     }
   };

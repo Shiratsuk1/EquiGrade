@@ -10,14 +10,22 @@ import {
   localNumericAnswerReviewJsonSchema,
   processJudgementJsonSchema,
   processJudgementWithCommentaryJsonSchema,
+  rubricGenerationJsonSchema,
   rubricJsonSchema,
   responsesAgentGradeJsonSchema,
   responsesAgentVerifierJsonSchema,
   smallQuestionGradeJsonSchema,
   studentAnswerReconstructionJsonSchema,
   teacherCommentaryJsonSchema,
-  unreadableLocalReviewJsonSchema
+  unreadableLocalReviewJsonSchema,
+  validateRubricTotals
 } from "./schemas.js";
+import {
+  nextgenBlindPerceptionJsonSchema,
+  nextgenConflictArbiterJsonSchema,
+  nextgenDirectEvaluationJsonSchema,
+  nextgenRubricEvaluationJsonSchema
+} from "./nextgenGrading/schemas.js";
 
 type JsonSchemaNode = {
   type?: string | string[];
@@ -62,15 +70,71 @@ describe("strict model JSON Schemas", () => {
       localNumericAnswerReviewJsonSchema,
       processJudgementJsonSchema,
       processJudgementWithCommentaryJsonSchema,
+      rubricGenerationJsonSchema,
       rubricJsonSchema,
       responsesAgentGradeJsonSchema,
       responsesAgentVerifierJsonSchema,
       smallQuestionGradeJsonSchema,
       studentAnswerReconstructionJsonSchema,
       teacherCommentaryJsonSchema,
-      unreadableLocalReviewJsonSchema
+      unreadableLocalReviewJsonSchema,
+      nextgenBlindPerceptionJsonSchema,
+      nextgenDirectEvaluationJsonSchema,
+      nextgenRubricEvaluationJsonSchema,
+      nextgenConflictArbiterJsonSchema
     };
     const missing = Object.entries(schemas).flatMap(([name, schema]) => findMissingRequiredFields(schema as unknown as JsonSchemaNode, name));
     expect(missing).toEqual([]);
+  });
+
+  it("validateRubricTotals uses 1e-9 epsilon tolerance matching assertRubricIntegrity", () => {
+    const validated = validateRubricTotals({
+      title: "1.浮点分值测试",
+      recognizedQuestionText: "题目",
+      version: 1,
+      status: "draft",
+      questionType: "large",
+      totalScore: 0.3,
+      warnings: [],
+      subquestions: [
+        {
+          id: "1",
+          title: "(1)",
+          maxScore: 0.3,
+          finalAnswerPolicy: "full_credit",
+          finalAnswers: [{ expression: "1" }],
+          scorePoints: [
+            { id: "p1", title: "点1", description: "", score: 0.1, type: "formula", expected: "a", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] },
+            { id: "p2", title: "点2", description: "", score: 0.2, type: "result", expected: "b", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }
+          ],
+          deductions: []
+        }
+      ]
+    });
+    expect(validated.warnings).toEqual([]);
+
+    const mismatched = validateRubricTotals({
+      title: "2.分值不匹配测试",
+      recognizedQuestionText: "题目",
+      version: 1,
+      status: "draft",
+      questionType: "large",
+      totalScore: 2,
+      warnings: [],
+      subquestions: [
+        {
+          id: "1",
+          title: "(1)",
+          maxScore: 1,
+          finalAnswerPolicy: "full_credit",
+          finalAnswers: [{ expression: "1" }],
+          scorePoints: [
+            { id: "p1", title: "点1", description: "", score: 0.5, type: "formula", expected: "a", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }
+          ],
+          deductions: []
+        }
+      ]
+    });
+    expect(mismatched.warnings).toHaveLength(2);
   });
 });

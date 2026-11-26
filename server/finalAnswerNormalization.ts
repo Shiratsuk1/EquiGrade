@@ -55,10 +55,16 @@ export function normalizeFinalAnswerJudgement(judgement: FinalAnswerJudgement): 
     }
   }
 
+  const forcedMissingWithoutEvidence =
+    status === "missing" && status !== judgement.status && !evidenceLineIds.length && !studentAnswer;
+  const nextAnswerPresence: AnswerPresence = forcedMissingWithoutEvidence
+    ? "no_effective_answer"
+    : (judgement.answerPresence ?? (status === "missing" && !evidenceLineIds.length ? "no_effective_answer" : presence));
+
   const next: FinalAnswerJudgement = {
     ...judgement,
     status,
-    answerPresence: judgement.answerPresence ?? (status === "missing" && !evidenceLineIds.length ? "no_effective_answer" : presence),
+    answerPresence: nextAnswerPresence,
     studentAnswer,
     evidenceLineIds,
     reason: reasons.length ? `${judgement.reason.trim()}；后端归一化：${reasons.join("、")}` : judgement.reason
@@ -66,6 +72,7 @@ export function normalizeFinalAnswerJudgement(judgement: FinalAnswerJudgement): 
   return {
     judgement: next,
     changed: status !== judgement.status
+      || nextAnswerPresence !== judgement.answerPresence
       || studentAnswer !== judgement.studentAnswer
       || evidenceLineIds.length !== judgement.evidenceLineIds.length,
     reasons

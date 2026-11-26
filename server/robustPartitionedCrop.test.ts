@@ -9,6 +9,23 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
   const t13 = db.templates.find((item: any) => item.id === "fa8f8055-aec7-4ec7-956e-9bb2be632cf8");
   const t12 = db.templates.find((item: any) => item.id === "6e4e5525-1da2-4e42-a7d4-1aea3828b86b");
 
+  function loadTemplateRecords(templateId: string, inlineRecords?: any[]): any[] {
+    if (Array.isArray(inlineRecords) && inlineRecords.length > 0) return inlineRecords;
+    const shardPath = path.join(".data/history-records", `${templateId}.json`);
+    if (fs.existsSync(shardPath)) {
+      try {
+        const shard = JSON.parse(fs.readFileSync(shardPath, "utf8"));
+        return Array.isArray(shard.records) ? shard.records : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  const t13Records = loadTemplateRecords(t13?.id ?? "fa8f8055-aec7-4ec7-956e-9bb2be632cf8", t13?.records);
+  const t12Records = loadTemplateRecords(t12?.id ?? "6e4e5525-1da2-4e42-a7d4-1aea3828b86b", t12?.records);
+
   const q13Blanks = [
     { subquestionId: "1", title: "(1) 选择题", coordinate: [116, 25, 292, 115] as [number, number, number, number] },
     { subquestionId: "2_1", title: "(2)第1空：F-l作图", coordinate: [80, 145, 310, 615] as [number, number, number, number] },
@@ -23,9 +40,12 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     { subquestionId: "sub_2_2", title: "第(2)空 第2小问", coordinate: [574, 180, 885, 670] as [number, number, number, number] }
   ];
 
-  it("【关键防御 1】：旧题 329 卷留白未作答第 3 空绝对禁止借调第 2 空笔迹（错配率必须为 0）", async () => {
-    const r329 = t12.records[329];
-    const imgPath = path.join(".data/history-assets", t12.id, r329.answerImage.diskName);
+  it("【关键防御 1】：旧题留白未作答第 3 空绝对禁止借调第 2 空笔迹（错配率必须为 0）", async () => {
+    // 动态定位第 3 空留白未作答但第 2 空有作答的典型答卷 (zhixue:1c6b8b64)
+    const rBlank = t12Records.find((r: any) => r.result?.studentId?.includes("1c6b8b64")) ?? t12Records[1];
+    expect(rBlank).toBeDefined();
+
+    const imgPath = path.join(".data/history-assets", t12.id, rBlank.answerImage.diskName);
     const imgBuf = fs.readFileSync(imgPath);
 
     const res = await robustPartitionedCrop(imgBuf, q12Blanks);
@@ -43,7 +63,7 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
 
   it("【关键防御 2】：新题 Q13 考生留白未作答原长 l_0 绝对判空且不借调左侧 k 答案", async () => {
     // 动态定位考生 zhixue:b30ee88c (该卷 2_3 留白未作答)
-    const rBlank = t13.records.find((r: any) => r.result.studentId.includes("b30ee88c"));
+    const rBlank = t13Records.find((r: any) => r.result?.studentId?.includes("b30ee88c"));
     expect(rBlank).toBeDefined();
 
     const imgPath = path.join(".data/history-assets", t13.id, rBlank.answerImage.diskName);
@@ -64,7 +84,7 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
 
   it("【关键防御 3】：新题多行排布的垂直行间波谷分割，上下行墨迹相互侵入为 0", async () => {
     // 针对 Q13 最新第 73 份答卷
-    const r73 = t13.records[t13.records.length - 1];
+    const r73 = t13Records[t13Records.length - 1];
     const imgPath = path.join(".data/history-assets", t13.id, r73.answerImage.diskName);
     const imgBuf = fs.readFileSync(imgPath);
 
@@ -90,7 +110,7 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
   });
 
   it("【关键防御 4】：高分辨率与缩放等比例自适应，不写死绝对像素", async () => {
-    const r73 = t13.records[t13.records.length - 1];
+    const r73 = t13Records[t13Records.length - 1];
     const imgPath = path.join(".data/history-assets", t13.id, r73.answerImage.diskName);
     const origBuf = fs.readFileSync(imgPath);
     const origMeta = await sharp(origBuf).metadata();
@@ -107,5 +127,51 @@ describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", (
     const origKRatio = origRes["2_2"].left / (origMeta.width ?? 942);
     const scaledKRatio = scaledRes["2_2"].left / scaledWidth;
     expect(Math.abs(origKRatio - scaledKRatio)).toBeLessThan(0.04);
+  });
+
+  it("【关键防御 5】：支持单通道灰度图与 RGBA 透明图，且重叠/贴边界坐标绝不抛出 RangeError 或越界", async () => {
+    const greyBuf = await sharp({
+      create: { width: 400, height: 120, channels: 3, background: { r: 250, g: 250, b: 250 } }
+    })
+      .composite([{
+        input: Buffer.from(`<svg width="400" height="120"><line x1="60" y1="40" x2="110" y2="80" stroke="black" stroke-width="6"/></svg>`)
+      }])
+      .greyscale()
+      .png()
+      .toBuffer();
+
+    const rgbaBuf = await sharp({
+      create: { width: 400, height: 120, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 0 } }
+    })
+      .png()
+      .toBuffer();
+
+    const overlappingBlanks = [
+      { subquestionId: "a", title: "A", coordinate: [100, 100, 700, 900] as [number, number, number, number] },
+      { subquestionId: "b", title: "B", coordinate: [300, 100, 998, 900] as [number, number, number, number] },
+      { subquestionId: "c", title: "C", coordinate: [995, 950, 1000, 1000] as [number, number, number, number] }
+    ];
+
+    for (const buf of [greyBuf, rgbaBuf]) {
+      const res = await robustPartitionedCrop(buf, overlappingBlanks);
+      expect(Object.keys(res)).toHaveLength(3);
+      for (const box of Object.values(res)) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.left).toBeLessThan(400);
+        expect(box.width).toBeGreaterThanOrEqual(1);
+        expect(box.left + box.width).toBeLessThanOrEqual(400);
+        expect(box.top).toBeGreaterThanOrEqual(0);
+        expect(box.top).toBeLessThan(120);
+        expect(box.height).toBeGreaterThanOrEqual(1);
+        expect(box.top + box.height).toBeLessThanOrEqual(120);
+        expect(Number.isFinite(box.totalSlotInk)).toBe(true);
+      }
+    }
+
+    const greyRes = await robustPartitionedCrop(greyBuf, [
+      { subquestionId: "ink", title: "有字空", coordinate: [100, 200, 350, 800] }
+    ]);
+    expect(greyRes["ink"].isBlank).toBe(false);
+    expect(greyRes["ink"].totalSlotInk).toBeGreaterThan(20);
   });
 });

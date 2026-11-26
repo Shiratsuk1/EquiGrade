@@ -2,10 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import { detectModelNativeLayout, normalizeBlockCoordinates } from "./modelNativeLayout.js";
 import { callStructured } from "./modelClient.js";
+import { beginOperation, forceStopOperation } from "./systemLog.js";
 import type { ModelConfigInput } from "../shared/types.js";
 
 vi.mock("./modelClient.js", () => ({
-  callStructured: vi.fn()
+  callStructured: vi.fn(),
+  resolveReviewModelConfig: (config: ModelConfigInput, model?: string): ModelConfigInput => ({
+    ...config,
+    baseUrl: config.reviewBaseUrl?.trim() || config.baseUrl,
+    apiKey: config.reviewApiKey?.trim() || config.apiKey,
+    reviewModel: model || config.reviewModel
+  })
 }));
 
 const mockConfig: ModelConfigInput = {
@@ -50,6 +57,16 @@ describe("normalizeBlockCoordinates", () => {
     expect(y1).toBe(300); // 500/1000 * 600
     expect(x2).toBe(402); // minimum 2px
     expect(y2).toBe(302); // minimum 2px
+  });
+
+  it("pulls degenerate right/bottom edge boxes inward to avoid zero-width or zero-height boxes", () => {
+    const [x1, y1, x2, y2] = normalizeBlockCoordinates([1000, 1000, 1000, 1000], 800, 600);
+    expect(x1).toBe(798);
+    expect(x2).toBe(800);
+    expect(y1).toBe(598);
+    expect(y2).toBe(600);
+    expect(x2 - x1).toBe(2);
+    expect(y2 - y1).toBe(2);
   });
 });
 
@@ -129,5 +146,61 @@ describe("detectModelNativeLayout", () => {
       label: "text",
       coordinate: [0, 0, 500, 500]
     });
+  });
+
+  it("uses resolveModelRoute without double-applying route systemPrompt and respects cancellation barrier", async () => {
+    const testImage = await sharp({
+      create: { width: 400, height: 300, channels: 3, background: { r: 255, g: 255, b: 255 } }
+    }).png().toBuffer();
+
+    const customConfig: ModelConfigInput = {
+      ...mockConfig,
+      customEndpoints: [
+        { id: "ep-layout", name: "Layout Endpoint", baseUrl: "https://layout.example.test/v1", apiKey: "ep-key", defaultModel: "layout-vision-v2" }
+      ],
+      modelRoutes: {
+        large_question_layout_detection: {
+          endpoint: "teacher",
+          customEndpointId: "ep-layout",
+          model: "layout-vision-custom",
+          systemPrompt: "CUSTOM_ROUTE_ADDENDUM_UNIQUE",
+          systemPromptMode: "append"
+        }
+      }
+    };
+
+    vi.mocked(callStructured).mockResolvedValueOnce({
+      data: { blocks: [] },
+      durationMs: 50,
+      outputMode: "json_schema"
+    });
+
+    const audit = await detectModelNativeLayout({
+      imageBuffer: testImage,
+      mimeType: "image/png",
+      config: customConfig,
+      operationId: "op-route-test"
+    });
+
+    expect(audit.model).toBe("layout-vision-custom");
+    const lastCall = vi.mocked(callStructured).mock.calls[vi.mocked(callStructured).mock.calls.length - 1]!;
+    expect(lastCall[0].baseUrl).toBe("https://layout.example.test/v1");
+    expect(lastCall[1].model).toBe("layout-vision-custom");
+    // Must not pre-append route systemPrompt here because modelClient applies it once
+    expect(lastCall[1].system).not.toContain("CUSTOM_ROUTE_ADDENDUM_UNIQUE");
+
+    // Cancellation barrier after model call
+    const opId = beginOperation("grading", "layout cancel test", "layout");
+    vi.mocked(callStructured).mockImplementationOnce(async () => {
+      forceStopOperation(opId);
+      return { data: { blocks: [] }, durationMs: 20, outputMode: "json_schema" };
+    });
+
+    await expect(detectModelNativeLayout({
+      imageBuffer: testImage,
+      mimeType: "image/png",
+      config: mockConfig,
+      operationId: opId
+    })).rejects.toThrow(/强制停止|取消/);
   });
 });

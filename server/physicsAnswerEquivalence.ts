@@ -21,6 +21,7 @@ interface NumericAtom {
   magnitude: string;
   sign: SignValue;
   explicitSign: boolean;
+  isTopLevelLeadingSign: boolean;
 }
 
 interface ParsedAnswer {
@@ -29,6 +30,9 @@ interface ParsedAnswer {
   structureKey: string;
   leftKey: string;
   rightKey: string;
+  caseSensitiveStructureKey: string;
+  caseSensitiveLeftKey: string;
+  caseSensitiveRightKey: string;
   numericAtoms: NumericAtom[];
   direction?: Direction;
   role?: WorkRole;
@@ -74,7 +78,7 @@ export interface ComparePhysicsAnswerInput {
 
 const NUMBER_PATTERN = /(?<![A-Za-z_])([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:\s*\/\s*(?:\d+(?:\.\d+)?|\.\d+))?)/g;
 
-function normalizeText(value: string): string {
+function normalizeTextPreserveCase(value: string): string {
   return value
     .normalize("NFKC")
     .replace(/[−–—﹣]/g, "-")
@@ -86,8 +90,11 @@ function normalizeText(value: string): string {
     .replace(/√\s*\(([^()]*)\)/g, "sqrt($1)")
     .replace(/等于/g, "=")
     .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+    .trim();
+}
+
+function normalizeText(value: string): string {
+  return normalizeTextPreserveCase(value).toLowerCase();
 }
 
 function normalizeDecimal(value: string): string {
@@ -128,6 +135,13 @@ function normalizeMagnitude(value: string): string {
   return `${normalizeDecimal(numerator)}/${normalizeDecimal(denominator)}`;
 }
 
+function isTopLevelLeadingSign(source: string, matchStart: number): boolean {
+  const before = source.slice(0, matchStart);
+  const eqIndex = before.lastIndexOf("=");
+  const segmentBefore = (eqIndex >= 0 ? before.slice(eqIndex + 1) : before).trim();
+  return segmentBefore === "";
+}
+
 function numericAtoms(value: string): NumericAtom[] {
   const atoms: NumericAtom[] = [];
   for (const match of value.matchAll(NUMBER_PATTERN)) {
@@ -138,7 +152,13 @@ function numericAtoms(value: string): NumericAtom[] {
     const sign: SignValue = magnitude === "0"
       ? 0
       : first === "-" ? -1 : 1;
-    atoms.push({ magnitude, sign, explicitSign });
+    const matchIndex = match.index ?? 0;
+    atoms.push({
+      magnitude,
+      sign,
+      explicitSign,
+      isTopLevelLeadingSign: isTopLevelLeadingSign(value, matchIndex)
+    });
   }
   return atoms;
 }
@@ -149,10 +169,18 @@ function removeNumericAtoms(value: string): string {
 
 function directionFromText(value: string): Direction | undefined {
   const normalized = normalizeText(value);
-  if (/(?:向右|右方|右侧|right|east|正x|x正方向|x\+|正方向向右)/i.test(normalized)) return "right";
-  if (/(?:向左|左方|左侧|left|west|负x|x负方向|x-|负方向向左)/i.test(normalized)) return "left";
-  if (/(?:向上|上方|上侧|up|north|正y|y正方向|y\+)/i.test(normalized)) return "up";
-  if (/(?:向下|下方|下侧|down|south|负y|y负方向|y-)/i.test(normalized)) return "down";
+  if (/(?:向右|右方|右侧|正方向向右|正x|x正方向|\b(?:right|east)\b|(?:沿|方向|轴|\bdirection\b|\baxis\b)\s*x\+(?![A-Za-z0-9])|(?<![A-Za-z0-9])x\+(?=\s*(?:方向|轴|\bdirection\b|\baxis\b|$|[,，;；。])))/i.test(normalized)) {
+    return "right";
+  }
+  if (/(?:向左|左方|左侧|负方向向左|负x|x负方向|\b(?:left|west)\b|(?:沿|方向|轴|\bdirection\b|\baxis\b)\s*x-(?![A-Za-z0-9])|(?<![A-Za-z0-9])x-(?=\s*(?:方向|轴|\bdirection\b|\baxis\b|$|[,，;；。])))/i.test(normalized)) {
+    return "left";
+  }
+  if (/(?:向上|上方|上侧|正y|y正方向|\b(?:up|north)\b|(?:沿|方向|轴|\bdirection\b|\baxis\b)\s*y\+(?![A-Za-z0-9])|(?<![A-Za-z0-9])y\+(?=\s*(?:方向|轴|\bdirection\b|\baxis\b|$|[,，;；。])))/i.test(normalized)) {
+    return "up";
+  }
+  if (/(?:向下|下方|下侧|负y|y负方向|\b(?:down|south)\b|(?:沿|方向|轴|\bdirection\b|\baxis\b)\s*y-(?![A-Za-z0-9])|(?<![A-Za-z0-9])y-(?=\s*(?:方向|轴|\bdirection\b|\baxis\b|$|[,，;；。])))/i.test(normalized)) {
+    return "down";
+  }
   return undefined;
 }
 
@@ -194,8 +222,8 @@ function roleFromText(value: string): WorkRole | undefined {
 
 function stripDirectionAnnotations(value: string): string {
   return value
-    .replace(/(?:方向|direction)/gi, "")
-    .replace(/(?:向左|向右|向上|向下|左方|右方|上方|下方|left|right|up|down|east|west|north|south)/gi, "")
+    .replace(/(?:方向|\bdirection\b)/gi, "")
+    .replace(/(?:向左|向右|向上|向下|左方|右方|上方|下方|\b(?:left|right|up|down|east|west|north|south)\b)/gi, "")
     .replace(/(?:x正方向|x负方向|y正方向|y负方向|正x|负x|正y|负y)/gi, "");
 }
 
@@ -267,13 +295,20 @@ function referenceAnswerText(rule: FinalAnswerRule): string {
 }
 
 function parseAnswer(value: string, policy?: FinalAnswerSignPolicy, rule?: FinalAnswerRule, annotations = ""): ParsedAnswer {
-  const normalized = normalizeText(value);
+  const casePreserved = normalizeTextPreserveCase(value);
+  const normalized = casePreserved.toLowerCase();
   const structureSource = policy === "direction_dependent"
     ? stripDirectionAnnotations(normalized)
     : policy === "role_reversal"
       ? stripRoleAnnotations(normalized)
       : normalized;
+  const caseStructureSource = policy === "direction_dependent"
+    ? stripDirectionAnnotations(casePreserved)
+    : policy === "role_reversal"
+      ? stripRoleAnnotations(casePreserved)
+      : casePreserved;
   const structure = structureParts(removeNumericAtoms(structureSource));
+  const caseStructure = structureParts(removeNumericAtoms(caseStructureSource));
   const atoms = numericAtoms(normalized);
   const semanticText = [normalized, annotations].filter(Boolean).join(" ");
   const explicitDirection = directionFromText(semanticText);
@@ -285,6 +320,9 @@ function parseAnswer(value: string, policy?: FinalAnswerSignPolicy, rule?: Final
     structureKey: structure.full,
     leftKey: structure.left,
     rightKey: structure.right,
+    caseSensitiveStructureKey: caseStructure.full,
+    caseSensitiveLeftKey: caseStructure.left,
+    caseSensitiveRightKey: caseStructure.right,
     numericAtoms: atoms,
     direction: derivedDirection,
     role: roleFromText(roleSource),
@@ -371,13 +409,44 @@ function compareCandidate(studentAnswer: string, rule: FinalAnswerRule, referenc
       }
       return { ...common, status: "contradictory", reason: "显式方向相反，物理含义矛盾。" };
     }
+    const caseMatches =
+      student.caseSensitiveStructureKey === reference.caseSensitiveStructureKey
+      || (student.caseSensitiveRightKey === reference.caseSensitiveRightKey && (!student.caseSensitiveLeftKey || !reference.caseSensitiveLeftKey));
+    if (!caseMatches) {
+      basis.push("无数值符号大小写不一致");
+      return { ...common, status: "no_match", reason: "无数值符号表达式区分大小写后不一致，不得直接判等价。" };
+    }
     return { ...common, status: "equivalent", reason: "无带符号数值且表达结构一致。" };
   }
 
   switch (policy) {
-    case "magnitude_only":
-      basis.push("评分标准声明只比较大小，符号不参与判定");
-      return { ...common, status: "equivalent", reason: "评分标准声明该物理量只要求大小，数值大小一致，符号差异可接受。" };
+    case "magnitude_only": {
+      if (signsEqual(student, reference)) {
+        basis.push("评分标准声明只比较大小，且符号与参考答案一致");
+        return { ...common, status: "equivalent", reason: "评分标准声明该物理量只要求大小，数值大小与符号一致。" };
+      }
+      // Allow ignoring sign ONLY on a single top-level leading numeric atom;
+      // never ignore sign differences inside exponents (e.g. 10^{-3}) or binary subtractions (e.g. v_0-2).
+      let leadingSignDiffCount = 0;
+      let nonLeadingSignDiff = false;
+      for (let idx = 0; idx < student.numericAtoms.length; idx += 1) {
+        const sAtom = student.numericAtoms[idx]!;
+        const rAtom = reference.numericAtoms[idx]!;
+        if (sAtom.sign !== rAtom.sign) {
+          if (idx === 0 && sAtom.isTopLevelLeadingSign && rAtom.isTopLevelLeadingSign) {
+            leadingSignDiffCount += 1;
+          } else {
+            nonLeadingSignDiff = true;
+          }
+        }
+      }
+      if (!nonLeadingSignDiff && leadingSignDiffCount === 1) {
+        basis.push("评分标准声明只比较大小，顶层前导符号不参与判定");
+        return { ...common, status: "equivalent", reason: "评分标准声明该物理量只要求大小，数值大小一致，顶层前导符号差异可接受。" };
+      }
+      basis.push("非顶层前导位置（如指数或二元减号）正负号不一致，不得忽略");
+      return { ...common, status: "contradictory", reason: "指数或表达式内部运算符号不一致，即使仅比较大小也不得等价。" };
+    }
 
     case "direction_dependent": {
       const studentDirection = student.direction;

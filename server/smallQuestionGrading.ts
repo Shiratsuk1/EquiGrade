@@ -231,10 +231,12 @@ interface BlankCropInternal {
   criteriaGuidance?: string;
   cropBuffer: Buffer;
   cropBase64: string;
+  cropMimeType: string;
   cropWidth: number;
   cropHeight: number;
   coordinate: [number, number, number, number] | null;
   hasAnswer: boolean;
+  forceDualReview?: boolean;
   artifactFileName?: string;
 }
 
@@ -461,6 +463,77 @@ export function detectBlankHighRiskSignals(options: {
   };
 }
 
+function splitCompositeAnswerParts(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const normalized = trimmed
+    .replace(/\\(?:qquad|quad)\b/g, ",")
+    .replace(/\$\s*[,，;；、]\s*\$/g, ",")
+    .replace(/\$\s+\$/g, ",");
+  const parts = normalized
+    .split(/[,，;；、]+/)
+    .map((segment) => segment.replace(/^\$+/, "").replace(/\$+$/, "").trim())
+    .filter(Boolean);
+  return parts;
+}
+
+function stripCompositeAtomDecorations(segment: string): string {
+  let cleaned = segment.trim()
+    .replace(/^\$+/, "")
+    .replace(/\$+$/, "")
+    .replace(/\\(?:mathrm|text|textrm)\s*\{([^{}]*)\}/g, "$1")
+    .trim();
+  const eqIndex = cleaned.lastIndexOf("=");
+  if (eqIndex >= 0) {
+    cleaned = cleaned.slice(eqIndex + 1).trim();
+  }
+  cleaned = cleaned
+    .replace(/\s*(?:m\/s\^2|m\/s|m·s\^[-−]?[12]|m\*s\^[-−]?[12]|kg|cm|mm|km|Pa|Hz|Ω|mA|kV|mV|μC|nC|N|J|W|V|A|C|T|s|m)\s*$/u, "")
+    .trim();
+  return normalizeAnswerString(cleaned);
+}
+
+function compositeAtomsMatch(studentPart: string, refPart: string): boolean {
+  const studentClean = normalizeAnswerString(studentPart.replace(/^\$+/, "").replace(/\$+$/, ""));
+  const refClean = normalizeAnswerString(refPart.replace(/^\$+/, "").replace(/\$+$/, ""));
+  if (!studentClean || !refClean) return false;
+  if (studentClean === refClean) return true;
+
+  const directEquiv = comparePhysicsAnswer(studentPart, [{ expression: refPart }]);
+  if (directEquiv.status === "equivalent") return true;
+  if (directEquiv.status === "contradictory") return false;
+
+  const studentAtom = stripCompositeAtomDecorations(studentPart);
+  const refAtom = stripCompositeAtomDecorations(refPart);
+  if (!studentAtom || !refAtom) return false;
+  if (studentAtom === refAtom) return true;
+
+  const atomEquiv = comparePhysicsAnswer(studentAtom, [{ expression: refAtom }]);
+  return atomEquiv.status === "equivalent";
+}
+
+function extractNumericMantissa(cleanNumeric: string): string {
+  return cleanNumeric.replace(/(?:[eE][+-]?\d+|[*x]10\^?\{?[+-]?\d+\}?)$/, "");
+}
+
+function parseScientificNumericValue(cleanNumeric: string): number | null {
+  const std = cleanNumeric
+    .replace(/[*x]10\^?\{?([+-]?\d+)\}?$/i, "e$1")
+    .trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(std)) {
+    return null;
+  }
+  const value = Number(std);
+  return Number.isFinite(value) ? value : null;
+}
+
+function countDecimalPlaces(mantissa: string): number | null {
+  const dotIdx = mantissa.indexOf(".");
+  if (dotIdx === -1) return null;
+  const fracMatch = mantissa.slice(dotIdx + 1).match(/^\d+/);
+  return fracMatch ? fracMatch[0].length : 0;
+}
+
 /**
  * 辅助检查学生作答是否与参考答案（含复合多空或公式）匹配
  */
@@ -481,28 +554,18 @@ export function matchCompositeOrFormulaAnswer(
     return true;
   }
 
-  // 3. 多空/复合答题切分比对（如学生作答 "4, 4\sqrt{2}" 对照参考答案 "$v_0 = 4\mathrm{m/s}$, $v = 4\sqrt{2}\mathrm{m/s}$"）
-  const studentParts = cleanStudent
-    .split(/[,，;\s\\]+/)
-    .map((s) => s.replace(/^(?:quad|qquad)$/, "").trim())
-    .filter(Boolean);
+  // 3. 多空/复合答题严格分段比对（如学生作答 "4, 4\sqrt{2}" 对照 "$v_0 = 4\mathrm{m/s}$, $v = 4\sqrt{2}\mathrm{m/s}$"）
+  // 禁用裸 .includes() 子串匹配，必须针对单个参考候选满足段数一致且逐段严格等价/精确相等。
+  const studentParts = splitCompositeAnswerParts(studentAnswer);
+  if (studentParts.length === 0) return false;
 
-  if (studentParts.length > 0) {
-    const allRefsText = finalAnswers.map((f) => normalizeAnswerString(f.expression)).join(" ");
-    const cleanRefNoMath = allRefsText.replace(/[\\${}]/g, "");
-
-    const allPartsMatched = studentParts.every((part) => {
-      if (allRefsText.includes(part)) return true;
-      const cleanPart = part.replace(/[\\${}]/g, "");
-      if (cleanPart && cleanRefNoMath.includes(cleanPart)) return true;
-      const partEquiv = comparePhysicsAnswer(part, finalAnswers);
-      return partEquiv.status === "equivalent";
-    });
-
-    if (allPartsMatched) return true;
-  }
-
-  return false;
+  return finalAnswers.some((refRule) => {
+    const refParts = splitCompositeAnswerParts(refRule.expression);
+    if (refParts.length === 0 || refParts.length !== studentParts.length) {
+      return false;
+    }
+    return studentParts.every((part, index) => compositeAtomsMatch(part, refParts[index]!));
+  });
 }
 
 /**
@@ -580,41 +643,60 @@ export function validateFastPassBlank(
       return { pass: true };
     }
 
-    // 小数位数严格匹配检查（防漏写末尾0）
-    const refExpressions = finalAnswers.map((f) => f.expression.trim());
-    for (const ref of refExpressions) {
-      const refDotIdx = ref.indexOf(".");
-      if (refDotIdx !== -1) {
-        const expectedDecimals = ref.length - refDotIdx - 1;
-        const studentDotIdx = cleanExtracted.indexOf(".");
-        const studentDecimals = studentDotIdx === -1 ? 0 : cleanExtracted.length - studentDotIdx - 1;
-        if (studentDecimals !== expectedDecimals) {
-          return {
-            pass: false,
-            reason: `有效数字小数位数不符：参考答案期望 ${expectedDecimals} 位，实际写了 ${studentDecimals} 位`
-          };
-        }
-      }
-    }
+    const studentMantissa = extractNumericMantissa(cleanExtracted);
+    const studentDecimals = countDecimalPlaces(studentMantissa) ?? 0;
 
-    // 优先尝试归一化表达式直接精确比对（解决试卷印刷横线自带单位、学生作答纯数字因物理结构签名不一致被误拦截的问题）
-    if (finalAnswers.some((f) => normalizeAnswerString(f.expression) === cleanExtracted)) {
+    // 多候选答案采用 some 语义：只要满足任一候选的数值等价且尾数小数位数符合该候选要求即放行
+    let valueMatchedButDecimalsMismatch: { expectedDecimals: number; actualDecimals: number } | null = null;
+    let lastEquivReason = "";
+
+    const matchedAnyCandidate = finalAnswers.some((candidate) => {
+      const refClean = normalizeAnswerString(candidate.expression);
+      const refMantissa = extractNumericMantissa(refClean);
+      const expectedDecimals = countDecimalPlaces(refMantissa);
+
+      const isValueEqual = (() => {
+        if (refClean === cleanExtracted) return true;
+        const studentNum = parseScientificNumericValue(cleanExtracted);
+        const refNum = parseScientificNumericValue(refClean);
+        if (studentNum !== null && refNum !== null) {
+          const tol = Math.max(1e-12, Math.abs(refNum) * 1e-9);
+          if (Math.abs(studentNum - refNum) <= tol) {
+            return true;
+          }
+        }
+        const directEquiv = comparePhysicsAnswer(cleanExtracted, [candidate]);
+        if (directEquiv.status === "equivalent") return true;
+        if (candidate.unit) {
+          const strippedEquiv = comparePhysicsAnswer(cleanExtracted, [{ ...candidate, unit: "" }]);
+          if (strippedEquiv.status === "equivalent") return true;
+        }
+        lastEquivReason = directEquiv.reason;
+        return false;
+      })();
+
+      if (!isValueEqual) return false;
+
+      if (expectedDecimals !== null && studentDecimals !== expectedDecimals) {
+        valueMatchedButDecimalsMismatch = { expectedDecimals, actualDecimals: studentDecimals };
+        return false;
+      }
+      return true;
+    });
+
+    if (matchedAnyCandidate) {
       return { pass: true };
     }
 
-    let equiv = comparePhysicsAnswer(cleanExtracted, finalAnswers);
-    if (equiv.status !== "equivalent" && finalAnswers.some((f) => f.unit)) {
-      const strippedAnswers = finalAnswers.map((f) => ({ ...f, unit: "" }));
-      const strippedEquiv = comparePhysicsAnswer(cleanExtracted, strippedAnswers);
-      if (strippedEquiv.status === "equivalent") {
-        equiv = strippedEquiv;
-      }
+    if (valueMatchedButDecimalsMismatch) {
+      const mismatch = valueMatchedButDecimalsMismatch as { expectedDecimals: number; actualDecimals: number };
+      return {
+        pass: false,
+        reason: `有效数字小数位数不符：参考答案期望 ${mismatch.expectedDecimals} 位，实际写了 ${mismatch.actualDecimals} 位`
+      };
     }
 
-    if (equiv.status !== "equivalent") {
-      return { pass: false, reason: `数值比对不相等: ${equiv.reason}` };
-    }
-    return { pass: true };
+    return { pass: false, reason: `数值比对不相等: ${lastEquivReason || "未匹配任何参考答案候选"}` };
   }
 
   if (domain === "chinese_text") {
@@ -744,47 +826,91 @@ export function computeSafeCropBox(
     bottom = Math.min(imageHeight, Math.ceil((Math.max(ny1, ny2) / 1000) * imageHeight + padY));
   }
 
-  // 严格整数防御：确保 left, top, width, height 均为标准正整数，绝对杜绝浮点数引发 sharp extract 异常并回退整图
-  const finalLeft = Math.max(0, Math.min(imageWidth - 1, Math.round(left)));
-  const finalRight = Math.max(finalLeft + 1, Math.min(imageWidth, Math.round(right)));
-  const finalTop = Math.max(0, Math.min(imageHeight - 1, Math.round(top)));
-  const finalBottom = Math.max(finalTop + 1, Math.min(imageHeight, Math.round(bottom)));
+  // 严格整数防御：先按图像尺寸算最小宽高，再钳位起点上限，确保 left+width<=imageWidth 且 top+height<=imageHeight 恒成立
+  const safeImageWidth = Math.max(1, Math.floor(imageWidth));
+  const safeImageHeight = Math.max(1, Math.floor(imageHeight));
+  const minW = Math.min(10, safeImageWidth);
+  const minH = Math.min(10, safeImageHeight);
+  const finalLeft = Math.max(0, Math.min(safeImageWidth - minW, Math.round(left)));
+  const finalRight = Math.max(finalLeft + minW, Math.min(safeImageWidth, Math.round(right)));
+  const finalTop = Math.max(0, Math.min(safeImageHeight - minH, Math.round(top)));
+  const finalBottom = Math.max(finalTop + minH, Math.min(safeImageHeight, Math.round(bottom)));
 
-  const width = Math.max(10, Math.min(imageWidth - finalLeft, finalRight - finalLeft));
-  const height = Math.max(10, Math.min(imageHeight - finalTop, finalBottom - finalTop));
+  const width = Math.max(minW, Math.min(safeImageWidth - finalLeft, finalRight - finalLeft));
+  const height = Math.max(minH, Math.min(safeImageHeight - finalTop, finalBottom - finalTop));
   return { left: finalLeft, top: finalTop, width, height };
 }
 
 /**
- * 依据整卷版面中已定位的各空坐标，构建横向相对拓扑上下文（相邻左右邻居的坐标边界），
- * 赋能各空切片自适应覆盖完整的下划线作答区间并彻底消除切空。
+ * 依据整卷版面中已定位的各空坐标，先按垂直 Y 区间聚类分行，再在同行内按 minX 排序构建左右邻居拓扑上下文，
+ * 避免多行排布时跨行相互挤压横向边界。
  */
 export function buildBlankLayoutContextMap(
   blanks: Array<{ subquestionId: string; coordinate: [number, number, number, number] | null; hasAnswer?: boolean }>
 ): Map<string, SafeCropBoxContext> {
   const map = new Map<string, SafeCropBoxContext>();
-  const activeBlanksWithCoord = blanks
+  const positioned = blanks
     .filter((b) => b.coordinate != null)
-    .map((b) => ({
-      subquestionId: b.subquestionId,
-      coordinate: b.coordinate!,
-      minX: Math.min(b.coordinate![0], b.coordinate![2]),
-      maxX: Math.max(b.coordinate![0], b.coordinate![2])
-    }))
-    .sort((a, b) => a.minX - b.minX);
+    .map((b) => {
+      const [x1, y1, x2, y2] = b.coordinate!;
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const minY = Math.min(y1, y2);
+      const maxY = Math.max(y1, y2);
+      return {
+        subquestionId: b.subquestionId,
+        coordinate: b.coordinate!,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        centerY: (minY + maxY) / 2,
+        height: Math.max(1, maxY - minY)
+      };
+    })
+    .sort((a, b) => a.centerY - b.centerY);
 
-  for (let i = 0; i < activeBlanksWithCoord.length; i++) {
-    const current = activeBlanksWithCoord[i];
-    const prev = i > 0 ? activeBlanksWithCoord[i - 1] : null;
-    const next = i < activeBlanksWithCoord.length - 1 ? activeBlanksWithCoord[i + 1] : null;
-    map.set(current.subquestionId, {
-      prevBlankNormalizedX: prev?.maxX ?? null,
-      nextBlankNormalizedX: next?.minX ?? null,
-      prevBlankMinX: prev?.minX ?? null,
-      prevBlankMaxX: prev?.maxX ?? null,
-      nextBlankMinX: next?.minX ?? null,
-      nextBlankMaxX: next?.maxX ?? null
-    });
+  type RowItem = typeof positioned[number];
+  const rows: RowItem[][] = [];
+
+  for (const item of positioned) {
+    let matchedRow: RowItem[] | null = null;
+    for (const row of rows) {
+      const rowMinY = Math.min(...row.map((r) => r.minY));
+      const rowMaxY = Math.max(...row.map((r) => r.maxY));
+      const rowAvgY = row.reduce((sum, r) => sum + r.centerY, 0) / row.length;
+      const rowAvgH = row.reduce((sum, r) => sum + r.height, 0) / row.length;
+      const verticalOverlap = Math.min(item.maxY, rowMaxY) - Math.max(item.minY, rowMinY);
+      const minHeight = Math.min(item.height, rowAvgH);
+      const overlapsSignificantly = verticalOverlap > Math.max(0, minHeight * 0.25);
+      const closeCenter = Math.abs(item.centerY - rowAvgY) <= Math.max(35, rowAvgH * 0.45);
+      if (overlapsSignificantly || closeCenter) {
+        matchedRow = row;
+        break;
+      }
+    }
+    if (matchedRow) {
+      matchedRow.push(item);
+    } else {
+      rows.push([item]);
+    }
+  }
+
+  for (const row of rows) {
+    const sortedInRow = [...row].sort((a, b) => a.minX - b.minX);
+    for (let i = 0; i < sortedInRow.length; i++) {
+      const current = sortedInRow[i]!;
+      const prev = i > 0 ? sortedInRow[i - 1]! : null;
+      const next = i < sortedInRow.length - 1 ? sortedInRow[i + 1]! : null;
+      map.set(current.subquestionId, {
+        prevBlankNormalizedX: prev?.maxX ?? null,
+        nextBlankNormalizedX: next?.minX ?? null,
+        prevBlankMinX: prev?.minX ?? null,
+        prevBlankMaxX: prev?.maxX ?? null,
+        nextBlankMinX: next?.minX ?? null,
+        nextBlankMaxX: next?.maxX ?? null
+      });
+    }
   }
   return map;
 }
@@ -1152,14 +1278,15 @@ ${subquestionsList}
   }
 
   // ----------------------------------------------------
-  // 快速通道门禁 1：空卷快速通道 (全空直接 0 分结卷)
+  // 快速通道门禁 1：空卷快速通道 (仅当全部小问均有对应记录且确认为未作答时才 0 分结卷)
   // ----------------------------------------------------
-  const isAllMissing = layout.isEntirelyBlank ||
-    (input.rubric.subquestions.length > 0 &&
-      input.rubric.subquestions.every((sq) => {
-        const b = layout.blanks.find((x) => x.subquestionId === sq.id);
-        return !b || !b.hasAnswer || b.status === "missing";
-      }));
+  const blanksBySubquestionId = new Map(layout.blanks.map((x) => [x.subquestionId, x]));
+  const isConfirmedBlankRecord = (b: SmallQuestionBlankLayoutItem | undefined): boolean => Boolean(
+    b && !b.hasAnswer && b.status === "missing" && !b.extractedAnswer.trim()
+  );
+  const isAllMissing = input.rubric.subquestions.length > 0 &&
+    input.rubric.subquestions.every((sq) => isConfirmedBlankRecord(blanksBySubquestionId.get(sq.id)));
+  const hasContradictoryEntirelyBlank = Boolean(layout.isEntirelyBlank && !isAllMissing);
 
   if (isAllMissing) {
     logProgress(operationId, "grading", "small_question_blank_fast_path", `空卷快速通道触发：全卷未作答，直接判定 0 分（耗时 ${layoutDurationMs}ms）`, {
@@ -1174,8 +1301,9 @@ ${subquestionsList}
     const cropContextMap = buildBlankLayoutContextMap(layout.blanks);
 
     for (const sq of input.rubric.subquestions) {
-      const b = layout.blanks.find((x) => x.subquestionId === sq.id);
+      const b = blanksBySubquestionId.get(sq.id);
       let cropBuffer = Buffer.alloc(0);
+      let cropMimeType = "image/webp";
       let cropWidth = 0;
       let cropHeight = 0;
       const fileName = `small-blank-${sq.id}-crop.webp`;
@@ -1189,11 +1317,15 @@ ${subquestionsList}
             .extract({ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height })
             .webp({ quality: 95 })
             .toBuffer();
+          cropMimeType = "image/webp";
         } catch (cropErr) {
           if (process.env.NODE_ENV !== "test") {
             console.error(`[smallQuestionGrading] 全空切片提取失败，回退整图: subquestion=${sq.id}`, cropBox, cropErr);
           }
           cropBuffer = studentImage.buffer;
+          cropMimeType = preparedStudentAnswer.studentImage.mimeType;
+          cropWidth = imageWidth;
+          cropHeight = imageHeight;
         }
       }
 
@@ -1201,7 +1333,7 @@ ${subquestionsList}
         artifactSource.subquestionCrops = artifactSource.subquestionCrops ?? [];
         artifactSource.subquestionCrops.push({
           fileName,
-          mimeType: "image/webp",
+          mimeType: cropMimeType,
           category: "agent_region",
           buffer: cropBuffer
         });
@@ -1288,6 +1420,7 @@ ${subquestionsList}
       recognitions: recognitionAudits
     };
     result.teacherCommentary = createFallbackTeacherCommentary(result);
+    throwIfOperationCancelled(operationId);
 
     const subSummary = result.subquestions.map((sub) => `(${sub.id}) [0/${sub.maxScore}分]`).join("，");
     completeOperation(operationId, "grading", "grading_completed", `${input.studentId}小题空卷批改完成：0/${result.maxScore}分 (${subSummary})`, {
@@ -1332,6 +1465,7 @@ ${subquestionsList}
     for (const sq of input.rubric.subquestions) {
       const b = layout.blanks.find((x) => x.subquestionId === sq.id)!;
       let cropBuffer = Buffer.alloc(0);
+      let cropMimeType = "image/webp";
       let cropWidth = 0;
       let cropHeight = 0;
       const fileName = `small-blank-${sq.id}-crop.webp`;
@@ -1345,11 +1479,15 @@ ${subquestionsList}
             .extract({ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height })
             .webp({ quality: 95 })
             .toBuffer();
+          cropMimeType = "image/webp";
         } catch (cropErr) {
           if (process.env.NODE_ENV !== "test") {
             console.error(`[smallQuestionGrading] 全对快速通道切片提取失败，回退整图: subquestion=${sq.id}`, cropBox, cropErr);
           }
           cropBuffer = studentImage.buffer;
+          cropMimeType = preparedStudentAnswer.studentImage.mimeType;
+          cropWidth = imageWidth;
+          cropHeight = imageHeight;
         }
       }
 
@@ -1357,7 +1495,7 @@ ${subquestionsList}
         artifactSource.subquestionCrops = artifactSource.subquestionCrops ?? [];
         artifactSource.subquestionCrops.push({
           fileName,
-          mimeType: "image/webp",
+          mimeType: cropMimeType,
           category: "agent_region",
           buffer: cropBuffer
         });
@@ -1452,6 +1590,7 @@ ${subquestionsList}
       recognitions: recognitionAudits
     };
     result.teacherCommentary = createFallbackTeacherCommentary(result);
+    throwIfOperationCancelled(operationId);
 
     const subSummary = result.subquestions.map((sub) => {
       const raw = sub.studentFinalAnswer ? `:「${sub.studentFinalAnswer}」` : "";
@@ -1476,21 +1615,37 @@ ${subquestionsList}
   const cropContextMap = buildBlankLayoutContextMap(layout.blanks);
 
   for (const sq of input.rubric.subquestions) {
-    const blank = layout.blanks.find((b) => b.subquestionId === sq.id);
+    const blank = blanksBySubquestionId.get(sq.id);
     const finalAnswers = sq.finalAnswers ?? [];
     const domain = detectBlankDomain(finalAnswers);
+    const criteriaGuidance = sq.scorePoints
+      .map((p) => [p.title, p.description, p.expected].filter(Boolean).join("："))
+      .filter(Boolean)
+      .join("；");
+    const isBlankContradictory = Boolean(
+      blank && !blank.hasAnswer && (
+        Boolean(blank.extractedAnswer.trim())
+        || blank.status === "correct"
+        || blank.status === "incorrect"
+      )
+    );
+    const forceDualReview = !blank || isBlankContradictory || (hasContradictoryEntirelyBlank && !isConfirmedBlankRecord(blank));
+
     if (!blank || !blank.coordinate || !imageWidth || !imageHeight) {
       crops.push({
         subquestionId: sq.id,
         title: sq.title,
         finalAnswers,
         domain,
-        cropBuffer: Buffer.alloc(0),
-        cropBase64: "",
-        cropWidth: 0,
-        cropHeight: 0,
+        criteriaGuidance,
+        cropBuffer: studentImage.buffer,
+        cropBase64: preparedStudentAnswer.studentImage.base64,
+        cropMimeType: preparedStudentAnswer.studentImage.mimeType,
+        cropWidth: imageWidth,
+        cropHeight: imageHeight,
         coordinate: blank?.coordinate ?? null,
-        hasAnswer: Boolean(blank?.hasAnswer)
+        hasAnswer: Boolean(blank?.hasAnswer),
+        forceDualReview
       });
       cropAudits.push({
         subquestionId: sq.id,
@@ -1502,27 +1657,31 @@ ${subquestionsList}
     }
 
     const cropBox = computeSafeCropBox(blank.coordinate, imageWidth, imageHeight, cropContextMap.get(sq.id));
-    const width = cropBox.width;
-    const height = cropBox.height;
+    let width = cropBox.width;
+    let height = cropBox.height;
 
     let cropBuffer: Buffer;
+    let cropBase64: string;
+    let cropMimeType: string;
     try {
       cropBuffer = await sharp(studentImage.buffer)
         .extract({ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height })
         .webp({ quality: 95 })
         .toBuffer();
+      cropMimeType = "image/webp";
+      cropBase64 = cropBuffer.toString("base64");
     } catch (cropErr) {
       if (process.env.NODE_ENV !== "test") {
         console.error(`[smallQuestionGrading] 标准切片提取失败，回退整图: subquestion=${sq.id}`, cropBox, cropErr);
       }
       cropBuffer = studentImage.buffer;
+      cropBase64 = preparedStudentAnswer.studentImage.base64;
+      cropMimeType = preparedStudentAnswer.studentImage.mimeType;
+      width = imageWidth;
+      height = imageHeight;
     }
 
     const fileName = `small-blank-${sq.id}-crop.webp`;
-    const criteriaGuidance = sq.scorePoints
-      .map((p) => [p.title, p.description, p.expected].filter(Boolean).join("："))
-      .filter(Boolean)
-      .join("；");
     crops.push({
       subquestionId: sq.id,
       title: sq.title,
@@ -1530,11 +1689,13 @@ ${subquestionsList}
       domain,
       criteriaGuidance,
       cropBuffer,
-      cropBase64: cropBuffer.length ? cropBuffer.toString("base64") : "",
+      cropBase64,
+      cropMimeType,
       cropWidth: width,
       cropHeight: height,
       coordinate: blank.coordinate,
       hasAnswer: Boolean(blank.hasAnswer),
+      forceDualReview,
       artifactFileName: fileName
     });
     cropAudits.push({
@@ -1551,7 +1712,7 @@ ${subquestionsList}
       artifactSource.subquestionCrops = artifactSource.subquestionCrops ?? [];
       artifactSource.subquestionCrops.push({
         fileName,
-        mimeType: "image/webp",
+        mimeType: cropMimeType,
         category: "agent_region",
         buffer: cropBuffer
       });
@@ -1576,8 +1737,8 @@ ${subquestionsList}
 
       const layoutBlank = layout.blanks.find((x) => x.subquestionId === crop.subquestionId);
 
-      // 判空快速短路
-      if (!crop.hasAnswer) {
+      // 判空快速短路（缺失定位记录或自相矛盾记录严禁静默判 0 分，必须送双路核验）
+      if (!crop.hasAnswer && !crop.forceDualReview) {
         return {
           finalJudgement: {
             subquestionId: crop.subquestionId,
@@ -1644,7 +1805,7 @@ ${subquestionsList}
       }
 
       const imagePayload = [{
-        mimeType: "image/webp",
+        mimeType: crop.cropMimeType,
         base64: crop.cropBase64
       }];
 
@@ -2185,6 +2346,7 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
 
   // 生成本地结构化教师评语
   result.teacherCommentary = createFallbackTeacherCommentary(result);
+  throwIfOperationCancelled(operationId);
 
   const subSummary = result.subquestions.map((sub) => {
     const raw = sub.studentFinalAnswer ? `:「${sub.studentFinalAnswer}」` : "";

@@ -80,8 +80,9 @@ describe("hasExplicitMissingAudit", () => {
   });
 });
 
+import sharp from "sharp";
 import type { Rubric } from "../shared/types.js";
-import { normalizeLargeQuestionAnswerTriage } from "./largeQuestionGrading.js";
+import { extractSubquestionAnswerCrops, normalizeLargeQuestionAnswerTriage } from "./largeQuestionGrading.js";
 
 describe("normalizeLargeQuestionAnswerTriage point review target preservation", () => {
   const testRubric: Rubric = {
@@ -193,5 +194,67 @@ describe("normalizeLargeQuestionAnswerTriage point review target preservation", 
 
     const resultBlank = normalizeLargeQuestionAnswerTriage(triageDataBlank, testRubric, testOcr);
     expect(resultBlank.pointReviewTargets.map((t) => t.subquestion.id)).not.toContain("2");
+  });
+
+  it("extractSubquestionAnswerCrops preserves full block height when multiple subquestions share a tall block (>200px)", async () => {
+    const tallImage = await sharp({
+      create: { width: 400, height: 600, channels: 3, background: { r: 255, g: 255, b: 255 } }
+    }).png().toBuffer();
+
+    const sharedOcr: PaddleOcrAudit = {
+      provider: "paddleocr",
+      model: "test",
+      jobId: "job-shared",
+      rawJsonl: "",
+      markdownText: "",
+      durationMs: 1,
+      imageWidth: 400,
+      imageHeight: 600,
+      layoutBlocks: [
+        block("block-shared", "text", [20, 50, 380, 450]), // height 400 > 200
+        block("block-exclusive", "text", [20, 50, 380, 450])
+      ]
+    };
+
+    const sharedAnswers = [
+      {
+        subquestionId: "1",
+        status: "incorrect" as const,
+        studentAnswer: "1 m/s",
+        confidence: 0.9,
+        reason: "共享块",
+        blockIds: ["block-shared"],
+        coordinate: null,
+        evidenceLineIds: [],
+        evidenceLineIdsByBlockId: new Map<string, string>()
+      },
+      {
+        subquestionId: "2",
+        status: "incorrect" as const,
+        studentAnswer: "2mg",
+        confidence: 0.9,
+        reason: "共享块",
+        blockIds: ["block-shared"],
+        coordinate: null,
+        evidenceLineIds: [],
+        evidenceLineIdsByBlockId: new Map<string, string>()
+      }
+    ];
+
+    const sharedRes = await extractSubquestionAnswerCrops(tallImage, testRubric, sharedAnswers, sharedOcr);
+    expect(sharedRes.crops).toHaveLength(2);
+    // Shared tall block must NOT crop off top 55%; top stays near y=50 (minus padY)
+    expect(sharedRes.crops[0]!.pixelRegion[1]).toBeLessThanOrEqual(50);
+    expect(sharedRes.crops[0]!.pixelRegion[3]).toBeGreaterThanOrEqual(400);
+
+    const exclusiveRes = await extractSubquestionAnswerCrops(
+      tallImage,
+      testRubric,
+      [{ ...sharedAnswers[0]!, blockIds: ["block-exclusive"] }],
+      sharedOcr
+    );
+    expect(exclusiveRes.crops).toHaveLength(1);
+    // Exclusive tall block trims top 55% (50 + 220 = 270, minus padY <= 36 -> >= 234)
+    expect(exclusiveRes.crops[0]!.pixelRegion[1]).toBeGreaterThanOrEqual(200);
   });
 });

@@ -1687,5 +1687,120 @@ describe("server/smallQuestionGrading", () => {
       expect(rec?.decisionSource).toBe("escalated_review_c");
       expect(rec?.escalatedReview?.finalExtractedAnswer).toBe("D");
     });
+
+    it("does not silently score 0 when layout omits a subquestionId or has contradictory isEntirelyBlank, and sends real full-page fallback image instead of empty base64", async () => {
+      // sq-2 缺失于 layout.blanks，且 layout 错误标了 isEntirelyBlank=true
+      vi.mocked(callStructured)
+        .mockResolvedValueOnce({
+          data: {
+            isEntirelyBlank: true,
+            blanks: [
+              { subquestionId: "sq-1", coordinate: null, hasAnswer: false, status: "missing", extractedAnswer: "" },
+              { subquestionId: "sq-3", coordinate: null, hasAnswer: false, status: "missing", extractedAnswer: "" }
+            ]
+          },
+          durationMs: 40
+        } as any)
+        // sq-2 缺失定位记录，走整页兜底送入双路核验 A & B，因初检缺失记录与 A/B 有作答存在差异再走终审 C
+        .mockResolvedValueOnce({
+          data: { extractedAnswer: "A", confidence: 0.96, visualNotes: "整页图可见A" },
+          durationMs: 40
+        } as any)
+        .mockResolvedValueOnce({
+          data: { extractedAnswer: "A", status: "correct", confidence: 0.97, riskPoints: ["无"], issues: [], reason: "正确" },
+          durationMs: 40
+        } as any)
+        .mockResolvedValueOnce({
+          data: {
+            finalExtractedAnswer: "A",
+            status: "correct",
+            confidence: 0.98,
+            riskPoints: ["无"],
+            visualAnalysis: "整页全景确认学生写了A",
+            resolutionReason: "整页核验确认A正确"
+          },
+          durationMs: 50
+        } as any);
+
+      const result = await gradeSmallQuestionStaged(dummyConfig, input, "op-missing-subq-fallback", prepared);
+      // 1 (layout) + 2 (sq-2 A & B) + 1 (sq-2 C) = 4 calls; 绝不走空卷 0 分快通
+      expect(callStructured).toHaveBeenCalledTimes(4);
+      expect(result.score).toBe(2);
+      expect(result.subquestions.find((s) => s.id === "sq-2")?.finalAnswerStatus).toBe("correct");
+
+      // 校验发送给盲审 A 和挑刺 B 的图片为真实非空整页图且 mimeType 为真实 image/png（严禁空 base64 或伪 image/webp）
+      const callAImages = vi.mocked(callStructured).mock.calls[1][1].images;
+      expect(callAImages?.[0]?.base64).toBe(prepared.studentImage.base64);
+      expect(callAImages?.[0]?.mimeType).toBe("image/png");
+    });
+
+    it("guards computeSafeCropBox edge clamping, multi-row buildBlankLayoutContextMap, composite substring anti-bypass, and scientific-notation decimals", async () => {
+      const { matchCompositeOrFormulaAnswer, validateFastPassBlank } = await import("./smallQuestionGrading.js");
+
+      // 1. computeSafeCropBox 贴右/下边缘与极小图绝不越界
+      const edgeBox = computeSafeCropBox([998, 998, 1000, 1000], 500, 400);
+      expect(edgeBox.left + edgeBox.width).toBeLessThanOrEqual(500);
+      expect(edgeBox.top + edgeBox.height).toBeLessThanOrEqual(400);
+      expect(edgeBox.width).toBeGreaterThanOrEqual(10);
+      expect(edgeBox.height).toBeGreaterThanOrEqual(10);
+
+      const tinyBox = computeSafeCropBox([900, 900, 1000, 1000], 5, 5);
+      expect(tinyBox.left + tinyBox.width).toBeLessThanOrEqual(5);
+      expect(tinyBox.top + tinyBox.height).toBeLessThanOrEqual(5);
+      expect(tinyBox.width).toBe(5);
+      expect(tinyBox.height).toBe(5);
+
+      // 2. buildBlankLayoutContextMap 多行按 Y 分行，行 1 与行 2 互不挤压
+      const multiRowCtx = buildBlankLayoutContextMap([
+        { subquestionId: "r1_left", coordinate: [100, 50, 300, 150] },
+        { subquestionId: "r1_right", coordinate: [500, 60, 700, 160] },
+        { subquestionId: "r2_only", coordinate: [200, 700, 400, 800] }
+      ]);
+      expect(multiRowCtx.get("r1_left")?.nextBlankNormalizedX).toBe(500);
+      expect(multiRowCtx.get("r1_right")?.prevBlankNormalizedX).toBe(300);
+      expect(multiRowCtx.get("r1_right")?.nextBlankNormalizedX).toBeNull();
+      expect(multiRowCtx.get("r2_only")?.prevBlankNormalizedX).toBeNull();
+      expect(multiRowCtx.get("r2_only")?.nextBlankNormalizedX).toBeNull();
+
+      // 3. matchCompositeOrFormulaAnswer 禁用裸 includes 子串误放行
+      expect(matchCompositeOrFormulaAnswer("1", [{ expression: "12" }])).toBe(false);
+      expect(matchCompositeOrFormulaAnswer("4", [{ expression: "$v_0 = 4\\mathrm{m/s}$, $v = 4\\sqrt{2}\\mathrm{m/s}$" }])).toBe(false);
+      expect(matchCompositeOrFormulaAnswer("4, 4\\sqrt{2}", [{ expression: "$v_0 = 4\\mathrm{m/s}$, $v = 4\\sqrt{2}\\mathrm{m/s}$" }])).toBe(true);
+
+      // 4. 科学计数法尾数小数位与多候选 some 判定
+      const sciSubq = {
+        ...rubric.subquestions[0]!,
+        finalAnswers: [{ expression: "1.50×10^-3" }]
+      };
+      expect(validateFastPassBlank({
+        subquestionId: "sq-1",
+        hasAnswer: true,
+        extractedAnswer: "1.50e-3",
+        status: "correct",
+        confidence: 0.96,
+        issues: []
+      }, sciSubq, "numeric").pass).toBe(true);
+      expect(validateFastPassBlank({
+        subquestionId: "sq-1",
+        hasAnswer: true,
+        extractedAnswer: "1.5e-3",
+        status: "correct",
+        confidence: 0.96,
+        issues: []
+      }, sciSubq, "numeric").pass).toBe(false);
+
+      const multiCandSubq = {
+        ...rubric.subquestions[0]!,
+        finalAnswers: [{ expression: "0.50" }, { expression: "0.500" }]
+      };
+      expect(validateFastPassBlank({
+        subquestionId: "sq-1",
+        hasAnswer: true,
+        extractedAnswer: "0.50",
+        status: "correct",
+        confidence: 0.96,
+        issues: []
+      }, multiCandSubq, "numeric").pass).toBe(true);
+    });
   });
 });

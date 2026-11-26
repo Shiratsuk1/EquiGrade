@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnswerEvidence, FinalAnswerJudgement, Rubric, RubricDecision } from "../shared/types.js";
 import { demoRubric } from "./demoData.js";
-import { calculateGrade, normalizeEvidenceReferences } from "./gradingEngine.js";
+import { calculateGrade, createFallbackTeacherCommentary, normalizeEvidenceReferences } from "./gradingEngine.js";
 import { assertRubricIntegrity } from "./schemas.js";
 import { clearCompletedLogs, getLogSnapshot } from "./systemLog.js";
 
@@ -790,5 +790,199 @@ describe("grading evidence and confidence safeguards", () => {
     invalid.totalScore = 9;
     invalid.subquestions[0].scorePoints[1].id = invalid.subquestions[0].scorePoints[0].id;
     expect(() => assertRubricIntegrity(invalid)).toThrow("评分标准校验失败");
+  });
+
+  it("counts large_question_point_review decisions with locatable evidence toward autoDecisionRate", () => {
+    const regionEvidence: AnswerEvidence = {
+      lines: [
+        { id: "L1", text: "mgR=1/2mv²", region: [10, 10, 120, 30], status: "active", confidence: 0.98 },
+        { id: "L2", text: "N-mg=mv²/R", region: [10, 50, 120, 30], status: "active", confidence: 0.98 },
+        { id: "L3", text: "N=2mg", region: [10, 90, 120, 30], status: "active", confidence: 0.98 }
+      ],
+      finalAnswers: [{ subquestionId: "Q1-1", lineId: "L3", expression: "N=2mg", confidence: 0.98 }],
+      ambiguities: []
+    };
+    const result = calculateGrade({
+      id: "large-point-review-auto-rate",
+      studentId: "S",
+      fileName: "answer.jpg",
+      rubric: demoRubric,
+      evidence: regionEvidence,
+      evidenceValidationMode: "direct_visual",
+      finalAnswerJudgements: [finalJudgement("incorrect")],
+      decisions: decisions().map((d) => ({ ...d, decisionSource: "large_question_point_review" as const })),
+      modelName: "teacher-model",
+      durationMs: 12
+    });
+
+    expect(result.metrics.evidenceTraceability).toBe(1);
+    expect(result.metrics.autoDecisionRate).toBe(1);
+  });
+
+  it("generates natural physics-teacher fallback commentary without internal audit jargon", () => {
+    const fullResult = calculateGrade({
+      id: "full-commentary",
+      studentId: "S1",
+      fileName: "1.jpg",
+      rubric: demoRubric,
+      evidence: baseEvidence,
+      finalAnswerJudgements: [finalJudgement("correct", "N=3mg")],
+      decisions: decisions(),
+      modelName: "test",
+      durationMs: 10
+    });
+    const fullCommentary = createFallbackTeacherCommentary(fullResult);
+    expect(fullCommentary.overallComment).toContain("得满分（8/8 分）");
+    expect(fullCommentary.overallComment).not.toContain("过程审验已执行");
+
+    const partialResult = calculateGrade({
+      id: "partial-commentary",
+      studentId: "S2",
+      fileName: "2.jpg",
+      rubric: demoRubric,
+      evidence: baseEvidence,
+      finalAnswerJudgements: [finalJudgement("incorrect")],
+      decisions: decisions(),
+      modelName: "test",
+      durationMs: 10
+    });
+    const partialCommentary = createFallbackTeacherCommentary(partialResult);
+    expect(partialCommentary.overallComment).toContain("6/8 分");
+    expect(partialCommentary.overallComment).toContain("结果错误");
+
+    const reviewResult = calculateGrade({
+      id: "review-commentary",
+      studentId: "S3",
+      fileName: "3.jpg",
+      rubric: demoRubric,
+      evidence: baseEvidence,
+      finalAnswerJudgements: [finalJudgement("uncertain")],
+      decisions: decisions(),
+      modelName: "test",
+      durationMs: 10
+    });
+    const reviewCommentary = createFallbackTeacherCommentary(reviewResult);
+    expect(reviewCommentary.overallComment).toContain("建议人工核对原卷");
+    expect(reviewCommentary.overallComment).not.toContain("待复核项目当前不计分");
+    expect(reviewCommentary.overallComment).not.toContain("不形成分数区间");
+  });
+
+  it("enforces status-based awardedScore invariants, confirmedNoEffectiveAnswer zeroing, and eliminates float drift", () => {
+    const floatRubric: Rubric = {
+      title: "浮点与状态权威测试",
+      recognizedQuestionText: "测试",
+      version: 1,
+      status: "locked",
+      questionType: "large",
+      totalScore: 0.3,
+      warnings: [],
+      subquestions: [{
+        id: "Q1",
+        title: "(1)",
+        maxScore: 0.3,
+        finalAnswerPolicy: "full_credit",
+        finalAnswers: [{ expression: "1" }],
+        scorePoints: [
+          { id: "P1", title: "点1", description: "", score: 0.1, type: "formula", expected: "a" },
+          { id: "P2", title: "点2", description: "", score: 0.2, type: "result", expected: "b" }
+        ],
+        deductions: [
+          { id: "D_NEG", reason: "非法负扣分", deduct: -1, exclusiveGroup: "g1" },
+          { id: "D_DEC", reason: "小数扣分", deduct: 0.1, exclusiveGroup: "g2" }
+        ]
+      }]
+    };
+    const ev: AnswerEvidence = {
+      lines: [{ id: "L1", text: "a", region: [0, 0, 10, 10], status: "active", confidence: 0.99 }],
+      finalAnswers: [],
+      ambiguities: []
+    };
+
+    // 1. not_present / unreadable 即使携带非零 awardedScore 也必须强制计 0
+    const statusGuarded = calculateGrade({
+      id: "status-guard",
+      studentId: "S1",
+      fileName: "1.png",
+      rubric: floatRubric,
+      evidence: ev,
+      finalAnswerJudgements: [{
+        subquestionId: "Q1",
+        status: "incorrect",
+        evidenceLineIds: ["L1"],
+        studentAnswer: "0",
+        referenceAnswer: "1",
+        reason: "错误",
+        confidence: 0.99
+      }],
+      decisions: [
+        { subquestionId: "Q1", pointId: "P1", status: "not_present", awardedScore: 0.1, evidenceLineIds: ["L1"], evidenceQuote: "", reason: "未写", confidence: 0.9, requiresReview: false },
+        { subquestionId: "Q1", pointId: "P2", status: "unreadable", awardedScore: 0.2, evidenceLineIds: ["L1"], evidenceQuote: "", reason: "模糊", confidence: 0.4, requiresReview: true }
+      ],
+      modelName: "test",
+      durationMs: 10
+    });
+    expect(statusGuarded.score).toBe(0);
+    expect(statusGuarded.subquestions[0].decisions.map((d) => d.awardedScore)).toEqual([0, 0]);
+    expect(statusGuarded.subquestions[0].decisions.every((d) => d.scoringDisposition === "not_awarded")).toBe(true);
+
+    // 2. 浮点精度消除 (0.1 + 0.2 = 0.3, 扣 0.1 = 0.2)，负扣分钳位为 0
+    const floatPrecision = calculateGrade({
+      id: "float-precision",
+      studentId: "S2",
+      fileName: "2.png",
+      rubric: floatRubric,
+      evidence: ev,
+      finalAnswerJudgements: [{
+        subquestionId: "Q1",
+        status: "incorrect",
+        evidenceLineIds: ["L1"],
+        studentAnswer: "0",
+        referenceAnswer: "1",
+        reason: "错误",
+        confidence: 0.99
+      }],
+      decisions: [
+        { subquestionId: "Q1", pointId: "P1", status: "satisfied", evidenceLineIds: ["L1"], evidenceQuote: "a", reason: "对", confidence: 0.99, requiresReview: false },
+        { subquestionId: "Q1", pointId: "P2", status: "satisfied", evidenceLineIds: ["L1"], evidenceQuote: "b", reason: "对", confidence: 0.99, requiresReview: false }
+      ],
+      appliedDeductions: [
+        { subquestionId: "Q1", ruleId: "D_NEG", evidenceLineIds: ["L1"], reason: "负扣分测试", confidence: 1 },
+        { subquestionId: "Q1", ruleId: "D_DEC", evidenceLineIds: ["L1"], reason: "正常扣0.1", confidence: 1 }
+      ],
+      modelName: "test",
+      durationMs: 10
+    });
+    expect(floatPrecision.score).toBe(0.2);
+    expect(floatPrecision.subquestions[0].score).toBe(0.2);
+    expect(floatPrecision.subquestions[0].deductions).toHaveLength(1);
+    expect(floatPrecision.subquestions[0].deductions[0].deductedScore).toBe(0.1);
+
+    // 3. confirmedNoEffectiveAnswer 时强制计 0 且排除 isUnauditedNotPresent
+    const confirmedBlank = calculateGrade({
+      id: "confirmed-blank-model-decision",
+      studentId: "S3",
+      fileName: "3.png",
+      rubric: floatRubric,
+      evidence: { lines: [], finalAnswers: [], ambiguities: [] },
+      finalAnswerJudgements: [{
+        subquestionId: "Q1",
+        status: "missing",
+        answerPresence: "no_effective_answer",
+        evidenceLineIds: [],
+        studentAnswer: "",
+        referenceAnswer: "1",
+        reason: "白卷",
+        confidence: 0.99
+      }],
+      decisions: [
+        { subquestionId: "Q1", pointId: "P1", status: "not_present", awardedScore: 0.1, evidenceLineIds: [], evidenceQuote: "", reason: "未作答", confidence: 0.99, requiresReview: false, decisionSource: "model" },
+        { subquestionId: "Q1", pointId: "P2", status: "satisfied", evidenceLineIds: [], evidenceQuote: "", reason: "误判", confidence: 0.99, requiresReview: false, decisionSource: "model" }
+      ],
+      modelName: "test",
+      durationMs: 10
+    });
+    expect(confirmedBlank.score).toBe(0);
+    expect(confirmedBlank.status).toBe("completed");
+    expect(confirmedBlank.reviewReasons).toEqual([]);
   });
 });

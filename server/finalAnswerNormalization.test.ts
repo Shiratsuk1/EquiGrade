@@ -63,4 +63,17 @@ describe("final answer presence normalization", () => {
     expect(result.judgement.answerPresence).not.toBe("no_effective_answer");
     expect(result.judgement.evidenceLineIds).toEqual(["triage-2-block-03"]);
   });
+
+  it("forces answerPresence to no_effective_answer and sets changed=true when status is coerced to missing without evidence", () => {
+    const result = normalizeFinalAnswerJudgement(judgement({
+      status: "incorrect",
+      answerPresence: "probable_answer",
+      studentAnswer: "",
+      evidenceLineIds: [],
+      reason: "无有效证据"
+    }));
+    expect(result.judgement.status).toBe("missing");
+    expect(result.judgement.answerPresence).toBe("no_effective_answer");
+    expect(result.changed).toBe(true);
+  });
 });

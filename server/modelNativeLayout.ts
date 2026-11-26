@@ -1,9 +1,10 @@
 import sharp from "sharp";
 import { z } from "zod";
-import { applyModelRouteSystemPrompt } from "../shared/modelRouting.js";
 import { getBuiltInSystemPrompt } from "../shared/modelPrompts.js";
 import type { ModelConfigInput, PaddleOcrAudit, PaddleOcrLayoutBlock } from "../shared/types.js";
 import { callStructured } from "./modelClient.js";
+import { resolveModelRoute } from "./modelRouting.js";
+import { throwIfOperationCancelled } from "./systemLog.js";
 
 export interface DetectModelNativeLayoutInput {
   imageBuffer: Buffer;
@@ -90,9 +91,19 @@ export function normalizeBlockCoordinates(
     y2 = Math.round(Math.max(0, Math.min(imageHeight, Math.max(c1, c3))));
   }
 
-  // Ensure minimum 2px dimension for renderable bboxes
-  if (x2 <= x1) x2 = Math.min(imageWidth, x1 + 2);
-  if (y2 <= y1) y2 = Math.min(imageHeight, y1 + 2);
+  // Ensure minimum 2px dimension for renderable bboxes, pulling inward at right/bottom edge
+  if (x2 <= x1) {
+    x2 = Math.min(imageWidth, x1 + 2);
+    if (x2 <= x1) {
+      x1 = Math.max(0, x2 - 2);
+    }
+  }
+  if (y2 <= y1) {
+    y2 = Math.min(imageHeight, y1 + 2);
+    if (y2 <= y1) {
+      y1 = Math.max(0, y2 - 2);
+    }
+  }
 
   return [x1, y1, x2, y2];
 }
@@ -109,13 +120,13 @@ export async function detectModelNativeLayout(
   const imageHeight = metadata.height || 1200;
 
   const routeKey = "large_question_layout_detection";
-  const basePrompt = getBuiltInSystemPrompt(routeKey, "large");
-  const systemPrompt = applyModelRouteSystemPrompt(basePrompt, input.config.modelRoutes?.[routeKey]);
+  const route = resolveModelRoute(input.config, routeKey);
+  const systemPrompt = getBuiltInSystemPrompt(routeKey, "large");
 
   const startTime = Date.now();
-  const { data: rawResult } = await callStructured<ModelNativeLayoutOutput>(input.config, {
-    routeKey,
-    model: input.config.modelRoutes?.[routeKey]?.model || input.config.visionModel,
+  const { data: rawResult } = await callStructured<ModelNativeLayoutOutput>(route.config, {
+    routeKey: route.routeKey,
+    model: route.model,
     system: systemPrompt,
     prompt: `请查看所附学生答卷整页图（尺寸：宽 ${imageWidth} × 高 ${imageHeight} 像素），进行视觉版面分析。
 定位卷面上的所有关键视觉区域：手写作答算式行/推导段落（handwriting）、印刷题干/题图（printed）、卷头信息（header）或留白未作答区域（blank_area）。
@@ -131,8 +142,10 @@ export async function detectModelNativeLayout(
     schemaName: "student_answer_layout_detection",
     schema: layoutDetectionJsonSchema,
     validate: (value: unknown) => modelNativeLayoutOutputSchema.parse(value),
+    reasoningEffort: route.reasoningEffort,
     operationId: input.operationId
   });
+  throwIfOperationCancelled(input.operationId);
 
   const durationMs = Date.now() - startTime;
   const blocks = rawResult.blocks ?? [];
@@ -191,7 +204,7 @@ export async function detectModelNativeLayout(
 
   return {
     provider: "model_native",
-    model: input.config.modelRoutes?.[routeKey]?.model || input.config.visionModel,
+    model: route.model,
     jobId: `model-native-${Date.now()}`,
     source: "live",
     rawJsonl: JSON.stringify({ layoutBlocks, blocks }),

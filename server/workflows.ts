@@ -1,15 +1,22 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type {
   AnswerLine,
   AnswerEvidence,
   AppliedDeduction,
+  ExtractedQuestionFigure,
   FinalAnswerJudgement,
+  FinalAnswerPrecisionPolicy,
+  GradingHistoryRecord,
   GradingResult,
   OcrTranscription,
   OcrTranscriptionLine,
   PaddleOcrAudit,
   Rubric,
+  RubricCalibrationProposal,
   RubricDecision,
   ScorePoint,
+  StructuredRubricResult,
   TeacherCommentary
 } from "../shared/types.js";
 import sharp from "sharp";
@@ -31,24 +38,33 @@ import {
   unreadableLocalReviewJsonSchema,
   unreadableLocalReviewSchema,
   assertRubricIntegrity,
+  rubricGenerationJsonSchema,
+  rubricGenerationSchema,
   rubricJsonSchema,
   rubricSchema,
   validateRubricTotals
 } from "./schemas.js";
 import type { GradingMode, ModelConfigInput } from "../shared/types.js";
-import { DEFAULT_GRADING_MODE, DEFAULT_QUESTION_TYPE } from "../shared/types.js";
+import { DEFAULT_GRADING_MODE, DEFAULT_QUESTION_TYPE, FINAL_ANSWER_PRECISION_POLICIES, FINAL_ANSWER_SIGN_POLICIES } from "../shared/types.js";
 import {
   COMPACT_SCORE_POINT_EVIDENCE_PROTOCOL,
   getBuiltInSystemPrompt,
+  RUBRIC_SAMPLE_CALIBRATION_ADDENDUM,
   SCORE_POINT_EVIDENCE_PROTOCOL,
   STUDENT_IMAGE_INPUT_GUIDANCE
 } from "../shared/modelPrompts.js";
+import {
+  composeCanonicalRubricTitle,
+  isPlaceholderMaterialText,
+  parseLooseQuestionNumber
+} from "../shared/rubricTitle.js";
 import { runPaddleOcr } from "./paddleOcr.js";
 import { comparePhysicsAnswer, PHYSICS_SIGN_POLICY_GUIDANCE } from "./physicsAnswerEquivalence.js";
 import { normalizeDirectVisualReviewPlan, runDirectVisualReview, type DirectVisualReviewPayloadItem } from "./directVisualReview.js";
 import { gradeLargeQuestionStaged } from "./largeQuestionGrading.js";
 import { gradeSmallQuestionStaged } from "./smallQuestionGrading.js";
 import { gradeLargeQuestionResponsesAgent } from "./responsesAgentGrading.js";
+import { gradeWithNextGenPipeline } from "./nextgenGrading/index.js";
 import { preprocessStudentAnswerImage, type StudentAnswerImagePreparation } from "./imagePreprocess.js";
 import { normalizeFinalAnswerJudgement } from "./finalAnswerNormalization.js";
 import { combineFinalAnswerExpression } from "../shared/finalAnswer.js";
@@ -477,106 +493,420 @@ function createGradingArtifactSource(input: StudentAnswerGradingInput, preparedS
   };
 }
 
+function normalizeStringList(items: readonly string[] | undefined): string[] {
+  if (!items?.length) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+const MAX_RUBRIC_IMAGE_DIMENSION = 2400;
+const RUBRIC_IMAGE_REENCODE_BYTES = 700 * 1024;
+const MAX_EXTRACTED_FIGURES = 6;
+const FIGURE_PADDING_NORM = 15;
+const MIN_FIGURE_BOX_NORM = 35;
+const MIN_FIGURE_PIXELS = 24;
+
+interface PreparedRubricMaterialImage {
+  image: GradingImage;
+  normalizedBuffer: Buffer;
+  width: number;
+  height: number;
+}
+
+async function prepareRubricMaterialImage(
+  file: Express.Multer.File,
+  roleLabel: string,
+  index: number,
+  sourceIndex?: number
+): Promise<PreparedRubricMaterialImage> {
+  let meta: Awaited<ReturnType<ReturnType<typeof sharp>["metadata"]>>;
+  try {
+    meta = await sharp(file.buffer, { failOn: "none" }).metadata();
+  } catch {
+    throw new Error(`${roleLabel} ${index + 1}（${file.originalname}）无法解析或文件已损坏，请重新截图或上传有效的 PNG/JPG/WEBP 图片`);
+  }
+  if (!meta.format || !meta.width || !meta.height) {
+    throw new Error(`${roleLabel} ${index + 1}（${file.originalname}）不是有效的图片格式，请重新截图上传`);
+  }
+  const label = sourceIndex !== undefined
+    ? `[源图 ${sourceIndex} · ${roleLabel} ${index + 1}：${file.originalname}]`
+    : `[已单独上传的纯题图 ${index + 1}：${file.originalname}]`;
+  const needsTransform = Boolean(
+    (meta.orientation && meta.orientation !== 1)
+    || meta.width > MAX_RUBRIC_IMAGE_DIMENSION
+    || meta.height > MAX_RUBRIC_IMAGE_DIMENSION
+    || file.buffer.length > RUBRIC_IMAGE_REENCODE_BYTES
+    || (meta.format !== "png" && meta.format !== "jpeg" && meta.format !== "webp")
+  );
+  if (!needsTransform) {
+    const mimeType = meta.format === "png"
+      ? "image/png"
+      : meta.format === "webp"
+        ? "image/webp"
+        : "image/jpeg";
+    return {
+      image: {
+        mimeType,
+        base64: file.buffer.toString("base64"),
+        label
+      },
+      normalizedBuffer: file.buffer,
+      width: meta.width,
+      height: meta.height
+    };
+  }
+  const { data: normalizedBuffer, info } = await sharp(file.buffer, { failOn: "none" })
+    .rotate()
+    .resize({
+      width: MAX_RUBRIC_IMAGE_DIMENSION,
+      height: MAX_RUBRIC_IMAGE_DIMENSION,
+      fit: "inside",
+      withoutEnlargement: true
+    })
+    .webp({ quality: 92 })
+    .toBuffer({ resolveWithObject: true });
+  return {
+    image: {
+      mimeType: "image/webp",
+      base64: normalizedBuffer.toString("base64"),
+      label
+    },
+    normalizedBuffer,
+    width: info.width,
+    height: info.height
+  };
+}
+
+function computeNormalizedBoxIoU(
+  a: readonly [number, number, number, number],
+  b: readonly [number, number, number, number]
+): number {
+  const interX1 = Math.max(a[0], b[0]);
+  const interY1 = Math.max(a[1], b[1]);
+  const interX2 = Math.min(a[2], b[2]);
+  const interY2 = Math.min(a[3], b[3]);
+  const interW = Math.max(0, interX2 - interX1);
+  const interH = Math.max(0, interY2 - interY1);
+  const interArea = interW * interH;
+  if (interArea <= 0) return 0;
+  const areaA = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+  const areaB = Math.max(1, (b[2] - b[0]) * (b[3] - b[1]));
+  return interArea / (areaA + areaB - interArea);
+}
+
+async function extractDetectedQuestionFigures(
+  sources: readonly PreparedRubricMaterialImage[],
+  detectedFigures: ReadonlyArray<{
+    sourceImageIndex: number;
+    label: string;
+    box: { xmin: number; ymin: number; xmax: number; ymax: number };
+  }>
+): Promise<ExtractedQuestionFigure[]> {
+  if (!sources.length || !detectedFigures.length) return [];
+
+  const accepted: Array<{ sourceImageIndex: number; box: [number, number, number, number]; label: string }> = [];
+  for (const fig of detectedFigures) {
+    if (accepted.length >= MAX_EXTRACTED_FIGURES) break;
+    if (!Number.isInteger(fig.sourceImageIndex) || fig.sourceImageIndex < 0 || fig.sourceImageIndex >= sources.length) {
+      continue;
+    }
+    const rawX1 = Math.max(0, Math.min(1000, Math.min(fig.box.xmin, fig.box.xmax)));
+    const rawY1 = Math.max(0, Math.min(1000, Math.min(fig.box.ymin, fig.box.ymax)));
+    const rawX2 = Math.max(0, Math.min(1000, Math.max(fig.box.xmin, fig.box.xmax)));
+    const rawY2 = Math.max(0, Math.min(1000, Math.max(fig.box.ymin, fig.box.ymax)));
+    if (rawX2 - rawX1 < MIN_FIGURE_BOX_NORM || rawY2 - rawY1 < MIN_FIGURE_BOX_NORM) {
+      continue;
+    }
+    const paddedBox: [number, number, number, number] = [
+      Math.max(0, Math.round(rawX1 - FIGURE_PADDING_NORM)),
+      Math.max(0, Math.round(rawY1 - FIGURE_PADDING_NORM)),
+      Math.min(1000, Math.round(rawX2 + FIGURE_PADDING_NORM)),
+      Math.min(1000, Math.round(rawY2 + FIGURE_PADDING_NORM))
+    ];
+    const duplicate = accepted.some((prev) =>
+      prev.sourceImageIndex === fig.sourceImageIndex && computeNormalizedBoxIoU(prev.box, paddedBox) > 0.7
+    );
+    if (duplicate) continue;
+    accepted.push({
+      sourceImageIndex: fig.sourceImageIndex,
+      box: paddedBox,
+      label: fig.label.trim()
+    });
+  }
+
+  const results: ExtractedQuestionFigure[] = [];
+  for (const item of accepted) {
+    const src = sources[item.sourceImageIndex];
+    if (!src || src.width <= 0 || src.height <= 0) continue;
+    const left = Math.max(0, Math.min(src.width - 1, Math.floor((item.box[0] / 1000) * src.width)));
+    const top = Math.max(0, Math.min(src.height - 1, Math.floor((item.box[1] / 1000) * src.height)));
+    const right = Math.max(left, Math.min(src.width, Math.ceil((item.box[2] / 1000) * src.width)));
+    const bottom = Math.max(top, Math.min(src.height, Math.ceil((item.box[3] / 1000) * src.height)));
+    const width = right - left;
+    const height = bottom - top;
+    if (width < MIN_FIGURE_PIXELS || height < MIN_FIGURE_PIXELS) continue;
+
+    const croppedBuffer = await sharp(src.normalizedBuffer, { failOn: "none" })
+      .extract({ left, top, width, height })
+      .webp({ quality: 92 })
+      .toBuffer();
+
+    const seq = results.length + 1;
+    results.push({
+      id: randomUUID(),
+      fileName: `题图-${seq}.webp`,
+      mimeType: "image/webp",
+      label: item.label || `题图 ${seq}`,
+      base64: croppedBuffer.toString("base64"),
+      sourceImageIndex: item.sourceImageIndex,
+      box: item.box
+    });
+  }
+  return results;
+}
+
+function normalizeSingleFinalAnswerExpression(expression: string): string {
+  const trimmed = expression.trim();
+  // 若整个单表达式被一层 $...$ 包裹且内部不含其他 $（非多物理量分隔式），剥离多余外层 $
+  if (trimmed.startsWith("$") && trimmed.endsWith("$") && !trimmed.startsWith("$$") && trimmed.length > 2) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner && !inner.includes("$")) {
+      return inner;
+    }
+  }
+  return trimmed;
+}
+
 export async function structureRubric(config: ModelConfigInput, input: {
   questionText: string;
   referenceText: string;
   questionImages: Express.Multer.File[];
   referenceImages: Express.Multer.File[];
+  figureImages?: Express.Multer.File[];
   questionType?: Rubric["questionType"];
-}): Promise<Rubric> {
+  questionNumberHint?: string;
+  pageQuestionLabel?: string;
+  expectedTotalScore?: number;
+}): Promise<StructuredRubricResult> {
   const questionType = input.questionType ?? DEFAULT_QUESTION_TYPE;
+  const rawQuestionText = input.questionText.trim();
+  const rawReferenceText = input.referenceText.trim();
+  const figureFiles = input.figureImages ?? [];
+  const parsedHintNumber = parseLooseQuestionNumber(input.questionNumberHint)
+    ?? parseLooseQuestionNumber(input.pageQuestionLabel);
+  const expectedScore = typeof input.expectedTotalScore === "number" && Number.isFinite(input.expectedTotalScore) && input.expectedTotalScore > 0
+    ? input.expectedTotalScore
+    : undefined;
+
   const operationId = beginOperation("rubric", "开始生成结构化评分标准", "prepare_materials", {
     questionType,
     questionImages: input.questionImages.length,
     referenceImages: input.referenceImages.length,
-    questionCharacters: input.questionText.length,
-    referenceCharacters: input.referenceText.length
+    figureImages: figureFiles.length,
+    questionCharacters: rawQuestionText.length,
+    referenceCharacters: rawReferenceText.length,
+    ...(parsedHintNumber !== undefined ? { questionNumberHint: parsedHintNumber } : {}),
+    ...(expectedScore !== undefined ? { expectedTotalScore: expectedScore } : {})
   });
-  const images = [
-    ...input.questionImages.map((file, index) => ({
-      mimeType: file.mimetype,
-      base64: file.buffer.toString("base64"),
-      label: `[题目图片 ${index + 1}：${file.originalname}]`
-    })),
-    ...input.referenceImages.map((file, index) => ({
-      mimeType: file.mimetype,
-      base64: file.buffer.toString("base64"),
-      label: `[参考答案图片 ${index + 1}：${file.originalname}]`
-    }))
-  ];
+
   try {
+    const [preparedQuestionMaterials, preparedReferenceMaterials, preparedFigureMaterials] = await Promise.all([
+      Promise.all(input.questionImages.map((file, index) => prepareRubricMaterialImage(file, "题目图片", index, index))),
+      Promise.all(input.referenceImages.map((file, index) => prepareRubricMaterialImage(file, "参考答案图片", index, input.questionImages.length + index))),
+      Promise.all(figureFiles.map((file, index) => prepareRubricMaterialImage(file, "纯题图", index)))
+    ]);
+    const sourceEntries = [...preparedQuestionMaterials, ...preparedReferenceMaterials];
+    const images = [
+      ...preparedQuestionMaterials.map((item) => item.image),
+      ...preparedReferenceMaterials.map((item) => item.image),
+      ...preparedFigureMaterials.map((item) => item.image)
+    ];
+
     const route = resolveModelRoute(config, images.length ? "rubric_structure_vision" : "rubric_structure_text");
     const model = route.model;
-    logProgress(operationId, "model", "rubric_model_call", "已发送材料，等待模型读取题目并结构化评分标准", {
+    logProgress(operationId, "model", "rubric_model_call", "已发送材料，等待模型读取题目、转录文字并定位题图", {
       model,
       routeKey: route.routeKey,
       questionType,
       imageCount: images.length
     });
+
+    const contextDirectives: string[] = [];
+    if (input.questionNumberHint?.trim()) {
+      const explicitNum = parseLooseQuestionNumber(input.questionNumberHint);
+      if (explicitNum !== undefined) {
+        contextDirectives.push(`【教师指定题号】：本题题号固定为 ${explicitNum}，questionNumber 必须填 "${explicitNum}"，title 必须以 "${explicitNum}." 开头。`);
+      }
+    } else if (parsedHintNumber !== undefined) {
+      contextDirectives.push(`【当前阅卷网页题号参考】：当前阅卷页显示为第 ${parsedHintNumber} 题；若上传的截图/文本本身印有明确题号则以原题印刷题号为准，若截图裁掉了题号则使用 "${parsedHintNumber}"。`);
+    }
+    if (expectedScore !== undefined) {
+      contextDirectives.push(`【满分约束】：本题总分应为 ${expectedScore} 分（totalScore=${expectedScore}）；若原参考答案未逐空/逐点标明具体分值，请按总分 ${expectedScore} 分合理分配各小问与评分点分值，确保合计严格等于 ${expectedScore} 分。`);
+    }
+
+    const questionBlock = rawQuestionText && !isPlaceholderMaterialText(rawQuestionText)
+      ? rawQuestionText
+      : rawQuestionText
+        ? `（赋分/补充说明：${rawQuestionText}；若提供了题目或综合图片，请从图片完整读取题干）`
+        : (input.questionImages.length > 0 || figureFiles.length > 0)
+          ? "（题干见题目/题图图片）"
+          : "（未单独提供题干，请从参考答案/详解材料中读取题号、物理情境与设问结构）";
+
+    const referenceBlock = rawReferenceText && !isPlaceholderMaterialText(rawReferenceText)
+      ? rawReferenceText
+      : rawReferenceText
+        ? `（赋分/补充说明：${rawReferenceText}；具体标准答案见图片）`
+        : input.referenceImages.length > 0
+          ? "（参考答案与评分标准见参考答案图片）"
+          : "（未单独上传参考答案文件，请从上方综合截图中提取同屏包含的参考答案与赋分标准）";
+
+    const figureDirective = sourceEntries.length > 0
+      ? `【题图与全文本统一存储要求】：
+1. recognizedQuestionText：把完整题干忠实转为文本（保留原题题号、小问序号、表格关键数据、单位与图示引用；行内公式用 $...$，独立公式用 $$...$$；无题干填 ""，严禁抄入“略”或提示语）。
+2. recognizedReferenceText：把完整参考答案、解析与各空/各点给分细则忠实整合转为文本（合并文字与图片中的标准答案，公式用 $...$/$$...$$；无答案材料填 ""）。之后批改与学情讲评仅使用纯文本与下方裁剪出的纯题图，不再发送题目与答案整张截图。
+3. detectedFigures：若[源图 i · ...]中嵌有物理题图（如受力/运动/电路/光路示意图、实验装置图、坐标系网格或题目配图），请用 0..1000 归一化命名框 {xmin, ymin, xmax, ymax} 紧密框出纯图形区域（sourceImageIndex 对应标签中的“源图 i”编号，label 填简要名称如“实验装置图”或“F-l 坐标系”）。严禁把纯题干文字块、参考答案/解析文字框入 detectedFigures，也严禁重复框选[已单独上传的纯题图 ...]；若源图中只有文字没有配图则 detectedFigures 必须返回 []。`
+      : `【全文本统一存储要求】：
+1. recognizedQuestionText：忠实保留/整理完整题干文本（公式用 $...$/$$...$$；无题干填 ""）。
+2. recognizedReferenceText：忠实保留/整理完整参考答案与赋分标准文本（公式用 $...$/$$...$$；无答案填 ""）。
+3. detectedFigures：当前无待裁剪源图，detectedFigures 固定返回 []。`;
+
+    const directiveSection = `\n${figureDirective}${contextDirectives.length > 0 ? `\n${contextDirectives.join("\n")}` : ""}\n`;
+
     const result = await callStructured<unknown>(route.config, {
       model,
       routeKey: route.routeKey,
       system: getBuiltInSystemPrompt(route.routeKey, questionType),
       prompt: questionType === "small"
-        ? `将以下高中物理小题（填空/选择/实验小题）题目和参考评分标准拆成原子评分规则。紧随题目文字之后的图片属于题目，标记为参考答案图片的内容只属于参考答案。必须读取图中的物理量标注、方向和几何关系，但不得自行补充图中不存在的信息。请把完整题干忠实转录到recognizedQuestionText；其中行内公式使用$...$，独立公式使用$$...$$，保留题号、小问、单位和图示引用。无法辨认的部分写作[无法辨认]并加入warnings，禁止猜测。
-【小题核心架构准则——一空一问原子化拆分】：
-1. 每一道小题中若包含多个填空下划线（______）、括号或多个独立设问，【必须且只能】将每一个空格单独拆分为一个独立的 subquestion（如“(2)第1空”、“(2)第2空”），严禁将同一题目的多个空格合并为一个 subquestion！
-2. 每个空格（subquestion）必须拥有独立的满分（maxScore）、专属的 finalAnswers 与专属的评分点（scorePoints）；
-3. 每个finalAnswers对象必须表示该空格完整可接受的最终答案，设置正确的单位 unit 与 signPolicy；
-4. 所有小问的finalAnswerPolicy统一标记为full_credit；文档未明确的信息写入warnings。
+        ? `将以下高中物理小题（填空/选择/实验小题）材料拆解为结构化原子评分标准，并输出统一存储用的题干文本、参考答案文本与纯题图裁剪坐标。标记为[源图 i · 题目图片]的内容属于题目，标记为[源图 i · 参考答案图片]的内容属于参考答案，[已单独上传的纯题图]为教师额外附带的题图（若单张综合图同时印有题目与答案，请一并读取，不得臆造图中不存在的信息）。无法辨认处写作[无法辨认]并加入 warnings。
+严格按命名公理提取 questionNumber 与 topicSummary，并将 title 写为“题号.题目考察内容的简要总结”（例如“11.光电效应实验观测与规律分析”）。
+每个空格必须独立拆分为一个 subquestion（一空一问），拥有大于 0 的独立 maxScore、专属 finalAnswers 与 scorePoints，且各点分值之和严格等于 maxScore、各小问 maxScore 之和严格等于 totalScore。文档未明确的信息写入 warnings。${directiveSection}
+题目材料：
+${questionBlock}
 
-题目：
-${input.questionText}
+参考答案与评分标准材料：
+${referenceBlock}`
+        : `将以下高中物理大题材料拆解为结构化原子评分标准，并输出统一存储用的题干文本、参考答案文本与纯题图裁剪坐标。标记为[源图 i · 题目图片]的内容属于题目，标记为[源图 i · 参考答案图片]的内容属于参考答案，[已单独上传的纯题图]为教师额外附带的题图（若单张综合图同时印有题目与详解赋分，请一并读取，读取图中物理量标注、方向与几何关系，不得自行补充图中不存在的信息）。无法辨认处写作[无法辨认]并加入 warnings。
+严格按命名公理提取 questionNumber 与 topicSummary，并将 title 写为“题号.题目考察内容的简要总结”（例如“11.悬绳摆动、传送带传动与平抛落圆弧综合问题”）。
+每个 finalAnswers 对象表示一套完整可接受的最终答案；一道小问要求多个物理量时，把多个等式放在同一个 expression 中并分别使用 $...$ 分隔。必须按证据对象准确设置评分点 type：要求写出字母关系或原理用 formula，要求把数据代入关系用 substitution，要求最终值、单位或方向用 result，要求文字解释用 text；不得把“列公式”和“代入计算”混为同一个类型。本系统规定：最终答案经教师模型确认正确时，该小问过程审验不得降低得分；仍须完整保留过程评分点（各评分点分值必须大于 0，各点之和严格等于小问 maxScore，所有小问 maxScore 之和严格等于 totalScore），并在大题各 scorePoints 中积极归纳常见等价物理建模方程填入 alternativeMethods、合法移项换元与等价单位填入 acceptedEquivalents、常见标准写法填入 commonResponses。文档未明确的信息写入 warnings。${directiveSection}
+题目材料：
+${questionBlock}
 
-参考答案与评分标准：
-${input.referenceText}`
-        : `将以下高中物理题目和参考评分标准拆成原子评分规则。紧随题目文字之后的图片属于题目，标记为参考答案图片的内容只属于参考答案。必须读取图中的物理量标注、方向和几何关系，但不得自行补充图中不存在的信息。请把完整题干忠实转录到recognizedQuestionText；其中行内公式使用$...$，独立公式使用$$...$$，保留题号、小问、单位和图示引用。无法辨认的部分写作[无法辨认]并加入warnings，禁止猜测。每个finalAnswers对象必须表示一套完整可接受的最终答案；一道小问要求多个物理量时，把多个等式放在同一个expression中并分别使用$...$分隔。每个 finalAnswers 必须设置 signPolicy：无法从题目或评分标准确认时使用 unspecified，不得猜测；需要时忠实填写 positiveDirection、subject 和 signConvention。必须按证据对象准确设置评分点 type：要求写出字母关系或原理用 formula，要求把数据代入关系用 substitution，要求最终值、单位或方向用 result，要求文字解释用 text；不得把“列公式”和“代入计算”混为同一个类型。本系统规定：最终答案经教师模型确认正确时，该小问过程审验不得降低得分，因此所有小问的finalAnswerPolicy统一标记为full_credit；仍须完整保留过程评分点，用于最终答案错误、缺失或无法确认时计分，并用于审计和复核。文档未明确的信息写入warnings。
-
-题目：
-${input.questionText}
-
-参考答案与评分标准：
-${input.referenceText}`,
+参考答案与评分标准材料：
+${referenceBlock}`,
       images,
       schemaName: "physics_rubric",
-      schema: rubricJsonSchema,
-      validate: (value) => rubricSchema.parse(value),
+      schema: rubricGenerationJsonSchema,
+      validate: (value) => {
+        const parsed = rubricGenerationSchema.parse(value);
+        if (expectedScore !== undefined && Math.abs(parsed.totalScore - expectedScore) > 1e-6) {
+          throw new Error(`生成的评分标准总分（${parsed.totalScore} 分）与指定满分（${expectedScore} 分）不一致，请调整赋分使总分严格等于 ${expectedScore} 分`);
+        }
+        assertRubricIntegrity({
+          title: parsed.title,
+          recognizedQuestionText: parsed.recognizedQuestionText,
+          ...(parsed.recognizedReferenceText ? { recognizedReferenceText: parsed.recognizedReferenceText } : {}),
+          version: 1,
+          status: "draft",
+          questionType,
+          totalScore: parsed.totalScore,
+          warnings: parsed.warnings,
+          subquestions: parsed.subquestions.map((sq) => ({
+            ...sq,
+            finalAnswerPolicy: "full_credit" as const
+          }))
+        });
+        return parsed;
+      },
       reasoningEffort: route.reasoningEffort,
       operationId
     });
     throwIfOperationCancelled(operationId);
-    logProgress(operationId, "rubric", "rubric_validation", "模型响应已返回，正在校验字段和分值合计", {
+    logProgress(operationId, "rubric", "rubric_validation", "模型响应已返回，正在规范化题目命名、校验分值并裁剪纯题图", {
       durationMs: result.durationMs,
       outputMode: result.outputMode
     });
-    const parsedRubric = rubricSchema.parse(result.data);
+    const parsedRubric = rubricGenerationSchema.parse(result.data);
+    const cleanedRecognizedQuestionText = (() => {
+      const raw = parsedRubric.recognizedQuestionText.trim();
+      const candidate = raw && !isPlaceholderMaterialText(raw) ? raw : "";
+      if (candidate) return candidate;
+      return rawQuestionText && !isPlaceholderMaterialText(rawQuestionText) ? rawQuestionText : "";
+    })();
+    const cleanedRecognizedReferenceText = (() => {
+      const raw = parsedRubric.recognizedReferenceText.trim();
+      const candidate = raw && !isPlaceholderMaterialText(raw) ? raw : "";
+      if (candidate) return candidate;
+      return rawReferenceText && !isPlaceholderMaterialText(rawReferenceText) ? rawReferenceText : "";
+    })();
+    const extractedFigures = sourceEntries.length > 0 && parsedRubric.detectedFigures.length > 0
+      ? await extractDetectedQuestionFigures(sourceEntries, parsedRubric.detectedFigures)
+      : [];
+    const normalizedSubquestions = parsedRubric.subquestions.map((subquestion) => ({
+      ...subquestion,
+      finalAnswerPolicy: "full_credit" as const,
+      finalAnswers: subquestion.finalAnswers.map((ans) => ({
+        ...ans,
+        expression: normalizeSingleFinalAnswerExpression(ans.expression)
+      })),
+      scorePoints: subquestion.scorePoints.map((point) => ({
+        ...point,
+        commonResponses: normalizeStringList(point.commonResponses),
+        alternativeMethods: normalizeStringList(point.alternativeMethods),
+        acceptedEquivalents: normalizeStringList(point.acceptedEquivalents)
+      }))
+    }));
+    const canonicalTitle = composeCanonicalRubricTitle({
+      explicitQuestionNumber: input.questionNumberHint,
+      modelQuestionNumber: parsedRubric.questionNumber,
+      modelTopicSummary: parsedRubric.topicSummary,
+      rawTitle: parsedRubric.title,
+      recognizedQuestionText: cleanedRecognizedQuestionText,
+      questionText: rawQuestionText,
+      referenceText: rawReferenceText,
+      subquestionHints: normalizedSubquestions.flatMap((sq) => [sq.id, sq.title]),
+      pageQuestionLabel: input.pageQuestionLabel,
+      questionType,
+      totalScore: parsedRubric.totalScore,
+      subquestions: normalizedSubquestions
+    });
+
     const rubric = validateRubricTotals({
-      ...parsedRubric,
+      title: canonicalTitle,
+      recognizedQuestionText: cleanedRecognizedQuestionText,
+      ...(cleanedRecognizedReferenceText ? { recognizedReferenceText: cleanedRecognizedReferenceText } : {}),
       questionType,
       status: "draft" as const,
       version: 1,
-      subquestions: parsedRubric.subquestions.map((subquestion) => ({
-        ...subquestion,
-        finalAnswerPolicy: "full_credit" as const,
-        scorePoints: subquestion.scorePoints.map((point) => ({
-          ...point,
-          commonResponses: [],
-          alternativeMethods: [],
-          acceptedEquivalents: []
-        }))
-      }))
+      totalScore: parsedRubric.totalScore,
+      warnings: normalizeStringList(parsedRubric.warnings),
+      subquestions: normalizedSubquestions
     });
+    assertRubricIntegrity(rubric);
+    throwIfOperationCancelled(operationId);
     completeOperation(operationId, "rubric", "rubric_ready", "结构化评分标准草稿已生成", {
       title: rubric.title,
       questionType: rubric.questionType,
       subquestions: rubric.subquestions.length,
       scorePoints: rubric.subquestions.reduce((sum, item) => sum + item.scorePoints.length, 0),
-      warnings: rubric.warnings.length
+      warnings: rubric.warnings.length,
+      extractedFigures: extractedFigures.length
     });
-    return rubric;
+    return {
+      ...rubric,
+      ...(extractedFigures.length > 0 ? { extractedFigures } : {})
+    };
   } catch (error) {
     failOperation(operationId, "rubric", "rubric_failed", error);
     throw error;
+  } finally {
+    releaseOperationModelCalls(operationId);
   }
 }
 
@@ -610,23 +940,35 @@ function assertSameRubricScoringStructure(original: Rubric, candidate: Rubric): 
   });
 }
 
-export async function refineRubric(config: ModelConfigInput, original: Rubric, instruction: string): Promise<Rubric> {
+export async function refineRubric(
+  config: ModelConfigInput,
+  original: Rubric,
+  instruction: string,
+  options: { allowStructureAdjustment?: boolean; pageQuestionLabel?: string } = {}
+): Promise<Rubric> {
+  const allowStructure = Boolean(options.allowStructureAdjustment && original.status === "draft");
   const operationId = beginOperation("rubric", "开始根据教师提示完善评分标准", "refine_rubric", {
     title: original.title,
     questionType: original.questionType,
-    instructionCharacters: instruction.length
+    instructionCharacters: instruction.length,
+    allowStructureAdjustment: allowStructure
   });
   try {
-    assertRubricIntegrity(original);
+    if (!allowStructure) {
+      assertRubricIntegrity(original);
+    }
     const route = resolveModelRoute(config, "rubric_refinement");
     logProgress(operationId, "model", "rubric_refinement_model_call", "已发送当前评分标准和教师补充要求", {
       model: route.model,
       routeKey: route.routeKey
     });
+    const draftFlexibilityNote = allowStructure
+      ? `\n【新建草稿灵活调整模式】：当前评分标准尚未锁定保存，若教师补充要求中明确要求修改总分、各空/各问分值、拆分空格或增删评分点，允许按要求调整分值与小问/评分点结构，但必须保证 questionType 保持 "${original.questionType}" 不变，且调整后各评分点分值之和严格等于对应小问 maxScore、所有小问 maxScore 之和严格等于 totalScore。\n`
+      : "";
     const response = await callStructured<unknown>(route.config, {
       model: route.model,
       routeKey: route.routeKey,
-      system: getBuiltInSystemPrompt(route.routeKey, original.questionType),
+      system: `${getBuiltInSystemPrompt(route.routeKey, original.questionType)}${draftFlexibilityNote}`,
       prompt: `教师补充要求：
 ${instruction}
 
@@ -634,24 +976,62 @@ ${instruction}
 ${JSON.stringify(original, null, 2)}`,
       schemaName: "physics_rubric_refinement",
       schema: rubricJsonSchema,
-      validate: (value) => rubricSchema.parse(value),
+      validate: (value) => {
+        const parsed = rubricSchema.parse(value);
+        if (allowStructure) {
+          if (parsed.questionType !== original.questionType) {
+            throw new Error("教师模型修改了受保护的评分结构（题型；题型保存后不可修改），本次修改已拒绝");
+          }
+          assertRubricIntegrity(parsed);
+        }
+        return parsed;
+      },
       reasoningEffort: route.reasoningEffort,
       operationId
     });
     throwIfOperationCancelled(operationId);
     const candidate = rubricSchema.parse(response.data);
-    assertSameRubricScoringStructure(original, candidate);
+    if (!allowStructure) {
+      assertSameRubricScoringStructure(original, candidate);
+    } else if (candidate.questionType !== original.questionType) {
+      throw new Error("教师模型修改了受保护的评分结构（题型；题型保存后不可修改），本次修改已拒绝");
+    }
+    const normalizedSubquestions = candidate.subquestions.map((subquestion) => ({
+      ...subquestion,
+      finalAnswerPolicy: "full_credit" as const,
+      finalAnswers: subquestion.finalAnswers.map((ans) => ({
+        ...ans,
+        expression: normalizeSingleFinalAnswerExpression(ans.expression)
+      })),
+      scorePoints: subquestion.scorePoints.map((point) => ({
+        ...point,
+        commonResponses: normalizeStringList(point.commonResponses),
+        alternativeMethods: normalizeStringList(point.alternativeMethods),
+        acceptedEquivalents: normalizeStringList(point.acceptedEquivalents)
+      }))
+    }));
+    const canonicalTitle = composeCanonicalRubricTitle({
+      rawTitle: candidate.title,
+      recognizedQuestionText: candidate.recognizedQuestionText || original.recognizedQuestionText,
+      subquestionHints: normalizedSubquestions.flatMap((sq) => [sq.id, sq.title]),
+      pageQuestionLabel: options.pageQuestionLabel || original.title,
+      questionType: original.questionType,
+      totalScore: candidate.totalScore,
+      subquestions: normalizedSubquestions
+    });
+    const preservedRecognizedReferenceText = candidate.recognizedReferenceText?.trim()
+      || original.recognizedReferenceText?.trim()
+      || "";
     const refined = validateRubricTotals({
       ...candidate,
+      ...(preservedRecognizedReferenceText ? { recognizedReferenceText: preservedRecognizedReferenceText } : {}),
+      title: canonicalTitle,
       version: original.version,
       status: "draft" as const,
-      subquestions: candidate.subquestions.map((subquestion) => ({
-        ...subquestion,
-        finalAnswerPolicy: "full_credit" as const
-      }))
+      subquestions: normalizedSubquestions
     });
     assertRubricIntegrity(refined);
-    completeOperation(operationId, "rubric", "rubric_refined", "教师提示已应用，评分结构保持不变", {
+    completeOperation(operationId, "rubric", "rubric_refined", allowStructure ? "教师提示已应用并完成草稿结构校验" : "教师提示已应用，评分结构保持不变", {
       title: refined.title,
       questionType: refined.questionType,
       warnings: refined.warnings.length
@@ -660,6 +1040,445 @@ ${JSON.stringify(original, null, 2)}`,
   } catch (error) {
     failOperation(operationId, "rubric", "rubric_refinement_failed", error);
     throw error;
+  } finally {
+    releaseOperationModelCalls(operationId);
+  }
+}
+
+export const EMPTY_SAMPLE_CALIBRATION_ERROR_MESSAGE = "当前模板尚无试评批改记录，请先试改几份答卷后再执行定标校准";
+const MAX_CALIBRATION_SAMPLES = 12;
+
+export class RubricCalibrationPreconditionError extends Error {
+  constructor(message = EMPTY_SAMPLE_CALIBRATION_ERROR_MESSAGE) {
+    super(message);
+    this.name = "RubricCalibrationPreconditionError";
+  }
+}
+
+const rubricCalibrationResponseSchema = z.object({
+  summary: z.string().trim().min(1),
+  proposedRubric: rubricSchema.optional(),
+  discoveredAlternatives: z.array(z.object({
+    subquestionId: z.string().trim().min(1),
+    subquestionTitle: z.string().default(""),
+    pointId: z.string().trim().nullable().optional(),
+    targetField: z.enum(["alternativeMethods", "acceptedEquivalents"]).optional().default("alternativeMethods"),
+    studentSampleExpression: z.string().trim().min(1),
+    recommendedAddition: z.string().trim().min(1)
+  })).default([]),
+  precisionLocks: z.array(z.object({
+    subquestionId: z.string().trim().min(1),
+    subquestionTitle: z.string().default(""),
+    recommendedPolicy: z.enum(FINAL_ANSWER_PRECISION_POLICIES),
+    rationale: z.string().trim().min(1)
+  })).default([]),
+  signPolicyLocks: z.array(z.object({
+    subquestionId: z.string().trim().min(1),
+    recommendedSignPolicy: z.enum(FINAL_ANSWER_SIGN_POLICIES)
+  })).default([])
+});
+
+/**
+ * 增量补丁式校准 Schema：免除模型重复抄写整份 Rubric JSON（节省约 75% 输出 Token 与推理耗时），
+ * 由本地 reconcileCalibratedProposal 确定性合成完整 proposedRubric。
+ */
+const rubricCalibrationJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "discoveredAlternatives", "precisionLocks", "signPolicyLocks"],
+  properties: {
+    summary: { type: "string" },
+    discoveredAlternatives: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["subquestionId", "subquestionTitle", "pointId", "targetField", "studentSampleExpression", "recommendedAddition"],
+        properties: {
+          subquestionId: { type: "string" },
+          subquestionTitle: { type: "string" },
+          pointId: { type: ["string", "null"] },
+          targetField: { type: "string", enum: ["alternativeMethods", "acceptedEquivalents"] },
+          studentSampleExpression: { type: "string" },
+          recommendedAddition: { type: "string" }
+        }
+      }
+    },
+    precisionLocks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["subquestionId", "subquestionTitle", "recommendedPolicy", "rationale"],
+        properties: {
+          subquestionId: { type: "string" },
+          subquestionTitle: { type: "string" },
+          recommendedPolicy: { type: "string", enum: [...FINAL_ANSWER_PRECISION_POLICIES] },
+          rationale: { type: "string" }
+        }
+      }
+    },
+    signPolicyLocks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["subquestionId", "recommendedSignPolicy"],
+        properties: {
+          subquestionId: { type: "string" },
+          recommendedSignPolicy: { type: "string", enum: [...FINAL_ANSWER_SIGN_POLICIES] }
+        }
+      }
+    }
+  }
+} as const;
+
+function selectRecentCalibrationSamples(records: readonly GradingHistoryRecord[]): GradingHistoryRecord[] {
+  if (!records.length) return [];
+  const supersededResultIds = new Set(
+    records.flatMap((record) => record.result.previousResultId ? [record.result.previousResultId] : [])
+  );
+  const currentRecords = records.filter(
+    (record) => !supersededResultIds.has(record.result.id) && !record.result.duplicateOfResultId
+  );
+  const pool = currentRecords.length > 0 ? currentRecords : [...records];
+  return [...pool]
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    .slice(0, MAX_CALIBRATION_SAMPLES);
+}
+
+function buildSampleCalibrationDigest(rubric: Rubric, samples: readonly GradingHistoryRecord[]) {
+  return rubric.subquestions.map((subq) => {
+    const observedFinalAnswers: Array<{
+      sampleIndex: number;
+      studentExpression: string;
+      status: string;
+      reason?: string;
+    }> = [];
+    const processObservations: Array<{
+      sampleIndex: number;
+      pointId: string;
+      status: string;
+      evidenceQuote: string;
+      reason: string;
+    }> = [];
+    const precisionAndSignSignals: string[] = [];
+
+    samples.forEach((record, index) => {
+      const sampleIndex = index + 1;
+      const sqResult = record.result.subquestions.find((item) => item.id === subq.id);
+      const ngSubq = record.result.nextgenAudit?.subquestions.find((item) => item.subquestionId === subq.id);
+      const smallRec = record.result.smallQuestionAudit?.recognitions.find((item) => item.subquestionId === subq.id);
+
+      const observedExpr = (
+        sqResult?.studentFinalAnswer
+        || ngSubq?.stage3Arbiter?.resolvedExpression
+        || ngSubq?.stage2Judge?.cropObservedAnswer
+        || ngSubq?.stage1Blind.effectiveTranscription
+        || smallRec?.finalAnswer
+        || ""
+      ).trim();
+
+      if (observedExpr || sqResult) {
+        observedFinalAnswers.push({
+          sampleIndex,
+          studentExpression: observedExpr || "[未提取到作答]",
+          status: sqResult?.finalAnswerStatus ?? "missing",
+          ...(sqResult?.finalAnswerReason?.trim() ? { reason: sqResult.finalAnswerReason.trim().slice(0, 180) } : {})
+        });
+      }
+
+      for (const decision of sqResult?.decisions ?? []) {
+        const quote = decision.evidenceQuote?.trim() || "";
+        if (!quote && decision.status === "not_present") continue;
+        processObservations.push({
+          sampleIndex,
+          pointId: decision.pointId,
+          status: decision.status,
+          evidenceQuote: quote.slice(0, 200),
+          reason: decision.reason.trim().slice(0, 180)
+        });
+      }
+
+      if (ngSubq?.symbolicPrecheck) {
+        const pre = ngSubq.symbolicPrecheck;
+        if (pre.effectiveReason.trim()) {
+          precisionAndSignSignals.push(
+            `样本#${sampleIndex} 符号/精度预检(${pre.effectiveMatchStatus})：${pre.effectiveReason.trim().slice(0, 200)}`
+          );
+        }
+      }
+      if (smallRec?.skepticAssessor.issues.length) {
+        precisionAndSignSignals.push(
+          `样本#${sampleIndex} 细节挑刺：${smallRec.skepticAssessor.issues.join("；").slice(0, 200)}`
+        );
+      }
+    });
+
+    return {
+      subquestionId: subq.id,
+      subquestionTitle: subq.title,
+      maxScore: subq.maxScore,
+      currentFinalAnswers: subq.finalAnswers,
+      scorePoints: subq.scorePoints.map((pt) => ({
+        id: pt.id,
+        title: pt.title,
+        score: pt.score,
+        type: pt.type,
+        expected: pt.expected,
+        alternativeMethods: pt.alternativeMethods ?? [],
+        acceptedEquivalents: pt.acceptedEquivalents ?? []
+      })),
+      observedFinalAnswers,
+      processObservations: processObservations.slice(0, 36),
+      precisionAndSignSignals: normalizeStringList(precisionAndSignSignals).slice(0, 20)
+    };
+  });
+}
+
+function reconcileCalibratedProposal(
+  original: Rubric,
+  parsed: z.infer<typeof rubricCalibrationResponseSchema>,
+  sampleCount: number
+): RubricCalibrationProposal {
+  const subquestionMap = new Map(original.subquestions.map((subq) => [subq.id, subq] as const));
+
+  // Normalize precisionLocks against known subquestions (dedup by subquestionId, keeping first)
+  const seenPrecisionSubq = new Set<string>();
+  const precisionLocks: RubricCalibrationProposal["precisionLocks"] = [];
+  for (const lock of parsed.precisionLocks) {
+    const origSub = subquestionMap.get(lock.subquestionId);
+    if (!origSub || seenPrecisionSubq.has(origSub.id)) continue;
+    seenPrecisionSubq.add(origSub.id);
+    precisionLocks.push({
+      subquestionId: origSub.id,
+      subquestionTitle: origSub.title,
+      recommendedPolicy: lock.recommendedPolicy,
+      rationale: lock.rationale.trim()
+    });
+  }
+  const precisionLockMap = new Map<string, FinalAnswerPrecisionPolicy>(
+    precisionLocks.map((item) => [item.subquestionId, item.recommendedPolicy] as const)
+  );
+  const signPolicyLockMap = new Map(
+    (parsed.signPolicyLocks ?? [])
+      .filter((item) => subquestionMap.has(item.subquestionId))
+      .map((item) => [item.subquestionId, item.recommendedSignPolicy] as const)
+  );
+
+  // Normalize discoveredAlternatives against known subquestions & resolve target score point
+  interface ResolvedAlternative {
+    subquestionId: string;
+    subquestionTitle: string;
+    pointId?: string;
+    resolvedPointId?: string;
+    targetField: "alternativeMethods" | "acceptedEquivalents";
+    studentSampleExpression: string;
+    recommendedAddition: string;
+  }
+  const resolvedAlternatives: ResolvedAlternative[] = [];
+  for (const alt of parsed.discoveredAlternatives) {
+    const origSub = subquestionMap.get(alt.subquestionId);
+    if (!origSub) continue;
+    const rawPointId = alt.pointId?.trim() || undefined;
+    const matchedPoint = rawPointId ? origSub.scorePoints.find((pt) => pt.id === rawPointId) : undefined;
+    const fallbackPoint = matchedPoint
+      ?? origSub.scorePoints.find((pt) => pt.type === "formula" || pt.type === "substitution")
+      ?? origSub.scorePoints[0];
+    const inferredField: "alternativeMethods" | "acceptedEquivalents" = alt.targetField
+      ?? (fallbackPoint?.type === "result" || fallbackPoint?.type === "text" ? "acceptedEquivalents" : "alternativeMethods");
+    resolvedAlternatives.push({
+      subquestionId: origSub.id,
+      subquestionTitle: origSub.title,
+      ...(matchedPoint ? { pointId: matchedPoint.id } : rawPointId ? {} : {}),
+      resolvedPointId: fallbackPoint?.id,
+      targetField: inferredField,
+      studentSampleExpression: alt.studentSampleExpression.trim(),
+      recommendedAddition: alt.recommendedAddition.trim()
+    });
+  }
+
+  const candidate = parsed.proposedRubric;
+  const mismatchedScoreWarningPattern = /(?:满分合计|评分点合计).*不一致/;
+  const mergedWarnings = normalizeStringList([
+    ...(original.warnings ?? []),
+    ...((candidate?.warnings ?? []).filter((w) => !mismatchedScoreWarningPattern.test(w)))
+  ]);
+
+  // Reconcile proposedRubric while 100% locking original scoring structure (auto-correcting any score/ID drift)
+  const reconciledDraft: z.infer<typeof rubricSchema> = {
+    title: original.title,
+    recognizedQuestionText: original.recognizedQuestionText,
+    version: original.version,
+    status: "draft" as const,
+    questionType: original.questionType,
+    totalScore: original.totalScore,
+    warnings: mergedWarnings,
+    subquestions: original.subquestions.map((origSub) => {
+      const candSub = candidate?.subquestions.find((s) => s.id === origSub.id);
+      const lockedPrecision = precisionLockMap.get(origSub.id);
+      const lockedSign = signPolicyLockMap.get(origSub.id);
+
+      const baseFinalAnswers = (candSub && candSub.finalAnswers.length === origSub.finalAnswers.length)
+        ? origSub.finalAnswers.map((origAns, index) => {
+            const candAns = candSub.finalAnswers[index];
+            return {
+              ...origAns,
+              signPolicy: lockedSign ?? candAns?.signPolicy ?? origAns.signPolicy,
+              precisionPolicy: candAns?.precisionPolicy ?? origAns.precisionPolicy,
+              ...(candAns?.positiveDirection?.trim() || origAns.positiveDirection
+                ? { positiveDirection: candAns?.positiveDirection?.trim() || origAns.positiveDirection }
+                : {}),
+              ...(candAns?.subject?.trim() || origAns.subject
+                ? { subject: candAns?.subject?.trim() || origAns.subject }
+                : {}),
+              ...(candAns?.signConvention?.trim() || origAns.signConvention
+                ? { signConvention: candAns?.signConvention?.trim() || origAns.signConvention }
+                : {})
+            };
+          })
+        : origSub.finalAnswers.map((origAns) => ({
+            ...structuredClone(origAns),
+            ...(lockedSign ? { signPolicy: lockedSign } : {})
+          }));
+
+      const finalAnswers = lockedPrecision
+        ? baseFinalAnswers.map((ans) => ({ ...ans, precisionPolicy: lockedPrecision }))
+        : baseFinalAnswers;
+
+      const scorePoints = origSub.scorePoints.map((origPt) => {
+        const candPt = candSub?.scorePoints.find((pt) => pt.id === origPt.id);
+        const pointAltAdditions = resolvedAlternatives
+          .filter((item) => item.subquestionId === origSub.id && item.resolvedPointId === origPt.id && item.targetField === "alternativeMethods")
+          .map((item) => item.recommendedAddition);
+        const pointEqAdditions = resolvedAlternatives
+          .filter((item) => item.subquestionId === origSub.id && item.resolvedPointId === origPt.id && item.targetField === "acceptedEquivalents")
+          .map((item) => item.recommendedAddition);
+
+        return {
+          id: origPt.id,
+          title: origPt.title,
+          description: candPt?.description?.trim() || origPt.description,
+          score: origPt.score,
+          type: origPt.type,
+          expected: origPt.expected,
+          commonResponses: normalizeStringList([...(origPt.commonResponses ?? []), ...(candPt?.commonResponses ?? [])]),
+          alternativeMethods: normalizeStringList([
+            ...(origPt.alternativeMethods ?? []),
+            ...(candPt?.alternativeMethods ?? []),
+            ...pointAltAdditions
+          ]),
+          acceptedEquivalents: normalizeStringList([
+            ...(origPt.acceptedEquivalents ?? []),
+            ...(candPt?.acceptedEquivalents ?? []),
+            ...pointEqAdditions
+          ])
+        };
+      });
+
+      return {
+        id: origSub.id,
+        title: origSub.title,
+        maxScore: origSub.maxScore,
+        finalAnswerPolicy: "full_credit" as const,
+        finalAnswers,
+        scorePoints,
+        deductions: structuredClone(origSub.deductions)
+      };
+    })
+  };
+
+  const proposedRubric = validateRubricTotals(reconciledDraft);
+  assertRubricIntegrity(proposedRubric);
+
+  return {
+    summary: parsed.summary.trim(),
+    sampleCount,
+    proposedRubric,
+    discoveredAlternatives: resolvedAlternatives.map((item) => ({
+      subquestionId: item.subquestionId,
+      subquestionTitle: item.subquestionTitle,
+      ...(item.pointId ? { pointId: item.pointId } : {}),
+      studentSampleExpression: item.studentSampleExpression,
+      recommendedAddition: item.recommendedAddition
+    })),
+    precisionLocks
+  };
+}
+
+export async function calibrateRubricFromSamples(
+  config: ModelConfigInput,
+  input: {
+    rubric: Rubric;
+    records: readonly GradingHistoryRecord[];
+    questionText?: string;
+    referenceText?: string;
+  }
+): Promise<RubricCalibrationProposal> {
+  const selectedSamples = selectRecentCalibrationSamples(input.records);
+  if (selectedSamples.length === 0) {
+    throw new RubricCalibrationPreconditionError();
+  }
+
+  const operationId = beginOperation("rubric", "正在基于试评样本执行定标校准", "calibrate_rubric_samples", {
+    title: input.rubric.title,
+    questionType: input.rubric.questionType,
+    sampleCount: selectedSamples.length
+  });
+
+  try {
+    assertRubricIntegrity(input.rubric);
+    const route = resolveModelRoute(config, "rubric_refinement");
+    const sampleDigest = buildSampleCalibrationDigest(input.rubric, selectedSamples);
+
+    logProgress(operationId, "model", "rubric_calibration_model_call", "已提取试评实卷摘要，等待模型合成定标校准建议", {
+      model: route.model,
+      routeKey: route.routeKey,
+      sampleCount: selectedSamples.length
+    });
+
+    const calibrationSystemPrompt = `${getBuiltInSystemPrompt(route.routeKey, input.rubric.questionType)}\n\n${RUBRIC_SAMPLE_CALIBRATION_ADDENDUM}`;
+
+    const response = await callStructured<z.infer<typeof rubricCalibrationResponseSchema>>(route.config, {
+      model: route.model,
+      routeKey: route.routeKey,
+      system: calibrationSystemPrompt,
+      prompt: `${RUBRIC_SAMPLE_CALIBRATION_ADDENDUM}
+
+原题文本：
+${input.questionText?.trim() || input.rubric.recognizedQuestionText}
+
+参考答案与原始评分说明：
+${input.referenceText?.trim() || "（以当前评分标准为准）"}
+
+当前评分标准 JSON：
+${JSON.stringify(input.rubric, null, 2)}
+
+最近 ${selectedSamples.length} 份试评实卷样本摘要 JSON：
+${JSON.stringify(sampleDigest, null, 2)}`,
+      schemaName: "physics_rubric_calibration",
+      schema: rubricCalibrationJsonSchema,
+      validate: (value) => rubricCalibrationResponseSchema.parse(value),
+      reasoningEffort: route.reasoningEffort,
+      operationId
+    });
+
+    throwIfOperationCancelled(operationId);
+    const proposal = reconcileCalibratedProposal(input.rubric, response.data, selectedSamples.length);
+
+    completeOperation(operationId, "rubric", "rubric_calibrated", "试评定标校准建议已生成", {
+      title: proposal.proposedRubric.title,
+      sampleCount: proposal.sampleCount,
+      discoveredAlternatives: proposal.discoveredAlternatives.length,
+      precisionLocks: proposal.precisionLocks.length
+    });
+
+    return proposal;
+  } catch (error) {
+    failOperation(operationId, "rubric", "rubric_calibration_failed", error);
+    throw error;
+  } finally {
+    releaseOperationModelCalls(operationId);
   }
 }
 
@@ -693,19 +1512,20 @@ async function createLocalReviewImage(imageBuffer: Buffer, targets: LocalReviewT
   const maxX = Math.max(...regions.map(([x, , width]) => x + width));
   const maxY = Math.max(...regions.map(([, y, , height]) => y + height));
   const padding = Math.max(24, Math.round(Math.max(maxX - minX, maxY - minY) * 0.18));
-  const left = Math.max(0, Math.floor(minX - padding));
-  const top = Math.max(0, Math.floor(minY - padding));
-  const right = Math.min(imageWidth, Math.ceil(maxX + padding));
-  const bottom = Math.min(imageHeight, Math.ceil(maxY + padding));
-  const width = Math.max(1, right - left);
-  const height = Math.max(1, bottom - top);
+  const left = Math.max(0, Math.min(imageWidth - 1, Math.floor(minX - padding)));
+  const top = Math.max(0, Math.min(imageHeight - 1, Math.floor(minY - padding)));
+  const right = Math.max(left + 1, Math.min(imageWidth, Math.ceil(maxX + padding)));
+  const bottom = Math.max(top + 1, Math.min(imageHeight, Math.ceil(maxY + padding)));
+  const width = right - left;
+  const height = bottom - top;
   const maxReviewDimension = 2200;
-  const scale = Math.min(maxReviewDimension / width, maxReviewDimension / height);
+  const maxReviewScale = 4;
+  const scale = Math.min(maxReviewScale, Math.max(1, Math.min(maxReviewDimension / width, maxReviewDimension / height)));
   const reviewBuffer = await sharp(imageBuffer)
     .extract({ left, top, width, height })
     .resize({
-      width: Math.max(1, Math.round(width * Math.max(1, scale))),
-      height: Math.max(1, Math.round(height * Math.max(1, scale))),
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale)),
       fit: "fill"
     })
     .png()
@@ -1073,8 +1893,9 @@ const superscriptDigits: Record<string, string> = {
   "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9"
 };
 
-function numericAnswerTokens(value: string): string[] {
+export function numericAnswerTokens(value: string): string[] {
   const normalized = value
+    .replace(/[−﹣－]/g, "-")
     .replace(/\\mathrm\{([^}]*)\}/g, "$1")
     .replace(/\\times|\\cdot|×|·/g, "x")
     .replace(/([A-Za-z])_?\{?\d+\}?/g, "$1")
@@ -1086,8 +1907,18 @@ function numericAnswerTokens(value: string): string[] {
     .sort();
 }
 
-function sameNumericTokens(left: string[], right: string[]): boolean {
-  return left.length > 0 && left.length === right.length && left.every((token, index) => token === right[index]);
+export function isNumericTokenSubset(teacherTokens: string[], reviewTokens: string[]): boolean {
+  if (teacherTokens.length === 0) return false;
+  const counts = new Map<string, number>();
+  for (const token of reviewTokens) {
+    counts.set(token, (counts.get(token) ?? 0) + 1);
+  }
+  for (const token of teacherTokens) {
+    const remaining = counts.get(token) ?? 0;
+    if (remaining <= 0) return false;
+    counts.set(token, remaining - 1);
+  }
+  return true;
 }
 
 async function reviewNumericFinalAnswers(
@@ -1209,7 +2040,7 @@ async function reviewNumericFinalAnswers(
       const reviewTokens = numericAnswerTokens(review.observedAnswer).length
         ? numericAnswerTokens(review.observedAnswer)
         : review.numericTokens.flatMap(numericAnswerTokens).sort();
-      if (!sameNumericTokens(target.teacherTokens, reviewTokens)) {
+      if (!isNumericTokenSubset(target.teacherTokens, reviewTokens)) {
         const teacherAnswer = finalAnswerJudgements.find((item) => item.subquestionId === target.subquestionId)?.studentAnswer ?? "";
         nextJudgements = markUncertain(nextJudgements, target.subquestionId,
           `教师模型与局部审验模型读取冲突：教师模型为“${teacherAnswer}”，审验模型为“${review.observedAnswer}”。已阻止自动放行，请人工核对证据框。`,
@@ -1292,6 +2123,7 @@ async function gradeStudentAnswerDirectLegacy(
     }, "error");
     throw error;
   }
+  throwIfOperationCancelled(operationId);
   logProgress(operationId, "grading", "paddleocr_completed", "PaddleOCR 整页识别完成，已保留原始 JSONL、辅助文本和 bbox 区域索引", {
     provider: ocr.provider,
     model: ocr.model,
@@ -1443,6 +2275,7 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
   if (!Array.isArray(ocr.layoutBlocks)) {
     const legacyLocalReview = await reviewUnreadablePoints(config, input, operationId, preparedStudentAnswer.preparation.buffer, preparedStudentAnswer.studentImage, evidence, decisions, finalAnswerJudgements);
     const legacyNumericReview = await reviewNumericFinalAnswers(config, input, operationId, preparedStudentAnswer.preparation.buffer, evidence, legacyLocalReview.finalAnswerJudgements);
+    throwIfOperationCancelled(operationId);
     const legacyResult = calculateGrade({
       id: input.id,
       studentId: input.studentId,
@@ -1452,7 +2285,7 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
       finalAnswerJudgements: legacyNumericReview.finalAnswerJudgements,
       decisions: legacyLocalReview.decisions,
       appliedDeductions,
-      modelName: config.visionModel,
+      modelName: route.model,
       gradingMode: "vision_direct",
       evidenceValidationMode: "direct_visual",
       durationMs: ocr.durationMs + response.durationMs + legacyLocalReview.durationMs + legacyNumericReview.durationMs,
@@ -1485,7 +2318,7 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
     finalAnswerJudgements,
     decisions,
     appliedDeductions,
-    modelName: config.visionModel,
+    modelName: route.model,
     gradingMode: "vision_direct",
     evidenceValidationMode: "direct_visual",
     durationMs: ocr.durationMs + response.durationMs,
@@ -1518,6 +2351,7 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
     ocr
   );
   const localReview = await runDirectVisualReview(config, { imageBuffer: preparedStudentAnswer.preparation.buffer, mimeType: preparedStudentAnswer.preparation.mimeType, rubric: input.rubric }, operationId, ocr, plan, initialResult, decisions, finalAnswerJudgements);
+  throwIfOperationCancelled(operationId);
   const result = calculateGrade({
     id: input.id,
     studentId: input.studentId,
@@ -1527,7 +2361,7 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
     finalAnswerJudgements: localReview.finalAnswerJudgements,
     decisions: localReview.decisions,
     appliedDeductions,
-    modelName: config.visionModel,
+    modelName: route.model,
     gradingMode: "vision_direct",
     evidenceValidationMode: "direct_visual",
     durationMs: ocr.durationMs + response.durationMs + localReview.durationMs,
@@ -1573,17 +2407,21 @@ export async function gradeStudentAnswer(config: ModelConfigInput, input: Studen
 }> {
   const gradingMode: GradingMode = config.gradingMode ?? DEFAULT_GRADING_MODE;
   const questionType = input.rubric.questionType ?? DEFAULT_QUESTION_TYPE;
-  const useResponsesAgent = questionType === "large" && config.largeQuestionWorkflow === "responses_agent";
-  const initialStep = questionType === "small"
-    ? "small_question_blank_layout"
-    : useResponsesAgent
-      ? "large_question_responses_agent"
-      : gradingMode === "vision_direct" ? "large_question_staged" : "extract_answer";
+  const useNextGen = config.gradingWorkflowVersion === "nextgen";
+  const useResponsesAgent = !useNextGen && questionType === "large" && config.largeQuestionWorkflow === "responses_agent";
+  const initialStep = useNextGen
+    ? (config.nextgenBlindPerceptionEnabled === false ? "nextgen_rubric_judge" : "nextgen_blind_perception")
+    : questionType === "small"
+      ? "small_question_blank_layout"
+      : useResponsesAgent
+        ? "large_question_responses_agent"
+        : gradingMode === "vision_direct" ? "large_question_staged" : "extract_answer";
   const operationId = beginOperation("grading", `开始批改 ${input.studentId}`, initialStep, {
     studentId: input.studentId,
     fileName: input.fileName,
     rubricVersion: input.rubric.version,
     gradingMode,
+    gradingWorkflowVersion: useNextGen ? "nextgen" : "stable",
     largeQuestionWorkflow: config.largeQuestionWorkflow ?? "staged",
     questionType
   });
@@ -1591,6 +2429,7 @@ export async function gradeStudentAnswer(config: ModelConfigInput, input: Studen
     assertRubricIntegrity(input.rubric);
     if (useResponsesAgent) {
       const grading = await gradeLargeQuestionResponsesAgent(config, input, operationId);
+      throwIfOperationCancelled(operationId);
       completeOperation(operationId, "grading", "grading_completed", `${input.studentId} Responses Agent 大题批改完成：${grading.result.score}/${grading.result.maxScore}分`, {
         status: grading.result.status,
         gradingPipeline: grading.result.gradingPipeline,
@@ -1602,12 +2441,19 @@ export async function gradeStudentAnswer(config: ModelConfigInput, input: Studen
     const preparedStudentAnswer = await prepareStudentAnswerForModels(input, operationId);
     const artifactSource = createGradingArtifactSource(input, preparedStudentAnswer);
     throwIfOperationCancelled(operationId);
+    if (useNextGen) {
+      const result = await gradeWithNextGenPipeline(config, input, operationId, preparedStudentAnswer, artifactSource);
+      throwIfOperationCancelled(operationId);
+      return { result, operationId, artifactSource };
+    }
     if (questionType === "small") {
       const result = await gradeSmallQuestionStaged(config, input, operationId, preparedStudentAnswer, artifactSource);
+      throwIfOperationCancelled(operationId);
       return { result, operationId, artifactSource };
     }
     if (gradingMode === "vision_direct") {
       const result = await gradeLargeQuestionStaged(config, input, operationId, preparedStudentAnswer, artifactSource);
+      throwIfOperationCancelled(operationId);
       return { result, operationId, artifactSource };
     }
     const extractionRoute = resolveModelRoute(config, "legacy_evidence_extraction");
@@ -1639,7 +2485,7 @@ export async function gradeStudentAnswer(config: ModelConfigInput, input: Studen
     logProgress(operationId, "model", "verify_final_answers", "正在调用教师模型独立判定各小问最终答案", {
       model: finalAnswerRoute.model,
       routeKey: finalAnswerRoute.routeKey,
-      reasoningEffort: finalAnswerRoute.reasoningEffort ?? "disabled",
+      reasoningEffort: finalAnswerRoute.reasoningEffort ?? "low",
       subquestions: input.rubric.subquestions.map((item) => item.id)
     });
     const finalAnswerResponse = await callStructured<unknown>(finalAnswerRoute.config, {
@@ -1701,7 +2547,7 @@ ${JSON.stringify(evidence)}`,
     logProgress(operationId, "model", "judge_rubric_points", "正在对所有小问的每个评分点执行过程审验", {
       model: processRoute.model,
       routeKey: processRoute.routeKey,
-      reasoningEffort: processRoute.reasoningEffort ?? "disabled",
+      reasoningEffort: processRoute.reasoningEffort ?? "low",
       subquestions: processSubquestionIds,
       finalAnswerCorrectStillAudited: true
     });
@@ -1743,6 +2589,7 @@ ${JSON.stringify(evidence)}`,
         reasoningEffort: processRoute.reasoningEffort,
         operationId
       });
+      throwIfOperationCancelled(operationId);
       const parsedProcess = processJudgementWithCommentarySchema.parse(processResponse.data);
       decisions = parsedProcess.decisions.filter((item) => processSubquestionIds.includes(item.subquestionId));
       const lockedMissingSubquestions = new Set(finalAnswerJudgements
@@ -1758,7 +2605,8 @@ ${JSON.stringify(evidence)}`,
             confidence: Math.max(decision.confidence, 0.9),
             requiresReview: false,
             reviewReason: undefined,
-            decisionSource: "normalized_uncertain" as const
+            awardedScore: undefined,
+            decisionSource: "synthetic_missing" as const
           }
         : decision);
       appliedDeductions = parsedProcess.appliedDeductions.filter((item) => processSubquestionIds.includes(item.subquestionId));
@@ -1781,6 +2629,7 @@ ${JSON.stringify(evidence)}`,
     }
 
     const localReview = await reviewUnreadablePoints(config, input, operationId, preparedStudentAnswer.preparation.buffer, preparedStudentAnswer.studentImage, evidence, decisions, finalAnswerJudgements);
+    throwIfOperationCancelled(operationId);
     const numericReview = await reviewNumericFinalAnswers(
       config,
       input,
@@ -1789,6 +2638,7 @@ ${JSON.stringify(evidence)}`,
       evidence,
       localReview.finalAnswerJudgements
     );
+    throwIfOperationCancelled(operationId);
     const result = calculateGrade({
       id: input.id,
       studentId: input.studentId,
@@ -1798,7 +2648,7 @@ ${JSON.stringify(evidence)}`,
       finalAnswerJudgements: numericReview.finalAnswerJudgements,
       decisions: localReview.decisions,
       appliedDeductions,
-      modelName: config.visionModel,
+      modelName: finalAnswerRoute.model,
       gradingMode: "evidence_pipeline",
       evidenceValidationMode: "extracted_text",
       durationMs: extraction.durationMs + finalAnswerResponse.durationMs + processDurationMs + localReview.durationMs + numericReview.durationMs,
@@ -1813,7 +2663,7 @@ ${JSON.stringify(evidence)}`,
       result.status = "needs_review";
     }
     result.imagePreprocessAudit = preparedStudentAnswer.preparation.audit;
-    result.teacherCommentary = finalizeTeacherCommentary(teacherCommentaryDraft, result, config.visionModel);
+    result.teacherCommentary = finalizeTeacherCommentary(teacherCommentaryDraft, result, processRoute.model);
     throwIfOperationCancelled(operationId);
     logProgress(operationId, "grading", "teacher_commentary_ready", teacherCommentaryDraft
       ? "教师评语已随过程审验结果一并生成并完成本地校验"

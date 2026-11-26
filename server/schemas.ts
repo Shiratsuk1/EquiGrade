@@ -1,6 +1,29 @@
 import { z } from "zod";
-import { FINAL_ANSWER_SIGN_POLICIES } from "../shared/types.js";
+import { FINAL_ANSWER_PRECISION_POLICIES, FINAL_ANSWER_SIGN_POLICIES } from "../shared/types.js";
 import type { Rubric } from "../shared/types.js";
+
+const MEANINGLESS_OPTIONAL_PLACEHOLDERS = new Set([
+  "无",
+  "暂无",
+  "未指定",
+  "未明确",
+  "不适用",
+  "无单位",
+  "none",
+  "null",
+  "n/a",
+  "na",
+  "-"
+]);
+
+function cleanOptionalSemanticText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (MEANINGLESS_OPTIONAL_PLACEHOLDERS.has(trimmed.toLowerCase())) return "";
+  return trimmed;
+}
+
+const optionalSemanticStringSchema = z.string().transform(cleanOptionalSemanticText).optional();
 
 const scorePointSchema = z.object({
   id: z.string().trim().min(1),
@@ -12,6 +35,10 @@ const scorePointSchema = z.object({
   commonResponses: z.array(z.string()).default([]),
   alternativeMethods: z.array(z.string()).default([]),
   acceptedEquivalents: z.array(z.string()).default([])
+});
+
+const generationScorePointSchema = scorePointSchema.extend({
+  score: z.number().positive("每个评分点的分值必须大于0")
 });
 
 const answerLineSchema = z.object({
@@ -32,17 +59,19 @@ const answerAmbiguitySchema = z.object({
 
 const finalAnswerRuleSchema = z.object({
   expression: z.string(),
-  unit: z.string().optional(),
-  label: z.string().optional(),
+  unit: optionalSemanticStringSchema,
+  label: optionalSemanticStringSchema,
   signPolicy: z.enum(FINAL_ANSWER_SIGN_POLICIES).optional(),
-  positiveDirection: z.string().optional(),
-  subject: z.string().optional(),
-  signConvention: z.string().optional()
+  precisionPolicy: z.enum(FINAL_ANSWER_PRECISION_POLICIES).optional(),
+  positiveDirection: optionalSemanticStringSchema,
+  subject: optionalSemanticStringSchema,
+  signConvention: optionalSemanticStringSchema
 });
 
 export const rubricSchema = z.object({
   title: z.string().trim().min(1),
   recognizedQuestionText: z.string().default(""),
+  recognizedReferenceText: z.string().optional(),
   version: z.number().int().positive().default(1),
   status: z.enum(["draft", "saved", "locked"]).default("draft"),
   questionType: z.enum(["large", "small"]).default("large"),
@@ -61,6 +90,49 @@ export const rubricSchema = z.object({
       exclusiveGroup: z.string().trim().min(1)
     })).default([])
   })),
+  warnings: z.array(z.string()).default([])
+});
+
+const detectedFigureBoxSchema = z.object({
+  xmin: z.number().min(0).max(1000),
+  ymin: z.number().min(0).max(1000),
+  xmax: z.number().min(0).max(1000),
+  ymax: z.number().min(0).max(1000)
+});
+
+const detectedFigureSchema = z.object({
+  sourceImageIndex: z.number().int().min(0),
+  label: z.string().trim().default("题图"),
+  box: detectedFigureBoxSchema
+});
+
+/**
+ * 建标生成专属解析 Schema：
+ * 1. 解耦提取 questionNumber 与 topicSummary，杜绝模型输出被后端丢弃的伪字段（version/status/questionType/finalAnswerPolicy）；
+ * 2. 强制生成阶段 totalScore、maxScore、scorePoint.score > 0，拦截 0 分空壳项；
+ * 3. 对旧测试夹具缺省的 questionNumber/topicSummary/recognizedReferenceText/detectedFigures 提供向后兼容默认值。
+ */
+export const rubricGenerationSchema = z.object({
+  recognizedQuestionText: z.string().default(""),
+  recognizedReferenceText: z.string().default(""),
+  detectedFigures: z.array(detectedFigureSchema).default([]),
+  questionNumber: z.string().default(""),
+  topicSummary: z.string().default(""),
+  title: z.string().trim().min(1),
+  totalScore: z.number().positive("评分标准总分必须大于0"),
+  subquestions: z.array(z.object({
+    id: z.string().trim().min(1),
+    title: z.string().trim().min(1),
+    maxScore: z.number().positive("每个小问满分必须大于0"),
+    finalAnswers: z.array(finalAnswerRuleSchema),
+    scorePoints: z.array(generationScorePointSchema).min(1, "每个小问至少需要一个评分点"),
+    deductions: z.array(z.object({
+      id: z.string().trim().min(1),
+      reason: z.string(),
+      deduct: z.number().nonnegative(),
+      exclusiveGroup: z.string().trim().min(1)
+    })).default([])
+  })).min(1, "至少需要一个小题"),
   warnings: z.array(z.string()).default([])
 });
 
@@ -553,12 +625,12 @@ export const localNumericAnswerReviewJsonSchema = {
 export function validateRubricTotals<T extends z.infer<typeof rubricSchema>>(rubric: T): T {
   const warnings = [...rubric.warnings];
   const subquestionTotal = rubric.subquestions.reduce((sum, item) => sum + item.maxScore, 0);
-  if (subquestionTotal !== rubric.totalScore) {
+  if (Math.abs(subquestionTotal - rubric.totalScore) > 1e-9) {
     warnings.push(`小问满分合计 ${subquestionTotal} 分，与总分 ${rubric.totalScore} 分不一致`);
   }
   for (const subquestion of rubric.subquestions) {
     const pointTotal = subquestion.scorePoints.reduce((sum, item) => sum + item.score, 0);
-    if (pointTotal !== subquestion.maxScore) {
+    if (Math.abs(pointTotal - subquestion.maxScore) > 1e-9) {
       warnings.push(`${subquestion.title}的评分点合计 ${pointTotal} 分，与小问满分 ${subquestion.maxScore} 分不一致`);
     }
   }
@@ -572,6 +644,9 @@ export function assertRubricIntegrity(rubric: Rubric): void {
 
   if (rubric.subquestions.length === 0) {
     errors.push("至少需要一个小题");
+  }
+  if (!(rubric.totalScore > 0)) {
+    errors.push("评分标准总分必须大于0");
   }
   if (Math.abs(subquestionTotal - rubric.totalScore) > 1e-9) {
     errors.push(`小题满分合计 ${subquestionTotal} 分，与总分 ${rubric.totalScore} 分不一致`);
@@ -612,12 +687,72 @@ export function assertRubricIntegrity(rubric: Rubric): void {
   }
 }
 
+const rubricSubquestionItemJsonProperties = {
+  id: { type: "string", description: "稳定简短的小问或单空标识，如 '1'、'2_1'、'2_2'" },
+  title: { type: "string", description: "小问或单空标题，如 '(1)'、'(2)第1空'" },
+  maxScore: { type: "number", description: "该小问或单空满分（必须大于0，且严格等于下属 scorePoints 分值之和）" },
+  finalAnswers: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["expression", "unit", "label", "signPolicy", "precisionPolicy", "positiveDirection", "subject", "signConvention"],
+      properties: {
+        expression: { type: "string", description: "纯最终答案表达式或选项（无单位时填纯值，多量并列时用 $...$ 分隔）" },
+        unit: { type: "string", description: "物理单位（无单位或纯比例/选项时填 ''，切勿填'无'）" },
+        label: { type: "string", description: "所求物理量简短中文名（如'细线最大拉力'；无特定名称时填 ''）" },
+        signPolicy: { type: "string", enum: [...FINAL_ANSWER_SIGN_POLICIES] },
+        precisionPolicy: { type: "string", enum: [...FINAL_ANSWER_PRECISION_POLICIES] },
+        positiveDirection: { type: "string", description: "正方向说明（不适用时填 ''）" },
+        subject: { type: "string", description: "作用主体说明（不适用时填 ''）" },
+        signConvention: { type: "string", description: "正负号约定说明（不适用时填 ''）" }
+      }
+    }
+  },
+  scorePoints: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "title", "description", "score", "type", "expected", "commonResponses", "alternativeMethods", "acceptedEquivalents"],
+      properties: {
+        id: { type: "string" },
+        title: { type: "string" },
+        description: { type: "string" },
+        score: { type: "number", description: "该评分点分值（必须大于0）" },
+        type: { type: "string", enum: ["formula", "substitution", "result", "text"] },
+        expected: { type: "string" },
+        commonResponses: { type: "array", items: { type: "string" } },
+        alternativeMethods: { type: "array", items: { type: "string" } },
+        acceptedEquivalents: { type: "array", items: { type: "string" } }
+      }
+    }
+  },
+  deductions: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "reason", "deduct", "exclusiveGroup"],
+      properties: {
+        id: { type: "string" },
+        reason: { type: "string" },
+        deduct: { type: "number" },
+        exclusiveGroup: { type: "string" }
+      }
+    }
+  }
+} as const;
+
 export const rubricJsonSchema = {
   type: "object",
   additionalProperties: false,
   required: ["title", "recognizedQuestionText", "version", "status", "questionType", "totalScore", "subquestions", "warnings"],
   properties: {
-    title: { type: "string" },
+    title: {
+      type: "string",
+      description: "严格格式为“题号.题目考察内容的简要总结”，例如“11.悬绳摆动、传送带传动与平抛落圆弧综合问题”"
+    },
     recognizedQuestionText: { type: "string" },
     version: { type: "number" },
     status: { type: "string", enum: ["draft"] },
@@ -631,14 +766,87 @@ export const rubricJsonSchema = {
         additionalProperties: false,
         required: ["id", "title", "maxScore", "finalAnswerPolicy", "finalAnswers", "scorePoints", "deductions"],
         properties: {
-          id: { type: "string" }, title: { type: "string" }, maxScore: { type: "number" },
-          finalAnswerPolicy: { type: "string", enum: ["full_credit", "process_required"] },
-          finalAnswers: { type: "array", items: { type: "object", additionalProperties: false, required: ["expression", "unit", "label", "signPolicy", "positiveDirection", "subject", "signConvention"], properties: { expression: { type: "string" }, unit: { type: "string" }, label: { type: "string" }, signPolicy: { type: "string", enum: [...FINAL_ANSWER_SIGN_POLICIES] }, positiveDirection: { type: "string" }, subject: { type: "string" }, signConvention: { type: "string" } } } },
-          scorePoints: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "title", "description", "score", "type", "expected", "commonResponses", "alternativeMethods", "acceptedEquivalents"], properties: { id: { type: "string" }, title: { type: "string" }, description: { type: "string" }, score: { type: "number" }, type: { type: "string", enum: ["formula", "substitution", "result", "text"] }, expected: { type: "string" }, commonResponses: { type: "array", items: { type: "string" } }, alternativeMethods: { type: "array", items: { type: "string" } }, acceptedEquivalents: { type: "array", items: { type: "string" } } } } },
-          deductions: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "reason", "deduct", "exclusiveGroup"], properties: { id: { type: "string" }, reason: { type: "string" }, deduct: { type: "number" }, exclusiveGroup: { type: "string" } } } }
+          ...rubricSubquestionItemJsonProperties,
+          finalAnswerPolicy: { type: "string", enum: ["full_credit"] }
         }
       }
     }
+  }
+} as const;
+
+export const rubricGenerationJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "recognizedQuestionText",
+    "recognizedReferenceText",
+    "detectedFigures",
+    "questionNumber",
+    "topicSummary",
+    "title",
+    "totalScore",
+    "subquestions",
+    "warnings"
+  ],
+  properties: {
+    recognizedQuestionText: {
+      type: "string",
+      description: "忠实转录的完整题干原文（保留原题题号、小问序号与单位；行内公式用 $...$，独立公式用 $$...$$）"
+    },
+    recognizedReferenceText: {
+      type: "string",
+      description: "忠实整合后的完整参考答案与评分详解原文（行内公式用 $...$，独立公式用 $$...$$；无答案材料填 ''）"
+    },
+    detectedFigures: {
+      type: "array",
+      description: "仅提取嵌入在[源图 i · ...]中的物理题图/装置图/电路图/坐标图归一化外框；无题图填 []",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["sourceImageIndex", "label", "box"],
+        properties: {
+          sourceImageIndex: { type: "number" },
+          label: { type: "string" },
+          box: {
+            type: "object",
+            additionalProperties: false,
+            required: ["xmin", "ymin", "xmax", "ymax"],
+            properties: {
+              xmin: { type: "number" },
+              ymin: { type: "number" },
+              xmax: { type: "number" },
+              ymax: { type: "number" }
+            }
+          }
+        }
+      }
+    },
+    questionNumber: {
+      type: "string",
+      description: "阿拉伯数字题号（如 '11'、'15'；中文题号转为阿拉伯数字；无任何题号时填 ''）"
+    },
+    topicSummary: {
+      type: "string",
+      description: "8～24字题目考察内容简要总结（不含题号、不含'高三物理解答题：'等套话前缀、不含 $ 或 LaTeX 命令，如'悬绳摆动、传送带传动与平抛落圆弧综合问题'）"
+    },
+    title: {
+      type: "string",
+      description: "严格按'题号.题目考察内容的简要总结'拼接的名称，例如'11.悬绳摆动、传送带传动与平抛落圆弧综合问题'"
+    },
+    totalScore: {
+      type: "number",
+      description: "全题总分（必须大于0，且严格等于所有小问 maxScore 之和）"
+    },
+    subquestions: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "title", "maxScore", "finalAnswers", "scorePoints", "deductions"],
+        properties: rubricSubquestionItemJsonProperties
+      }
+    },
+    warnings: { type: "array", items: { type: "string" } }
   }
 } as const;
 

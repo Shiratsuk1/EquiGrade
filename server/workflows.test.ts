@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
-import type { ModelConfigInput, Rubric } from "../shared/types.js";
+import type { GradingHistoryRecord, ModelConfigInput, Rubric } from "../shared/types.js";
 
 vi.mock("./modelClient.js", () => ({
   callStructured: vi.fn(),
@@ -30,7 +30,14 @@ import { callStructured } from "./modelClient.js";
 import { runPaddleOcr } from "./paddleOcr.js";
 import { gradeLargeQuestionResponsesAgent } from "./responsesAgentGrading.js";
 import { rubricSchema } from "./schemas.js";
-import { gradeStudentAnswer, refineRubric, structureRubric } from "./workflows.js";
+import {
+  calibrateRubricFromSamples,
+  gradeStudentAnswer,
+  isNumericTokenSubset,
+  numericAnswerTokens,
+  refineRubric,
+  structureRubric
+} from "./workflows.js";
 
 const config: ModelConfigInput = {
   name: "test",
@@ -160,7 +167,7 @@ describe("structureRubric final-answer policy", () => {
           finalAnswerPolicy: "process_required",
           finalAnswers: [{ expression: "x=2", unit: "", label: "" }],
           scorePoints: [
-            { id: "P1", title: "公式", description: "列式", score: 1, type: "formula", expected: "x=1+1", commonResponses: ["x=1+1", "1+1=x"], alternativeMethods: ["由题设关系直接化简得到x=2"], acceptedEquivalents: ["x=2.0", "2=x"] },
+            { id: "P1", title: "公式", description: "列式", score: 1, type: "formula", expected: "x=1+1", commonResponses: [" x=1+1 ", "1+1=x", "x=1+1", "  "], alternativeMethods: [" 由题设关系直接化简得到x=2 ", "由题设关系直接化简得到x=2"], acceptedEquivalents: ["x=2.0", " 2=x "] },
             { id: "P2", title: "结果", description: "结果", score: 1, type: "result", expected: "x=2", commonResponses: ["x=2"], alternativeMethods: [], acceptedEquivalents: ["2=x"] }
           ],
           deductions: []
@@ -180,15 +187,108 @@ describe("structureRubric final-answer policy", () => {
     expect(result.subquestions[0].finalAnswerPolicy).toBe("full_credit");
     const request = vi.mocked(callStructured).mock.calls[0][1];
     expect(request.system).toContain("只能忠实转录和转换输入文档");
+    expect(request.system).toContain("strict_decimals");
+    expect(request.system).toContain("role_reversal");
+    expect(request.system).toContain("题号.题目考察内容的简要总结");
     expect(request.prompt).toContain("过程审验不得降低得分");
     expect(request.prompt).toContain("不得把“列公式”和“代入计算”混为同一个类型");
     expect(request.prompt).not.toContain("预测学生卷面上常见的正确作答形式");
     expect(request.prompt).not.toContain("为每个已有评分点补充");
     expect(result.subquestions[0].scorePoints[0]).toMatchObject({
-      commonResponses: [],
-      alternativeMethods: [],
-      acceptedEquivalents: []
+      commonResponses: ["x=1+1", "1+1=x"],
+      alternativeMethods: ["由题设关系直接化简得到x=2"],
+      acceptedEquivalents: ["x=2.0", "2=x"]
     });
+  });
+
+  it("enforces canonical '题号.题目考察内容的简要总结' naming, cleans '$' expression wrappers, and supports webpage context fallback", async () => {
+    vi.mocked(callStructured).mockResolvedValueOnce({
+      data: {
+        recognizedQuestionText: "三、解答题（28分）\n11. 如图所示，长度 $L=6\\mathrm{m}$ 的水平传送带顺时针匀速转动...",
+        questionNumber: "",
+        topicSummary: "高三物理解答题：悬绳摆动、传送带传动与平抛落圆弧综合问题",
+        title: "高三物理解答题：悬绳摆动、传送带传动与平抛落圆弧综合问题",
+        totalScore: 20,
+        warnings: [],
+        subquestions: [{
+          id: "1",
+          title: "(1)",
+          maxScore: 20,
+          finalAnswers: [{
+            expression: "$F = 14$",
+            unit: "N",
+            label: "细线最大拉力",
+            signPolicy: "magnitude_only",
+            precisionPolicy: "value_only",
+            positiveDirection: "无",
+            subject: "未指定",
+            signConvention: "N/A"
+          }],
+          scorePoints: [
+            { id: "1-1", title: "动能定理与向心力", description: "列式求解", score: 20, type: "formula", expected: "F-mg=mv^2/d", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }
+          ],
+          deductions: []
+        }]
+      },
+      durationMs: 12,
+      outputMode: "json_schema"
+    });
+
+    const result = await structureRubric(config, {
+      questionText: "",
+      referenceText: "",
+      questionImages: [],
+      referenceImages: [],
+      questionType: "large",
+      expectedTotalScore: 20
+    });
+
+    expect(result.title).toBe("11.悬绳摆动、传送带传动与平抛落圆弧综合问题");
+    expect(result.subquestions[0].finalAnswers[0]).toMatchObject({
+      expression: "F = 14",
+      unit: "N",
+      positiveDirection: "",
+      subject: "",
+      signConvention: ""
+    });
+
+    // Verify validate callback enforces expectedTotalScore mismatch for self-healing retry
+    const validateFn = vi.mocked(callStructured).mock.calls[0]?.[1].validate;
+    expect(() => validateFn?.({
+      recognizedQuestionText: "11. 题目",
+      questionNumber: "11",
+      topicSummary: "悬绳摆动综合问题",
+      title: "11.悬绳摆动综合问题",
+      totalScore: 15,
+      warnings: [],
+      subquestions: [{
+        id: "1",
+        title: "(1)",
+        maxScore: 15,
+        finalAnswers: [{ expression: "14", unit: "N", label: "" }],
+        scorePoints: [{ id: "p1", title: "结果", description: "", score: 15, type: "result", expected: "14", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }],
+        deductions: []
+      }]
+    })).toThrow("与指定满分（20 分）不一致");
+  });
+
+  it("rejects corrupted image buffers locally with a clear Chinese error before calling remote vision API", async () => {
+    const corruptFile = {
+      fieldname: "questionImages",
+      originalname: "broken.png",
+      encoding: "7bit",
+      mimetype: "image/png",
+      size: 16,
+      buffer: Buffer.from("b1b1b1a6b1b1b1a6", "hex")
+    } as Express.Multer.File;
+
+    await expect(structureRubric(config, {
+      questionText: "",
+      referenceText: "",
+      questionImages: [corruptFile],
+      referenceImages: []
+    })).rejects.toThrow("无法解析或文件已损坏");
+    expect(callStructured).not.toHaveBeenCalled();
   });
 
   it("accepts both question types and rejects unknown values", () => {
@@ -284,6 +384,219 @@ describe("refineRubric", () => {
     vi.mocked(callStructured).mockResolvedValueOnce(refinedResponse({ questionType: "small" }));
 
     await expect(refineRubric(config, rubric, "完善说明")).rejects.toThrow("题型保存后不可修改");
+  });
+
+  it("allows adjusting scores and subquestions on unsaved drafts when allowStructureAdjustment is enabled", async () => {
+    const draftRubric: Rubric = {
+      ...rubric,
+      title: "第11题",
+      recognizedQuestionText: "",
+      status: "draft",
+      questionType: "small",
+      totalScore: 3
+    };
+    vi.mocked(callStructured).mockResolvedValueOnce({
+      data: {
+        ...draftRubric,
+        title: "第11题：客货车运动图像速度比与位移计算",
+        questionType: "small",
+        totalScore: 6,
+        subquestions: [
+          {
+            id: "11-1",
+            title: "第1空",
+            maxScore: 3,
+            finalAnswerPolicy: "full_credit",
+            finalAnswers: [{ expression: "2:1", unit: "", label: "速度比" }],
+            scorePoints: [{ id: "p1", title: "速度比", description: "", score: 3, type: "result", expected: "2:1", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }],
+            deductions: []
+          },
+          {
+            id: "11-2",
+            title: "第2空",
+            maxScore: 3,
+            finalAnswerPolicy: "full_credit",
+            finalAnswers: [{ expression: "18", unit: "m", label: "位移" }],
+            scorePoints: [{ id: "p2", title: "位移", description: "", score: 3, type: "result", expected: "18", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }],
+            deductions: []
+          }
+        ]
+      },
+      durationMs: 12,
+      outputMode: "json_schema"
+    });
+
+    const updated = await refineRubric(config, draftRubric, "改为每空3分，共6分", {
+      allowStructureAdjustment: true,
+      pageQuestionLabel: "第11题"
+    });
+    expect(updated.totalScore).toBe(6);
+    expect(updated.subquestions).toHaveLength(2);
+    expect(updated.title).toBe("11.客货车运动图像速度比与位移计算");
+  });
+});
+
+describe("calibrateRubricFromSamples", () => {
+  beforeEach(() => vi.mocked(callStructured).mockReset());
+
+  function buildSampleRecord(index: number, studentFinalAnswer: string, createdAt: string): GradingHistoryRecord {
+    return {
+      id: `rec-${index}`,
+      createdAt,
+      answerImage: { id: `img-${index}`, fileName: `s${index}.png`, mimeType: "image/png", url: `/api/history-assets/t/s${index}.png` },
+      modelCallCount: 1,
+      result: {
+        id: `res-${index}`,
+        studentId: `S-${index}`,
+        fileName: `s${index}.png`,
+        score: 2,
+        maxScore: 2,
+        status: "completed",
+        reviewReasons: [],
+        evidence: {
+          lines: [{ id: "L1", text: studentFinalAnswer, status: "active", confidence: 0.98 }],
+          finalAnswers: [{ subquestionId: "Q1", lineId: "L1", expression: studentFinalAnswer, confidence: 0.98 }],
+          ambiguities: []
+        },
+        subquestions: [{
+          id: "Q1",
+          title: "第一问",
+          score: 2,
+          maxScore: 2,
+          finalAnswerStatus: "correct",
+          studentFinalAnswer,
+          referenceFinalAnswer: "x=2",
+          decisions: [
+            {
+              subquestionId: "Q1",
+              pointId: "P1",
+              status: "satisfied",
+              evidenceLineIds: ["L1"],
+              evidenceQuote: "2x - 4 = 0",
+              reason: "等价列式",
+              confidence: 0.95,
+              requiresReview: false,
+              awardedScore: 1,
+              maxScore: 1
+            },
+            {
+              subquestionId: "Q1",
+              pointId: "P2",
+              status: "satisfied",
+              evidenceLineIds: ["L1"],
+              evidenceQuote: studentFinalAnswer,
+              reason: "结果正确",
+              confidence: 0.98,
+              requiresReview: false,
+              awardedScore: 1,
+              maxScore: 1
+            }
+          ],
+          deductions: []
+        }],
+        metrics: { ruleCoverage: 1, evidenceTraceability: 1, autoDecisionRate: 1, ambiguityRate: 0, durationMs: 25 },
+        modelName: "teacher-vision",
+        rubricVersion: 1
+      }
+    };
+  }
+
+  it("throws a clear Chinese precondition error when the template has no grading records", async () => {
+    await expect(calibrateRubricFromSamples(config, {
+      rubric,
+      records: []
+    })).rejects.toThrow("当前模板尚无试评批改记录，请先试改几份答卷后再执行定标校准");
+  });
+
+  it("caps extracted samples to the 12 most recent records, merges alternatives & precision locks, and auto-repairs score drift", async () => {
+    const records = Array.from({ length: 15 }, (_, idx) =>
+      buildSampleRecord(idx + 1, `x=${(2).toFixed(idx % 2 === 0 ? 2 : 0)}`, `2026-11-${String(idx + 1).padStart(2, "0")}T10:00:00.000Z`)
+    );
+
+    // Simulate model attempting to drift totalScore/point score while returning calibration discoveries
+    vi.mocked(callStructured).mockResolvedValueOnce({
+      data: {
+        summary: "基于最近 12 份试评实卷，新增移项等价建模列式并锁定两位小数估读精度。",
+        proposedRubric: {
+          ...rubric,
+          status: "draft",
+          totalScore: 99,
+          subquestions: [{
+            ...rubric.subquestions[0]!,
+            maxScore: 99,
+            finalAnswerPolicy: "process_required",
+            finalAnswers: [{ expression: "x=2", precisionPolicy: "auto_from_context", signPolicy: "unspecified" }],
+            scorePoints: [
+              { ...rubric.subquestions[0]!.scorePoints[0]!, score: 50, commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] },
+              { ...rubric.subquestions[0]!.scorePoints[1]!, score: 49, commonResponses: [], alternativeMethods: [], acceptedEquivalents: [] }
+            ],
+            deductions: []
+          }]
+        },
+        discoveredAlternatives: [
+          {
+            subquestionId: "Q1",
+            subquestionTitle: "第一问",
+            pointId: "P1",
+            targetField: "alternativeMethods",
+            studentSampleExpression: "2x - 4 = 0",
+            recommendedAddition: "移项线性方程 2x - 4 = 0"
+          },
+          {
+            subquestionId: "Q1",
+            subquestionTitle: "第一问",
+            pointId: "P2",
+            targetField: "acceptedEquivalents",
+            studentSampleExpression: "x = 2.00",
+            recommendedAddition: "x = 2.00"
+          }
+        ],
+        precisionLocks: [
+          {
+            subquestionId: "Q1",
+            subquestionTitle: "第一问",
+            recommendedPolicy: "strict_decimals",
+            rationale: "题干涉及刻度尺估读，须严格锁定小数点后两位"
+          }
+        ]
+      },
+      durationMs: 18,
+      outputMode: "json_schema"
+    });
+
+    const proposal = await calibrateRubricFromSamples(config, {
+      rubric,
+      records,
+      questionText: "实验测量求解 x",
+      referenceText: "x = 2.00"
+    });
+
+    const callArg = vi.mocked(callStructured).mock.calls[0]?.[1];
+    expect(callArg?.routeKey).toBe("rubric_refinement");
+    expect(callArg?.schemaName).toBe("physics_rubric_calibration");
+
+    expect(proposal.sampleCount).toBe(12);
+    expect(proposal.summary).toContain("12 份试评实卷");
+    // Scoring skeleton must be 100% locked to original rubric despite model drift
+    expect(proposal.proposedRubric.totalScore).toBe(rubric.totalScore);
+    expect(proposal.proposedRubric.version).toBe(rubric.version);
+    expect(proposal.proposedRubric.subquestions[0]?.id).toBe("Q1");
+    expect(proposal.proposedRubric.subquestions[0]?.maxScore).toBe(2);
+    expect(proposal.proposedRubric.subquestions[0]?.scorePoints[0]?.score).toBe(1);
+    expect(proposal.proposedRubric.subquestions[0]?.scorePoints[1]?.score).toBe(1);
+    // Additions and precision locks must be applied into proposedRubric
+    expect(proposal.proposedRubric.subquestions[0]?.scorePoints[0]?.alternativeMethods).toContain("移项线性方程 2x - 4 = 0");
+    expect(proposal.proposedRubric.subquestions[0]?.scorePoints[1]?.acceptedEquivalents).toContain("x = 2.00");
+    expect(proposal.proposedRubric.subquestions[0]?.finalAnswers[0]?.precisionPolicy).toBe("strict_decimals");
+    expect(proposal.discoveredAlternatives).toHaveLength(2);
+    expect(proposal.precisionLocks).toEqual([
+      {
+        subquestionId: "Q1",
+        subquestionTitle: "第一问",
+        recommendedPolicy: "strict_decimals",
+        rationale: "题干涉及刻度尺估读，须严格锁定小数点后两位"
+      }
+    ]);
   });
 });
 
@@ -880,7 +1193,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
   function installStagedResponses(options: {
     triage: ReturnType<typeof triageResponse>;
     local?: ReturnType<typeof localReviewResponse>;
-    point?: ReturnType<typeof pointReviewResponse> | ReturnType<typeof wholePagePointReviewResponse>;
+    point?: { data: unknown; durationMs: number; outputMode: string };
     pointError?: string;
   }) {
     vi.mocked(callStructured).mockImplementation(async (_modelConfig, request) => {
@@ -1264,6 +1577,82 @@ describe("large-question staged answer triage and conditional reviews", () => {
     expect(result.reviewReasons).toHaveLength(0);
     expect(result.score).toBe(0);
   });
+
+  it("小分审验中 satisfied 缺少有效 OCR 区块时降级为 unreadable 计 0 分；unreadable 低于阈值时不强行触发人工复核", async () => {
+    const forgedPointReview = {
+      data: {
+        reviews: [{
+          subquestionId: "Q1",
+          decisions: [
+            {
+              pointId: "P1",
+              status: "satisfied" as const,
+              evidenceBlockIds: ["nonexistent-block"],
+              evidenceQuote: "f=μmg",
+              reason: "引用不存在的区块",
+              confidence: 0.95
+            },
+            {
+              pointId: "P2",
+              status: "not_present" as const,
+              evidenceBlockIds: ["block-00"],
+              evidenceQuote: "",
+              reason: "已在整页图检查所有区块，未发现加速度公式",
+              confidence: 0.95
+            },
+            {
+              pointId: "P3",
+              status: "unreadable" as const,
+              evidenceBlockIds: ["block-01"],
+              evidenceQuote: "",
+              reason: "末位数字潦草",
+              confidence: 0.4
+            }
+          ],
+          appliedDeductions: []
+        }]
+      },
+      durationMs: 11,
+      outputMode: "json_schema" as const
+    };
+    installStagedResponses({
+      triage: triageResponse("incorrect", wrongFinalAnswer),
+      local: localReviewResponse(wrongFinalAnswer),
+      point: forgedPointReview
+    });
+
+    // unreadableReviewThreshold=3, P1(1分降级为unreadable) + P3(1分unreadable) = 2 < 3，不触发人工复核
+    const { result } = await runCase("staged-forged-block-and-threshold", { unreadableReviewThreshold: 3 });
+
+    const p1 = result.subquestions[0].decisions.find((d) => d.pointId === "P1");
+    expect(p1?.status).toBe("unreadable");
+    expect(p1?.awardedScore).toBe(0);
+    expect(result.score).toBe(0);
+    expect(result.reviewPolicy).toEqual({
+      unreadableScoreThreshold: 3,
+      unreadableAffectedScore: 2,
+      unreadableReviewTriggered: false
+    });
+    expect(result.status).toBe("completed");
+  });
+
+  it("小分判空仅引用不存在的区块且无有效说明时触发 isUnauditedDummy 拦截", async () => {
+    const invalidBlockMissing = pointReviewResponse();
+    for (const decision of invalidBlockMissing.data.reviews[0].decisions) {
+      decision.evidenceBlockIds = ["fake-block-99"];
+      decision.reason = "没有";
+    }
+    installStagedResponses({
+      triage: triageResponse("missing", "", ["block-01"]),
+      local: localReviewResponse("未写出最终答案"),
+      point: invalidBlockMissing
+    });
+
+    const { result } = await runCase("staged-missing-invalid-block");
+    expect(result.status).toBe("needs_review");
+    expect(result.subquestions[0].decisions.every((d) => d.status === "unreadable")).toBe(true);
+    expect(result.reviewReasons.join("\n")).toContain("缺失审验依据");
+  });
 });
 
 describe("large-question workflow selector", () => {
@@ -1348,5 +1737,225 @@ describe("large-question workflow selector", () => {
     expect(runPaddleOcr).not.toHaveBeenCalled();
     expect(result.gradingPipeline).toBe("small_question_staged");
     expect(gradeLargeQuestionResponsesAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe("structureRubric unified text and figure extraction", () => {
+  beforeEach(() => vi.mocked(callStructured).mockReset());
+
+  it("returns unified recognizedQuestionText/recognizedReferenceText and deterministically crops valid detectedFigures", async () => {
+    const pngBuffer = await sharp({
+      create: { width: 400, height: 300, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } }
+    }).png().toBuffer();
+
+    const makeFile = (name: string) => ({
+      fieldname: "questionImages",
+      originalname: name,
+      encoding: "7bit",
+      mimetype: "image/png",
+      size: pngBuffer.length,
+      buffer: pngBuffer
+    }) as Express.Multer.File;
+
+    vi.mocked(callStructured).mockResolvedValueOnce({
+      data: {
+        recognizedQuestionText: "14. 如图所示，质量为 $m$ 的滑块沿倾角 $\\theta$ 的斜面下滑。",
+        recognizedReferenceText: "由牛顿第二定律得 $a = g\\sin\\theta$（2分），速度 $v = \\sqrt{2gL\\sin\\theta}$（2分）。",
+        detectedFigures: [
+          { sourceImageIndex: 0, label: "斜面装置图", box: { xmin: 100, ymin: 200, xmax: 500, ymax: 700 } },
+          { sourceImageIndex: 0, label: "重复框", box: { xmin: 105, ymin: 205, xmax: 495, ymax: 695 } },
+          { sourceImageIndex: 0, label: "过小噪点", box: { xmin: 10, ymin: 10, xmax: 30, ymax: 30 } },
+          { sourceImageIndex: 9, label: "越界源图", box: { xmin: 100, ymin: 100, xmax: 500, ymax: 500 } }
+        ],
+        questionNumber: "14",
+        topicSummary: "斜面下滑动力学问题",
+        title: "14.斜面下滑动力学问题",
+        totalScore: 4,
+        subquestions: [
+          {
+            id: "1",
+            title: "(1)",
+            maxScore: 4,
+            finalAnswers: [{ expression: "\\sqrt{2gL\\sin\\theta}", unit: "m/s" }],
+            scorePoints: [
+              { id: "1-1", title: "加速度表达式", description: "列牛顿第二定律", score: 2, type: "formula", expected: "a = g\\sin\\theta", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [], formRequirement: "any", deductionRule: "" },
+              { id: "1-2", title: "末速度结果", description: "运动学公式求解", score: 2, type: "result", expected: "v = \\sqrt{2gL\\sin\\theta}", commonResponses: [], alternativeMethods: [], acceptedEquivalents: [], formRequirement: "any", deductionRule: "" }
+            ],
+            deductions: []
+          }
+        ],
+        warnings: []
+      },
+      durationMs: 25,
+      outputMode: "json_schema"
+    });
+
+    const structured = await structureRubric(config, {
+      questionText: "",
+      referenceText: "",
+      questionImages: [makeFile("stem-page.png")],
+      referenceImages: []
+    });
+
+    expect(structured.recognizedQuestionText).toContain("质量为 $m$ 的滑块");
+    expect(structured.recognizedReferenceText).toContain("a = g\\sin\\theta");
+    expect(structured.extractedFigures).toHaveLength(1);
+    const fig = structured.extractedFigures![0]!;
+    expect(fig.label).toBe("斜面装置图");
+    expect(fig.mimeType).toBe("image/webp");
+    expect(fig.sourceImageIndex).toBe(0);
+    const meta = await sharp(Buffer.from(fig.base64, "base64")).metadata();
+    expect(meta.format).toBe("webp");
+    expect((meta.width ?? 0)).toBeGreaterThanOrEqual(24);
+    expect((meta.height ?? 0)).toBeGreaterThanOrEqual(24);
+  });
+});
+
+describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardening", () => {
+  beforeEach(() => vi.mocked(callStructured).mockReset());
+
+  it("normalizes Unicode minus signs and enforces frequency-aware multiset subset invariant", () => {
+    expect(numericAnswerTokens("a = −2.5 m/s, b = －10, c = ﹣3.5")).toEqual(["-10", "-2.5", "-3.5"]);
+    expect(isNumericTokenSubset(["-2.5", "10"], ["-2.5", "10", "9.8"])).toBe(true);
+    expect(isNumericTokenSubset(["2", "2"], ["2", "2", "5"])).toBe(true);
+    expect(isNumericTokenSubset(["2", "2"], ["2", "5"])).toBe(false);
+    expect(isNumericTokenSubset([], ["2"])).toBe(false);
+  });
+
+  it("clears awardedScore and marks synthetic_missing for lockedMissingSubquestions, and reports routed modelName", async () => {
+    const routedConfig: ModelConfigInput = {
+      ...config,
+      modelRoutes: {
+        legacy_final_answer: { endpoint: "teacher", model: "routed-final-model" },
+        legacy_process_review: { endpoint: "teacher", model: "routed-process-model" }
+      }
+    };
+    vi.mocked(callStructured)
+      .mockResolvedValueOnce({
+        data: { lines: [], finalAnswers: [], ambiguities: [] },
+        durationMs: 10,
+        outputMode: "json_schema"
+      })
+      .mockResolvedValueOnce({
+        data: {
+          finalAnswerJudgements: [{
+            subquestionId: "Q1",
+            status: "missing",
+            answerPresence: "no_effective_answer",
+            evidenceLineIds: [],
+            studentAnswer: "",
+            referenceAnswer: "x=2",
+            reason: "白卷未作答",
+            confidence: 0.99
+          }]
+        },
+        durationMs: 10,
+        outputMode: "json_schema"
+      })
+      .mockResolvedValueOnce({
+        data: {
+          decisions: [
+            { subquestionId: "Q1", pointId: "P1", status: "not_satisfied", awardedScore: 1, evidenceLineIds: [], evidenceQuote: "", reason: "误给分", confidence: 0.8, requiresReview: false, reviewReason: "" },
+            { subquestionId: "Q1", pointId: "P2", status: "satisfied", awardedScore: 1, evidenceLineIds: [], evidenceQuote: "", reason: "误给分", confidence: 0.8, requiresReview: false, reviewReason: "" }
+          ],
+          appliedDeductions: [],
+          teacherCommentary: commentaryResponse.data
+        },
+        durationMs: 10,
+        outputMode: "json_schema"
+      });
+
+    const { result } = await gradeStudentAnswer(routedConfig, {
+      id: "locked-missing-evidence-pipeline",
+      studentId: "S-blank",
+      fileName: "blank.png",
+      mimeType: "image/png",
+      imageBuffer: await createTestAnswerImage(),
+      rubric
+    });
+
+    expect(result.score).toBe(0);
+    expect(result.status).toBe("completed");
+    expect(result.modelName).toBe("routed-final-model");
+    expect(result.teacherCommentary?.modelName).toBe("routed-process-model");
+    expect(result.subquestions[0].decisions.every((d) => (
+      d.status === "not_present"
+      && d.awardedScore === 0
+      && d.decisionSource === "synthetic_missing"
+    ))).toBe(true);
+  });
+
+  it("allows reviewNumericFinalAnswers when review tokens are a superset of teacher tokens (multiset subset)", async () => {
+    const img = await createTestAnswerImage();
+    const numericConfig: ModelConfigInput = {
+      ...config,
+      reviewModel: "review-vision",
+      reviewApiKey: "review-key",
+      reviewBaseUrl: "https://review.example.test/v1"
+    };
+    vi.mocked(callStructured)
+      .mockResolvedValueOnce({
+        data: {
+          lines: [{ id: "L1", text: "x = −2", region: [10, 10, 40, 20], status: "active", confidence: 0.99, alternatives: [] }],
+          finalAnswers: [{ subquestionId: "Q1", lineId: "L1", expression: "x=−2", unit: "", confidence: 0.99 }],
+          ambiguities: []
+        },
+        durationMs: 10,
+        outputMode: "json_schema"
+      })
+      .mockResolvedValueOnce({
+        data: {
+          finalAnswerJudgements: [{
+            subquestionId: "Q1",
+            status: "correct",
+            evidenceLineIds: ["L1"],
+            studentAnswer: "x = −2",
+            referenceAnswer: "x = -2",
+            reason: "一致",
+            confidence: 0.99
+          }]
+        },
+        durationMs: 10,
+        outputMode: "json_schema"
+      })
+      .mockResolvedValueOnce({
+        data: {
+          decisions: [
+            { subquestionId: "Q1", pointId: "P1", status: "satisfied", evidenceLineIds: ["L1"], evidenceQuote: "x=-2", reason: "对", confidence: 0.98, requiresReview: false, reviewReason: "" },
+            { subquestionId: "Q1", pointId: "P2", status: "satisfied", evidenceLineIds: ["L1"], evidenceQuote: "x=-2", reason: "对", confidence: 0.98, requiresReview: false, reviewReason: "" }
+          ],
+          appliedDeductions: [],
+          teacherCommentary: commentaryResponse.data
+        },
+        durationMs: 10,
+        outputMode: "json_schema"
+      })
+      .mockResolvedValueOnce({
+        data: {
+          reviews: [{
+            subquestionId: "Q1",
+            observedAnswer: "由(1)得 x = -2 m/s",
+            numericTokens: ["1", "-2"],
+            status: "readable",
+            confidence: 0.98,
+            reason: "数字清晰"
+          }]
+        },
+        durationMs: 10,
+        outputMode: "json_schema"
+      });
+
+    const { result } = await gradeStudentAnswer(numericConfig, {
+      id: "numeric-subset-pass",
+      studentId: "S-num",
+      fileName: "num.png",
+      mimeType: "image/png",
+      imageBuffer: img,
+      rubric
+    });
+
+    expect(result.score).toBe(2);
+    expect(result.status).toBe("completed");
+    expect(result.subquestions[0].finalAnswerStatus).toBe("correct");
   });
 });
