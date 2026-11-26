@@ -25,6 +25,7 @@ import {
   humanizeFinalAnswerStatus,
   renderEvidenceOverlaySvg,
   renderOfflineMathHtml,
+  reportCoverCrestHtml,
   sanitizeReportProse,
   type EvidenceBoxAnnotation,
   type ReportImageResolver
@@ -557,7 +558,10 @@ function renderStudentSheetSection(
     <article class="diagnosis-sheet" id="sheet-${sheet.sheetIndex}" data-record-id="${escapeHtml(sheet.recordId)}">
       <header class="sheet-masthead">
         <div class="masthead-brand">
-          <div class="institution-badge">${escapeHtml(report.institutionName)}</div>
+          <div class="institution-heading">
+            ${reportCoverCrestHtml}
+            <span class="institution-badge">${escapeHtml(report.institutionName)}</span>
+          </div>
           <h1>${escapeHtml(report.examTitle)} · 逐生原卷红框诊断单</h1>
           <div class="masthead-sub">
             ${report.className ? `<span>班级：<strong>${escapeHtml(report.className)}</strong></span>` : ""}
@@ -710,6 +714,8 @@ export function renderStudentDiagnosisHtml(model: StudentDiagnosisReportModel): 
       border-bottom: 2px solid #0f172a;
       margin-bottom: 14px;
     }
+    .institution-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .report-cover-crest { width: 32px; height: 32px; flex: 0 0 auto; }
     .institution-badge {
       display: inline-block;
       padding: 2px 10px;
@@ -719,7 +725,6 @@ export function renderStudentDiagnosisHtml(model: StudentDiagnosisReportModel): 
       border: 1px solid #bfdbfe;
       font-size: 12px;
       font-weight: 700;
-      margin-bottom: 6px;
     }
     .masthead-brand h1 {
       margin: 0 0 6px;

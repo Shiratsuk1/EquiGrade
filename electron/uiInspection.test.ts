@@ -110,11 +110,12 @@ describe("background UI inspection", () => {
     }
   });
 
-  it("detaches attached debugger on close and rejects commands once host window is destroyed", async () => {
+  it("captures the host after embedded browser removal and detaches its debugger on close", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "hengzhun-ui-inspect-test-"));
     tempDirs.push(dir);
     let hostDestroyed = false;
     let attached = false;
+    let viewAvailable = true;
     const detach = vi.fn(() => { attached = false; });
     const attach = vi.fn(() => { attached = true; });
     const sendCommand = vi.fn().mockResolvedValue(undefined);
@@ -147,11 +148,12 @@ describe("background UI inspection", () => {
       webContents: {
         isDestroyed: () => hostDestroyed,
         getURL: () => "http://127.0.0.1:5173/?electron=1",
+        capturePage: async () => ({ toPNG: () => Buffer.from("host screenshot") }),
         executeJavaScript: vi.fn(async (expr: string) => (expr === "window.devicePixelRatio" ? 1.25 : { ready: true }))
       }
     } as unknown as BrowserWindow;
 
-    const server = await startUiInspection({ directory: dir, token }, fakeWindow, () => fakeView, vi.fn());
+    const server = await startUiInspection({ directory: dir, token }, fakeWindow, () => viewAvailable ? fakeView : undefined, vi.fn());
     servers.push(server);
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("server address missing");
@@ -164,6 +166,13 @@ describe("background UI inspection", () => {
     expect((await post({ action: "status" })).status).toBe(200);
     expect(attach).toHaveBeenCalledTimes(1);
     expect(sendCommand).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", expect.objectContaining({ deviceScaleFactor: 1.25 }));
+
+    viewAvailable = false;
+    expect(await (await post({ action: "status" })).json()).toMatchObject({ ok: true, result: { target: null } });
+    const capture = await (await post({ action: "screenshot", name: "commercial", target: "composite" })).json();
+    expect(capture).toMatchObject({ ok: true, result: { hostPath: path.join(dir, "screenshots", "commercial.host.png") } });
+    expect(capture.result).not.toHaveProperty("targetPath");
+    expect((await post({ action: "screenshot", name: "commercial", target: "target" })).status).toBe(500);
 
     hostDestroyed = true;
     const afterDestroyed = await post({ action: "status" });

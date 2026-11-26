@@ -7,15 +7,13 @@ import {
   CheckCircle2,
   Eye,
   ImagePlus,
-  Layers,
   LoaderCircle,
   Lock,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   ShieldCheck,
-  Sparkles,
-  Upload
+  Sparkles
 } from "lucide-react";
 import {
   COMMERCIAL_COMPLIANCE_BANNER,
@@ -32,6 +30,10 @@ import { MAX_IMAGE_BYTES } from "../shared/uiConstants";
 import { formatRecordTaskLabel, isRecordPendingHumanReview } from "../shared/gradingPlatform";
 import { prepareAnswerImage } from "./answerImage";
 import { api } from "./api";
+import batchPdfIllustration from "./assets/illustrations/batch-pdf-dropzone.svg";
+import complianceShieldIllustration from "./assets/illustrations/compliance-shield.svg";
+import emptyRecordsIllustration from "./assets/illustrations/empty-records.svg";
+import reviewAllClearIllustration from "./assets/illustrations/review-all-clear.svg";
 import {
   AiDecisionProcessPanel,
   OpticalEvidenceStage,
@@ -371,6 +373,7 @@ export function StandaloneCommercialWorkbench({
   return (
     <div className="desktop-job-page commercial-workbench" data-product-mode={productMode.mode}>
       <section className="commercial-compliance-banner" role="status" aria-label="商业独立合规工作台状态">
+        <img className="commercial-banner-illustration" src={complianceShieldIllustration} width={60} height={60} alt="" />
         <div className="commercial-compliance-banner-main">
           <span className="commercial-compliance-badge">
             <ShieldCheck size={14} />
@@ -498,7 +501,7 @@ export function StandaloneCommercialWorkbench({
               <div className="optical-rail-list">
                 {visibleStreamRows.length === 0 ? (
                   <div className="optical-rail-empty">
-                    <Layers size={18} />
+                    <img className="brand-rail-illustration" src={streamFilter === "pending_review" ? reviewAllClearIllustration : emptyRecordsIllustration} width={140} height={84} alt="" />
                     <span>
                       {streamFilter === "pending_review"
                         ? "当前无待复核异常卷，所有高风险项均已终审"
@@ -552,11 +555,13 @@ export function StandaloneCommercialWorkbench({
               />
             </div>
           ) : (
-            <div className="desktop-answer-loading" role={detailError ? "alert" : "status"}>
-              {detailLoading ? <LoaderCircle className="spin" size={28} /> : <Upload size={28} />}
+            <div className="desktop-answer-loading commercial-upload-empty" role={detailError ? "alert" : "status"}>
+              {detailLoading ? <LoaderCircle className="spin" size={28} /> : (
+                <img className="brand-rail-illustration" src={batchPdfIllustration} width={160} height={96} alt="" />
+              )}
               <strong>{detailError || (detailLoading ? "正在加载所选答卷…" : "请选择或上传答卷以查看原卷证据切片")}</strong>
               {!detailLoading && (
-                <button type="button" className="desktop-secondary-action" onClick={() => fileInputRef.current?.click()}>
+                <button type="button" onClick={() => fileInputRef.current?.click()}>
                   <ImagePlus size={14} />选择本地答卷图片
                 </button>
               )}

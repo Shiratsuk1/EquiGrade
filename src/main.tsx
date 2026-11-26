@@ -17,7 +17,7 @@ import { AnalyticsPrintReportPage, parseAnalyticsPrintRoute } from "./analytics/
 function DesktopOnlyNotice() {
   return <div className="desktop-only-notice">
     <div className="desktop-only-notice-card">
-      <span className="desktop-only-notice-mark">衡准</span>
+      <img className="desktop-only-notice-mark" src="/brand/hengzhun-wordmark-light.svg" width={154} height={36} alt="衡准 · EquiGrade" />
       <h1>请使用桌面工作台</h1>
       <p>自动批改已迁移到 <strong>衡准自动改卷工作台</strong>（Electron 桌面端）。请通过桌面端启动批改任务；本网页仅保留站点适配测试入口。</p>
       <nav>

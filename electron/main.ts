@@ -497,6 +497,7 @@ function createWindow() {
     height: 960,
     minWidth: 1180,
     minHeight: 720,
+    ...(isDevelopment ? { icon: path.resolve(currentDirectory, "../../build/icon.ico") } : {}),
     backgroundColor: "#f5f8f8",
     backgroundMaterial: nativeWindowsMaterialSupported ? "mica" : "none",
     title: allowEmbeddedBrowser ? "衡准自动改卷工作台" : "衡准 · AI 证据级预判分独立工作台",
@@ -1047,7 +1048,7 @@ app.whenReady().then(async () => {
   await syncProductModeFromServer();
   createWindow();
   if (uiInspection && hostWindow) {
-    await startUiInspection(uiInspection, hostWindow, () => requireBrowserSession().view, () => app.quit());
+    await startUiInspection(uiInspection, hostWindow, () => browserSession?.view, () => app.quit());
   }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

@@ -49,6 +49,7 @@
       "dist/**/*",
       "dist-server/**/*",
       "dist-electron/**/*",
+      "src/assets/illustrations/report-cover-crest.svg",
       "package.json",
       "!node_modules/pdf-parse/lib/**/*.map",
       "!node_modules/pdf-parse/lib/pdf.js/v1.10.88/**",
@@ -58,7 +59,8 @@
     ],
     "asarUnpack": [
       "dist/**/*",
-      "dist-server/**/*"
+      "dist-server/**/*",
+      "src/assets/illustrations/report-cover-crest.svg"
     ],
     "win": {
       "icon": "build/icon.ico",

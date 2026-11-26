@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import katex from "katex";
@@ -12,6 +12,11 @@ import type {
 } from "../../shared/types.js";
 import { resolveGradingArtifactPath } from "../gradingArtifactStore.js";
 import { resolveAssetPath, type AnalyticsTemplateRecordSnapshot } from "../historyStore.js";
+
+const sourceCrest = new URL("../../src/assets/illustrations/report-cover-crest.svg", import.meta.url);
+const builtCrest = new URL("../../../src/assets/illustrations/report-cover-crest.svg", import.meta.url);
+const reportCrest = readFileSync(existsSync(sourceCrest) ? sourceCrest : builtCrest).toString("base64");
+export const reportCoverCrestHtml = `<img class="report-cover-crest" width="40" height="40" alt="" src="data:image/svg+xml;base64,${reportCrest}">`;
 import {
   sanitizeAnalyticsProse,
   translateLeakedAnalyticsKeysAndEnums
