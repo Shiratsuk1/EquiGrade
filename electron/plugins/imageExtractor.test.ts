@@ -165,4 +165,49 @@ describe("imageExtractor hardening", () => {
     await expect(extractAnswerImage({ card, image: null })).rejects.toThrow("候选答卷画布为空白或尺寸过小");
     expect(blankCanvas.toBlob).not.toHaveBeenCalled();
   });
+
+  it("rejects oversized Content-Length responses and SVG/oversized remote IPC fallback images", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (k: string) => {
+          if (k === "content-length") return String(30 * 1024 * 1024);
+          if (k === "content-type") return "image/png";
+          return null;
+        }
+      },
+      blob: vi.fn()
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    invokeMock.mockResolvedValue({
+      dataUrl: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+      mimeType: "image/svg+xml",
+      sha256: "c".repeat(64),
+      bytes: 12
+    });
+
+    const image = {
+      currentSrc: "https://www.zhixue.com/scan/huge.png",
+      src: "https://www.zhixue.com/scan/huge.png",
+      dataset: {},
+      complete: false,
+      naturalWidth: 0,
+      naturalHeight: 0,
+      getAttribute: () => null,
+      parentElement: null,
+      ownerDocument: {
+        baseURI: "https://www.zhixue.com/webmarking/index.html",
+        location: { href: "https://www.zhixue.com/webmarking/index.html" }
+      }
+    } as unknown as HTMLImageElement;
+
+    const card = {
+      ownerDocument: image.ownerDocument,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as HTMLElement;
+
+    await expect(extractAnswerImage({ card, image })).rejects.toThrow("主进程返回的答卷图片无效");
+  });
 });

@@ -404,4 +404,27 @@ describe("model configuration persistence", () => {
       expect(await readFile(keyFile, "utf8")).toBe(corruptedKey);
     });
   });
+
+  it("quarantines a corrupted model-config.enc.json and automatically recovers from the encrypted backup", async () => {
+    await withConfig(async (store) => {
+      await store.saveModelConfig(config({
+        name: "主配置备份恢复测试",
+        apiKey: "sk-backup-recovery-secret-8888"
+      }));
+      const configFile = path.join(temporaryDirectory!, "model-config.enc.json");
+      await writeFile(configFile, "{corrupted-encrypted-config", "utf8");
+
+      const recovered = await store.readModelConfig();
+      expect(recovered?.name).toBe("主配置备份恢复测试");
+      expect(recovered?.apiKey).toBe("sk-backup-recovery-secret-8888");
+
+      const backupDirFiles = await readdir(path.join(temporaryDirectory!, "config-backups"));
+      expect(backupDirFiles.some((name) => name.startsWith("model-config.corrupt."))).toBe(true);
+      expect(backupDirFiles).toContain("model-config.enc.bak.json");
+
+      // Restored primary file must remain encrypted (never plaintext).
+      const restoredRaw = await readFile(configFile, "utf8");
+      expect(restoredRaw).not.toContain("sk-backup-recovery-secret-8888");
+    });
+  });
 });

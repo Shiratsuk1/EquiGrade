@@ -1,4 +1,5 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type {
   GradingArtifact,
@@ -7,6 +8,7 @@ import type {
   ModelCallHistoryEntry,
   Rubric
 } from "../shared/types.js";
+import { atomicRenameWithRetry } from "./jsonFileCache.js";
 
 export interface GradingArtifactImageSource {
   mimeType: string;
@@ -130,10 +132,15 @@ export async function saveGradingArtifacts(input: {
   const resultId = input.result.id;
   if (!safeSegmentPattern.test(resultId)) throw new Error("批改结果 ID 不能用于创建产物目录");
 
-  const directory = path.join(getGradingArtifactDirectory(), resultId);
+  const artifactRoot = getGradingArtifactDirectory();
+  const directory = path.join(artifactRoot, resultId);
+  const stagingDirectory = path.join(artifactRoot, `${resultId}.${randomUUID()}.staging`);
   const pending: PendingArtifact[] = [];
+  const seenDiskNames = new Set<string>();
   const add = (diskName: string, fileName: string, mimeType: string, category: GradingArtifactCategory, buffer: Buffer) => {
     if (!safeSegmentPattern.test(diskName)) throw new Error(`批改产物文件名无效：${diskName}`);
+    if (seenDiskNames.has(diskName)) throw new Error(`批改产物文件名冲突：${diskName}`);
+    seenDiskNames.add(diskName);
     pending.push({ diskName, fileName, mimeType, category, buffer });
   };
 
@@ -206,9 +213,9 @@ export async function saveGradingArtifacts(input: {
   add("model-calls.json", "模型调用记录.json", "application/json", "model", jsonBuffer(input.modelCalls));
   add("grading-result.json", "批改结果.json", "application/json", "result", jsonBuffer(input.result));
 
-  await mkdir(directory, { recursive: true });
+  await mkdir(stagingDirectory, { recursive: true });
   try {
-    await Promise.all(pending.map((artifact) => writeFile(path.join(directory, artifact.diskName), artifact.buffer)));
+    await Promise.all(pending.map((artifact) => writeFile(path.join(stagingDirectory, artifact.diskName), artifact.buffer)));
     const publicArtifacts = pending.map((artifact) => publicArtifact(resultId, artifact));
     const manifestBuffer = jsonBuffer({
       version: 1,
@@ -217,7 +224,8 @@ export async function saveGradingArtifacts(input: {
       note: "原始学生答卷图不在本目录重复保存；student-answer-preprocessed 为稳定链路使用的结果图，agent-* 为 Responses Agent 的 WebP q90 网格和局部图。",
       files: publicArtifacts
     });
-    await writeFile(path.join(directory, "artifact-manifest.json"), manifestBuffer);
+    await writeFile(path.join(stagingDirectory, "artifact-manifest.json"), manifestBuffer);
+    await promoteStagingDirectoryAtomic(stagingDirectory, directory);
     publicArtifacts.push({
       id: "artifact-manifest.json",
       fileName: "批改产物清单.json",
@@ -227,9 +235,33 @@ export async function saveGradingArtifacts(input: {
       url: artifactUrl(resultId, "artifact-manifest.json")
     });
     return publicArtifacts;
+  } finally {
+    await rm(stagingDirectory, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function promoteStagingDirectoryAtomic(stagingDir: string, targetDir: string): Promise<void> {
+  try {
+    await atomicRenameWithRetry(stagingDir, targetDir);
+    return;
   } catch (error) {
-    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
-    throw error;
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== "EPERM" && code !== "EEXIST" && code !== "ENOTEMPTY" && code !== "EACCES") {
+      throw error;
+    }
+    const displacedDir = `${targetDir}.${randomUUID()}.old`;
+    let displaced = false;
+    try {
+      await atomicRenameWithRetry(targetDir, displacedDir);
+      displaced = true;
+      await atomicRenameWithRetry(stagingDir, targetDir);
+      await rm(displacedDir, { recursive: true, force: true }).catch(() => undefined);
+    } catch (swapError) {
+      if (displaced) {
+        await atomicRenameWithRetry(displacedDir, targetDir).catch(() => undefined);
+      }
+      throw swapError;
+    }
   }
 }
 

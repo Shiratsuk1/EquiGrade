@@ -223,4 +223,26 @@ describe("grading artifact store", () => {
     expect(await readFile(path.join(dir, cropArtifacts[1]!.id))).toEqual(cropB);
     expect(await readFile(path.join(dir, cropArtifacts[2]!.id))).toEqual(cropLong);
   });
+
+  it("atomically replaces an existing result artifact directory via staging swap without leaving .staging or .old dirs", async () => {
+    temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "hengzhun-artifact-swap-"));
+    vi.stubEnv("HENGZHUN_GRADING_ARTIFACT_DIR", temporaryDirectory);
+
+    const makeSource = (tag: string): GradingArtifactSource => ({
+      preprocessedStudentAnswer: { buffer: Buffer.from(`img-${tag}`), mimeType: "image/png", fileName: "answer.png" },
+      questionImages: [],
+      referenceImages: [],
+      questionText: tag,
+      referenceText: tag,
+      rubric
+    });
+
+    await saveGradingArtifacts({ result: { ...result, id: "swap-result-1", ocrAudit: undefined }, source: makeSource("v1"), modelCalls: [] });
+    await saveGradingArtifacts({ result: { ...result, id: "swap-result-1", ocrAudit: undefined }, source: makeSource("v2"), modelCalls: [] });
+
+    const dir = path.join(getGradingArtifactDirectory(), "swap-result-1");
+    expect(await readFile(path.join(dir, "student-answer-preprocessed.png"))).toEqual(Buffer.from("img-v2"));
+    const rootEntries = await readdir(getGradingArtifactDirectory());
+    expect(rootEntries).toEqual(["swap-result-1"]);
+  });
 });

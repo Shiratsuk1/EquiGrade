@@ -642,4 +642,31 @@ describe("智学网页面适配器", () => {
     expect(result.ok).toBe(false);
     expect(result.capabilities.scoreInput).toBe(false);
   });
+
+  it("does not roll back old paper value into a reused SPA input if the page switches during post-write wait", async () => {
+    const page = installZhixuePage();
+    page.scoreInput.value = "9";
+    const adapter = createZhixueAdapter();
+    const answer = await adapter.getCurrentAnswer();
+
+    page.scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") {
+        // Simulate SPA flipping to Paper B and loading Paper B's own score "4" into the reused DOM input.
+        page.image.currentSrc = "https://zhixue-sc.oss-cn-hangzhou.aliyuncs.com/answer-next-paper.jpg";
+        page.scoreInput.value = "4";
+      }
+      return true;
+    });
+
+    await expect(adapter.writeScore({
+      score: 15,
+      maxScore: 18,
+      segments: [],
+      expectedPageKey: answer.sourcePageKey,
+      expectedPageToken: answer.pageToken
+    })).rejects.toThrow("智学网页面已经切换");
+
+    // Paper B's score input MUST remain "4" and MUST NOT be overwritten with Paper A's previous value "9".
+    expect(page.scoreInput.value).toBe("4");
+  });
 });

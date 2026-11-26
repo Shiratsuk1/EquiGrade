@@ -1,7 +1,18 @@
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { watch, type BigIntStats, type FSWatcher } from "node:fs";
+
+const TRANSIENT_FS_LOCK_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+
+function isTransientFsLockError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return Boolean(code && TRANSIENT_FS_LOCK_CODES.has(code));
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export async function atomicRenameWithRetry(source: string, destination: string, maxAttempts = 6): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -9,15 +20,100 @@ export async function atomicRenameWithRetry(source: string, destination: string,
       await rename(source, destination);
       return;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (attempt < maxAttempts && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
-        const delayMs = 25 * (2 ** attempt);
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (attempt < maxAttempts && isTransientFsLockError(error)) {
+        const delayMs = Math.min(500, 25 * (2 ** attempt));
+        await sleep(delayMs);
         continue;
       }
       throw error;
     }
   }
+}
+
+export async function readFileWithRetry(filePath: string, maxAttempts = 4): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readFile(filePath, "utf8");
+    } catch (error) {
+      if (attempt < maxAttempts && isTransientFsLockError(error)) {
+        const delayMs = Math.min(250, 15 * (2 ** attempt));
+        await sleep(delayMs);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+export async function statWithRetry(filePath: string, maxAttempts = 4): Promise<BigIntStats> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await stat(filePath, { bigint: true });
+    } catch (error) {
+      if (attempt < maxAttempts && isTransientFsLockError(error)) {
+        const delayMs = Math.min(250, 15 * (2 ** attempt));
+        await sleep(delayMs);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+export interface AtomicWriteFileOptions {
+  mode?: number;
+  fsync?: boolean;
+}
+
+async function writeTempFileAndSync(
+  temporary: string,
+  content: string | Buffer,
+  options?: AtomicWriteFileOptions
+): Promise<void> {
+  const handle = await open(temporary, "wx", options?.mode);
+  try {
+    await handle.writeFile(content, typeof content === "string" ? "utf8" : undefined);
+    if (options?.fsync !== false) {
+      try {
+        await handle.sync();
+      } catch (syncError) {
+        const code = (syncError as NodeJS.ErrnoException | undefined)?.code;
+        if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "EROFS") {
+          throw syncError;
+        }
+      }
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Crash-safe atomic write: writes into a unique sibling `.tmp` file, calls fsync(),
+ * then promotes via `atomicRenameWithRetry`, always cleaning up temporary files in finally.
+ */
+export async function atomicWriteFile(
+  filePath: string,
+  content: string | Buffer,
+  options?: AtomicWriteFileOptions
+): Promise<void> {
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeTempFileAndSync(temporary, content, options);
+    await atomicRenameWithRetry(temporary, filePath);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+}
+
+export interface JsonFileCacheOptions {
+  /** Use compact single-line JSON serialization (ideal for large record shards). */
+  compact?: boolean;
+  /** Optional mirror backup path updated atomically after each committed primary write. */
+  backupFilePath?: string;
+  /** Call fsync() on temporary files before rename (default: false; enable for low-frequency critical files). */
+  fsync?: boolean;
 }
 
 interface SharedDirectoryWatcherEntry {
@@ -116,17 +212,30 @@ export class JsonFileCache<T> {
   private cached?: { value: T; revision: string };
   private loading?: Promise<{ value: T; revision: string }>;
   private writing: Promise<void> = Promise.resolve();
+  private writeGate: Promise<void> = Promise.resolve();
   private unsubscribeWatcher?: () => void;
   private generation = 0;
   private readonly epoch = randomUUID();
+  private readonly compact: boolean;
+  private readonly backupFilePath?: string;
+  private readonly fsync: boolean;
 
-  constructor(private readonly file: string, private readonly empty: () => T, private readonly decode: (text: string) => T) {}
+  constructor(
+    private readonly file: string,
+    private readonly empty: () => T,
+    private readonly decode: (text: string) => T,
+    options?: JsonFileCacheOptions
+  ) {
+    this.compact = options?.compact === true;
+    this.backupFilePath = options?.backupFilePath;
+    this.fsync = options?.fsync === true;
+  }
 
   private stamp(info: BigIntStats): string {
     return [this.epoch, this.generation, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
   }
 
-  private async fileRevision(): Promise<string> { return this.stamp(await stat(this.file, { bigint: true })); }
+  private async fileRevision(): Promise<string> { return this.stamp(await statWithRetry(this.file)); }
 
   private ensureWatcher(): void {
     if (this.unsubscribeWatcher) return;
@@ -153,6 +262,11 @@ export class JsonFileCache<T> {
     this.unsubscribeWatcher = undefined;
   }
 
+  invalidate(): void {
+    this.generation++;
+    this.cached = undefined;
+  }
+
   async revision(): Promise<string> {
     await this.writing;
     this.ensureWatcher();
@@ -172,47 +286,74 @@ export class JsonFileCache<T> {
     return pending;
   }
 
+  /** Reads and decodes the configured backup file if present and valid; returns null otherwise. */
+  async readBackup(): Promise<T | null> {
+    if (!this.backupFilePath) return null;
+    try {
+      const text = await readFileWithRetry(this.backupFilePath);
+      if (!text.trim()) return null;
+      return this.decode(text);
+    } catch {
+      return null;
+    }
+  }
+
   private async load(): Promise<{ value: T; revision: string }> {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 5; attempt++) {
       const revision = await this.revision();
       if (this.cached?.revision === revision) return this.cached;
       this.cached = undefined;
       if (revision === "missing") return this.cached = { value: this.empty(), revision };
       let text: string;
-      try { text = await readFile(this.file, "utf8"); }
+      try { text = await readFileWithRetry(this.file); }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
         throw error;
       }
       // Do not attach an old/partially written body to the new file's version.
-      if (revision !== await this.revision()) continue;
+      if (revision !== await this.revision()) {
+        if (attempt > 0) await sleep(10 * attempt);
+        continue;
+      }
       const value = this.decode(text);
       return this.cached = { value, revision };
     }
     throw new Error("历史数据正在被其他程序更新，请稍后重试");
   }
 
-  async write(value: T): Promise<void> {
-    // Wait for any in-flight read to settle without letting a previous read error block recovery writes.
-    await this.loading?.catch(() => undefined);
-    const operation = this.writing.then(async () => {
-      const temporary = `${this.file}.${randomUUID()}.tmp`;
-      try {
-        await mkdir(path.dirname(this.file), { recursive: true });
-        this.ensureWatcher();
-        await writeFile(temporary, JSON.stringify(value, null, 2), "utf8");
-        const staged = await stat(temporary, { bigint: true });
-        await atomicRenameWithRetry(temporary, this.file);
-        const published = await stat(this.file, { bigint: true });
-        // An external writer may replace our file immediately after rename.
-        this.cached = staged.ino === published.ino && staged.size === published.size && staged.mtimeNs === published.mtimeNs
-          ? { value: structuredClone(value), revision: this.stamp(published) }
-          : undefined;
-      } finally {
-        await rm(temporary, { force: true }).catch(() => undefined);
+  private async performWrite(value: T): Promise<void> {
+    const serialized = this.compact ? JSON.stringify(value) : JSON.stringify(value, null, 2);
+    const temporary = `${this.file}.${randomUUID()}.tmp`;
+    try {
+      await mkdir(path.dirname(this.file), { recursive: true });
+      this.ensureWatcher();
+      await writeTempFileAndSync(temporary, serialized, { fsync: this.fsync });
+      const staged = await statWithRetry(temporary);
+      await atomicRenameWithRetry(temporary, this.file);
+      const published = await statWithRetry(this.file);
+      // An external writer may replace our file immediately after rename.
+      this.cached = staged.ino === published.ino && staged.size === published.size && staged.mtimeNs === published.mtimeNs
+        ? { value: structuredClone(value), revision: this.stamp(published) }
+        : undefined;
+      if (this.backupFilePath) {
+        await atomicWriteFile(this.backupFilePath, serialized, { fsync: false }).catch(() => undefined);
       }
-    });
-    this.writing = operation.catch(() => {});
-    await operation;
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  async write(value: T): Promise<void> {
+    const run = async () => {
+      // Wait for any in-flight read to settle without letting a previous read error block recovery writes,
+      // while keeping writeGate FIFO-ordered and free of read/write deadlocks.
+      await this.loading?.catch(() => undefined);
+      const operation = this.performWrite(value);
+      this.writing = operation.catch(() => {});
+      await operation;
+    };
+    const chained = this.writeGate.then(run, run);
+    this.writeGate = chained.then(() => undefined, () => undefined);
+    await chained;
   }
 }

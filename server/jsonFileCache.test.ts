@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { atomicRenameWithRetry, getActiveDirectoryWatcherCountForTests, JsonFileCache } from "./jsonFileCache.js";
+import { atomicRenameWithRetry, atomicWriteFile, getActiveDirectoryWatcherCountForTests, JsonFileCache, readFileWithRetry } from "./jsonFileCache.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const module = await original<typeof import("node:fs/promises")>();
@@ -116,6 +116,69 @@ describe("history JSON snapshot cache", () => {
       await atomicRenameWithRetry(src, dst, 6);
       expect(attempts).toBe(3);
       expect(await fs.readFile(dst, "utf8")).toBe('{"ok":true}');
+    } finally {
+      renameMock.mockImplementation(actualFs.rename);
+    }
+  });
+
+  it("retries readFileWithRetry on transient EBUSY/EPERM/EACCES locks", async () => {
+    await fs.writeFile(file, '{"locked":false}');
+    const actualFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const readMock = vi.mocked(fs.readFile);
+    let attempts = 0;
+    readMock.mockImplementation((async (...args: Parameters<typeof actualFs.readFile>) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        const err = new Error("transient lock") as NodeJS.ErrnoException;
+        err.code = attempts === 1 ? "EBUSY" : "EACCES";
+        throw err;
+      }
+      return actualFs.readFile(...args);
+    }) as typeof actualFs.readFile);
+    try {
+      const content = await readFileWithRetry(file, 4);
+      expect(attempts).toBe(3);
+      expect(content).toBe('{"locked":false}');
+    } finally {
+      readMock.mockImplementation(actualFs.readFile);
+    }
+  });
+
+  it("serializes high-concurrency write() bursts in strict FIFO order without leaving .tmp files and mirrors backups", async () => {
+    const backupFile = path.join(directory, "backups", "history.bak.json");
+    const cache = new JsonFileCache(file, () => ({ count: 0 }), decoder(), {
+      compact: true,
+      backupFilePath: backupFile,
+      fsync: true
+    });
+    try {
+      await Promise.all(
+        Array.from({ length: 24 }, (_, idx) => cache.write({ count: idx + 1 }))
+      );
+      expect((await cache.read()).value.count).toBe(24);
+      const raw = await fs.readFile(file, "utf8");
+      expect(raw).toBe('{"count":24}');
+      expect(await cache.readBackup()).toEqual({ count: 24 });
+      const rootEntries = await fs.readdir(directory);
+      expect(rootEntries.some((name) => name.endsWith(".tmp"))).toBe(false);
+    } finally {
+      cache.close();
+    }
+  });
+
+  it("atomicWriteFile writes crash-safely and cleans up .tmp on rename failure", async () => {
+    const target = path.join(directory, "atomic-target.json");
+    await atomicWriteFile(target, '{"v":1}');
+    expect(await fs.readFile(target, "utf8")).toBe('{"v":1}');
+
+    const actualFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const renameMock = vi.mocked(fs.rename);
+    renameMock.mockRejectedValue(Object.assign(new Error("fatal rename error"), { code: "EXDEV" }));
+    try {
+      await expect(atomicWriteFile(target, '{"v":2}')).rejects.toThrow("fatal rename error");
+      expect(await fs.readFile(target, "utf8")).toBe('{"v":1}');
+      const files = await fs.readdir(directory);
+      expect(files.some((name) => name.endsWith(".tmp"))).toBe(false);
     } finally {
       renameMock.mockImplementation(actualFs.rename);
     }
