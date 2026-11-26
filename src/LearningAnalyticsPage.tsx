@@ -70,6 +70,10 @@ import {
   VariantQuizProjectorModal,
   type ProjectorDeckItem
 } from "./analytics/ProjectorModals";
+import {
+  CommercialReportExportModal,
+  type CommercialReportExportKind
+} from "./analytics/CommercialReportExportModal";
 import { api } from "./api";
 import { MathText } from "./Formula";
 import { pushRoute } from "./navigation";
@@ -765,6 +769,7 @@ export function LearningAnalyticsPage({
     initialIndex: number;
   } | null>(null);
   const [quizProjectorOpen, setQuizProjectorOpen] = useState(false);
+  const [commercialExportKind, setCommercialExportKind] = useState<CommercialReportExportKind | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   const exportMenuFloatingRef = useRef<HTMLDivElement>(null);
   const [exportMenuStyle, setExportMenuStyle] = useState<{
@@ -1544,6 +1549,38 @@ export function LearningAnalyticsPage({
                           </button>
 
                           <div className="analytics-export-menu-divider" role="separator" />
+                          <div className="analytics-export-menu-group-label">家长诊断与课堂投屏一键交付</div>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              setCommercialExportKind("student_diagnosis");
+                            }}
+                          >
+                            <FileSpreadsheet size={14} />
+                            <div>
+                              <strong>导出逐生原图红框诊断单（HTML / 可打印 A4）</strong>
+                              <small>支持机构/班级自定义抬头、原卷红框标注与逐点提分建议</small>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              setCommercialExportKind("class_deck");
+                            }}
+                          >
+                            <Presentation size={14} />
+                            <div>
+                              <strong>导出班级匿名错题投屏包（离线全屏课件）</strong>
+                              <small>100% 剥离学生姓名考号，按失分卡点聚类，支持 ←/→ 翻页</small>
+                            </div>
+                          </button>
+
+                          <div className="analytics-export-menu-divider" role="separator" />
                           <div className="analytics-export-menu-group-label">教研归档辅助格式</div>
 
                           <button
@@ -2123,6 +2160,15 @@ export function LearningAnalyticsPage({
           onClose={() => setQuizProjectorOpen(false)}
         />,
         portalTarget
+      )}
+
+      {commercialExportKind && l1 && (
+        <CommercialReportExportModal
+          kind={commercialExportKind}
+          templateId={l1.templateId}
+          templateTitle={l1.templateTitle}
+          onClose={() => setCommercialExportKind(null)}
+        />
       )}
     </div>
   );

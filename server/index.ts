@@ -47,6 +47,7 @@ import {
   getTemplateAnalyticsPayload,
   listAnalyticsOverview
 } from "./learningAnalytics.js";
+import { registerReportRoutes } from "./reports/reportRoutes.js";
 import { loadCachedPaddleOcrAudit } from "./largeQuestionReplay.js";
 import { resolveGradingArtifactPath } from "./gradingArtifactStore.js";
 import { redactSecrets } from "./secretRedaction.js";
@@ -832,6 +833,8 @@ app.post("/api/templates/:id/analytics/generate-l2", asyncRoute(async (req, res)
     releaseOperationModelCalls(operationId);
   }
 }));
+
+registerReportRoutes(app);
 
 app.get("/api/pipeline/fixture", asyncRoute(async (_req, res) => {
   const summary = await ensurePipelineFixtureTemplate();
