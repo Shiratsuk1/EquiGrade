@@ -40,10 +40,31 @@ yarn-debug.log*
 pnpm-debug.log*
 tmp/
 temp/
+output/
 *.tmp
 *.bak
 *.dmp
 *.dump
+
+# 本地设计参考包、演示原型与一次性对比产物（保留在本地，不入主库）
+antigravity-hengzhun-reference-pack/
+hengzhun-design-demo/
+design-directions.md
+design-research.md
+workbench_*_comparison.html
+
+# 本地一次性试卷排查与离线切片对比脚本（硬编码本地 .data 题号，不入主库）
+scripts/build-interactive-h5.mjs
+scripts/find-q13-missing.mjs
+scripts/generate-full-three-blanks-report.mjs
+scripts/generate-latest-records-full-three-blanks.mjs
+scripts/generate-q13-comprehensive-report.mjs
+scripts/inspect-fa8f-crops.mjs
+scripts/inspect-latest-5-fa8f.mjs
+scripts/inspect-template-fa8f.mjs
+scripts/run-multi-scenario-benchmark.mjs
+scripts/test-robust-partition-crops.mjs
+scripts/verify-benchmark-integrity.mjs
 
 # 内部项目开发规划、AI 辅助规范与个人备忘
 AGENTS.md

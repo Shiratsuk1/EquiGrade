@@ -8,7 +8,8 @@ export default defineConfig({
       "**/dist-server/**",
       "**/dist-electron/**",
       "**/release/**",
-      "**/tmp/**"
+      "**/tmp/**",
+      "**/.data/**"
     ]
   }
 });
