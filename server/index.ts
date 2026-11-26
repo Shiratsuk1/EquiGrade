@@ -32,6 +32,7 @@ import {
   getLocalPipelineTask,
   resolveLocalPipelineTaskAssetPath
 } from "./localPipelineTaskStore.js";
+import { createBatchSlicingRouter } from "./batchSlicing/router.js";
 import { assertRubricIntegrity, rubricSchema } from "./schemas.js";
 import {
   calibrateRubricFromSamples,
@@ -908,6 +909,8 @@ app.get("/api/pipeline-task-assets/:taskId/:fileName", (req, res) => {
   }
   sendAllowedAssetFile(res, filePath, "找不到该任务图片文件");
 });
+
+app.use("/api/batch-slicing", createBatchSlicingRouter());
 
 app.get("/api/history-assets/:templateId/:fileName", (req, res) => {
   const filePath = resolveAssetPath(String(req.params.templateId), String(req.params.fileName));
