@@ -45,7 +45,8 @@ import {
 import {
   generateCohortAnalyticsL2,
   getTemplateAnalyticsPayload,
-  listAnalyticsOverview
+  listAnalyticsOverview,
+  saveBatchCustomName
 } from "./learningAnalytics.js";
 import { registerReportRoutes } from "./reports/reportRoutes.js";
 import { loadCachedPaddleOcrAudit } from "./largeQuestionReplay.js";
@@ -796,7 +797,32 @@ app.get("/api/analytics/overview", asyncRoute(async (_req, res) => {
 app.get("/api/templates/:id/analytics", asyncRoute(async (req, res) => {
   const templateId = z.string().min(1).max(120).parse(req.params.id);
   const briefingVersion = z.string().max(50).optional().parse(req.query.briefingVersion);
-  const payload = await getTemplateAnalyticsPayload(templateId, briefingVersion);
+  const rawBatchIds = z.string().max(600).optional().parse(req.query.batchIds ?? req.query.batchId);
+  const batchIds = rawBatchIds
+    ? rawBatchIds.split(",").map((s) => s.trim()).filter(Boolean)
+    : undefined;
+  const payload = await getTemplateAnalyticsPayload(templateId, {
+    briefingVersion,
+    batchIds
+  });
+  if (!payload) {
+    res.status(404).json({ error: "找不到对应的评分标准或学情批次" });
+    return;
+  }
+  res.json(payload);
+}));
+
+app.patch("/api/templates/:id/analytics/batches", asyncRoute(async (req, res) => {
+  const templateId = z.string().min(1).max(120).parse(req.params.id);
+  const body = z.object({
+    batchId: z.string().trim().min(1).max(120),
+    customName: z.string().max(60),
+    selectedBatchIds: z.array(z.string().trim().min(1).max(120)).max(20).optional()
+  }).parse(req.body);
+  await saveBatchCustomName(templateId, body.batchId, body.customName);
+  const payload = await getTemplateAnalyticsPayload(templateId, {
+    batchIds: body.selectedBatchIds
+  });
   if (!payload) {
     res.status(404).json({ error: "找不到对应的评分标准或学情批次" });
     return;

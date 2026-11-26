@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Columns2,
   Compass,
   Copy,
   Download,
@@ -74,6 +75,11 @@ import {
   CommercialReportExportModal,
   type CommercialReportExportKind
 } from "./analytics/CommercialReportExportModal";
+import { BatchSliceSelector } from "./analytics/BatchSliceSelector";
+import {
+  buildSideBySideContrastCases,
+  SideBySideContrastBoard
+} from "./analytics/SideBySideContrastBoard";
 import { api } from "./api";
 import { MathText } from "./Formula";
 import { pushRoute } from "./navigation";
@@ -135,14 +141,19 @@ export function buildProjectorDeck(payload: CohortAnalyticsPayload | null): Proj
     }
     for (const sample of sq.exemplarSamples.slice(0, HANDOUT_SAMPLES_PER_GROUP)) {
       const shortAnon = sample.anonymousCode.replace(/^样本\s*/, "");
+      const approachLabel = sample.solutionApproachTag
+        ? humanizeAnalyticsSchemaLeaks(sample.solutionApproachTag)
+        : (sample.isAlternativeMethod ? "等价物理建模示范" : "规范满分示范答卷");
       deck.push({
         pillLabel: `${heading.badge} ${sample.isAlternativeMethod ? "巧解" : "示范"} ${shortAnon}`,
-        groupLabel: sample.isAlternativeMethod ? "一题多解 · 等价物理建模示范" : "规范满分示范答卷",
+        groupLabel: sample.isAlternativeMethod ? `一题多解 · ${approachLabel}` : approachLabel,
         kind: "exemplar",
         subquestionTitle: cleanSubqTitle,
         referenceText: refText,
         headlineLatex: sample.observedExpression,
-        subtitle: `本问满分 ${sq.maxScore} 分规范参照`,
+        subtitle: sample.solutionApproachHighlight
+          ? humanizeAnalyticsSchemaLeaks(sample.solutionApproachHighlight)
+          : `本问满分 ${sq.maxScore} 分规范参照`,
         sample
       });
     }
@@ -366,6 +377,8 @@ function SubquestionDiagnosticCard({
   cohortSize,
   defaultExpanded,
   showInlineSamples = false,
+  hasContrastCase = false,
+  onOpenContrastForSubq,
   onOpenSampleInProjector
 }: {
   sq: SubquestionDiagnostic;
@@ -375,6 +388,8 @@ function SubquestionDiagnosticCard({
   cohortSize: number;
   defaultExpanded: boolean;
   showInlineSamples?: boolean;
+  hasContrastCase?: boolean;
+  onOpenContrastForSubq?: (subquestionId: string) => void;
   onOpenSampleInProjector: (sample: AnalyticsEvidenceSample) => void;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
@@ -692,19 +707,87 @@ function SubquestionDiagnosticCard({
             </div>
           )}
 
-          {sq.exemplarSamples.length > 0 && (
+          {((sq.solutionApproaches && sq.solutionApproaches.length > 0) || sq.exemplarSamples.length > 0) && (
             <div className="handout-exemplar-bar">
               <div className="exemplar-bar-head">
-                <strong><Award size={14} /> 课堂正例示范 / 等价巧解</strong>
-                <span>已脱敏，点击即可课堂白板投屏对照</span>
+                <strong><Award size={14} /> 一题多解巧解归类与满分示范</strong>
+                <div className="exemplar-bar-actions">
+                  <span>已脱敏，点击即可课堂白板投屏对照</span>
+                  {hasContrastCase && onOpenContrastForSubq && (
+                    <button
+                      type="button"
+                      className="handout-mini-btn exemplar-contrast-btn"
+                      onClick={() => onOpenContrastForSubq(sq.subquestionId)}
+                    >
+                      <Columns2 size={11} />
+                      左错右优同屏对比
+                    </button>
+                  )}
+                </div>
               </div>
-              {showInlineSamples ? (
+
+              {sq.solutionApproaches && sq.solutionApproaches.length > 0 ? (
+                <div className="solution-approach-grid">
+                  {sq.solutionApproaches.map((approach) => {
+                    const cleanLabel = humanizeAnalyticsSchemaLeaks(approach.label);
+                    return (
+                      <div
+                        key={approach.approachKey}
+                        className={`solution-approach-card ${approach.isAlternative ? "is-alt" : "is-std"}`}
+                      >
+                        <div className="approach-card-head">
+                          <span
+                            className={`approach-tag-pill ${approach.isAlternative ? "is-alt" : "is-std"}`}
+                            title={cleanLabel}
+                          >
+                            {approach.isAlternative ? <Sparkles size={11} /> : <Award size={11} />}
+                            <span className="approach-tag-text">{cleanLabel}</span>
+                          </span>
+                          <span className="approach-count">
+                            {approach.count} 人（占满分 {pct(approach.shareOfFullScore, 0)}）
+                          </span>
+                        </div>
+                        <p className="approach-highlight">
+                          <PedagogicalMathProse value={approach.highlight} inline />
+                        </p>
+                        {approach.samples.length > 0 && (
+                          showInlineSamples ? (
+                            <div className="analytics-sample-strip">
+                              {approach.samples.slice(0, HANDOUT_SAMPLES_PER_GROUP).map((sample) => (
+                                <OpticalSampleThumbnail
+                                  key={sample.recordId}
+                                  sample={sample}
+                                  badgeText={approach.isAlternative ? "巧解示范" : "满分示范"}
+                                  tone="exemplar"
+                                  onInspect={onOpenSampleInProjector}
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="analytics-evidence-chips">
+                              {approach.samples.slice(0, HANDOUT_SAMPLES_PER_GROUP).map((sample) => (
+                                <CompactSampleEvidenceChip
+                                  key={sample.recordId}
+                                  sample={sample}
+                                  badgeText={approach.isAlternative ? "巧解" : "满分"}
+                                  tone="exemplar"
+                                  onInspect={onOpenSampleInProjector}
+                                />
+                              ))}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : showInlineSamples ? (
                 <div className="analytics-sample-strip">
                   {sq.exemplarSamples.slice(0, HANDOUT_SAMPLES_PER_GROUP).map((sample) => (
                     <OpticalSampleThumbnail
                       key={sample.recordId}
                       sample={sample}
-                      badgeText={sample.isAlternativeMethod ? "等价巧解示范" : "满分规范示范"}
+                      badgeText={sample.solutionApproachTag || (sample.isAlternativeMethod ? "等价巧解示范" : "满分规范示范")}
                       tone="exemplar"
                       onInspect={onOpenSampleInProjector}
                     />
@@ -716,7 +799,7 @@ function SubquestionDiagnosticCard({
                     <CompactSampleEvidenceChip
                       key={sample.recordId}
                       sample={sample}
-                      badgeText={sample.isAlternativeMethod ? "等价巧解" : "满分示范"}
+                      badgeText={sample.solutionApproachTag || (sample.isAlternativeMethod ? "等价巧解" : "满分示范")}
                       tone="exemplar"
                       onInspect={onOpenSampleInProjector}
                     />
@@ -768,6 +851,10 @@ export function LearningAnalyticsPage({
     deck: readonly ProjectorDeckItem[];
     initialIndex: number;
   } | null>(null);
+  const [contrastBoardState, setContrastBoardState] = useState<{
+    initialIndex: number;
+  } | null>(null);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
   const [quizProjectorOpen, setQuizProjectorOpen] = useState(false);
   const [commercialExportKind, setCommercialExportKind] = useState<CommercialReportExportKind | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -895,10 +982,13 @@ export function LearningAnalyticsPage({
   useEffect(() => {
     if (templateId) {
       setSelectedId(templateId);
+      setSelectedBatchIds([]);
+      setContrastBoardState(null);
+      setProjectorState(null);
     }
   }, [templateId]);
 
-  const loadDetail = useCallback(async (id: string) => {
+  const loadDetail = useCallback(async (id: string, batchIds: readonly string[] = []) => {
     if (!id) return;
     detailAbortRef.current?.abort();
     const controller = new AbortController();
@@ -907,8 +997,9 @@ export function LearningAnalyticsPage({
     setLoadingDetail(true);
     setError("");
     try {
+      const qs = batchIds.length > 0 ? `?batchIds=${encodeURIComponent(batchIds.join(","))}` : "";
       const next = await api<CohortAnalyticsPayload>(
-        `/api/templates/${encodeURIComponent(id)}/analytics`,
+        `/api/templates/${encodeURIComponent(id)}/analytics${qs}`,
         { signal: controller.signal }
       );
       if (controller.signal.aborted || seq !== detailSeqRef.current || selectedIdRef.current !== id) {
@@ -929,18 +1020,48 @@ export function LearningAnalyticsPage({
 
   useEffect(() => {
     if (selectedId) {
-      void loadDetail(selectedId);
+      void loadDetail(selectedId, selectedBatchIds);
     }
-  }, [selectedId, loadDetail]);
+  }, [selectedId, selectedBatchIds, loadDetail]);
 
   const selectTemplate = (id: string) => {
-    if (id === selectedId) void loadDetail(id);
+    if (id === selectedId) void loadDetail(id, selectedBatchIds);
     selectedIdRef.current = id;
     setSelectedId(id);
+    setSelectedBatchIds([]);
     setSelectedBriefingVersion("");
     setExportedPdfNotice(null);
     pushRoute(`/analytics/${encodeURIComponent(id)}?electron=1`);
   };
+
+  const handleSelectBatchIds = useCallback((nextBatchIds: string[]) => {
+    setSelectedBatchIds(nextBatchIds);
+  }, []);
+
+  const handleRenameBatch = useCallback(async (batchId: string, customName: string) => {
+    const targetTemplateId = selectedIdRef.current;
+    if (!targetTemplateId) return;
+    setError("");
+    try {
+      const updated = await api<CohortAnalyticsPayload>(
+        `/api/templates/${encodeURIComponent(targetTemplateId)}/analytics/batches`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            batchId,
+            customName,
+            selectedBatchIds
+          })
+        }
+      );
+      if (selectedIdRef.current === targetTemplateId) {
+        setPayload(updated);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "保存自定义班级批次名称失败");
+    }
+  }, [selectedBatchIds]);
 
   const triggerGenerateL2 = async () => {
     const targetTemplateId = selectedIdRef.current;
@@ -967,11 +1088,20 @@ export function LearningAnalyticsPage({
   };
 
   const projectorDeck = useMemo(() => buildProjectorDeck(payload), [payload]);
+  const contrastCases = useMemo(() => buildSideBySideContrastCases(payload), [payload]);
 
   const openSampleInProjector = useCallback((sample: AnalyticsEvidenceSample) => {
     const initialIndex = projectorDeck.findIndex((item) => item.sample === sample);
     if (initialIndex >= 0) setProjectorState({ deck: projectorDeck, initialIndex });
   }, [projectorDeck]);
+
+  const openContrastForSubq = useCallback((subquestionId?: string) => {
+    if (contrastCases.length === 0) return;
+    const foundIdx = subquestionId
+      ? contrastCases.findIndex((c) => c.subquestionId === subquestionId)
+      : 0;
+    setContrastBoardState({ initialIndex: foundIdx >= 0 ? foundIdx : 0 });
+  }, [contrastCases]);
 
   const triggerExportPdf = async (mode: AnalyticsPdfExportMode) => {
     if (!payload || exportingPdfMode) return;
@@ -1263,7 +1393,7 @@ export function LearningAnalyticsPage({
                 <button
                   type="button"
                   className="handout-icon-btn"
-                  onClick={() => { void loadOverview(); if (selectedId) void loadDetail(selectedId); }}
+                  onClick={() => { void loadOverview(); if (selectedId) void loadDetail(selectedId, selectedBatchIds); }}
                   title="刷新考题列表和当前讲评"
                   aria-label="刷新考题列表和当前讲评"
                 >
@@ -1446,6 +1576,17 @@ export function LearningAnalyticsPage({
                         )}
                       </div>
                     )}
+
+                    <button
+                      type="button"
+                      className="desktop-secondary-action contrast-launch-btn"
+                      disabled={contrastCases.length === 0}
+                      onClick={() => openContrastForSubq()}
+                      title="打开全屏「左高频错例 vs 右满分巧解」课堂对比投屏"
+                    >
+                      <Columns2 size={14} />
+                      左错右优对比（{contrastCases.length}）
+                    </button>
 
                     <button
                       type="button"
@@ -1640,6 +1781,16 @@ export function LearningAnalyticsPage({
                 </div>
 
                 <h1 className="handout-doc-title">{l1.templateTitle}</h1>
+
+                {payload?.batchSlice && payload.batchSlice.batches.length > 0 && (
+                  <BatchSliceSelector
+                    batchSlice={payload.batchSlice}
+                    totalScore={l1.totalScore}
+                    loading={loadingDetail}
+                    onSelectBatchIds={handleSelectBatchIds}
+                    onRenameBatch={handleRenameBatch}
+                  />
+                )}
 
                 {l1.sampleCount > 0 && (
                   <>
@@ -2066,6 +2217,8 @@ export function LearningAnalyticsPage({
                           cohortSize={l1.sampleCount}
                           defaultExpanded={idx < 3}
                           showInlineSamples={showInlineSamples}
+                          hasContrastCase={contrastCases.some((c) => c.subquestionId === sq.subquestionId)}
+                          onOpenContrastForSubq={openContrastForSubq}
                           onOpenSampleInProjector={openSampleInProjector}
                         />
                       ))}
@@ -2162,11 +2315,24 @@ export function LearningAnalyticsPage({
         portalTarget
       )}
 
+      {contrastBoardState && contrastCases.length > 0 && l1 && portalTarget && createPortal(
+        <SideBySideContrastBoard
+          templateTitle={l1.templateTitle}
+          scopeLabel={payload?.batchSlice?.activeScopeLabel}
+          cases={contrastCases}
+          initialIndex={contrastBoardState.initialIndex}
+          onClose={() => setContrastBoardState(null)}
+        />,
+        portalTarget
+      )}
+
       {commercialExportKind && l1 && (
         <CommercialReportExportModal
           kind={commercialExportKind}
           templateId={l1.templateId}
           templateTitle={l1.templateTitle}
+          selectedBatchIds={payload?.batchSlice?.selectedBatchIds}
+          activeBatchLabel={payload?.batchSlice?.activeScopeLabel}
           onClose={() => setCommercialExportKind(null)}
         />
       )}

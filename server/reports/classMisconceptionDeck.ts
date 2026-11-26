@@ -7,7 +7,7 @@ import {
   type CohortAnalyticsL2Briefing
 } from "../../shared/types.js";
 import type { AnalyticsTemplateRecordSnapshot, AnalyticsTemplateSnapshot } from "../historyStore.js";
-import { computeCohortAnalyticsL1 } from "../learningAnalytics.js";
+import { computeCohortAnalyticsL1, sliceTemplateByBatchIds } from "../learningAnalytics.js";
 import {
   defaultReportImageResolver,
   escapeHtml,
@@ -30,6 +30,10 @@ export interface ClassMisconceptionDeckOptions {
   institutionName?: string;
   className?: string;
   deckTitle?: string;
+  /** 可选传入平行班 / 时间批次 ID 列表，仅导出选定批次的匿名投屏包 */
+  batchIds?: string[];
+  /** 可选传入自定义批次名称映射 */
+  customBatchNames?: Readonly<Record<string, string>>;
   /** 最多生成的错题聚焦幻灯片数（不含封面与收束页），默认 10 */
   maxFocusSlides?: number;
   generatedDate?: string;
@@ -51,6 +55,10 @@ export interface DeckEvidenceCard {
   overlayBox?: NormalizedEvidenceBox;
   tone: "loss" | "awarded";
   caption: string;
+  /** 满分巧解或解法路径中文标签 */
+  approachTag?: string;
+  /** 解法亮点或错因一句话点破 */
+  highlightNote?: string;
 }
 
 export interface DeckPointMasteryRow {
@@ -66,7 +74,7 @@ export interface DeckPointMasteryRow {
 
 export interface DeckFocusSlide {
   slideId: string;
-  kind: "misconception" | "exemplar";
+  kind: "misconception" | "exemplar" | "contrast";
   eyebrow: string;
   title: string;
   subquestionBadge: string;
@@ -81,6 +89,9 @@ export interface DeckFocusSlide {
   errorDiagnosis: string;
   teachingBridge: string;
   evidenceCards: DeckEvidenceCard[];
+  /** 左右正反对比页专用字段：左侧错例卡 + 右侧满分巧解卡 */
+  contrastLeftCard?: DeckEvidenceCard;
+  contrastRightCard?: DeckEvidenceCard;
 }
 
 export interface DeckVariantExerciseCard {
@@ -95,6 +106,7 @@ export interface ClassMisconceptionDeckModel {
   templateId: string;
   institutionName: string;
   className: string;
+  batchScopeLabel?: string;
   deckTitle: string;
   generatedDate: string;
   sampleCount: number;
@@ -173,10 +185,12 @@ async function resolveDeckEvidenceCard(params: {
   subquestionId: string;
   tone: "loss" | "awarded";
   caption: string;
+  approachTag?: string;
+  highlightNote?: string;
   piiTokens: readonly string[];
   resolver: ReportImageResolver;
 }): Promise<DeckEvidenceCard> {
-  const { templateId, sample, recordMap, subquestionId, tone, caption, piiTokens, resolver } = params;
+  const { templateId, sample, recordMap, subquestionId, tone, caption, approachTag, highlightNote, piiTokens, resolver } = params;
   const rec = recordMap.get(sample.recordId) ?? recordMap.get(sample.resultId);
   let imageSrc: string | undefined;
   let imageMissing = true;
@@ -223,7 +237,9 @@ async function resolveDeckEvidenceCard(params: {
     imageMissing,
     overlayBox,
     tone,
-    caption: scrubPiiText(caption, piiTokens)
+    caption: scrubPiiText(caption, piiTokens),
+    ...(approachTag?.trim() ? { approachTag: scrubPiiText(approachTag, piiTokens) } : {}),
+    ...(highlightNote?.trim() ? { highlightNote: scrubPiiText(highlightNote, piiTokens) } : {})
   };
 }
 
@@ -231,11 +247,18 @@ async function resolveDeckEvidenceCard(params: {
  * 构建班级典型错题匿名原图讲评投屏包数据模型（严格零学生 PII）。
  */
 export async function buildClassMisconceptionDeckModel(
-  template: AnalyticsTemplateSnapshot,
+  rawTemplate: AnalyticsTemplateSnapshot,
   options: ClassMisconceptionDeckOptions = {}
 ): Promise<ClassMisconceptionDeckModel> {
+  const { slicedTemplate: template, batchContext, isSubsetSlice } = sliceTemplateByBatchIds({
+    template: rawTemplate,
+    customNames: options.customBatchNames,
+    batchIds: options.batchIds
+  });
   const institutionName = options.institutionName?.trim() || DEFAULT_DECK_INSTITUTION;
-  const className = options.className?.trim() || "";
+  const inferredBatchName = isSubsetSlice ? batchContext.activeScopeLabel.replace(/（\d+\s*份）$/, "") : "";
+  const className = options.className?.trim() || inferredBatchName;
+  const batchScopeLabel = batchContext.batches.length > 0 ? batchContext.activeScopeLabel : undefined;
   const deckTitle = options.deckTitle?.trim() || `${template.title || "学科综合题"} · 班级典型错题匿名讲评`;
   const maxFocusSlides = Math.max(1, Math.min(20, options.maxFocusSlides ?? 10));
   const generatedDate = formatReportDate(options.generatedDate);
@@ -244,6 +267,8 @@ export async function buildClassMisconceptionDeckModel(
 
   const revisionDigest = createHash("sha256")
     .update(template.updatedAt)
+    .update("|")
+    .update((options.batchIds ?? []).join(","))
     .update("|")
     .update(String(template.records.length))
     .update("|")
@@ -256,7 +281,7 @@ export async function buildClassMisconceptionDeckModel(
     .slice(0, 16);
   const l1: CohortAnalyticsL1Report = computeCohortAnalyticsL1(template, `deck-${revisionDigest}`);
   const { effectiveRecords } = selectEffectiveRecords(template.records);
-  const piiTokens = buildBatchPiiBlacklist(template.records);
+  const piiTokens = buildBatchPiiBlacklist(rawTemplate.records);
 
   const recordMap = new Map<string, AnalyticsTemplateRecordSnapshot>();
   for (const rec of effectiveRecords) {
@@ -486,19 +511,92 @@ export async function buildClassMisconceptionDeckModel(
     focusSlides.push(await cand.build());
   }
 
-  // 3. 精选匿名规范示范 / 一题多解巧解页（最多 2 页，便于讲评收尾正例对照）
+  // 3. 精选「左高频错例 vs 右满分巧解」正反同屏对比页 + 匿名规范示范 / 一题多解巧解页
+  let contrastSlideCount = 0;
+  for (const [sqIdx, sq] of l1.subquestions.entries()) {
+    const topWrongCluster = sq.topWrongClusters[0];
+    const wrongSample = topWrongCluster?.samples[0] ?? sq.wrongProcessClusters[0]?.samples[0];
+    const bestApproach = (sq.solutionApproaches ?? [])[0];
+    const rightSample = bestApproach?.samples[0] ?? sq.exemplarSamples[0];
+    if (!wrongSample || !rightSample) continue;
+
+    const heading = formatCleanSubquestionTitle(sq.title, sqIdx);
+    const sqInsight = l2?.subquestionInsights.find((s) => s.subquestionId === sq.subquestionId);
+    const firstReview = sqInsight?.clusterReviews[0];
+    const wrongOneLiner = firstReview?.shortErrorTag
+      ? scrubPiiText(firstReview.shortErrorTag, piiTokens)
+      : scrubPiiText(
+          topWrongCluster?.evidenceTag || (topWrongCluster ? WRONG_ANSWER_CATEGORY_LABELS[topWrongCluster.category] : "关键方程列式失误"),
+          piiTokens
+        );
+    const rightTag = rightSample.solutionApproachTag || bestApproach?.label || (rightSample.isAlternativeMethod ? "等价巧解示范" : "规范通解");
+    const rightHighlight = rightSample.solutionApproachHighlight || bestApproach?.highlight || "物理方程层次清晰、符号与精度规范完整";
+
+    const [leftCard, rightCard] = await Promise.all([
+      resolveDeckEvidenceCard({
+        templateId: template.id,
+        sample: wrongSample,
+        recordMap,
+        subquestionId: sq.subquestionId,
+        tone: "loss",
+        caption: `高频错例 · 本问 ${formatScoreNumber(wrongSample.subquestionScore)}/${formatScoreNumber(wrongSample.subquestionMaxScore)}分`,
+        approachTag: wrongOneLiner,
+        highlightNote: firstReview?.whyWrong ? scrubPiiText(firstReview.whyWrong, piiTokens) : wrongOneLiner,
+        piiTokens,
+        resolver
+      }),
+      resolveDeckEvidenceCard({
+        templateId: template.id,
+        sample: rightSample,
+        recordMap,
+        subquestionId: sq.subquestionId,
+        tone: "awarded",
+        caption: `满分示范 · 本问 ${formatScoreNumber(rightSample.subquestionScore)}/${formatScoreNumber(rightSample.subquestionMaxScore)}分`,
+        approachTag: rightTag,
+        highlightNote: rightHighlight,
+        piiTokens,
+        resolver
+      })
+    ]);
+
+    focusSlides.push({
+      slideId: `contrast-${sqIdx + 1}`,
+      kind: "contrast",
+      eyebrow: `正反同屏对比 · ${heading.badge}`,
+      title: `${heading.title} · 左错例 vs 右${rightSample.isAlternativeMethod ? "巧解" : "满分"}`,
+      subquestionBadge: heading.badge,
+      subquestionTitle: heading.title,
+      referenceAnswer: sq.referenceAnswers.join(" / ") || undefined,
+      masteryRate: sq.scoreRate,
+      masteryLabel: `本问得分率 ${formatPercent(sq.scoreRate)}`,
+      affectedCount: topWrongCluster?.count ?? Math.max(0, (sq.evaluatedSampleCount || l1.sampleCount) - sq.fullSubqCount),
+      evaluatedCount: sq.evaluatedSampleCount || l1.sampleCount,
+      typicalWrongExpression: topWrongCluster ? scrubPiiText(topWrongCluster.displayExpression, piiTokens) : undefined,
+      errorDiagnosis: wrongOneLiner,
+      teachingBridge: rightHighlight,
+      evidenceCards: [leftCard, rightCard],
+      contrastLeftCard: leftCard,
+      contrastRightCard: rightCard
+    });
+    contrastSlideCount += 1;
+    if (contrastSlideCount >= 2) break;
+  }
+
   for (const [sqIdx, sq] of l1.subquestions.entries()) {
     if (sq.exemplarSamples.length === 0) continue;
     const heading = formatCleanSubquestionTitle(sq.title, sqIdx);
     const cards: DeckEvidenceCard[] = [];
     for (const sample of sq.exemplarSamples.slice(0, 2)) {
+      const approachLabel = sample.solutionApproachTag || (sample.isAlternativeMethod ? "一题多解 · 等价巧解示范" : "规范满分书写示范");
       cards.push(await resolveDeckEvidenceCard({
         templateId: template.id,
         sample,
         recordMap,
         subquestionId: sq.subquestionId,
         tone: "awarded",
-        caption: sample.isAlternativeMethod ? "一题多解 · 等价巧解示范" : "规范满分书写示范",
+        caption: approachLabel,
+        approachTag: sample.solutionApproachTag,
+        highlightNote: sample.solutionApproachHighlight,
         piiTokens,
         resolver
       }));
@@ -517,7 +615,9 @@ export async function buildClassMisconceptionDeckModel(
       masteryLabel: `本问满分 ${sq.fullSubqCount} / ${sq.evaluatedSampleCount || l1.sampleCount} 人`,
       affectedCount: sq.fullSubqCount,
       evaluatedCount: sq.evaluatedSampleCount || l1.sampleCount,
-      errorDiagnosis: "规范展示逻辑链条清晰、关键方程齐备、符号与单位完整的满分匿名答卷。",
+      errorDiagnosis: sq.solutionApproaches?.length
+        ? `本问共识别 ${sq.solutionApproaches.length} 类满分思路：${sq.solutionApproaches.map((a) => `${a.label}（${a.count}人）`).join("、")}。`
+        : "规范展示逻辑链条清晰、关键方程齐备、符号与单位完整的满分匿名答卷。",
       teachingBridge: "引导学生对照满分卷的排版层次与临界条件表述，固化考场规范得分模板。",
       evidenceCards: cards
     });
@@ -538,6 +638,7 @@ export async function buildClassMisconceptionDeckModel(
     templateId: template.id,
     institutionName,
     className,
+    ...(batchScopeLabel ? { batchScopeLabel } : {}),
     deckTitle,
     generatedDate,
     sampleCount: l1.sampleCount,
@@ -587,7 +688,9 @@ function renderDeckEvidenceCard(card: DeckEvidenceCard, cardIdx: number): string
           <span class="anon-pill">${escapeHtml(card.anonymousCode)}</span>
           <span class="cap-score">${escapeHtml(card.caption)}</span>
         </div>
+        ${card.approachTag ? `<div class="cap-approach-tag tone-${card.tone}">${escapeHtml(card.approachTag)}</div>` : ""}
         ${card.observedExpression ? `<div class="cap-expr">卷面写法：${renderOfflineMathHtml(card.observedExpression, { preferFormula: true })}</div>` : ""}
+        ${card.highlightNote ? `<div class="cap-highlight">${renderOfflineMathHtml(card.highlightNote)}</div>` : ""}
       </figcaption>
     </figure>
   `;
@@ -664,12 +767,48 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
     </section>
   `);
 
-  // Slide 2..N: 每个失分卡点 / 满分示范一页
+  // Slide 2..N: 每个失分卡点 / 正反对比 / 满分示范一页
   model.focusSlides.forEach((slide, idx) => {
     const slideIdx = slidesHtml.length;
     slideTitles.push(`${slide.subquestionBadge} ${slide.title}`);
     const pctWidth = Math.max(3, Math.min(100, Math.round(slide.masteryRate * 100)));
     const isExemplar = slide.kind === "exemplar";
+    const isContrast = slide.kind === "contrast";
+
+    if (isContrast && (slide.contrastLeftCard || slide.contrastRightCard)) {
+      slidesHtml.push(`
+        <section class="deck-slide" data-slide-index="${slideIdx}">
+          <div class="slide-inner focus-layout">
+            <header class="focus-header">
+              <div>
+                <span class="slide-eyebrow is-contrast">${escapeHtml(slide.eyebrow)}</span>
+                <h2>${renderOfflineMathHtml(slide.title)}</h2>
+              </div>
+              <div class="focus-metric-box">
+                <div class="focus-metric-top">
+                  <span>${escapeHtml(slide.masteryLabel)}</span>
+                  <strong>${slide.referenceAnswer ? `标答：${renderOfflineMathHtml(slide.referenceAnswer, { preferFormula: true })}` : "正反同屏对照"}</strong>
+                </div>
+                <div class="mastery-bar-track compact">
+                  <div class="mastery-bar-fill ${slide.masteryRate < 0.45 ? "tone-low" : "tone-mid"}" style="width:${pctWidth}%"></div>
+                </div>
+              </div>
+            </header>
+            <div class="contrast-two-col">
+              <div class="contrast-col is-left">
+                <div class="col-label contrast-label-loss">左侧 · 高频典型错例（点破失分症结）</div>
+                ${slide.contrastLeftCard ? renderDeckEvidenceCard(slide.contrastLeftCard, 0) : '<div class="evidence-img-placeholder"><span>本问暂无集中错例</span></div>'}
+              </div>
+              <div class="contrast-col is-right">
+                <div class="col-label contrast-label-ok">右侧 · 同题满分巧解 / 规范示范</div>
+                ${slide.contrastRightCard ? renderDeckEvidenceCard(slide.contrastRightCard, 1) : '<div class="evidence-img-placeholder"><span>本问暂无满分范例</span></div>'}
+              </div>
+            </div>
+          </div>
+        </section>
+      `);
+      return;
+    }
 
     slidesHtml.push(`
       <section class="deck-slide" data-slide-index="${slideIdx}">
@@ -975,6 +1114,21 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
     }
     .slide-eyebrow.is-loss { background: var(--loss-bg); color: var(--loss); }
     .slide-eyebrow.is-exemplar { background: var(--ok-bg); color: var(--ok); }
+    .slide-eyebrow.is-contrast { background: rgba(56, 189, 248, 0.16); color: var(--accent); }
+    .contrast-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+    .contrast-label-loss { color: var(--loss); }
+    .contrast-label-ok { color: var(--ok); }
+    .cap-approach-tag {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .cap-approach-tag.tone-loss { background: var(--loss-bg); color: var(--loss); }
+    .cap-approach-tag.tone-awarded { background: var(--ok-bg); color: var(--ok); }
+    .cap-highlight { margin-top: 6px; font-size: 13px; color: var(--muted); line-height: 1.55; }
     .focus-metric-box { min-width: 260px; }
     .focus-metric-top {
       display: flex;
@@ -1136,7 +1290,7 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
     }
     .empty-hint { color: var(--muted); font-size: 14px; }
     @media (max-width: 960px) {
-      .cover-layout, .focus-grid, .evidence-cards-grid.count-2 { grid-template-columns: 1fr; }
+      .cover-layout, .focus-grid, .contrast-two-col, .evidence-cards-grid.count-2 { grid-template-columns: 1fr; }
     }
     @media print {
       html, body { height: auto; overflow: visible; background: #ffffff; color: #0f172a; }
@@ -1265,10 +1419,13 @@ export async function generateClassMisconceptionDeck(
 }> {
   const model = await buildClassMisconceptionDeckModel(template, options);
   const html = renderClassMisconceptionDeckHtml(model);
-  const safeTitle = (template.title || "班级错题").replace(/[\\/:*?"<>|]/g, "_").slice(0, 42);
+  const safeTitle = (template.title || "班级错题").replace(/[\\/:*?"<>|]/g, "_").slice(0, 36);
+  const safeClass = model.className
+    ? `_${model.className.replace(/[\\/:*?"<>|]/g, "_").slice(0, 20)}`
+    : "";
   return {
     model,
     html,
-    suggestedFileName: `${safeTitle}_班级匿名错题讲评投屏包.html`
+    suggestedFileName: `${safeTitle}${safeClass}_班级匿名错题讲评投屏包.html`
   };
 }

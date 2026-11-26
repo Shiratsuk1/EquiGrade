@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildBatchSliceContext,
   buildContentFingerprint,
   buildWrongAnswerClusterKey,
+  classifyFullScoreSolutionApproach,
   classifySubquestionLossCategory,
+  clusterRecordsIntoNaturalBatches,
   computeCohortAnalyticsL1,
   computeDHashFromRawGray9x8,
   deduplicateVisualSamples,
   hammingDistance64,
   isOrderOfMagnitudeOrUnitScaleMismatch,
-  matchSubquestionIdForScriptStep
+  matchSubquestionIdForScriptStep,
+  sliceTemplateByBatchIds
 } from "./learningAnalytics.js";
 import {
   extractSafeLatexProcessQuote,
@@ -1823,5 +1827,276 @@ describe("learningAnalytics L1 deterministic engine", () => {
       0
     );
     expect(matched).toBe("2");
+  });
+
+  it("extracts and aggregates solutionApproachTag for full-score scripts with lossless heuristic fallback on legacy records", () => {
+    const rubric = createBaseRubric();
+    const fullMomentum = makeRecord({
+      id: "sol-momentum",
+      score: 10,
+      createdAt: "2026-11-24T08:00:00.000Z",
+      subquestions: [
+        {
+          id: "1",
+          title: "(1) B点速度",
+          score: 4,
+          maxScore: 4,
+          finalAnswerStatus: "correct",
+          studentFinalAnswer: "\\sqrt{\\mu_0 g x_0}",
+          decisions: [
+            {
+              subquestionId: "1",
+              pointId: "1-1",
+              status: "satisfied",
+              decisionSource: "model",
+              awardedScore: 2,
+              maxScore: 2,
+              evidenceLineIds: [],
+              evidenceQuote: "F\\Delta t = mv_B - mv_0",
+              reason: "采用动量定理替代常规动能方程，思路简洁准确",
+              confidence: 0.96,
+              requiresReview: false
+            },
+            {
+              subquestionId: "1",
+              pointId: "1-2",
+              status: "satisfied",
+              decisionSource: "model",
+              awardedScore: 2,
+              maxScore: 2,
+              evidenceLineIds: [],
+              evidenceQuote: "v_B = \\sqrt{\\mu_0 g x_0}",
+              reason: "结果正确",
+              confidence: 0.96,
+              requiresReview: false
+            }
+          ],
+          deductions: []
+        }
+      ]
+    });
+
+    const fullExplicitTag = makeRecord({
+      id: "sol-explicit",
+      score: 10,
+      createdAt: "2026-11-24T08:02:00.000Z",
+      subquestions: [
+        {
+          id: "1",
+          title: "(1) B点速度",
+          score: 4,
+          maxScore: 4,
+          finalAnswerStatus: "correct",
+          studentFinalAnswer: "\\sqrt{\\mu_0 g x_0}",
+          decisions: [
+            {
+              subquestionId: "1",
+              pointId: "1-1",
+              status: "satisfied",
+              decisionSource: "model",
+              awardedScore: 4,
+              maxScore: 4,
+              evidenceLineIds: [],
+              evidenceQuote: "S_{梯形}=x_0",
+              reason: "利用图像面积一步求解",
+              confidence: 0.95,
+              requiresReview: false
+            }
+          ],
+          deductions: [],
+          // 模拟带显式字段的新记录
+          ...({ solutionApproachTag: "v-t 图像面积巧解" } as Record<string, unknown>)
+        } as SubquestionResult
+      ]
+    });
+
+    const fullStandardLegacy = makeRecord({
+      id: "sol-std",
+      score: 10,
+      createdAt: "2026-11-24T08:05:00.000Z",
+      subquestions: [
+        {
+          id: "1",
+          title: "(1) B点速度",
+          score: 4,
+          maxScore: 4,
+          finalAnswerStatus: "correct",
+          studentFinalAnswer: "\\sqrt{\\mu_0 g x_0}",
+          decisions: [
+            {
+              subquestionId: "1",
+              pointId: "1-1",
+              status: "satisfied",
+              decisionSource: "model",
+              awardedScore: 2,
+              maxScore: 2,
+              evidenceLineIds: [],
+              evidenceQuote: "W_f = -\\frac{1}{2}\\mu_0 m g x_0",
+              reason: "按评分标准列式正确",
+              confidence: 0.94,
+              requiresReview: false
+            },
+            {
+              subquestionId: "1",
+              pointId: "1-2",
+              status: "satisfied",
+              decisionSource: "model",
+              awardedScore: 2,
+              maxScore: 2,
+              evidenceLineIds: [],
+              evidenceQuote: "v_B = \\sqrt{\\mu_0 g x_0}",
+              reason: "最终结果正确",
+              confidence: 0.94,
+              requiresReview: false
+            }
+          ],
+          deductions: []
+        }
+      ]
+    });
+
+    const classifiedMomentum = classifyFullScoreSolutionApproach({
+      rec: fullMomentum,
+      sqRes: fullMomentum.result.subquestions[0]!,
+      sqRubric: rubric.subquestions[0]!,
+      questionType: "large"
+    });
+    expect(classifiedMomentum.label).toBe("动量定理巧解");
+    expect(classifiedMomentum.isAlternative).toBe(true);
+
+    const report = computeCohortAnalyticsL1(
+      {
+        id: "tpl-approaches",
+        title: rubric.title,
+        builtIn: false,
+        createdAt: "2026-11-24T08:00:00.000Z",
+        updatedAt: "2026-11-24T08:10:00.000Z",
+        questionText: "题干",
+        referenceText: "标答",
+        rubric,
+        records: [fullMomentum, fullExplicitTag, fullStandardLegacy]
+      },
+      "rev-approaches"
+    );
+
+    const sq1 = report.subquestions[0]!;
+    expect(sq1.solutionApproaches).toBeDefined();
+    expect(sq1.solutionApproaches!.length).toBe(3);
+    // 巧解优先排在标准解法之前，绝不被常规大部队埋没
+    expect(sq1.solutionApproaches![0]!.isAlternative).toBe(true);
+    expect(sq1.solutionApproaches!.map((a) => a.label)).toEqual(
+      expect.arrayContaining(["动量定理巧解", "v-t 图像面积巧解"])
+    );
+    expect(sq1.exemplarSamples[0]!.solutionApproachTag).toBeTruthy();
+    expect(sq1.exemplarSamples[0]!.solutionApproachHighlight).toBeTruthy();
+  });
+
+  it("clusters records into natural parallel-class batches (>30 min gap), supports custom naming, single/multi-batch slicing, and persistence", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { vi } = await import("vitest");
+
+    const rubric = createBaseRubric();
+    const mkRec = (id: string, createdAt: string, score: number) =>
+      makeRecord({
+        id,
+        score,
+        createdAt,
+        subquestions: [
+          {
+            id: "1",
+            title: "(1) B点速度",
+            score: Math.min(4, score),
+            maxScore: 4,
+            finalAnswerStatus: score >= 4 ? "correct" : "incorrect",
+            studentFinalAnswer: score >= 4 ? "\\sqrt{\\mu_0 g x_0}" : "0",
+            decisions: [],
+            deductions: []
+          }
+        ]
+      });
+
+    // 批次 1：08:00 - 08:15（2 份，高分班）
+    // 间隔 45 分钟 (>30 分钟)
+    // 批次 2：09:00 - 09:10（2 份，薄弱班）
+    // 间隔 60 分钟 (>30 分钟)
+    // 批次 3：10:10（1 份）
+    const records = [
+      mkRec("b1-1", "2026-11-24T00:00:00.000Z", 10),
+      mkRec("b1-2", "2026-11-24T00:15:00.000Z", 8),
+      mkRec("b2-1", "2026-11-24T01:00:00.000Z", 2),
+      mkRec("b2-2", "2026-11-24T01:10:00.000Z", 4),
+      mkRec("b3-1", "2026-11-24T02:10:00.000Z", 6)
+    ];
+
+    const clusters = clusterRecordsIntoNaturalBatches(records, 30);
+    expect(clusters).toHaveLength(3);
+    expect(clusters.map((c) => c.records.length)).toEqual([2, 2, 1]);
+
+    const template: AnalyticsTemplateSnapshot = {
+      id: "11111111-1111-4111-8111-111111111111",
+      title: rubric.title,
+      builtIn: false,
+      createdAt: "2026-11-24T00:00:00.000Z",
+      updatedAt: "2026-11-24T02:15:00.000Z",
+      questionText: "",
+      referenceText: "",
+      rubric,
+      records
+    };
+
+    const batch1Id = clusters[0]!.batchId;
+    const batch2Id = clusters[1]!.batchId;
+
+    const { context, isSubsetSlice } = buildBatchSliceContext({
+      template,
+      customNames: { [batch1Id]: "高三(1)班", [batch2Id]: "高三(2)班" },
+      selectedBatchIds: [batch2Id]
+    });
+    expect(isSubsetSlice).toBe(true);
+    expect(context.activeScopeLabel).toBe("高三(2)班（2 份）");
+    expect(context.batches[0]!.label).toBe("高三(1)班");
+    expect(context.batches[0]!.meanScore).toBe(9);
+    expect(context.batches[1]!.meanScore).toBe(3);
+
+    const slicedSingle = sliceTemplateByBatchIds({
+      template,
+      customNames: { [batch2Id]: "高三(2)班" },
+      batchIds: [batch2Id]
+    });
+    expect(slicedSingle.slicedTemplate.records).toHaveLength(2);
+    const slicedL1 = computeCohortAnalyticsL1(slicedSingle.slicedTemplate, "rev-b2");
+    expect(slicedL1.sampleCount).toBe(2);
+    expect(slicedL1.meanScore).toBe(3);
+
+    // 合并多班切片（批 1 + 批 2）
+    const slicedMulti = sliceTemplateByBatchIds({
+      template,
+      batchIds: [batch1Id, batch2Id]
+    });
+    expect(slicedMulti.isSubsetSlice).toBe(true);
+    expect(slicedMulti.slicedTemplate.records).toHaveLength(4);
+    expect(slicedMulti.batchContext.activeScopeLabel).toContain("已合并 2 个班级批次");
+
+    // 验证自定义班名落盘持久化读写
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "hz-batch-labels-"));
+    const prevAppData = process.env.APP_DATA_DIR;
+    process.env.APP_DATA_DIR = tempDir;
+    try {
+      vi.resetModules();
+      const analyticsMod = await import("./learningAnalytics.js");
+      await analyticsMod.saveBatchCustomName(template.id, batch1Id, "高三物理强基班");
+      const loaded = await analyticsMod.readBatchCustomNames(template.id);
+      expect(loaded[batch1Id]).toBe("高三物理强基班");
+      // 置空清除自定义班名
+      await analyticsMod.saveBatchCustomName(template.id, batch1Id, "");
+      const cleared = await analyticsMod.readBatchCustomNames(template.id);
+      expect(cleared[batch1Id]).toBeUndefined();
+    } finally {
+      if (prevAppData === undefined) delete process.env.APP_DATA_DIR;
+      else process.env.APP_DATA_DIR = prevAppData;
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

@@ -269,7 +269,10 @@ export function translateLeakedAnalyticsKeysAndEnums(text: string): string {
     [/\bpartialOrStalledCount\b/g, "部分得分人数"],
     [/\bzeroSubqCount\b/g, "本问零分人数"],
     [/\bisKeyBottleneck\b/g, "核心卡点步骤"],
-    [/\bisSteepDropoff\b/g, "关键薄弱环节"]
+    [/\bisSteepDropoff\b/g, "关键薄弱环节"],
+    [/\bsolutionApproachTag\b/g, "解法思路标签"],
+    [/\bsolutionApproaches\b/g, "一题多解归类"],
+    [/\bbatchSlice\b/g, "班级批次切片"]
   ];
 
   for (const [re, cn] of standaloneFallbacks) {

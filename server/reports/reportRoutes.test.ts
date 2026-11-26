@@ -6,6 +6,7 @@ import type { AnalyticsTemplateSnapshot } from "../historyStore.js";
 
 const mockGetTemplateForAnalytics = vi.fn();
 const mockReadCachedL2Briefing = vi.fn();
+const mockReadBatchCustomNames = vi.fn();
 
 vi.mock("../historyStore.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../historyStore.js")>();
@@ -19,7 +20,8 @@ vi.mock("../learningAnalytics.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../learningAnalytics.js")>();
   return {
     ...actual,
-    readCachedL2Briefing: (...args: unknown[]) => mockReadCachedL2Briefing(...args)
+    readCachedL2Briefing: (...args: unknown[]) => mockReadCachedL2Briefing(...args),
+    readBatchCustomNames: (...args: unknown[]) => mockReadBatchCustomNames(...args)
   };
 });
 
@@ -125,6 +127,7 @@ async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void
 afterEach(() => {
   mockGetTemplateForAnalytics.mockReset();
   mockReadCachedL2Briefing.mockReset();
+  mockReadBatchCustomNames.mockReset();
 });
 
 describe("reportRoutes HTTP endpoints", () => {
@@ -142,6 +145,7 @@ describe("reportRoutes HTTP endpoints", () => {
       template: sampleSnapshot()
     });
     mockReadCachedL2Briefing.mockResolvedValue(null);
+    mockReadBatchCustomNames.mockResolvedValue({});
 
     await withServer(async (baseUrl) => {
       const listRes = await fetch(`${baseUrl}/api/templates/tpl-route-test/reports/student-diagnosis/records`);

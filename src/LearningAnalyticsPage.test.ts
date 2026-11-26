@@ -22,6 +22,11 @@ import {
   splitChalkboardLines
 } from "./analytics/PedagogicalMathProse";
 import { buildMarkdownHandout, buildPrintableHtmlHandout, buildProjectorDeck } from "./LearningAnalyticsPage";
+import { BatchSliceSelector } from "./analytics/BatchSliceSelector";
+import {
+  buildSideBySideContrastCases,
+  SideBySideContrastBoard
+} from "./analytics/SideBySideContrastBoard";
 import { CohortEvidenceReport } from "./analytics/CohortEvidenceReport";
 import { CompactSampleEvidenceChip } from "./analytics/ProjectorModals";
 import { ModelCredentialsHub } from "./ModelCredentialsHub";
@@ -1108,5 +1113,275 @@ describe("Templated CohortEvidenceReport & Post-Grading ModelRoutingSettings", (
     expect(hubHtml).not.toContain("关闭思考");
     expect(hubHtml).not.toContain("超高");
     expect(hubHtml).not.toContain("极限");
+  });
+});
+
+describe("BatchSliceSelector and SideBySideContrastBoard edge states & zero machine jargon", () => {
+  it("renders single-batch and multi-batch selectors cleanly without jargon", () => {
+    const singleHtml = renderToStaticMarkup(
+      createElement(BatchSliceSelector, {
+        totalScore: 16,
+        onSelectBatchIds: () => {},
+        onRenameBatch: async () => {},
+        batchSlice: {
+          gapMinutes: 30,
+          selectedBatchIds: [],
+          activeScopeLabel: "全年级汇总（12 份）",
+          batches: [
+            {
+              batchId: "batch-1-abc",
+              label: "第 1 批 · 11/20 09:00",
+              defaultLabel: "第 1 批 · 11/20 09:00",
+              startAt: "2026-11-20T01:00:00.000Z",
+              endAt: "2026-11-20T01:12:00.000Z",
+              sampleCount: 12,
+              meanScore: 11.2,
+              difficultyIndex: 0.7,
+              fullScoreCount: 3,
+              fullScoreRate: 0.25,
+              zeroScoreCount: 1,
+              topWeaknessNote: "主要薄弱：第(2)问得分率 48%"
+            }
+          ]
+        }
+      })
+    );
+    expect(singleHtml).toContain("当前共 1 个批改批次");
+    expect(singleHtml).not.toContain("平行班对比");
+    expect(singleHtml).not.toContain("batchSlice");
+
+    const multiHtml = renderToStaticMarkup(
+      createElement(BatchSliceSelector, {
+        totalScore: 16,
+        onSelectBatchIds: () => {},
+        onRenameBatch: async () => {},
+        batchSlice: {
+          gapMinutes: 30,
+          selectedBatchIds: ["batch-2-def"],
+          activeScopeLabel: "高三(2)班（20 份）",
+          batches: [
+            {
+              batchId: "batch-1-abc",
+              label: "高三(1)班",
+              defaultLabel: "第 1 批 · 11/20 09:00",
+              customName: "高三(1)班",
+              startAt: "2026-11-20T01:00:00.000Z",
+              endAt: "2026-11-20T01:12:00.000Z",
+              sampleCount: 18,
+              meanScore: 12.8,
+              difficultyIndex: 0.8,
+              fullScoreCount: 6,
+              fullScoreRate: 0.33,
+              zeroScoreCount: 0,
+              topWeaknessNote: "主要薄弱：第(3)问得分率 62%"
+            },
+            {
+              batchId: "batch-2-def",
+              label: "高三(2)班",
+              defaultLabel: "第 2 批 · 11/20 11:00",
+              customName: "高三(2)班",
+              startAt: "2026-11-20T03:00:00.000Z",
+              endAt: "2026-11-20T03:18:00.000Z",
+              sampleCount: 20,
+              meanScore: 9.6,
+              difficultyIndex: 0.6,
+              fullScoreCount: 2,
+              fullScoreRate: 0.1,
+              zeroScoreCount: 3,
+              topWeaknessNote: "主要薄弱：第(2)问得分率 35%"
+            }
+          ]
+        }
+      })
+    );
+    expect(multiHtml).toContain("全年级汇总");
+    expect(multiHtml).toContain("高三(1)班");
+    expect(multiHtml).toContain("高三(2)班");
+    expect(multiHtml).toContain("平行班对比");
+    expect(multiHtml).toContain("切回全年级");
+  });
+
+  it("handles paired, no-exemplar, no-wrong, and ultra-long solution approach names cleanly in SideBySideContrastBoard", () => {
+    const basePayload: CohortAnalyticsPayload = {
+      l1: {
+        ...createSampleL1(),
+        subquestions: [
+          {
+            ...createSampleL1().subquestions[0]!,
+            subquestionId: "sub_1",
+            title: "(1) 最低点拉力",
+            referenceAnswers: ["14\\text{ N}"],
+            topWrongClusters: [
+              {
+                clusterKey: "12N",
+                displayExpression: "12\\text{ N}",
+                category: "core_law_misapplied",
+                evidenceTag: "漏算重力分量",
+                count: 14,
+                shareOfWrong: 0.7,
+                shareOfCohort: 0.35,
+                samples: [
+                  {
+                    recordId: "r-wrong-1",
+                    resultId: "res-w1",
+                    anonymousCode: "样本 #014",
+                    totalScore: 4,
+                    totalMaxScore: 10,
+                    subquestionScore: 0,
+                    subquestionMaxScore: 4,
+                    observedExpression: "12\\text{ N}",
+                    confidence: 0.95,
+                    fullImageUrl: "/api/history-assets/t/w1.png",
+                    focusBoxNormalized: [100, 120, 480, 360]
+                  }
+                ]
+              }
+            ],
+            exemplarSamples: [],
+            solutionApproaches: [
+              {
+                approachKey: "ultra_long",
+                label: "全过程动能定理结合质心参考系与等效重力场极值联合消元超长解法名称测试",
+                isAlternative: true,
+                highlight: "一步联立避免拆段计算中间速度",
+                count: 3,
+                shareOfFullScore: 0.3,
+                samples: [
+                  {
+                    recordId: "r-ok-1",
+                    resultId: "res-ok1",
+                    anonymousCode: "样本 #003",
+                    totalScore: 10,
+                    totalMaxScore: 10,
+                    subquestionScore: 4,
+                    subquestionMaxScore: 4,
+                    observedExpression: "F = 14\\text{ N}",
+                    confidence: 0.98,
+                    fullImageUrl: "/api/history-assets/t/ok1.png",
+                    isAlternativeMethod: true,
+                    solutionApproachTag: "全过程动能定理结合质心参考系与等效重力场极值联合消元超长解法名称测试"
+                  }
+                ]
+              }
+            ]
+          },
+          // 边界态 2：全班无满分卷
+          {
+            ...createSampleL1().subquestions[0]!,
+            subquestionId: "sub_2",
+            title: "(2) 传送带生热",
+            referenceAnswers: ["48\\text{ J}"],
+            topWrongClusters: [
+              {
+                clusterKey: "24J",
+                displayExpression: "24\\text{ J}",
+                category: "core_law_misapplied",
+                evidenceTag: "把对地位移当相对位移",
+                count: 9,
+                shareOfWrong: 1,
+                shareOfCohort: 0.5,
+                samples: [
+                  {
+                    recordId: "r-wrong-2",
+                    resultId: "res-w2",
+                    anonymousCode: "样本 #021",
+                    totalScore: 2,
+                    totalMaxScore: 10,
+                    subquestionScore: 0,
+                    subquestionMaxScore: 4,
+                    observedExpression: "24\\text{ J}",
+                    confidence: 0.92,
+                    fullImageUrl: "/api/history-assets/t/w2.png"
+                  }
+                ]
+              }
+            ],
+            exemplarSamples: [],
+            solutionApproaches: []
+          },
+          // 边界态 3：全班无错卷（全员满分）
+          {
+            ...createSampleL1().subquestions[0]!,
+            subquestionId: "sub_3",
+            title: "(3) 平抛时间",
+            scoreRate: 1,
+            referenceAnswers: ["2.0\\text{ s}"],
+            topWrongClusters: [],
+            wrongProcessClusters: [],
+            exemplarSamples: [
+              {
+                recordId: "r-ok-3",
+                resultId: "res-ok3",
+                anonymousCode: "样本 #005",
+                totalScore: 10,
+                totalMaxScore: 10,
+                subquestionScore: 2,
+                subquestionMaxScore: 2,
+                observedExpression: "t = 2.0\\text{ s}",
+                confidence: 0.99,
+                fullImageUrl: "/api/history-assets/t/ok3.png",
+                solutionApproachTag: "规范通解（标准步骤）"
+              }
+            ],
+            solutionApproaches: []
+          }
+        ]
+      },
+      l2: null,
+      isL2Stale: false,
+      materials: {
+        questionText: "",
+        hasDedicatedQuestionText: false,
+        referenceText: "",
+        questionImages: [],
+        referenceImages: []
+      }
+    };
+
+    const cases = buildSideBySideContrastCases(basePayload);
+    expect(cases).toHaveLength(3);
+
+    // 正常双侧 + 超长解法名
+    const htmlPaired = renderToStaticMarkup(
+      createElement(SideBySideContrastBoard, {
+        templateTitle: "力学综合题",
+        scopeLabel: "高三(2)班（20 份）",
+        cases,
+        initialIndex: 0,
+        onClose: () => {}
+      })
+    );
+    expect(htmlPaired).toContain("左错右优 · 同屏对比投屏");
+    expect(htmlPaired).toContain("样本 #014");
+    expect(htmlPaired).toContain("样本 #003");
+    expect(htmlPaired).toContain("tag-ellipsis");
+    expect(htmlPaired).not.toContain("solutionApproachTag");
+    expect(htmlPaired).not.toContain("sub_1");
+    expect(htmlPaired).not.toContain("bbox");
+    expect(htmlPaired).not.toContain("confidence");
+
+    // 无满分卷降级态
+    const htmlNoExemplar = renderToStaticMarkup(
+      createElement(SideBySideContrastBoard, {
+        templateTitle: "力学综合题",
+        cases,
+        initialIndex: 1,
+        onClose: () => {}
+      })
+    );
+    expect(htmlNoExemplar).toContain("本问暂未出现满分示范卷");
+    expect(htmlNoExemplar).toContain("标准参考答案");
+
+    // 无错卷降级态
+    const htmlNoWrong = renderToStaticMarkup(
+      createElement(SideBySideContrastBoard, {
+        templateTitle: "力学综合题",
+        cases,
+        initialIndex: 2,
+        onClose: () => {}
+      })
+    );
+    expect(htmlNoWrong).toContain("本问暂无集中错例");
+    expect(htmlNoWrong).toContain("样本 #005");
   });
 });

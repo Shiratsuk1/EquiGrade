@@ -417,5 +417,109 @@ describe("classMisconceptionDeck", () => {
     expect(html).not.toContain("bbox");
     expect(html).not.toContain("confidence");
     expect(html).not.toContain("not_satisfied");
+    expect(html).not.toContain("solutionApproachTag");
+    expect(model.focusSlides.some((s) => s.kind === "contrast")).toBe(true);
+    expect(html).toContain("正反同屏对比");
+  });
+
+  it("slices class misconception deck cleanly by parallel-class batchIds and propagates custom batch name", async () => {
+    const batch1Rec = {
+      ...makeRecord({
+        id: "rec-batch1",
+        studentId: "高三1班_陈甲_20261111",
+        fileName: "陈甲.png",
+        score: 0,
+        subquestions: [
+          {
+            id: "sub_1",
+            title: "sub_1",
+            score: 0,
+            maxScore: 4,
+            finalAnswerStatus: "incorrect",
+            studentFinalAnswer: "1.0 s",
+            decisions: [],
+            deductions: []
+          },
+          {
+            id: "sub_2",
+            title: "(2) 落点速度大小 v",
+            score: 0,
+            maxScore: 6,
+            finalAnswerStatus: "missing",
+            decisions: [],
+            deductions: []
+          }
+        ]
+      }),
+      createdAt: "2026-11-26T08:00:00.000Z"
+    };
+    const batch2Rec = {
+      ...makeRecord({
+        id: "rec-batch2",
+        studentId: "高三2班_林乙_20262222",
+        fileName: "林乙.png",
+        score: 10,
+        subquestions: [
+          {
+            id: "sub_1",
+            title: "sub_1",
+            score: 4,
+            maxScore: 4,
+            finalAnswerStatus: "correct",
+            studentFinalAnswer: "2.0 s",
+            decisions: [
+              {
+                subquestionId: "sub_1",
+                pointId: "pt_1_1",
+                status: "satisfied",
+                evidenceLineIds: [],
+                evidenceQuote: "v-t 图像面积求解",
+                reason: "采用 v-t 图像面积巧解准确得出飞行时间",
+                confidence: 0.98,
+                requiresReview: false,
+                awardedScore: 4,
+                maxScore: 4
+              }
+            ],
+            deductions: []
+          },
+          {
+            id: "sub_2",
+            title: "(2) 落点速度大小 v",
+            score: 6,
+            maxScore: 6,
+            finalAnswerStatus: "correct",
+            studentFinalAnswer: "25 m/s",
+            decisions: [],
+            deductions: []
+          }
+        ]
+      }),
+      createdAt: "2026-11-26T10:30:00.000Z"
+    };
+
+    const { clusterRecordsIntoNaturalBatches } = await import("../learningAnalytics.js");
+    const batches = clusterRecordsIntoNaturalBatches([batch1Rec, batch2Rec], 30);
+    expect(batches).toHaveLength(2);
+    const batch2Id = batches[1]!.batchId;
+
+    const { model, html, suggestedFileName } = await generateClassMisconceptionDeck(
+      makeTemplate([batch1Rec, batch2Rec]),
+      {
+        batchIds: [batch2Id],
+        customBatchNames: { [batch2Id]: "高三(2)班" },
+        imageResolver: stubImageResolver
+      }
+    );
+
+    expect(model.sampleCount).toBe(1);
+    expect(model.fullScoreCount).toBe(1);
+    expect(model.className).toBe("高三(2)班");
+    expect(suggestedFileName).toContain("高三(2)班");
+    expect(html).toContain("高三(2)班");
+    expect(html).toContain("v-t 图像面积巧解");
+    expect(html).not.toContain("陈甲");
+    expect(html).not.toContain("林乙");
+    expect(html).not.toContain("20262222");
   });
 });

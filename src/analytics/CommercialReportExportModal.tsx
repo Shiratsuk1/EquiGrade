@@ -54,15 +54,22 @@ export function CommercialReportExportModal({
   kind,
   templateId,
   templateTitle,
+  selectedBatchIds,
+  activeBatchLabel,
   onClose
 }: {
   kind: CommercialReportExportKind;
   templateId: string;
   templateTitle: string;
+  selectedBatchIds?: readonly string[];
+  activeBatchLabel?: string;
   onClose: () => void;
 }) {
+  const defaultBatchClassName = kind === "class_deck" && selectedBatchIds?.length && activeBatchLabel
+    ? activeBatchLabel.replace(/（\d+\s*份）$/, "").trim()
+    : "";
   const [institutionName, setInstitutionName] = useState("衡准 · 精准学情诊断中心");
-  const [className, setClassName] = useState("");
+  const [className, setClassName] = useState(defaultBatchClassName);
   const [teacherNote, setTeacherNote] = useState("");
   const [selectedRecordId, setSelectedRecordId] = useState("");
   const [records, setRecords] = useState<DiagnosisRecordOption[]>([]);
@@ -113,6 +120,8 @@ export function CommercialReportExportModal({
       if (kind === "student_diagnosis") {
         if (selectedRecordId) params.set("recordId", selectedRecordId);
         if (teacherNote.trim()) params.set("teacherNote", teacherNote.trim());
+      } else if (selectedBatchIds && selectedBatchIds.length > 0) {
+        params.set("batchIds", selectedBatchIds.join(","));
       }
       if (action === "download") params.set("download", "1");
 
@@ -208,8 +217,24 @@ export function CommercialReportExportModal({
         <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary, #475569)", lineHeight: 1.55 }}>
           {isDiagnosis
             ? "生成含机构/班级抬头、原卷矢量红框标注、得分点明细与提分建议的自包含离线 HTML，可直接发给家长或浏览器一键打印 A4 PDF。"
-            : "自动聚合全班 Top 失分卡点与原卷证据切片，100% 剥离学生姓名与考号，生成支持键盘 ← / → 翻页的独立课堂投屏课件包。"}
+            : "自动聚合本范围 Top 失分卡点、左错右优正反对照与原卷证据切片，100% 剥离学生姓名与考号，生成支持键盘 ← / → 翻页的独立课堂投屏课件包。"}
         </p>
+
+        {!isDiagnosis && selectedBatchIds && selectedBatchIds.length > 0 && activeBatchLabel && (
+          <div
+            style={{
+              padding: "8px 11px",
+              borderRadius: 8,
+              border: "1px solid rgba(8, 123, 88, 0.28)",
+              background: "#f3fcf9",
+              color: "#087b58",
+              fontSize: 12.5,
+              lineHeight: 1.5
+            }}
+          >
+            已同步当前班级批次切片：<strong>{activeBatchLabel}</strong>（本次导出仅包含该批次匿名样本）
+          </div>
+        )}
 
         {error && (
           <div className="desktop-error-state" style={{ margin: 0 }}>
