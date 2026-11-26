@@ -1,0 +1,124 @@
+﻿diff --git a/server/systemLog.ts b/server/systemLog.ts
+index 29036e7..08c94c1 100644
+--- a/server/systemLog.ts
++++ b/server/systemLog.ts
+@@ -1,13 +1,15 @@
+-import { appendFile, mkdir, writeFile } from "node:fs/promises";
++import { appendFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+ import { readFileSync } from "node:fs";
+ import path from "node:path";
+ import type {
+   ActiveOperation,
++  LiveModelStreamTelemetry,
+   ModelCallHistoryEntry,
+   SystemLogEntry,
+   SystemLogLevel,
+   SystemLogSnapshot,
+-  SystemLogStatus
++  SystemLogStatus,
++  SystemLogStreamEvent
+ } from "../shared/types.js";
+ 
+ const maxEntries = 1000;
+@@ -25,9 +27,51 @@ const activeOperations = new Map<string, ActiveOperation>();
+ const operationControllers = new Map<string, AbortController>();
+ const cancelledOperationIds = new Set<string>();
+ const modelCallsByOperation = new Map<string, ModelCallHistoryEntry[]>();
++const activeModelStreams = new Map<string, LiveModelStreamTelemetry>();
++const streamListeners = new Set<(event: SystemLogStreamEvent) => void>();
+ let persistenceQueue: Promise<void> = Promise.resolve();
+ let persistedLineCount = 0;
+ 
++function sortedActiveOperations(): ActiveOperation[] {
++  return [...activeOperations.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
++}
++
++function broadcastStreamEvent(event: SystemLogStreamEvent): void {
++  if (streamListeners.size === 0) return;
++  for (const listener of streamListeners) {
++    try {
++      listener(event);
++    } catch {
++      // A failing observer must never interfere with core grading or logging.
++    }
++  }
++}
++
++export function subscribeSystemLogStream(listener: (event: SystemLogStreamEvent) => void): () => void {
++  streamListeners.add(listener);
++  return () => {
++    streamListeners.delete(listener);
++  };
++}
++
++export function publishModelStreamTelemetry(telemetry: LiveModelStreamTelemetry): void {
++  const snapshot = { ...telemetry };
++  if (snapshot.phase === "completed" || snapshot.phase === "failed") {
++    activeModelStreams.delete(snapshot.callId);
++  } else {
++    activeModelStreams.set(snapshot.callId, snapshot);
++  }
++  broadcastStreamEvent({
++    kind: "model_stream",
++    telemetry: snapshot,
++    serverTime: new Date().toISOString()
++  });
++}
++
++export function getActiveModelStreams(): LiveModelStreamTelemetry[] {
++  return [...activeModelStreams.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
++}
++
+ export class OperationCancelledError extends Error {
+   constructor(message = "任务已被用户强制停止") {
+     super(message);
+@@ -89,8 +133,14 @@ function enqueuePersistedEntry(entry: SystemLogEntry) {
+     await mkdir(path.dirname(persistedLogPath), { recursive: true });
+     if (persistedLineCount >= maxEntries * 2) {
+       const compacted = entries.filter((candidate) => !isModelCallEntry(candidate)).slice(-maxEntries);
+-      await writeFile(persistedLogPath, compacted.map((candidate) => JSON.stringify(candidate)).join("\n") + (compacted.length ? "\n" : ""), "utf8");
+-      persistedLineCount = compacted.length;
++      const temporary = `${persistedLogPath}.${crypto.randomUUID()}.tmp`;
++      try {
++        await writeFile(temporary, compacted.map((candidate) => JSON.stringify(candidate)).join("\n") + (compacted.length ? "\n" : ""), "utf8");
++        await rename(temporary, persistedLogPath);
++        persistedLineCount = compacted.length;
++      } finally {
++        await rm(temporary, { force: true }).catch(() => undefined);
++      }
+       return;
+     }
+     await appendFile(persistedLogPath, `${JSON.stringify(entry)}\n`, "utf8");
+@@ -113,6 +163,12 @@ function append(entry: SystemLogEntry) {
+   if (isModelCallEntry(entry)) captureModelCall(entry);
+   if (entries.length > maxEntries) entries.splice(0, entries.length - maxEntries);
+   enqueuePersistedEntry(entry);
++  broadcastStreamEvent({
++    kind: "entry",
++    entry: structuredClone(entry),
++    activeOperations: sortedActiveOperations(),
++    serverTime: new Date().toISOString()
++  });
+ }
+ 
+ export function beginOperation(
+@@ -229,7 +285,7 @@ export function forceStopOperation(operationId: string): ActiveOperation | null
+ 
+ export function getLogSnapshot(limit = 300): SystemLogSnapshot {
+   return {
+-    activeOperations: [...activeOperations.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
++    activeOperations: sortedActiveOperations(),
+     entries: entries.slice(-Math.max(1, Math.min(limit, maxEntries))).reverse(),
+     serverTime: new Date().toISOString()
+   };
+@@ -250,6 +306,10 @@ export async function flushPersistedLogs(): Promise<void> {
+ 
+ export function clearCompletedLogs() {
+   entries.length = 0;
++  broadcastStreamEvent({
++    kind: "cleared",
++    serverTime: new Date().toISOString()
++  });
+   if (!persistLogs) return;
+   persistenceQueue = persistenceQueue.then(async () => {
+     await mkdir(path.dirname(persistedLogPath), { recursive: true });

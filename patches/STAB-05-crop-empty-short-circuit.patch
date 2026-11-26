@@ -1,0 +1,14 @@
+﻿diff --git a/server/robustPartitionedCrop.ts b/server/robustPartitionedCrop.ts
+index c94d444..64cdc96 100644
+--- a/server/robustPartitionedCrop.ts
++++ b/server/robustPartitionedCrop.ts
+@@ -31,6 +31,9 @@ export async function robustPartitionedCrop(
+   imageBuffer: Buffer,
+   blanksConfig: SubquestionBlankConfig[]
+ ): Promise<Record<string, PartitionedCropResult>> {
++  if (!imageBuffer || imageBuffer.length === 0 || !Array.isArray(blanksConfig) || blanksConfig.length === 0) {
++    return {};
++  }
+   const { data, info } = await sharp(imageBuffer).raw().toBuffer({ resolveWithObject: true });
+   const { width, height, channels } = info;
+ 

@@ -101,7 +101,7 @@ async function worker() {
     if (!args.includes('--empty')) {
       const source = path.resolve(root, option('data-dir', '.data'));
       // Independent copies: editing/deleting snapshot records cannot mutate original assets.
-      for (const name of ['history.json', 'history-assets', 'master.key', 'model-config.enc.json']) {
+      for (const name of ['history.json', 'history-records', 'history-assets', 'learning-analytics', 'master.key', 'model-config.enc.json']) {
         await copyIfPresent(path.join(source, name), path.join(data, name));
       }
       if (args.includes('--with-artifacts')) await copyIfPresent(path.resolve(root, option('artifacts-dir', 'grading-artifacts')), path.join(directory, 'grading-artifacts'));
@@ -186,7 +186,7 @@ async function main() {
   else if (command === 'layout') result = await layout(c);
   else if (command === 'scan') {
     const reports = [];
-    for (const [route, name] of [['/','dashboard'],['/templates','templates'],['/history','history'],['/logs','logs'],['/models','models'],['/debug/browser','browser'],['/debug/plugins','plugins'],['/settings','settings']]) {
+    for (const [route, name] of [['/','dashboard'],['/analytics','analytics'],['/templates','templates'],['/history','history'],['/logs','logs'],['/models','models'],['/debug/browser','browser'],['/debug/plugins','plugins'],['/settings','settings']]) {
       await request(c, { action: 'navigate', path: route }); await waitForRenderer(c, route); await sleep(900);
       const initial = await layout(c);
       await writeFile(path.join(c.directory, 'screenshots', name+'.layout.json'), JSON.stringify(initial, null, 2));

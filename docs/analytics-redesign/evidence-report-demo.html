@@ -1,0 +1,4055 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>衡准 · 高三物理卷面证据讲评重构 Demo</title>
+  <link rel="stylesheet" href="../../node_modules/katex/dist/katex.min.css" />
+  <style>
+    :root {
+      --prism-brand: #3b5bdb;
+      --prism-brand-hover: #2b4acb;
+      --prism-brand-soft: #eef2ff;
+      --prism-graphite: #0f172a;
+      --prism-ink-body: #1e293b;
+      --prism-muted: #55637a;
+      --prism-subtle: #64748b;
+      --prism-canvas: #eef2f9;
+      --prism-paper: #ffffff;
+      --prism-soft: #f6f8fc;
+      --prism-border: #dce4ef;
+      --prism-line: rgba(15, 23, 42, 0.08);
+      --prism-line-strong: rgba(15, 23, 42, 0.14);
+      --prism-success: #087b58;
+      --prism-success-soft: #ecfdf5;
+      --prism-amber: #b7791f;
+      --prism-amber-soft: #fdf6e4;
+      --prism-error: #b33643;
+      --prism-error-soft: #fff1f2;
+      --prism-shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.04);
+      --prism-shadow-md: 0 18px 46px rgba(15, 23, 42, 0.18);
+      --font-sans: "Segoe UI Variable Text", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      --font-display: "Segoe UI Variable Display", "Bahnschrift", "Segoe UI Variable Text", "Noto Sans SC", sans-serif;
+      --font-mono: "Cascadia Code", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--prism-canvas);
+      color: var(--prism-graphite);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* 顶部工作台导航栏 */
+    .app-topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(244, 247, 253, 0.9);
+      backdrop-filter: blur(18px) saturate(125%);
+      border-bottom: 1px solid var(--prism-line-strong);
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .topbar-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      background: var(--prism-brand);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+
+    .topbar-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .topbar-title-group strong {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--prism-graphite);
+    }
+
+    .topbar-title-group span {
+      font-size: 12px;
+      color: var(--prism-muted);
+    }
+
+    .topbar-status-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .demo-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-size: 12px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .demo-pill.neutral {
+      background: #e9eef7;
+      color: var(--prism-ink-body);
+    }
+
+    /* 主两栏壳层 */
+    .workspace-shell {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 24px 72px;
+      display: grid;
+      grid-template-columns: 244px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    /* 左侧目录与课堂工具栏 */
+    .handout-sidebar {
+      position: sticky;
+      top: 66px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .sidebar-card {
+      background: var(--prism-paper);
+      border: 1px solid var(--prism-border);
+      border-radius: 11px;
+      padding: 13px 14px;
+      box-shadow: var(--prism-shadow-sm);
+    }
+
+    .sidebar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--prism-line);
+    }
+
+    .sidebar-head strong {
+      font-size: 13px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+    }
+
+    .sidebar-head span {
+      font-size: 11.5px;
+      color: var(--prism-muted);
+    }
+
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .toc-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      text-decoration: none;
+      color: var(--prism-ink-body);
+      font-size: 13px;
+      font-weight: 550;
+      line-height: 1.4;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .toc-link:hover {
+      background: var(--prism-soft);
+      color: var(--prism-brand);
+    }
+
+    .toc-link.active {
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-weight: 700;
+    }
+
+    .toc-sublist {
+      list-style: none;
+      margin: 2px 0 4px 10px;
+      padding: 0 0 0 12px;
+      border-left: 1.5px solid var(--prism-border);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .toc-sublink {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      text-decoration: none;
+      color: var(--prism-muted);
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+
+    .toc-sublink:hover, .toc-sublink.active {
+      background: var(--prism-soft);
+      color: var(--prism-graphite);
+      font-weight: 600;
+    }
+
+    .rate-badge {
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+
+    .rate-badge.mid { background: var(--prism-amber-soft); color: var(--prism-amber); }
+    .rate-badge.low { background: var(--prism-error-soft); color: var(--prism-error); }
+
+    .sidebar-quick-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .sidebar-tool-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--prism-border);
+      border-radius: 8px;
+      background: var(--prism-soft);
+      color: var(--prism-graphite);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .sidebar-tool-btn:hover {
+      border-color: var(--prism-brand);
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+    }
+
+    .sidebar-tool-btn span.meta {
+      font-size: 11.5px;
+      color: var(--prism-muted);
+      font-weight: 600;
+    }
+
+    .narrow-toc {
+      display: none;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .narrow-toc a {
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--prism-paper);
+      border: 1px solid var(--prism-border);
+      text-decoration: none;
+      color: var(--prism-ink-body);
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    /* 主讲义纸张容器 */
+    .handout-document {
+      background: var(--prism-paper);
+      border: 1px solid var(--prism-border);
+      border-radius: 12px;
+      padding: 26px 34px 44px;
+      box-shadow: var(--prism-shadow-sm);
+      min-width: 0;
+    }
+
+    /* 报头 */
+    .handout-masthead {
+      padding-bottom: 18px;
+      border-bottom: 1.5px solid #cbd5e1;
+    }
+
+    .masthead-top-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      margin-bottom: 10px;
+    }
+
+    .handout-eyebrow {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--prism-subtle);
+    }
+
+    .pill-brand {
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-weight: 700;
+    }
+
+    .masthead-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-primary, .btn-secondary, .btn-ghost {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 34px;
+      padding: 0 12px;
+      border-radius: 7px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      border: 1px solid var(--prism-brand);
+      background: var(--prism-brand);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: var(--prism-brand-hover);
+      border-color: var(--prism-brand-hover);
+    }
+
+    .btn-secondary {
+      border: 1px solid var(--prism-border);
+      background: var(--prism-soft);
+      color: var(--prism-graphite);
+    }
+
+    .btn-secondary:hover {
+      border-color: #9fb0d8;
+      background: #edf1fc;
+      color: var(--prism-brand);
+    }
+
+    .btn-ghost {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--prism-muted);
+      padding: 0 8px;
+    }
+
+    .btn-ghost:hover {
+      background: var(--prism-soft);
+      color: var(--prism-brand);
+    }
+
+    /* 自定义弹出菜单 */
+    .version-popover-wrap { position: relative; }
+
+    .version-popover-menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      width: 276px;
+      background: var(--prism-paper);
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      box-shadow: var(--prism-shadow-md);
+      padding: 6px;
+      z-index: 50;
+      display: none;
+    }
+
+    .version-popover-menu.open { display: block; }
+
+    .version-option {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      font: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .version-option:hover { background: var(--prism-soft); }
+    .version-option.active { background: var(--prism-brand-soft); }
+
+    .version-option strong {
+      font-size: 12.5px;
+      color: var(--prism-graphite);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .version-option span {
+      font-size: 11.5px;
+      color: var(--prism-muted);
+    }
+
+    .doc-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 750;
+      line-height: 1.35;
+      letter-spacing: -0.015em;
+      color: var(--prism-graphite);
+    }
+
+    /* 4 列核心统计栏 */
+    .stat-ledger {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin-top: 16px;
+      border-top: 1px solid var(--prism-line);
+      border-bottom: 1px solid var(--prism-line);
+    }
+
+    .stat-ledger > div {
+      padding: 11px 14px;
+      border-right: 1px solid var(--prism-line);
+      min-width: 0;
+    }
+
+    .stat-ledger > div:first-child { padding-left: 2px; }
+    .stat-ledger > div:last-child { border-right: 0; padding-right: 2px; }
+
+    .stat-ledger span {
+      display: block;
+      font-size: 12px;
+      color: var(--prism-subtle);
+    }
+
+    .stat-ledger strong {
+      display: block;
+      margin-top: 3px;
+      font-family: var(--font-display);
+      font-size: 16.5px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-ledger small {
+      display: block;
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--prism-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-ledger small.tone-good { color: var(--prism-success); font-weight: 600; }
+
+    .dist-drawer { margin-top: 11px; }
+
+    .dist-drawer summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 5px 2px;
+      cursor: pointer;
+      list-style: none;
+      user-select: none;
+    }
+
+    .dist-drawer summary::-webkit-details-marker { display: none; }
+
+    .band-bar {
+      display: flex;
+      flex: 1 1 180px;
+      max-width: 260px;
+      height: 8px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: #e2e8f0;
+      gap: 1px;
+    }
+
+    .band-bar i { display: block; height: 100%; }
+    .band-bar i.excellent { background: var(--prism-success); }
+    .band-bar i.good { background: var(--prism-brand); }
+    .band-bar i.pass { background: #d97706; }
+    .band-bar i.weak { background: #dc2626; }
+
+    .band-inline {
+      font-size: 12.5px;
+      color: var(--prism-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .band-inline .excellent { color: var(--prism-success); font-weight: 650; }
+    .band-inline .weak { color: var(--prism-error); font-weight: 650; }
+
+    .drawer-toggle {
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--prism-brand);
+    }
+
+    .dist-detail-grid {
+      margin-top: 10px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--prism-soft);
+      border: 1px solid var(--prism-border);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .dist-detail-item span { font-size: 12px; color: var(--prism-muted); display: block; }
+    .dist-detail-item strong { font-size: 14px; color: var(--prism-graphite); font-variant-numeric: tabular-nums; }
+
+    /* 章节排版层级：h1 22 > h2 18 > h3 16 > h4 14.5 >= 正文 14.5 */
+    .handout-chapter {
+      margin-top: 28px;
+      padding-top: 22px;
+      border-top: 1px solid var(--prism-line-strong);
+      scroll-margin-top: 72px;
+    }
+
+    .handout-chapter:first-of-type {
+      margin-top: 20px;
+      padding-top: 0;
+      border-top: 0;
+    }
+
+    .chapter-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      margin-bottom: 14px;
+    }
+
+    .chapter-head h2 {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 750;
+      line-height: 1.35;
+      color: var(--prism-graphite);
+      letter-spacing: -0.01em;
+    }
+
+    .chapter-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-size: 12px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .chapter-head-note {
+      font-size: 12.5px;
+      color: var(--prism-muted);
+    }
+
+    /* 第一章：定调与三处讲评主线 */
+    .lead-conclusion-box {
+      padding: 14px 18px;
+      border-left: 4px solid var(--prism-brand);
+      background: var(--prism-soft);
+      border-radius: 0 8px 8px 0;
+      margin-bottom: 14px;
+    }
+
+    .lead-conclusion-box p {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.75;
+      color: var(--prism-ink-body);
+    }
+
+    .lead-conclusion-box p + p { margin-top: 6px; }
+    .lead-conclusion-box strong { color: var(--prism-graphite); font-weight: 700; }
+
+    .pacing-ribbon {
+      display: grid;
+      grid-template-columns: 3fr 8fr 9fr;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+
+    .pacing-seg {
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--prism-border);
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12.5px;
+      min-width: 0;
+      text-decoration: none;
+      color: var(--prism-ink-body);
+    }
+
+    .pacing-seg:hover { border-color: var(--prism-brand); }
+    .pacing-seg strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--prism-graphite); }
+    .pacing-seg span { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--prism-brand); flex-shrink: 0; }
+    .pacing-seg.focus { background: var(--prism-brand-soft); border-color: #c7d2fe; }
+
+    .mainline-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .mainline-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 14px 15px;
+      border-radius: 10px;
+      border: 1px solid var(--prism-border);
+      background: var(--prism-paper);
+      text-decoration: none;
+      color: inherit;
+      transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .mainline-card:hover {
+      border-color: var(--prism-brand);
+      box-shadow: 0 6px 18px rgba(59, 91, 219, 0.08);
+      transform: translateY(-1px);
+    }
+
+    .mainline-card.is-core {
+      border-color: #c7d2fe;
+      background: linear-gradient(180deg, #f8faff 0%, #ffffff 100%);
+    }
+
+    .mainline-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .subq-tag {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--prism-soft);
+      color: var(--prism-ink-body);
+    }
+
+    .priority-tag {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+    }
+
+    .priority-tag.brief { background: var(--prism-success-soft); color: var(--prism-success); }
+    .priority-tag.critical { background: var(--prism-error-soft); color: var(--prism-error); }
+    .priority-tag.tiered { background: var(--prism-amber-soft); color: var(--prism-amber); }
+
+    .mainline-metric {
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--prism-brand);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+      margin-top: 4px;
+    }
+
+    .mainline-metric small {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--prism-muted);
+      margin-left: 4px;
+    }
+
+    .mainline-card h4 {
+      margin: 4px 0;
+      font-size: 14.5px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+      line-height: 1.4;
+    }
+
+    .mainline-card p {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--prism-muted);
+    }
+
+    .mainline-foot {
+      padding-top: 8px;
+      border-top: 1px dashed var(--prism-line);
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--prism-brand);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .cohort-baseline-note {
+      margin: 10px 0 0;
+      font-size: 12.5px;
+      color: var(--prism-muted);
+    }
+
+    /* 第二章：原题题干 + 纯装置题图 / 转写官方评分标准 + 增强运动仿真台 */
+    .question-sources-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .question-copy-card {
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      padding: 15px 17px;
+      background: var(--prism-soft);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .question-copy-card h3 {
+      margin: 0 0 10px;
+      font-size: 15.5px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+    }
+
+    .question-stem {
+      font-size: 14.5px;
+      line-height: 1.78;
+      color: var(--prism-ink-body);
+    }
+
+    .question-stem p { margin: 0 0 8px; }
+    .question-stem p:last-child { margin-bottom: 0; }
+
+    .length-guard-bar {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--prism-line-strong);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .length-chip {
+      font-size: 12.5px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid var(--prism-border);
+      color: var(--prism-graphite);
+      font-weight: 600;
+    }
+
+    .scan-tab-card {
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .scan-tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .scan-tab-btn {
+      flex: 1;
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--prism-border);
+      background: var(--prism-soft);
+      color: var(--prism-muted);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .scan-tab-btn.active {
+      background: var(--prism-brand-soft);
+      border-color: #c7d2fe;
+      color: var(--prism-brand);
+    }
+
+    .diagram-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .diagram-frame {
+      flex: 1;
+      border-radius: 8px;
+      border: 1px solid var(--prism-line);
+      background: #ffffff;
+      padding: 10px;
+      display: grid;
+      place-items: center;
+      cursor: zoom-in;
+      transition: border-color 0.15s ease;
+    }
+
+    .diagram-frame:hover {
+      border-color: #93a7f5;
+    }
+
+    .diagram-frame img {
+      display: block;
+      width: 100%;
+      max-height: 270px;
+      height: auto;
+      object-fit: contain;
+    }
+
+    /* 转写后的官方参考解答与评分标准 */
+    .rubric-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rubric-panel.active { display: flex; }
+
+    .rubric-answer-strip {
+      padding: 7px 11px;
+      border-radius: 7px;
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .rubric-scroll {
+      max-height: 315px;
+      overflow-y: auto;
+      padding-right: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rubric-q-block {
+      border: 1px solid var(--prism-line);
+      border-radius: 8px;
+      padding: 9px 11px;
+      background: var(--prism-soft);
+    }
+
+    .rubric-q-title {
+      font-size: 12.5px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .rubric-step-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 3px 0;
+      font-size: 13px;
+      line-height: 1.65;
+      border-top: 1px dashed rgba(15, 23, 42, 0.06);
+    }
+
+    .rubric-step-line:first-of-type { border-top: 0; }
+
+    .rubric-pts {
+      flex-shrink: 0;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--prism-brand);
+      background: #fff;
+      border: 1px solid #c7d2fe;
+      border-radius: 5px;
+      padding: 0 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .scan-caption {
+      font-size: 12px;
+      color: var(--prism-muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 2px;
+    }
+
+    /* 物理仿真实验室（章内联 + 居中弹出模态框复用一套渲染内核） */
+    .motion-lab {
+      margin-top: 18px;
+      padding: 16px 18px;
+      border: 1px solid var(--prism-border);
+      border-radius: 11px;
+      background: #fff;
+    }
+
+    .motion-lab-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      margin-bottom: 12px;
+    }
+
+    .motion-lab-head h3 {
+      margin: 0 0 2px;
+      font-size: 16px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+    }
+
+    .motion-lab-head p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--prism-muted);
+    }
+
+    .motion-presets, .motion-controls, .motion-landmarks {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .motion-lab button, .motion-modal-dialog button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 11px;
+      min-height: 31px;
+      border: 1px solid var(--prism-border);
+      border-radius: 7px;
+      background: #fff;
+      color: var(--prism-ink-body);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 650;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+
+    .motion-lab button[aria-pressed="true"],
+    .motion-lab button:hover,
+    .motion-modal-dialog button[aria-pressed="true"],
+    .motion-modal-dialog button:hover {
+      background: var(--prism-brand-soft);
+      border-color: #93a7f5;
+      color: var(--prism-brand);
+    }
+
+    /* 双栏仿真画布：主装置图 + 伴随动态曲线 */
+    .sim-stage-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(265px, 1fr);
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    .sim-canvas-card {
+      border: 1px solid var(--prism-line);
+      border-radius: 9px;
+      background: #f6f8fc;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sim-canvas-card canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .sim-graph-card {
+      border: 1px solid var(--prism-border);
+      border-radius: 9px;
+      background: #fbfcfe;
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .sim-graph-tabs {
+      display: flex;
+      gap: 5px;
+    }
+
+    .sim-graph-tabs button {
+      flex: 1;
+      justify-content: center;
+      min-height: 27px;
+      padding: 3px 6px;
+      font-size: 12px;
+    }
+
+    .sim-graph-card canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 6px;
+      background: #ffffff;
+      border: 1px solid var(--prism-line);
+    }
+
+    .sim-graph-hint {
+      font-size: 12px;
+      color: var(--prism-muted);
+      line-height: 1.45;
+    }
+
+    .motion-controls { margin-top: 10px; }
+    .motion-landmarks { margin-top: 8px; }
+
+    .motion-slider, .motion-speed {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--prism-muted);
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .motion-slider { flex: 1 1 220px; }
+    .motion-speed { margin-top: 10px; }
+    .motion-slider input, .motion-speed input {
+      flex: 1;
+      min-width: 70px;
+      accent-color: var(--prism-brand);
+    }
+
+    .motion-speed output {
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      color: var(--prism-brand);
+      font-size: 15px;
+      font-weight: 800;
+      min-width: 78px;
+      text-align: right;
+    }
+
+    /* 6 格高显眼实时动态物理参数仪表盘 */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 9px;
+      margin-top: 12px;
+    }
+
+    .tele-card {
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--prism-border);
+      background: var(--prism-soft);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .tele-card.is-live-active {
+      border-color: #93a7f5;
+      background: #f3f6ff;
+    }
+
+    .tele-card.is-optimal-hit {
+      border-color: #6ee7b7;
+      background: #ecfdf5;
+    }
+
+    .tele-label {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--prism-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .tele-badge {
+      font-size: 11px;
+      font-weight: 750;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #fff;
+      color: var(--prism-brand);
+      border: 1px solid #c7d2fe;
+    }
+
+    .tele-card.is-optimal-hit .tele-badge {
+      background: var(--prism-success);
+      color: #fff;
+      border-color: var(--prism-success);
+    }
+
+    .tele-value {
+      margin-top: 3px;
+      font-family: var(--font-display);
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--prism-graphite);
+      line-height: 1.25;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tele-sub {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--prism-muted);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.4;
+    }
+
+    /* 第三章：逐问卷面实证与课堂引回 */
+    .subq-section {
+      margin-top: 22px;
+      padding: 18px 20px;
+      border: 1px solid var(--prism-border);
+      border-radius: 12px;
+      background: #fff;
+      scroll-margin-top: 72px;
+    }
+
+    .subq-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--prism-line);
+    }
+
+    .subq-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .subq-badge {
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-size: 12.5px;
+      font-weight: 750;
+    }
+
+    .subq-head h3 {
+      margin: 0;
+      font-size: 16.5px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+    }
+
+    .subq-stats {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--prism-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .subq-stats strong { color: var(--prism-graphite); font-weight: 750; }
+    .subq-stats strong.low { color: var(--prism-error); }
+    .subq-stats strong.mid { color: var(--prism-amber); }
+
+    .step-table-wrap { margin-top: 14px; }
+
+    .subblock-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .subblock-head strong { font-size: 13.5px; font-weight: 750; color: var(--prism-graphite); }
+    .subblock-head span { font-size: 12px; color: var(--prism-muted); }
+
+    .step-table {
+      border: 1px solid var(--prism-border);
+      border-radius: 9px;
+      overflow: hidden;
+    }
+
+    .step-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.7fr) minmax(130px, 1fr) 82px;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--prism-line);
+      font-size: 13px;
+    }
+
+    .step-row:last-child { border-bottom: 0; }
+    .step-row.is-bottleneck { background: #fff9f9; }
+
+    .step-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      font-weight: 600;
+      color: var(--prism-graphite);
+    }
+
+    .bottleneck-pill {
+      font-style: normal;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--prism-error-soft);
+      color: var(--prism-error);
+    }
+
+    .step-bar-track {
+      height: 7px;
+      border-radius: 999px;
+      background: #e6ecf5;
+      overflow: hidden;
+    }
+
+    .step-bar-fill {
+      display: block;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--prism-brand);
+    }
+
+    .step-row.is-bottleneck .step-bar-fill { background: var(--prism-error); }
+
+    .step-rate {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+    }
+
+    .step-rate strong { display: block; font-size: 13.5px; color: var(--prism-graphite); }
+    .step-row.is-bottleneck .step-rate strong { color: var(--prism-error); }
+    .step-rate span { font-size: 11.5px; color: var(--prism-muted); }
+
+    /* 实证卡片 */
+    .finding-card {
+      margin-top: 14px;
+      padding: 16px 17px;
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      background: var(--prism-paper);
+    }
+
+    .finding-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px 14px;
+      margin-bottom: 8px;
+    }
+
+    .finding-card-head h4 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+      line-height: 1.4;
+    }
+
+    .finding-count-badge {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--prism-brand);
+      background: var(--prism-brand-soft);
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .finding-count-badge.warn { background: var(--prism-amber-soft); color: var(--prism-amber); }
+    .finding-count-badge.crit { background: var(--prism-error-soft); color: var(--prism-error); }
+
+    .finding-summary {
+      margin: 0 0 12px;
+      font-size: 14.5px;
+      line-height: 1.72;
+      color: var(--prism-ink-body);
+    }
+
+    /* 比例自适应学生手写切片布局（彻底消除右侧大白块与文字遮挡） */
+    .papers-grid {
+      display: grid;
+      gap: 12px;
+      margin: 12px 0;
+    }
+
+    .papers-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .papers-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+    .paper-item {
+      border: 1px solid var(--prism-border);
+      border-radius: 9px;
+      padding: 11px 12px;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    /* 竖图/近方图（如 296x341、418x351）采用左图右文子栅格，图占满自身列宽、零留白 */
+    .paper-portrait-body {
+      display: grid;
+      grid-template-columns: 152px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+
+    .paper-portrait-body.wider {
+      grid-template-columns: 178px minmax(0, 1fr);
+    }
+
+    .paper-portrait-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    /* 单样本主卡（实证 2.2 与 3.2）按图片自身横纵比动态配比 */
+    .paper-single-split {
+      display: grid;
+      gap: 14px;
+      border: 1px solid var(--prism-border);
+      border-radius: 9px;
+      padding: 12px;
+      background: #fff;
+      margin: 12px 0;
+      align-items: start;
+    }
+
+    .paper-single-split.portrait-left {
+      grid-template-columns: 205px minmax(0, 1fr);
+    }
+
+    .paper-single-split.landscape-left {
+      grid-template-columns: minmax(275px, 1.05fr) minmax(0, 1.25fr);
+    }
+
+    .paper-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .paper-label {
+      font-size: 12.5px;
+      font-weight: 750;
+      color: var(--prism-brand);
+    }
+
+    .paper-tag {
+      font-size: 11.5px;
+      font-weight: 650;
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: var(--prism-soft);
+      color: var(--prism-muted);
+    }
+
+    .paper-tag.err { background: var(--prism-error-soft); color: var(--prism-error); }
+    .paper-tag.ok { background: var(--prism-success-soft); color: var(--prism-success); }
+
+    .paper-thumb-btn {
+      display: block;
+      width: 100%;
+      padding: 4px;
+      border: 1px solid var(--prism-line);
+      border-radius: 7px;
+      background: #ffffff;
+      overflow: hidden;
+      cursor: zoom-in;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .paper-thumb-btn:hover {
+      border-color: var(--prism-brand);
+      box-shadow: 0 4px 12px rgba(59, 91, 219, 0.12);
+    }
+
+    .paper-thumb-btn img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 225px;
+      object-fit: contain;
+      object-position: center;
+      background: #ffffff;
+    }
+
+    .paper-quote {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--prism-graphite);
+      padding: 5px 9px;
+      border-radius: 6px;
+      background: var(--prism-soft);
+      overflow-x: auto;
+    }
+
+    .paper-meaning {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.62;
+      color: var(--prism-ink-body);
+    }
+
+    .misconception-strip {
+      border: 1px solid var(--prism-border);
+      border-radius: 8px;
+      background: var(--prism-soft);
+      padding: 11px 13px;
+    }
+
+    .misconception-strip h5 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+    }
+
+    .misconception-rows { display: grid; gap: 6px; }
+
+    .misconception-row {
+      display: grid;
+      grid-template-columns: 64px 50px minmax(0, 1fr);
+      gap: 8px;
+      align-items: baseline;
+      font-size: 13px;
+      padding: 6px 9px;
+      border-radius: 6px;
+      background: #fff;
+      border: 1px solid var(--prism-line);
+    }
+
+    .misconception-row strong { color: var(--prism-error); font-variant-numeric: tabular-nums; }
+    .misconception-row span.cnt { color: var(--prism-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+    /* 板书与追问区 */
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+      padding: 13px 14px;
+      border-radius: 9px;
+      background: var(--prism-soft);
+      border: 1px solid var(--prism-border);
+    }
+
+    .board-col h5 {
+      margin: 0 0 5px;
+      font-size: 12.5px;
+      font-weight: 750;
+      color: var(--prism-brand);
+    }
+
+    .board-col p {
+      margin: 0;
+      font-size: 13.8px;
+      line-height: 1.72;
+      color: var(--prism-ink-body);
+    }
+
+    .board-col p + p { margin-top: 5px; }
+
+    .inline-motion-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 9px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      border: 1px solid #c7d2fe;
+      background: #fff;
+      color: var(--prism-brand);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .inline-motion-trigger:hover {
+      background: var(--prism-brand);
+      border-color: var(--prism-brand);
+      color: #fff;
+    }
+
+    /* 第四章：靶向变式微练 */
+    .variants-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .variants-stack { display: grid; gap: 14px; margin-top: 14px; }
+
+    .variant-card {
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      background: #fff;
+    }
+
+    .variant-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .variant-title-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .variant-pill {
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: var(--prism-brand-soft);
+      color: var(--prism-brand);
+      font-size: 12px;
+      font-weight: 750;
+    }
+
+    .variant-head h4 { margin: 0; font-size: 15px; font-weight: 750; color: var(--prism-graphite); }
+    .variant-target { font-size: 12.5px; color: var(--prism-muted); margin-bottom: 8px; }
+    .variant-problem { font-size: 14.5px; line-height: 1.75; color: var(--prism-ink-body); }
+
+    .variant-solution {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--prism-soft);
+      border: 1px solid var(--prism-border);
+      display: none;
+    }
+
+    .variant-solution.open { display: block; }
+    .variant-solution strong { font-size: 12.5px; color: var(--prism-brand); display: block; margin-bottom: 3px; }
+    .variant-solution p { margin: 0 0 8px; font-size: 14px; line-height: 1.7; }
+    .variant-solution p:last-child { margin-bottom: 0; }
+
+    /* 鼠标悬停自动放大预览（带高斯模糊遮罩，精确对齐 desktop.css） */
+    .analytics-evidence-preview {
+      position: fixed;
+      inset: 0;
+      z-index: 95;
+      display: none;
+      place-items: center;
+      pointer-events: none;
+    }
+
+    .analytics-evidence-preview.open { display: grid; }
+
+    .analytics-evidence-preview::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.24);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      animation: preview-blur-in 170ms ease-out both;
+    }
+
+    .analytics-evidence-preview-card {
+      position: relative;
+      width: min(820px, calc(100vw - 48px));
+      padding: 14px;
+      border: 1px solid #dbe4f3;
+      border-radius: 13px;
+      background: #fff;
+      color: var(--prism-graphite);
+      box-shadow: 0 20px 58px rgba(15, 23, 42, 0.28);
+      animation: preview-scale-in 170ms ease-out both;
+    }
+
+    .analytics-evidence-preview-image {
+      display: grid;
+      place-items: center;
+      height: min(500px, calc(100vh - 130px));
+      overflow: hidden;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid var(--prism-line);
+    }
+
+    .analytics-evidence-preview-image img {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+    }
+
+    .analytics-evidence-preview-caption {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 2px 0;
+      font-size: 13.5px;
+    }
+
+    .analytics-evidence-preview-caption strong { color: var(--prism-brand); }
+    .analytics-evidence-preview-caption span { color: var(--prism-ink-body); font-weight: 650; }
+
+    @keyframes preview-blur-in { from { opacity: 0; backdrop-filter: blur(0); } }
+    @keyframes preview-scale-in { from { opacity: 0; transform: scale(0.96); } }
+
+    /* 通用居中模态框（中央物理动画弹窗 + 课堂手写投屏 + 5分钟限时测） */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.56);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      z-index: 80;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal-dialog {
+      width: min(1040px, 100%);
+      max-height: 92vh;
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.34);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .motion-modal-dialog {
+      width: min(1100px, calc(100vw - 36px));
+      max-height: 93vh;
+    }
+
+    .modal-head {
+      padding: 13px 20px;
+      border-bottom: 1px solid var(--prism-line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .modal-head h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 750;
+      color: var(--prism-graphite);
+    }
+
+    .modal-body {
+      padding: 16px 20px;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .projector-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+
+    .projector-img-box {
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      background: #f8fafc;
+      padding: 10px;
+      text-align: center;
+    }
+
+    .projector-img-box img {
+      max-width: 100%;
+      max-height: 54vh;
+      object-fit: contain;
+    }
+
+    .projector-notes { display: flex; flex-direction: column; gap: 12px; }
+
+    .projector-note-box {
+      padding: 12px 14px;
+      border-radius: 9px;
+      background: var(--prism-soft);
+      border: 1px solid var(--prism-border);
+    }
+
+    .projector-note-box strong {
+      display: block;
+      font-size: 12px;
+      color: var(--prism-brand);
+      margin-bottom: 4px;
+    }
+
+    .projector-footer {
+      padding: 12px 20px;
+      border-top: 1px solid var(--prism-line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--prism-soft);
+    }
+
+    .timer-display {
+      font-family: var(--font-display);
+      font-size: 32px;
+      font-weight: 800;
+      color: var(--prism-brand);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .quiz-projector-card {
+      padding: 18px 20px;
+      border: 1px solid var(--prism-border);
+      border-radius: 10px;
+      background: var(--prism-soft);
+      margin-bottom: 14px;
+    }
+
+    .quiz-projector-card h4 { margin: 0 0 8px; font-size: 17px; color: var(--prism-graphite); }
+    .quiz-projector-card p { margin: 0; font-size: 17px; line-height: 1.85; }
+
+    @media (max-width: 1120px) {
+      .workspace-shell { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+      .handout-sidebar { display: none; }
+      .narrow-toc { display: flex; }
+      .mainline-grid, .question-sources-grid, .board-grid, .papers-grid.cols-3, .projector-layout, .sim-stage-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .pacing-ribbon { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 760px) {
+      .handout-document { padding: 18px; }
+      .stat-ledger, .dist-detail-grid, .papers-grid.cols-2, .paper-single-split, .paper-portrait-body, .telemetry-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .stat-ledger > div { border-right: 0; border-bottom: 1px solid var(--prism-line); padding: 9px 0; }
+      .step-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+      .step-rate { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-topbar">
+    <div class="topbar-brand">
+      <div class="brand-mark">衡</div>
+      <div class="topbar-title-group">
+        <strong>衡准 · 学情与讲评台</strong>
+        <span>2026 届高三物理力学综合讲评</span>
+      </div>
+    </div>
+    <div class="topbar-status-pills">
+      <span class="demo-pill">高三物理 · 94 份有效卷</span>
+      <span class="demo-pill neutral tabular">2026-11-21</span>
+    </div>
+  </header>
+
+  <main class="workspace-shell">
+    <!-- 左侧同步目录栏 -->
+    <aside class="handout-sidebar" aria-label="讲义目录与讲课工具">
+      <nav class="sidebar-card" aria-label="本篇讲义目录">
+        <div class="sidebar-head">
+          <strong>本篇讲义目录</strong>
+          <span>快速定位章节</span>
+        </div>
+        <ul class="toc-list">
+          <li><a class="toc-link active" href="#sec-overview" data-spy="sec-overview">一、学情定调与三处讲评主线</a></li>
+          <li><a class="toc-link" href="#sec-question" data-spy="sec-question">二、原题装置与运动演示</a></li>
+          <li>
+            <a class="toc-link" href="#sec-subquestions" data-spy="sec-subquestions">三、逐问卷面实证与课堂引回</a>
+            <ul class="toc-sublist">
+              <li><a class="toc-sublink" href="#subq-1">(1) 悬绳摆动与拉力 <span class="rate-badge mid">58.5%</span></a></li>
+              <li><a class="toc-sublink" href="#subq-2">(2) 传送带与电机功 <span class="rate-badge low">27.7%</span></a></li>
+              <li><a class="toc-sublink" href="#subq-3">(3) 平抛圆弧极值 <span class="rate-badge low">9.1%</span></a></li>
+            </ul>
+          </li>
+          <li><a class="toc-link" href="#sec-variants" data-spy="sec-variants">四、当堂 5 分钟靶向巩固微练</a></li>
+        </ul>
+      </nav>
+
+      <div class="sidebar-card">
+        <div class="sidebar-head">
+          <strong>课堂随手工具</strong>
+          <span>中央投屏演示</span>
+        </div>
+        <div class="sidebar-quick-actions">
+          <button type="button" class="sidebar-tool-btn" id="sidebarOpenMotionBtn">
+            <span>中央打开运动仿真</span>
+            <span class="meta">含实时仪表盘</span>
+          </button>
+          <button type="button" class="sidebar-tool-btn" id="sidebarOpenProjectorBtn">
+            <span>投屏学生手写切片</span>
+            <span class="meta">11 张</span>
+          </button>
+          <button type="button" class="sidebar-tool-btn" id="sidebarOpenQuizBtn">
+            <span>全屏当堂 5 分钟微测</span>
+            <span class="meta">含倒计时</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主文档 -->
+    <div>
+      <nav class="narrow-toc" aria-label="章节快捷跳转">
+        <a href="#sec-overview">一、定调主线</a>
+        <a href="#sec-question">二、原题动画</a>
+        <a href="#sec-subquestions">三、逐问实证</a>
+        <a href="#sec-variants">四、当堂微练</a>
+      </nav>
+
+      <article class="handout-document">
+        <!-- 报头 -->
+        <header class="handout-masthead">
+          <div class="masthead-top-row">
+            <div class="handout-eyebrow">
+              <span class="pill-brand">物理多问推导解答大题</span>
+              <span>·</span>
+              <span>高三力学三阶段综合 · 匿名脱敏手写切片已就绪</span>
+            </div>
+
+            <div class="masthead-actions">
+              <div class="version-popover-wrap">
+                <button type="button" class="btn-secondary" id="versionMenuBtn" aria-expanded="false">
+                  <span id="versionLabelText">卷面证据讲评（新版）</span>
+                  <span>▾</span>
+                </button>
+                <div class="version-popover-menu" id="versionPopover">
+                  <button type="button" class="version-option active" data-ver="卷面证据讲评（新版）">
+                    <strong>卷面证据讲评（新版） <span>当前</span></strong>
+                    <span>全班 94 份统一分母 · 一线教研表述</span>
+                  </button>
+                  <button type="button" class="version-option" data-ver="深度教案版 · 11/20 19:09">
+                    <strong>深度教案版 · 11/20 19:09</strong>
+                    <span>常规教案归档版本</span>
+                  </button>
+                </div>
+              </div>
+
+              <button type="button" class="btn-primary" id="openProjectorTopBtn">
+                课堂投屏（11 张手写切片）
+              </button>
+            </div>
+          </div>
+
+          <h1 class="doc-title">高三物理解答题：悬绳摆动、传送带传动与平抛落圆弧综合问题</h1>
+
+          <div class="stat-ledger">
+            <div>
+              <span>实测有效样本</span>
+              <strong class="tabular">94 份</strong>
+              <small>满分 3 人（3.2%）· 最高 20 分</small>
+            </div>
+            <div>
+              <span>平均分 / 满分</span>
+              <strong class="tabular">6.09 / 20 分</strong>
+              <small>中位数 6 分 · 标准差 5.77</small>
+            </div>
+            <div>
+              <span>全批得分率 · 区分度</span>
+              <strong class="tabular">30.4% · 高难综合</strong>
+              <small class="tone-good">区分度 D = 0.70（优良 ≥ 0.40）</small>
+            </div>
+            <div>
+              <span>零分与弃答构成</span>
+              <strong class="tabular">空白 30 · 动笔零分 1</strong>
+              <small>第(3)问单问空白 67 份（71.3%）</small>
+            </div>
+          </div>
+
+          <details class="dist-drawer">
+            <summary>
+              <div class="band-bar" aria-label="分数段占比">
+                <i class="excellent" style="width: 5%"></i>
+                <i class="good" style="width: 3%"></i>
+                <i class="pass" style="width: 15%"></i>
+                <i class="weak" style="width: 77%"></i>
+              </div>
+              <div class="band-inline">
+                <span class="excellent">优秀 5%</span> · 良好 3% · 及格 15% · <span class="weak">待强化 77%</span>
+              </div>
+              <span class="drawer-toggle">展开分数段分布明细 ▾</span>
+            </summary>
+            <div class="dist-detail-grid">
+              <div class="dist-detail-item"><span>优秀（17–20 分）</span><strong>5%（含满分 3 人）</strong></div>
+              <div class="dist-detail-item"><span>良好（14–16 分）</span><strong>3%</strong></div>
+              <div class="dist-detail-item"><span>及格（12–13 分）</span><strong>15%</strong></div>
+              <div class="dist-detail-item"><span>待强化（0–11 分）</span><strong>77%（含整卷空白 30 份）</strong></div>
+            </div>
+          </details>
+        </header>
+
+        <!-- 一、学情定调与三处讲评主线 -->
+        <section id="sec-overview" class="handout-chapter">
+          <div class="chapter-head">
+            <h2><span class="chapter-num">01</span> 一、学情定调与三处讲评主线</h2>
+            <span class="chapter-head-note">以下比例统一以全班 94 份有效卷为基准</span>
+          </div>
+
+          <div class="lead-conclusion-box">
+            <p>
+              <strong>全班呈明显的“逐问断崖”分化（58.5% → 27.7% → 9.1%）：</strong>
+              整卷共 30 人一字未动，第(3)问留白高达 67 人，空白弃答吞掉了全批七成以上的失分；已动笔群体则集中折损在「第(2)问电动机做功的位移对象」与「第(3)问圆弧勾股约束及双变量消元」。
+            </p>
+            <p>
+              <strong>课堂主策略（建议 20 分钟）：</strong>
+              第(1)问 3 分钟快速清雷；第(2)问花 8 分钟用“传送带位移 vs 系统能量账本”双视角打透共速分段与 4 类错算；第(3)问花 9 分钟先为中游生兜底“平抛两式 + 圆弧勾股 = 稳拿 3 分”，再为冲击高分生打通 $t_1^2$ 消元求极值。
+            </p>
+          </div>
+
+          <div class="pacing-ribbon" aria-label="20分钟讲评节奏">
+            <a class="pacing-seg" href="#subq-1"><strong>第(1)问 快速清雷</strong><span>3 min</span></a>
+            <a class="pacing-seg focus" href="#subq-2"><strong>第(2)问 核心攻坚 · 电机功对象与共速</strong><span>8 min</span></a>
+            <a class="pacing-seg" href="#subq-3"><strong>第(3)问 保底 3 分 + 消元求极值</strong><span>9 min</span></a>
+          </div>
+
+          <div class="mainline-grid">
+            <a class="mainline-card" href="#subq-1">
+              <div>
+                <div class="mainline-card-top">
+                  <span class="subq-tag">第(1)问 · 轻度清雷</span>
+                  <span class="priority-tag brief">约 3 分钟</span>
+                </div>
+                <div class="mainline-metric">49/94 人满分 <small>得分率 58.5%</small></div>
+                <h4>最低点向心力漏重力 &amp; 长度符号混用</h4>
+                <p>5 人列向心力方程时漏掉重力或误代平衡式，4 人将悬绳长 $d$ 混写成圆弧半径 $R$ 或带长 $L$；另有典型错把动能写成向心式并污染下一问。</p>
+              </div>
+              <div class="mainline-foot"><span>看样本 #013 / #024 / #028 实证</span><span>↓</span></div>
+            </a>
+
+            <a class="mainline-card is-core" href="#subq-2">
+              <div>
+                <div class="mainline-card-top">
+                  <span class="subq-tag">第(2)问 · 核心卡点</span>
+                  <span class="priority-tag critical">约 8 分钟</span>
+                </div>
+                <div class="mainline-metric">19/94 人满分 <small>得分率 27.7%</small></div>
+                <h4>共速分段断档 &amp; 电机功位移对象错位</h4>
+                <p>32 人列对加速位移式，但仅 22 人完成 $5\text{ m}&lt;6\text{ m}$ 共速判断；17 人写错电机做功公式，把物块位移、相对位移或全长当成皮带位移。</p>
+              </div>
+              <div class="mainline-foot"><span>看 30 J / 18 J / 36 J / 60 J 对账</span><span>↓</span></div>
+            </a>
+
+            <a class="mainline-card" href="#subq-3">
+              <div>
+                <div class="mainline-card-top">
+                  <span class="subq-tag">第(3)问 · 分层抢分</span>
+                  <span class="priority-tag tiered">约 9 分钟</span>
+                </div>
+                <div class="mainline-metric">4/94 人满分 <small>得分率 9.1%</small></div>
+                <h4>七成弃答保底不足 &amp; 圆弧消元求极值受阻</h4>
+                <p>67 人整问留白，20 人写到中途停笔：仅 9 人写对勾股约束 $x^2+y^2=R^2$，写出动能式后多卡在消去 $v_0$ 或误猜 $v_x=v_y$。</p>
+              </div>
+              <div class="mainline-foot"><span>看样本 #074 / #019 / #001 突破法</span><span>↓</span></div>
+            </a>
+          </div>
+          <p class="cohort-baseline-note">注：全篇所有达标率均以全班 94 份有效答卷为分母（包含整卷/整问空白卷），确保各步骤与各小问之间可直接横向对比。</p>
+        </section>
+
+        <!-- 二、原题装置与运动演示 -->
+        <section id="sec-question" class="handout-chapter">
+          <div class="chapter-head">
+            <h2><span class="chapter-num">02</span> 二、原题装置与运动演示</h2>
+            <span class="chapter-head-note">右侧仅保留纯装置题图，官方评分细则已转写为结构化公式</span>
+          </div>
+
+          <div class="question-sources-grid">
+            <div class="question-copy-card">
+              <div>
+                <h3>原题题干（第 11 题 · 20 分）</h3>
+                <div class="question-stem">
+                  <p>如图所示，长度 $L=6\text{ m}$ 的水平传送带 $BC$ 顺时针匀速转动，在距离传送带左端 $B$ 点正上方 $d=1\text{ m}$ 处的 $O$ 点用细线悬挂质量 $m=1\text{ kg}$ 的小物块。细线处于竖直时，小物块刚好位于 $B$ 点，传送带右侧 $DE$ 为竖直面内半径 $R=4\sqrt{3}\text{ m}$ 的四分之一圆弧，$D$ 点在 $C$ 点正下方，$E$ 点与 $C$ 在同一水平面上。现将小物块从 $A$ 点（细线伸直且与竖直方向夹角 $\theta=37^\circ$）由静止释放，小物块运动到最低点时细线恰好断裂，之后小物块从 $B$ 点滑上传送带。已知物块与传送带间的动摩擦因数 $\mu=0.6$，重力加速度 $g$ 取 $10\text{ m/s}^2$，$\sin 37^\circ=0.6$，$\cos 37^\circ=0.8$，不计空气阻力。</p>
+                  <p><strong>(1)</strong> 求细线能承受的最大拉力 $F$；（6 分）</p>
+                  <p><strong>(2)</strong> 若传送带速度 $v=8\text{ m/s}$，求物块经过传送带过程中电动机多做的功 $W$；（7 分）</p>
+                  <p><strong>(3)</strong> 若传送带速度可调，当传送带的速度调为多少时，小物块落到圆弧上有最小动能。（7 分）</p>
+                </div>
+              </div>
+              <div class="length-guard-bar" aria-label="三长度专有符号防混对照">
+                <span class="length-chip">摆线半径 $d = 1\text{ m}$</span>
+                <span class="length-chip">传送带长 $L = 6\text{ m}$</span>
+                <span class="length-chip">右侧圆弧半径 $R = 4\sqrt{3}\text{ m}$</span>
+              </div>
+            </div>
+
+            <div class="scan-tab-card">
+              <div class="scan-tabs" role="tablist">
+                <button type="button" class="scan-tab-btn active" data-scan-tab="diagram">原题物理装置图</button>
+                <button type="button" class="scan-tab-btn" data-scan-tab="rubric">官方参考解答与评分标准</button>
+              </div>
+
+              <!-- Tab 1: 纯裁剪装置图（绝不再上整页带文字截图） -->
+              <div class="diagram-panel" id="tabDiagramPanel">
+                <div class="diagram-frame hover-zoom-target" id="diagramPreviewFrame" data-zoom-img="./question-diagram.png" data-zoom-title="原题物理装置图" data-zoom-quote="悬绳长度 $d=1\text{ m}$ · 传送带 $BC$ 长 $L=6\text{ m}$ · 圆弧半径 $R=4\sqrt{3}\text{ m}$">
+                  <img src="./question-diagram.png" alt="悬绳摆动、水平传送带与四分之一圆弧装置示意图" />
+                </div>
+                <div class="scan-caption">
+                  <span>悬绳摆动（$O,A,B$）＋ 传送带（$BC$）＋ 圆弧（$DE$）</span>
+                  <button type="button" class="btn-ghost" id="zoomDiagramBtn" style="min-height:26px;font-size:12px;">投屏原图</button>
+                </div>
+              </div>
+
+              <!-- Tab 2: 结构化转写官方参考解答与采分点 -->
+              <div class="rubric-panel" id="tabRubricPanel">
+                <div class="rubric-answer-strip">标准答案：(1) $14\text{ N}$　(2) $48\text{ J}$　(3) $2\sqrt{10}\text{ m/s}$</div>
+                <div class="rubric-scroll">
+                  <div class="rubric-q-block">
+                    <div class="rubric-q-title"><span>第(1)问 · 悬绳下摆与最大拉力</span><span>共 6 分</span></div>
+                    <div class="rubric-step-line"><span>$A\to B$ 动能定理：$mgd(1-\cos 37^\circ)=\frac{1}{2}mv_B^2$</span><span class="rubric-pts">2 分</span></div>
+                    <div class="rubric-step-line"><span>解得最低点速度：$v_B = 2\text{ m/s}$</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>最低点牛顿第二定律：$F - mg = m\frac{v_B^2}{d}$</span><span class="rubric-pts">2 分</span></div>
+                    <div class="rubric-step-line"><span>解得最大拉力：$F = 14\text{ N}$</span><span class="rubric-pts">1 分</span></div>
+                  </div>
+                  <div class="rubric-q-block">
+                    <div class="rubric-q-title"><span>第(2)问 · 传送带分段与电机做功</span><span>共 7 分</span></div>
+                    <div class="rubric-step-line"><span>共速加速动能定理：$\mu mgx_1 = \frac{1}{2}mv^2 - \frac{1}{2}mv_B^2$</span><span class="rubric-pts">2 分</span></div>
+                    <div class="rubric-step-line"><span>解得 $x_1 = 5\text{ m} &lt; L = 6\text{ m}$（先加速后匀速）</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>匀加速时间：$t = \frac{v-v_B}{\mu g} = \frac{8-2}{0.6\times 10}\text{ s} = 1\text{ s}$</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>电机多做功公式：$W = \mu mgx_{\text{传}} = \mu mg \cdot vt$</span><span class="rubric-pts">2 分</span></div>
+                    <div class="rubric-step-line"><span>解得：$W = 48\text{ J}$</span><span class="rubric-pts">1 分</span></div>
+                  </div>
+                  <div class="rubric-q-block">
+                    <div class="rubric-q-title"><span>第(3)问 · 平抛落圆弧最小动能</span><span>共 7 分</span></div>
+                    <div class="rubric-step-line"><span>水平位移：$x = v_0 t_1$</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>竖直位移：$y = \frac{1}{2}gt_1^2$</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>圆弧落点几何关系：$R^2 = x^2 + y^2$</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>落点动能：$E_{\mathrm{k}} = \frac{1}{2}m(v_0^2 + g^2t_1^2) = \frac{1}{2}m\left(\frac{R^2}{t_1^2} + \frac{3}{4}g^2t_1^2\right)$</span><span class="rubric-pts">2 分</span></div>
+                    <div class="rubric-step-line"><span>均值取等：$\frac{R^2}{t_1^2} = \frac{3}{4}g^2t_1^2 \Rightarrow t_1 = \frac{2\sqrt{5}}{5}\text{ s}$ 时 $E_{\mathrm{k}}$ 最小</span><span class="rubric-pts">1 分</span></div>
+                    <div class="rubric-step-line"><span>最优带速：$v_0 = 2\sqrt{10}\text{ m/s}$（加速位移 $3\text{ m}&lt;6\text{ m}$ 可达）</span><span class="rubric-pts">1 分</span></div>
+                  </div>
+                </div>
+                <div class="scan-caption">
+                  <span>已按官方评分标准转写 · 含采分分值</span>
+                  <button type="button" class="btn-ghost" id="viewOfficialScanBtn" style="min-height:26px;font-size:12px;">查看官方原卷扫描图</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第二章内联交互运动模型（与中央弹出仿真弹窗共用同一渲染内核） -->
+          <div class="motion-lab" id="inlineMotionLab">
+            <div class="motion-lab-head">
+              <div>
+                <h3>交互运动演示与实时物理量监控</h3>
+                <p>实时绘制受力矢量、物块/皮带位移对照条、$v\text{-}t$ 面积与 $E_k(v)$ 极值曲线；下方所有讲评追问均可一键在屏幕中央弹出此控制台。</p>
+              </div>
+              <div class="motion-presets">
+                <button type="button" data-sim-preset="8">第(2)问 · 8 m/s</button>
+                <button type="button" data-sim-preset="10">未共速对照 · 10 m/s</button>
+                <button type="button" data-sim-preset="opt" aria-pressed="true">第(3)问 · 最优 $2\sqrt{10}\text{ m/s}$</button>
+                <button type="button" class="btn-secondary" id="popCenterSimBtn" style="min-height:31px;">⛶ 中央大屏演示</button>
+              </div>
+            </div>
+
+            <div class="sim-stage-grid">
+              <div class="sim-canvas-card">
+                <canvas id="inlineMainCanvas" width="760" height="400"></canvas>
+              </div>
+              <div class="sim-graph-card">
+                <div class="sim-graph-tabs">
+                  <button type="button" data-sim-graph="vt" aria-pressed="true">传送带 $v\text{-}t$ 面积</button>
+                  <button type="button" data-sim-graph="ek" aria-pressed="false">落点动能 $E_k(v)$ 曲线</button>
+                </div>
+                <canvas id="inlineGraphCanvas" width="440" height="270"></canvas>
+                <div class="sim-graph-hint" id="inlineGraphHint"></div>
+              </div>
+            </div>
+
+            <div class="motion-controls">
+              <button type="button" data-sim-play="inline">▶ 播放</button>
+              <button type="button" data-sim-reset="inline">↺ 重置</button>
+              <label class="motion-slider">
+                <span>时间进度</span>
+                <input type="range" data-sim-time="inline" min="0" max="2" step="any" value="0" />
+              </label>
+            </div>
+            <div class="motion-landmarks" data-sim-landmarks="inline"></div>
+
+            <label class="motion-speed">
+              <span>调节传送带速度 $v$</span>
+              <input type="range" data-sim-speed="inline" min="0.5" max="10" step="0.05" value="6.324555" />
+              <output data-sim-speed-out="inline">6.32 m/s</output>
+            </label>
+
+            <!-- 6 格高显眼实时动态物理参数仪表盘 -->
+            <div class="telemetry-grid" data-sim-telemetry="inline"></div>
+          </div>
+        </section>
+
+        <!-- 三、逐问卷面实证与课堂引回 -->
+        <section id="sec-subquestions" class="handout-chapter">
+          <div class="chapter-head">
+            <h2><span class="chapter-num">03</span> 三、逐问卷面实证与课堂引回</h2>
+            <span class="chapter-head-note">鼠标移至手写切片上自动高斯模糊放大预览；点击切片进入课堂投屏</span>
+          </div>
+
+          <!-- 第一问 -->
+          <section id="subq-1" class="subq-section">
+            <div class="subq-head">
+              <div class="subq-title-wrap">
+                <span class="subq-badge">第(1)问 · 6 分</span>
+                <h3>悬绳下摆与最低点最大拉力</h3>
+              </div>
+              <div class="subq-stats">
+                <span>均分 <strong>3.51 / 6</strong></span>
+                <span>得分率 <strong class="mid">58.5%</strong></span>
+                <span>满分 <strong>49</strong> · 部分 <strong>12</strong> · 空白 <strong>30</strong></span>
+              </div>
+            </div>
+
+            <div class="step-table-wrap">
+              <div class="subblock-head">
+                <strong>得分步骤达标表</strong>
+                <span>全班 94 份有效卷达标分布（30 人整问未动笔）</span>
+              </div>
+              <div class="step-table">
+                <div class="step-row">
+                  <div class="step-name">① $A \to B$ 下摆过程动能定理：$mgd(1-\cos 37^\circ)=\frac{1}{2}mv_B^2$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:60.6%"></span></div>
+                  <div class="step-rate"><strong>60.6%</strong><span>57 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">② 求得最低点速度：$v_B = 2\text{ m/s}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:56.4%"></span></div>
+                  <div class="step-rate"><strong>56.4%</strong><span>53 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">③ 最低点向心力方程：$F - mg = m\frac{v_B^2}{d}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:60.6%"></span></div>
+                  <div class="step-rate"><strong>60.6%</strong><span>57 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">④ 代数求得最大拉力：$F = 14\text{ N}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:52.1%"></span></div>
+                  <div class="step-rate"><strong>52.1%</strong><span>49 / 94</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 第(1)问 实证 1.1 -->
+            <article class="finding-card">
+              <div class="finding-card-head">
+                <h4>实证 1.1｜最低点受力漏掉重力，以及混用半径符号</h4>
+                <span class="finding-count-badge warn">漏重力/受力错 5 人 · 误代半径 $R/L$ 4 人</span>
+              </div>
+              <p class="finding-summary">
+                第(1)问最常见的两类硬伤，一是像<strong>样本 #013</strong> 那样算对了 $v_B=2\text{ m/s}$，却直接把绳拉力等同于向心力，漏掉竖直向下的重力项 $-mg$（算出 $4\text{ N}$）；二是像<strong>样本 #024</strong> 那样受力关系完全正确，却随手把悬线长 $d=1\text{ m}$ 错代成了右侧圆弧半径 $R$（另有学生混成带长 $L$）。
+              </p>
+
+              <div class="papers-grid cols-2">
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #013 · 径向方程漏重力</span>
+                    <span class="paper-tag err">算得 $F_m = 4\text{ N}$</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="013-1-3">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-013-1-3.webp" alt="样本013第一问手写切片" />
+                  </button>
+                  <div class="paper-quote">$F_m = m\frac{v_0^2}{d}$</div>
+                  <p class="paper-meaning">前一步已正确求得速度 $2\text{ m/s}$，此行把绳拉力单独当成向心力，漏减向下的重力 $mg$。</p>
+                </figure>
+
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #024 · 合力对但半径代错</span>
+                    <span class="paper-tag err">错代圆弧半径 $R$</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="024-1-3">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-024-1-3.webp" alt="样本024第一问手写切片" />
+                  </button>
+                  <div class="paper-quote">$\frac{mv^2}{R} = F - mg$</div>
+                  <p class="paper-meaning">径向合力关系 $F - mg$ 写对了，但第(1)问物块绕悬点 $O$ 摆动，半径应取悬线长 $d=1\text{ m}$，此时还没进入右侧圆弧 $R$。</p>
+                </figure>
+              </div>
+
+              <div class="board-grid">
+                <div class="board-col">
+                  <h5>板书规范示范</h5>
+                  <p>1. 摆动高度与半径仅对应悬线长 $d$：$mgd(1-\cos 37^\circ)=\frac{1}{2}mv_B^2 \Rightarrow v_B=2\text{ m/s}$。</p>
+                  <p>2. 最低点受力图（上拉 $F$、下重 $mg$）：$F - mg = m\frac{v_B^2}{d} \Rightarrow F = 10 + 4 = 14\text{ N}$。</p>
+                </div>
+                <div class="board-col">
+                  <h5>课堂一句话追问（极端反例法）</h5>
+                  <p>“如果物块此时静止挂在最低点（$v_B=0$），按 $F_m = m\frac{v_0^2}{d}$ 算出来拉力等于 $0$，绳子难道不受力吗？”——用 $v_B=0$ 退化检验，一秒唤醒漏掉的重力项。</p>
+                  <button type="button" class="inline-motion-trigger" data-sim-jump="B" data-sim-graph-mode="vt">▶ 居中演示：停在 B 点断绳瞬态（看拉力 $F=14.0\text{ N}$）</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- 第(1)→(2)问 跨问对照案例 -->
+            <article class="finding-card">
+              <div class="finding-card-head">
+                <h4>实证 1.2｜跨问对照：第(1)问算错速度，如何防止连累第(2)问？</h4>
+                <span class="finding-count-badge">双卷典型轨迹对照</span>
+              </div>
+              <p class="finding-summary">
+                <strong>样本 #028</strong> 在第(1)问错把动能 $\frac{1}{2}mv_B^2$ 写成向心式 $m\frac{v_B^2}{d}$（在 $d=1\text{ m}$ 时恰好差 2 倍，极易掩盖错式），算出 $v_B=\sqrt{2}\text{ m/s}$，并在第(2)问加速时间中继续代入 $\sqrt{2}$，导致两问连环丢分；而<strong>样本 #013</strong> 同样第(1)问只拿部分分，但入带速度 $v_0=2\text{ m/s}$ 算对了，第(2)问独立保持正确起点。
+              </p>
+
+              <div class="papers-grid cols-3">
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #028 · 第(1)问</span>
+                    <span class="paper-tag err">动能写成向心项</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="028-1-2">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-028-1-2.webp" alt="样本028第一问手写切片" />
+                  </button>
+                  <div class="paper-quote">$v_B = \sqrt{2}\text{ m/s}$</div>
+                  <p class="paper-meaning">列式 $mgd(1-\cos 37^\circ)=m\frac{v_B^2}{d}$，左边功（J）与右边力（N）量纲不统一。</p>
+                </figure>
+
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #028 · 第(2)问</span>
+                    <span class="paper-tag err">错速带入下一问</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="028-2-3">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-028-2-3.webp" alt="样本028第二问手写切片" />
+                  </button>
+                  <div class="paper-quote">$t = \frac{8-\sqrt{2}}{6}\text{ s}$</div>
+                  <p class="paper-meaning">继续沿用错误的 $\sqrt{2}\text{ m/s}$ 计算加速时间，导致第(2)问所有数值结果连环失分。</p>
+                </figure>
+
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #013 · 第(2)问对照</span>
+                    <span class="paper-tag ok">入带初速正确</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="013-1-2">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-013-1-2.webp" alt="样本013第二问手写切片" />
+                  </button>
+                  <div class="paper-quote">$v_0 = 2\text{ m/s}$</div>
+                  <p class="paper-meaning">虽然第(1)问拉力算错，但 $v_B=2\text{ m/s}$ 准确无误，没有把错误传进第(2)问。</p>
+                </figure>
+              </div>
+
+              <div class="board-grid">
+                <div class="board-col">
+                  <h5>板书自检锚点</h5>
+                  <p>第(1)问求出的 $v_B$ 是第(2)问的唯一入带接口。列完 $mgd(1-\cos 37^\circ)=\frac{1}{2}mv_B^2$ 后立刻做量纲口检：功对能量，切忌丢 $\frac{1}{2}$ 添分母 $d$。</p>
+                </div>
+                <div class="board-col">
+                  <h5>课堂两步追问</h5>
+                  <p>“并排看这两份第(2)问的加速时间式：哪一份必须先退回第(1)问重算初速度？算对 $v_B=2\text{ m/s}$ 后，第(2)问还差哪一道关键判定？”</p>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <!-- 第二问 -->
+          <section id="subq-2" class="subq-section">
+            <div class="subq-head">
+              <div class="subq-title-wrap">
+                <span class="subq-badge">第(2)问 · 7 分 · 整卷核心瓶颈</span>
+                <h3>水平传送带共速分段与电动机多做的功</h3>
+              </div>
+              <div class="subq-stats">
+                <span>均分 <strong>1.94 / 7</strong></span>
+                <span>得分率 <strong class="low">27.7%</strong></span>
+                <span>满分 <strong>19</strong> · 部分 <strong>23</strong> · 空白 <strong>39</strong></span>
+              </div>
+            </div>
+
+            <div class="step-table-wrap">
+              <div class="subblock-head">
+                <strong>得分步骤达标表</strong>
+                <span>全班 94 份有效卷：32 人会算加速位移，到“电机做功公式”净流失 9 人且 17 人明确写错</span>
+              </div>
+              <div class="step-table">
+                <div class="step-row">
+                  <div class="step-name">① 加速位移计算式：$x_1 = \frac{v^2 - v_B^2}{2\mu g}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:34.0%"></span></div>
+                  <div class="step-rate"><strong>34.0%</strong><span>32 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">② 加速位移结果及分段判断：$x_1 = 5\text{ m} &lt; L$（先加速后匀速）</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:23.4%"></span></div>
+                  <div class="step-rate"><strong>23.4%</strong><span>22 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">③ 加速时间计算：$t = \frac{v - v_B}{\mu g} = 1\text{ s}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:33.0%"></span></div>
+                  <div class="step-rate"><strong>33.0%</strong><span>31 / 94</span></div>
+                </div>
+                <div class="step-row is-bottleneck">
+                  <div class="step-name">④ 电动机多做功公式：$W = \mu mg \cdot vt$ <em class="bottleneck-pill">核心卡点 · 17人写错</em></div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:24.5%"></span></div>
+                  <div class="step-rate"><strong>24.5%</strong><span>23 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">⑤ 电动机多做功结果：$W = 48\text{ J}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:20.2%"></span></div>
+                  <div class="step-rate"><strong>20.2%</strong><span>19 / 94</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 第(2)问 实证 2.1（自适应左图右文排版，彻底消除下方窄图右侧空白） -->
+            <article class="finding-card">
+              <div class="finding-card-head">
+                <h4>实证 2.1｜算出加速位移后，必须先跟带长 $L=6\text{ m}$ 比大小</h4>
+                <span class="finding-count-badge warn">32 人列对位移式 → 仅 22 人完成分段判定</span>
+              </div>
+              <p class="finding-summary">
+                第(2)问有 32 人列出了加速位移公式，但中间有 8 人算错数值或直接把入带初速当成 $0$（如<strong>样本 #004</strong> 误算为 $x_1=3\text{ m}$），还有部分同学算出 $5\text{ m}$ 后直接默认全长都在加速。必须像<strong>样本 #017</strong> 第一步那样明确写出 $5\text{ m}&lt;6\text{ m}$，先确定“前 $5\text{ m}$ 滑动加速、后 $1\text{ m}$ 共速无摩擦”的分段边界。
+              </p>
+
+              <div class="papers-grid cols-2">
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #004 · 加速位移算错</span>
+                    <span class="paper-tag err">算成 $x_1 = 3\text{ m}$</span>
+                  </div>
+                  <div class="paper-portrait-body wider">
+                    <button type="button" class="paper-thumb-btn" data-projector-id="004-2-2">
+                      <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-004-2-2.webp" alt="样本004第二问手写切片" />
+                    </button>
+                    <div class="paper-portrait-meta">
+                      <div class="paper-quote">$x_1 = 3\text{ m}$</div>
+                      <p class="paper-meaning">速度平方差关系列对了，但 $\frac{64-4}{2\times 6}$ 算成了 $3\text{ m}$，错误位移紧接着带偏了后续做功。</p>
+                    </div>
+                  </div>
+                </figure>
+
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #017 · 正确的分段前置</span>
+                    <span class="paper-tag ok">写出 $5\text{ m}&lt;6\text{ m}$</span>
+                  </div>
+                  <div class="paper-portrait-body">
+                    <button type="button" class="paper-thumb-btn" data-projector-id="017-2-2">
+                      <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-017-2-2.webp" alt="样本017第二问分段切片" />
+                    </button>
+                    <div class="paper-portrait-meta">
+                      <div class="paper-quote">$5\text{ m} &lt; 6\text{ m}$</div>
+                      <p class="paper-meaning">先算出共速所需位移并同 $L=6\text{ m}$ 比较，清晰定出加速仅发生在前 $1\text{ s}$（$5\text{ m}$）内。</p>
+                    </div>
+                  </div>
+                </figure>
+              </div>
+
+              <div class="board-grid">
+                <div class="board-col">
+                  <h5>板书分段模板</h5>
+                  <p>先假设能共速：$x_* = \frac{v^2-v_B^2}{2\mu g} = \frac{64-4}{12}=5\text{ m} &lt; L=6\text{ m}$，故先加速 $1\text{ s}$，后匀速 $1\text{ m}$（无摩擦、电机不再额外做功）。</p>
+                </div>
+                <div class="board-col">
+                  <h5>课堂情景对比追问</h5>
+                  <p>“若只把带速从 $8\text{ m/s}$ 调高到 $10\text{ m/s}$，物块还能在 $6\text{ m}$ 内追上皮带吗？哪个不等式决定离开 $C$ 点的速度能不能直接取带速？”</p>
+                  <button type="button" class="inline-motion-trigger" data-sim-preset="10" data-sim-jump="C" data-sim-graph-mode="vt">▶ 居中演示：切到 10 m/s 看未共速出带</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- 第(2)问 实证 2.2（左窄右宽紧贴竖图比例，0 冗余白框） -->
+            <article class="finding-card">
+              <div class="finding-card-head">
+                <h4>实证 2.2｜核心卡点：判对共速之后，为何仍算错“电动机多做的功”？</h4>
+                <span class="finding-count-badge crit">17 人写错电机功公式 · 四大典型错账</span>
+              </div>
+              <p class="finding-summary">
+                不少学生已经稳稳跨过运动学门槛（如<strong>样本 #017</strong> 前两行写明了 $5\text{ m}&lt;6\text{ m}$），却在最后一步算电动机多做的功时顺手代成物块位移 $5\text{ m}$ 得 $30\text{ J}$。这部分同学<strong>不缺运动学计算，缺的是把研究对象从“物块”切回“传送带”</strong>——或者直接用系统能量总账本“动能增量 + 摩擦生热”互相校验。
+              </p>
+
+              <div class="paper-single-split portrait-left">
+                <figure class="paper-item" style="margin:0; border:0; padding:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #017 · 错用物块位移</span>
+                    <span class="paper-tag err">30 J</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="017-2-4">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-017-2-4.webp" alt="样本017第二问电机做功错例" />
+                  </button>
+                  <div class="paper-quote">$W = 6 \times 5 = 30\text{ J}$</div>
+                  <p class="paper-meaning">把摩擦力对<strong>物块</strong>做的功（$30\text{ J}$）当成电机对<strong>皮带</strong>做的功，漏了 $18\text{ J}$ 生热。</p>
+                </figure>
+
+                <div class="misconception-strip">
+                  <h5>全班第(2)问四大错答账本（共 14 人落入集中错答簇）</h5>
+                  <div class="misconception-rows">
+                    <div class="misconception-row">
+                      <strong>$30\text{ J}$</strong>
+                      <span class="cnt">5 人</span>
+                      <span>误代物块加速位移 $x_1=5\text{ m}$，只算了物块动能增量 $\Delta E_k$，漏算 $18\text{ J}$ 摩擦生热。</span>
+                    </div>
+                    <div class="misconception-row">
+                      <strong>$18\text{ J}$</strong>
+                      <span class="cnt">4 人</span>
+                      <span>误代相对滑动距离 $\Delta x=3\text{ m}$，只算了摩擦生热 $Q$，漏算了物块获得的 $30\text{ J}$ 动能。</span>
+                    </div>
+                    <div class="misconception-row">
+                      <strong>$36\text{ J}$</strong>
+                      <span class="cnt">3 人</span>
+                      <span>或漏计初速 $v_B=2$ 按皮带全长算 $6\times 6$，或把 $18+30$ 口算错成 $36$。</span>
+                    </div>
+                    <div class="misconception-row">
+                      <strong>$60\text{ J}$</strong>
+                      <span class="cnt">2 人</span>
+                      <span>盲套“静止放带 $W=2\Delta E_k$”二级结论；本题初速 $v_B\neq 0$，$Q\neq \Delta E_k$，结论失效！</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="board-grid">
+                <div class="board-col">
+                  <h5>板书双视角对账（任选其一，另一条作验算）</h5>
+                  <p><strong>视角一（看皮带位移）：</strong>滑动 $1\text{ s}$ 内物块走 $5\text{ m}$、皮带走 $vt=8\text{ m}$，电机克服摩擦力做功 $W = \mu mg \cdot vt = 6 \times 8 = 48\text{ J}$。</p>
+                  <p><strong>视角二（看系统总账）：</strong>$W = \Delta E_k + Q = (32 - 2) + 6 \times (8 - 5) = 30 + 18 = 48\text{ J}$。</p>
+                </div>
+                <div class="board-col">
+                  <h5>课堂破局追问（针对算 30 J 与 60 J 同学）</h5>
+                  <p>“同一秒内，物块只走梯形面积 $5\text{ m}$，皮带走了矩形面积 $8\text{ m}$。如果电机只多出 $30\text{ J}$，只够给物块加速，打滑的 $3\text{ m}$ 发出 $18\text{ J}$ 热量从哪儿来？为什么初速不为零时 $Q=18\text{ J}$ 不再等于 $\Delta E_k=30\text{ J}$？”</p>
+                  <button type="button" class="inline-motion-trigger" data-sim-preset="8" data-sim-jump="common" data-sim-graph-mode="vt">▶ 居中演示：停在共速点看 $v\text{-}t$ 面积与 48 J 账本</button>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <!-- 第三问 -->
+          <section id="subq-3" class="subq-section">
+            <div class="subq-head">
+              <div class="subq-title-wrap">
+                <span class="subq-badge">第(3)问 · 7 分 · 区分度拉开点</span>
+                <h3>可调带速下平抛落圆弧的最小动能</h3>
+              </div>
+              <div class="subq-stats">
+                <span>均分 <strong>0.64 / 7</strong></span>
+                <span>得分率 <strong class="low">9.1%</strong></span>
+                <span>满分 <strong>4</strong> · 部分 <strong>10</strong> · 空白 <strong>67 (71.3%)</strong></span>
+              </div>
+            </div>
+
+            <div class="step-table-wrap">
+              <div class="subblock-head">
+                <strong>得分步骤达标表</strong>
+                <span>全班 94 份有效卷：67 人空白弃答；动笔 27 人中 20 人半途停笔，仅 4 人成功求得极值</span>
+              </div>
+              <div class="step-table">
+                <div class="step-row is-bottleneck">
+                  <div class="step-name">① 平抛水平位移：$x = v_0 t_1$ <em class="bottleneck-pill">核心卡点</em></div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:11.7%"></span></div>
+                  <div class="step-rate"><strong>11.7%</strong><span>11 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">② 平抛竖直位移：$y = \frac{1}{2}gt_1^2$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:12.8%"></span></div>
+                  <div class="step-rate"><strong>12.8%</strong><span>12 / 94</span></div>
+                </div>
+                <div class="step-row is-bottleneck">
+                  <div class="step-name">③ 落点几何约束：$x^2 + y^2 = R^2$ <em class="bottleneck-pill">核心卡点</em></div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:9.6%"></span></div>
+                  <div class="step-rate"><strong>9.6%</strong><span>9 / 94</span></div>
+                </div>
+                <div class="step-row is-bottleneck">
+                  <div class="step-name">④ 落点动能表达式：$E_k = \frac{1}{2}mv_0^2 + mgy$ <em class="bottleneck-pill">核心卡点</em></div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:10.6%"></span></div>
+                  <div class="step-rate"><strong>10.6%</strong><span>10 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">⑤ 消元求极值时间：$t_1^2 = 0.8\text{ s}^2$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:4.3%"></span></div>
+                  <div class="step-rate"><strong>4.3%</strong><span>4 / 94</span></div>
+                </div>
+                <div class="step-row">
+                  <div class="step-name">⑥ 求得最优带速并验算可行：$v_0 = 2\sqrt{10}\text{ m/s}$</div>
+                  <div class="step-bar-track"><span class="step-bar-fill" style="width:4.3%"></span></div>
+                  <div class="step-rate"><strong>4.3%</strong><span>4 / 94</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 第(3)问 实证 3.1 -->
+            <article class="finding-card">
+              <div class="finding-card-head">
+                <h4>实证 3.1｜先保底 3 分：写全平抛两式后，必须接上 $x^2+y^2=R^2$</h4>
+                <span class="finding-count-badge crit">67 人整问留白 · 仅 9 人写对圆弧约束</span>
+              </div>
+              <p class="finding-summary">
+                面对 67 份第(3)问空白卷，课堂首要任务是树立“绝不整问留白、先拿基础 3 分”的考场抢分意识；而在已动笔同学中，<strong>样本 #074</strong> 写出了平抛水平与竖直位移公式，却没有把落点绑定到四分之一圆弧上（另带入了错误的 1 m 和 6 m）；<strong>样本 #019</strong> 意识到了圆弧约束，却丢掉平方写成了 $v_2 t + 5t^2 = R^2 = 48$，两侧连量纲（$\text{m} \neq \text{m}^2$）都不匹配。
+              </p>
+
+              <div class="papers-grid cols-2">
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #074 · 缺少圆弧落点方程</span>
+                    <span class="paper-tag err">停在位移公式</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="074-3-3">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-074-3-3.webp" alt="样本074第三问手写切片" />
+                  </button>
+                  <div class="paper-quote">$h = \frac{1}{2}gt^2,\quad x = v_0 t$</div>
+                  <p class="paper-meaning">写对了两个平抛方程，但没用圆心 $C$ 到落点距离等于 $R$ 定出落点，反而套用了不相干的 $1\text{ m}$、$6\text{ m}$。</p>
+                </figure>
+
+                <figure class="paper-item" style="margin:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #019 · 丢平方导致量纲错</span>
+                    <span class="paper-tag err">错写成一次相加</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="019-3-3">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-019-3-3.webp" alt="样本019第三问手写切片" />
+                  </button>
+                  <div class="paper-quote">$v_2 t + 5t^2 = R^2 = 48$</div>
+                  <p class="paper-meaning">把直角三角形的勾股式 $x^2+y^2=R^2$ 降维写成了长度一次和 $x+y=R^2$，左手米、右手平方米。</p>
+                </figure>
+              </div>
+
+              <div class="board-grid">
+                <div class="board-col">
+                  <h5>考场保底 3 分三行式</h5>
+                  <p>1. $x = v_0 t_1$（1 分）<br>2. $y = \frac{1}{2}g t_1^2$（1 分）<br>3. $x^2 + y^2 = R^2 \Rightarrow (v_0 t_1)^2 + (\frac{1}{2}gt_1^2)^2 = R^2$（1 分）</p>
+                </div>
+                <div class="board-col">
+                  <h5>课堂图景追问</h5>
+                  <p>“以抛出点 $C$ 为直角顶点画水平边 $x$ 和竖直边 $y$：在空中飞行途中，从 $C$ 到物块的连线长度等于 $R$ 吗？只有哪一瞬间才真正成立 $x^2+y^2=R^2$？”</p>
+                  <button type="button" class="inline-motion-trigger" data-sim-preset="opt" data-sim-jump="land" data-sim-graph-mode="ek">▶ 居中演示：看平抛直角三角形与 $r=R$ 落点</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- 第(3)问 实证 3.2 -->
+            <article class="finding-card">
+              <div class="finding-card-head">
+                <h4>实证 3.2｜冲击满分最后一公里：双变量消元求极值，破除“$v_x=v_y$”直觉</h4>
+                <span class="finding-count-badge crit">12 人写出相关式却未求对极值 · 仅 4 人拿满 7 分</span>
+              </div>
+              <p class="finding-summary">
+                <strong>样本 #001</strong> 已经漂亮地写出了圆弧投影几何关系与落点动能表达式 $E_k=\frac{1}{2}m(v_y^2+v_c^2)$，只差“消去一个未知量、化为单变量求最值”就功亏一篑；另有不少同学在无从下手时凭对称直觉盲猜“令 $v_x = v_y$（$45^\circ$）”或取最大出带速度 $\sqrt{74}\text{ m/s}$。课堂需完整示范消元桥梁并补全可行带速验算。
+              </p>
+
+              <div class="paper-single-split landscape-left">
+                <figure class="paper-item" style="margin:0; border:0; padding:0;">
+                  <div class="paper-head">
+                    <span class="paper-label">样本 #001 · 几何与动能均已成立</span>
+                    <span class="paper-tag ok">停在消元前一步</span>
+                  </div>
+                  <button type="button" class="paper-thumb-btn" data-projector-id="001-3-4">
+                    <img src="../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-001-3-4.webp" alt="样本001第三问手写切片" />
+                  </button>
+                  <div class="paper-quote">$E_k = \frac{1}{2}m(v_y^2 + v_c^2)$</div>
+                  <p class="paper-meaning">已独立写出半径投影和动能式，接下来只需用几何等式消去 $v_c^2$ 即可直接套用均值不等式。</p>
+                </figure>
+
+                <div class="misconception-strip">
+                  <h5>为何不能直觉令 $v_x=v_y$ 或取最大速度？（两道盲猜排雷）</h5>
+                  <div class="misconception-rows">
+                    <div class="misconception-row" style="grid-template-columns: 112px minmax(0, 1fr);">
+                      <strong>错猜 $v_x = v_y$</strong>
+                      <span>均值不等式要求“积为定值”，但 $v_x$ 与 $v_y$ 乘积不是定值！真正满足乘积定值的是消元后的 $\frac{R^2}{t_1^2}$ 与 $\frac{3}{4}g^2 t_1^2$，取等时 $v_y = 4\sqrt{5}\text{ m/s} \neq v_x = 2\sqrt{10}\text{ m/s}$。</span>
+                    </div>
+                    <div class="misconception-row" style="grid-template-columns: 112px minmax(0, 1fr);">
+                      <strong>两端极限反证</strong>
+                      <span>带速越接近 $0$，物块几乎直接砸进 $D$ 点，重力势能全转化 $E_k \to mgR \approx 69.3\text{ J}$；带速越高，初动能就极大。两头都大，最小值必在中间！</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="board-grid">
+                <div class="board-col">
+                  <h5>板书完整消元链与带长可行性校验</h5>
+                  <p>1. 由 $x^2+y^2=R^2$ 解出：$v_0^2 = \frac{R^2}{t_1^2} - \frac{1}{4}g^2 t_1^2$。</p>
+                  <p>2. 代入 $E_k=\frac{1}{2}m(v_0^2+g^2t_1^2)$ 得：$E_k = \frac{m}{2}\left(\frac{R^2}{t_1^2} + \frac{3}{4}g^2 t_1^2\right)$。</p>
+                  <p>3. 均值不等式取等：$\frac{R^2}{t_1^2} = \frac{3}{4}g^2 t_1^2 \Rightarrow t_1^2 = 0.8\text{ s}^2$，回代得 $v_0 = 2\sqrt{10}\text{ m/s}$，$E_{k,\min}=60\text{ J}$。</p>
+                  <p>4. <strong>必须验算共速可行性：</strong>$x_{\text{加}} = \frac{v_0^2 - v_B^2}{2\mu g} = \frac{40 - 4}{12} = 3\text{ m} &lt; L=6\text{ m}$，可在带上共速！</p>
+                </div>
+                <div class="board-col">
+                  <h5>课堂变化趋势追问</h5>
+                  <p>“把带速从 $4\text{ m/s}$ 逐步拉到 $2\sqrt{10}\text{ m/s}$、再拉到 $8\text{ m/s}$，观察落点动能如何先降后升：为什么水平初速度变大时，飞行时间 $t_1$ 反而缩短了？”</p>
+                  <button type="button" class="inline-motion-trigger" data-sim-preset="opt" data-sim-jump="land" data-sim-graph-mode="ek">▶ 居中演示：拖动带速条现场验证 $E_k(v)$ 极小值</button>
+                </div>
+              </div>
+            </article>
+          </section>
+        </section>
+
+        <!-- 四、当堂 5 分钟靶向巩固微练 -->
+        <section id="sec-variants" class="handout-chapter">
+          <div class="chapter-head">
+            <h2><span class="chapter-num">04</span> 四、当堂 5 分钟靶向巩固微练</h2>
+            <div class="variants-toolbar">
+              <button type="button" class="btn-primary" id="openQuizProjectorBtn">全屏投屏当堂限时测（05:00 倒计时）</button>
+            </div>
+          </div>
+
+          <div class="variants-stack">
+            <article class="variant-card">
+              <div class="variant-head">
+                <div class="variant-title-group">
+                  <span class="variant-pill">靶向微练 1</span>
+                  <h4>传送带缩短至 3 m：还能达到共速吗？</h4>
+                </div>
+                <button type="button" class="btn-secondary toggle-sol-btn" data-target="sol-1">展开参考答案与防坑要点</button>
+              </div>
+              <div class="variant-target">针对短板：第(2)问共速分段校验 &amp; 电动机做功的位移对象切换</div>
+              <div class="variant-problem">
+                沿用原题第(2)问（$v_B=2\text{ m/s}$，$\mu=0.6$，传送带速度仍为 $v=8\text{ m/s}$），只把传送带长度改成 $L'=3\text{ m}$。判断物块能否在带上达到共速，求出出带速度与电动机多做的功 $W'$。
+              </div>
+              <div class="variant-solution" id="sol-1">
+                <strong>参考答案</strong>
+                <p>离带前无法共速；物块出带速率 $v_C = 2\sqrt{10}\text{ m/s}$，电动机多做功 $W' = 16(\sqrt{10}-1)\text{ J}$。</p>
+                <strong>关键解析与防坑要点</strong>
+                <p>共速需位移 $x_* = 5\text{ m} &gt; L' = 3\text{ m}$，故物块全程匀加速；由 $v_C^2 = 2^2 + 2\times 6\times 3 = 40$ 得 $v_C = 2\sqrt{10}\text{ m/s}$，滑动时间 $t = \frac{2\sqrt{10}-2}{6}\text{ s}$。切记电动机克服摩擦力的位移仍是皮带位移 $vt$ 而非带长 $3\text{ m}$，故 $W' = \mu mg \cdot vt = 6 \times 8 \times \frac{\sqrt{10}-1}{3} = 16(\sqrt{10}-1)\text{ J}$。</p>
+              </div>
+            </article>
+
+            <article class="variant-card">
+              <div class="variant-head">
+                <div class="variant-title-group">
+                  <span class="variant-pill">靶向微练 2</span>
+                  <h4>落点动能最小值为何不是“$v_x=v_y$”？消元专练</h4>
+                </div>
+                <button type="button" class="btn-secondary toggle-sol-btn" data-target="sol-2">展开参考答案与防坑要点</button>
+              </div>
+              <div class="variant-target">针对短板：第(3)问圆弧勾股约束代换与均值不等式取等前提</div>
+              <div class="variant-problem">
+                沿用原题装置。先写出以飞行时间 $t_1$ 为唯一自变量的落点动能表达式 $E_k(t_1)$，并回答两个问题：<br>
+                (1) 为什么不能直接套用“$v_x = v_y$”求最小动能？<br>
+                (2) 最优带速 $v_0$ 和最小落点动能 $E_{k,\min}$ 分别是多少？
+              </div>
+              <div class="variant-solution" id="sol-2">
+                <strong>参考答案</strong>
+                <p>(1) $v_x$ 与 $v_y$ 的乘积不是定值，均值不等式不直接适用；(2) 最优带速 $v_0 = 2\sqrt{10}\text{ m/s}$，最小落点动能 $E_{k,\min} = 60\text{ J}$。</p>
+                <strong>关键解析与防坑要点</strong>
+                <p>由 $x^2+y^2=R^2$ 得 $v_0^2 = \frac{R^2}{t_1^2} - \frac{1}{4}g^2 t_1^2$，代入 $E_k = \frac{1}{2}m(v_0^2+g^2t_1^2)$ 化简为 $E_k(t_1) = \frac{1}{2}m\left(\frac{R^2}{t_1^2} + \frac{3}{4}g^2 t_1^2\right)$。此时两项乘积为定值，当 $\frac{R^2}{t_1^2} = \frac{3}{4}g^2 t_1^2$（$t_1^2=0.8\text{ s}^2$）时取极小值 $60\text{ J}$；此时 $v_y = gt_1 = 4\sqrt{5}\text{ m/s} &gt; v_x = 2\sqrt{10}\text{ m/s}$，直观打破 $45^\circ$ 对称盲猜。</p>
+              </div>
+            </article>
+          </div>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <!-- 鼠标移上去自动放大预览（带高斯模糊，完全无阻挡） -->
+  <div class="analytics-evidence-preview" id="hoverPreviewOverlay" aria-hidden="true">
+    <div class="analytics-evidence-preview-card">
+      <div class="analytics-evidence-preview-image">
+        <img id="hoverPreviewImg" src="" alt="" />
+      </div>
+      <div class="analytics-evidence-preview-caption">
+        <strong id="hoverPreviewTitle"></strong>
+        <span id="hoverPreviewQuote"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 画面中央物理仿真弹窗 -->
+  <div class="modal-backdrop" id="motionModal" role="dialog" aria-modal="true" aria-label="物理运动仿真与实时监测">
+    <div class="modal-dialog motion-modal-dialog">
+      <div class="modal-head">
+        <div>
+          <h3>随堂运动仿真控制台 <span id="modalMotionContext" style="color:var(--prism-brand);font-size:13px;font-weight:650;margin-left:8px;"></span></h3>
+        </div>
+        <div class="motion-presets">
+          <button type="button" data-sim-preset="8">第(2)问 · 8 m/s</button>
+          <button type="button" data-sim-preset="10">未共速 · 10 m/s</button>
+          <button type="button" data-sim-preset="opt" aria-pressed="true">第(3)问 · 最优 $2\sqrt{10}\text{ m/s}$</button>
+          <button type="button" class="btn-secondary" id="closeMotionModalBtn">关闭 (Esc)</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="sim-stage-grid">
+          <div class="sim-canvas-card">
+            <canvas id="modalMainCanvas" width="760" height="390"></canvas>
+          </div>
+          <div class="sim-graph-card">
+            <div class="sim-graph-tabs">
+              <button type="button" data-sim-graph="vt" aria-pressed="true">传送带 $v\text{-}t$ 面积</button>
+              <button type="button" data-sim-graph="ek" aria-pressed="false">落点动能 $E_k(v)$ 曲线</button>
+            </div>
+            <canvas id="modalGraphCanvas" width="440" height="260"></canvas>
+            <div class="sim-graph-hint" id="modalGraphHint"></div>
+          </div>
+        </div>
+
+        <div class="motion-controls">
+          <button type="button" data-sim-play="modal">▶ 播放</button>
+          <button type="button" data-sim-reset="modal">↺ 重置</button>
+          <label class="motion-slider">
+            <span>时间进度</span>
+            <input type="range" data-sim-time="modal" min="0" max="2" step="any" value="0" />
+          </label>
+        </div>
+        <div class="motion-landmarks" data-sim-landmarks="modal"></div>
+
+        <label class="motion-speed">
+          <span>调节传送带速度 $v$</span>
+          <input type="range" data-sim-speed="modal" min="0.5" max="10" step="0.05" value="6.324555" />
+          <output data-sim-speed-out="modal">6.32 m/s</output>
+        </label>
+
+        <div class="telemetry-grid" data-sim-telemetry="modal"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 课堂投屏模态框（11张真实学生手写切片） -->
+  <div class="modal-backdrop" id="projectorModal" role="dialog" aria-modal="true" aria-label="课堂手写原卷投屏">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <h3 id="projTitle">课堂投屏</h3>
+        <button type="button" class="btn-secondary" id="closeProjectorBtn">关闭 (Esc)</button>
+      </div>
+      <div class="modal-body">
+        <div class="projector-layout">
+          <div class="projector-img-box">
+            <img id="projImg" src="" alt="学生手写切片放大图" />
+          </div>
+          <div class="projector-notes">
+            <div class="projector-note-box">
+              <strong>所属步骤与错因标签</strong>
+              <div id="projGroup" style="font-weight:700;color:var(--prism-graphite);"></div>
+            </div>
+            <div class="projector-note-box">
+              <strong>卷面原式摘录</strong>
+              <div id="projQuote" style="font-size:18px;font-weight:750;"></div>
+            </div>
+            <div class="projector-note-box">
+              <strong>诊断解析</strong>
+              <p id="projWhy" style="margin:0;line-height:1.7;"></p>
+            </div>
+            <div class="projector-note-box" style="background:#eef2ff;border-color:#c7d2fe;">
+              <strong>当堂一句话引回</strong>
+              <p id="projLead" style="margin:0;line-height:1.7;"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="projector-footer">
+        <span id="projCounter" class="tabular" style="font-size:13px;color:var(--prism-muted);font-weight:650;"></span>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-secondary" id="projPrevBtn">← 上一张</button>
+          <button type="button" class="btn-primary" id="projNextBtn">下一张 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全屏当堂限时测模态框 -->
+  <div class="modal-backdrop" id="quizModal" role="dialog" aria-modal="true" aria-label="当堂 5 分钟限时微测">
+    <div class="modal-dialog" style="width:min(920px,100%);">
+      <div class="modal-head">
+        <div>
+          <h3 style="margin:0;">当堂 5 分钟靶向巩固微测（投屏模式）</h3>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <span class="timer-display" id="quizTimerDisplay">05:00</span>
+          <button type="button" class="btn-primary" id="quizTimerToggleBtn">开始计时</button>
+          <button type="button" class="btn-secondary" id="quizTimerResetBtn">重置</button>
+          <button type="button" class="btn-secondary" id="closeQuizBtn">关闭</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="quiz-projector-card">
+          <h4>微练 1｜传送带缩短至 3 m：能否达到共速？</h4>
+          <p>沿用原题第(2)问（$v_B=2\text{ m/s}$，$\mu=0.6$，传送带速度仍为 $v=8\text{ m/s}$），只把传送带长度改成 $L'=3\text{ m}$。判断物块能否在带上达到共速，求出出带速度与电动机多做的功 $W'$。</p>
+        </div>
+        <div class="quiz-projector-card">
+          <h4>微练 2｜落点动能最小值为何不是“$v_x=v_y$”？</h4>
+          <p>沿用原题装置。写出以飞行时间 $t_1$ 为自变量的落点动能表达式 $E_k(t_1)$，说明为什么不能直接设 $v_x=v_y$ 求最小动能，并求出最优带速 $v_0$ 与最小落点动能 $E_{k,\min}$。</p>
+        </div>
+        <div class="quiz-projector-card" id="quizAnswerRevealBox" style="display:none;background:#ecfdf5;border-color:#a7f3d0;">
+          <h4 style="color:var(--prism-success);">参考答案（讲评核对）</h4>
+          <p style="font-size:15px;">
+            <strong>微练 1：</strong>不能共速（$5\text{ m}&gt;3\text{ m}$），出带速度 $v_C = 2\sqrt{10}\text{ m/s}$，电机多做功 $W'=16(\sqrt{10}-1)\text{ J}$。<br>
+            <strong>微练 2：</strong>$E_k(t_1)=\frac{1}{2}m\left(\frac{R^2}{t_1^2}+\frac{3}{4}g^2t_1^2\right)$；$v_x v_y$ 非定值故不适用对称，$v_0=2\sqrt{10}\text{ m/s}$，$E_{k,\min}=60\text{ J}$。
+          </p>
+        </div>
+      </div>
+      <div class="projector-footer">
+        <span style="font-size:13px;color:var(--prism-muted);">建议时间：前 3 分钟完成微练 1，后 2 分钟完成微练 2 消元列式</span>
+        <button type="button" class="btn-secondary" id="toggleQuizAnsBtn">显示 / 隐藏参考答案</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="../../node_modules/katex/dist/katex.min.js"></script>
+  <script defer src="../../node_modules/katex/dist/contrib/auto-render.min.js"></script>
+  <script>
+    (function () {
+      const renderMath = (root) => {
+        if (typeof window.renderMathInElement === "function" && root) {
+          window.renderMathInElement(root, {
+            delimiters: [
+              { left: "$$", right: "$$", display: true },
+              { left: "$", right: "$", display: false }
+            ],
+            throwOnError: false
+          });
+        }
+      };
+
+      /* -------- 1. 精确物理仿真内核 + 全物理量瞬态计算 -------- */
+      const motionConstants = {
+        mass: 1,
+        ropeLength: 1,
+        length: 6,
+        radius: 4 * Math.sqrt(3),
+        gravity: 10,
+        acceleration: 6,
+        entrySpeed: 2
+      };
+      const OPT_SPEED = Math.sqrt(40);
+      const thetaStart = Math.acos(0.8);
+      const swingStep = 0.002;
+      const swingAngles = [thetaStart];
+      let angularSpeed = 0;
+      while (swingAngles[swingAngles.length - 1] > 0) {
+        const angle = swingAngles[swingAngles.length - 1];
+        const half = swingStep / 2;
+        const acc = (th) => -motionConstants.gravity * Math.sin(th);
+        const k1 = angularSpeed;
+        const a1 = acc(angle);
+        const k2 = angularSpeed + a1 * half;
+        const a2 = acc(angle + k1 * half);
+        const k3 = angularSpeed + a2 * half;
+        const a3 = acc(angle + k2 * half);
+        const k4 = angularSpeed + a3 * swingStep;
+        const a4 = acc(angle + k3 * swingStep);
+        swingAngles.push(angle + swingStep * (k1 + 2 * k2 + 2 * k3 + k4) / 6);
+        angularSpeed += swingStep * (a1 + 2 * a2 + 2 * a3 + a4) / 6;
+      }
+      const lastAngle = swingAngles[swingAngles.length - 2];
+      const swingEnd = (swingAngles.length - 2 + lastAngle / (lastAngle - swingAngles[swingAngles.length - 1])) * swingStep;
+
+      function createMotion(beltSpeed) {
+        const { mass, length, radius, gravity, acceleration, entrySpeed } = motionConstants;
+        const signedAcc = Math.sign(beltSpeed - entrySpeed) * acceleration;
+        const potSlipTime = Math.abs(beltSpeed - entrySpeed) / acceleration;
+        const potSlipDist = (entrySpeed + beltSpeed) / 2 * potSlipTime;
+        const reachesBeltSpeed = potSlipDist <= length;
+        const exitSpeed = reachesBeltSpeed ? beltSpeed : Math.sqrt(entrySpeed ** 2 + 2 * signedAcc * length);
+        const slipTime = reachesBeltSpeed ? potSlipTime : 2 * length / (entrySpeed + exitSpeed);
+        const slipDistance = reachesBeltSpeed ? potSlipDist : length;
+        const commonTime = (length - slipDistance) / exitSpeed;
+        const slipEnd = swingEnd + slipTime;
+        const beltEnd = slipEnd + commonTime;
+        const flightTime = Math.sqrt(2 * radius ** 2 / (exitSpeed ** 2 + Math.hypot(exitSpeed ** 2, gravity * radius)));
+        const totalTime = beltEnd + flightTime;
+
+        return {
+          beltSpeed,
+          swingEnd, slipEnd, beltEnd, totalTime, slipTime, slipDistance, exitSpeed, reachesBeltSpeed, flightTime,
+          signedAcc,
+          beltDistanceWhileSlipping: beltSpeed * slipTime,
+          motorWorkTotal: signedAcc * beltSpeed * slipTime,
+          heatTotal: Math.abs(signedAcc) * Math.abs(beltSpeed * slipTime - slipDistance),
+          landingEnergy: 0.5 * mass * (exitSpeed ** 2 + (gravity * flightTime) ** 2),
+          stateAt(time) {
+            const tClamped = Math.max(0, Math.min(totalTime, time));
+            if (tClamped < swingEnd) {
+              const idx = Math.min(swingAngles.length - 2, Math.max(0, Math.floor(tClamped / swingStep)));
+              const ratio = tClamped / swingStep - idx;
+              const th = swingAngles[idx] * (1 - ratio) + swingAngles[idx + 1] * ratio;
+              const speed = Math.sqrt(Math.max(0, 2 * gravity * (Math.cos(th) - 0.8)));
+              const tension = mass * gravity * (3 * Math.cos(th) - 1.6);
+              return {
+                phase: "swing",
+                landed: false,
+                t: tClamped,
+                x: -Math.sin(th),
+                y: Math.cos(th) - 1,
+                theta: th,
+                speed,
+                vx: speed * Math.cos(th),
+                vy: speed * Math.sin(th),
+                tension,
+                friction: 0,
+                liveBlockSlip: 0,
+                liveBeltSlip: 0,
+                liveRelSlip: 0,
+                liveMotorWork: 0,
+                liveHeat: 0,
+                liveDeltaEk: 0,
+                ekNow: 0.5 * mass * speed * speed,
+                flightX: 0,
+                flightY: 0,
+                distFromC: 0
+              };
+            }
+            if (tClamped < slipEnd) {
+              const tau = tClamped - swingEnd;
+              const xNow = entrySpeed * tau + 0.5 * signedAcc * tau * tau;
+              const vNow = entrySpeed + signedAcc * tau;
+              const beltNow = beltSpeed * tau;
+              const relNow = Math.abs(beltNow - xNow);
+              const wNow = signedAcc * beltSpeed * tau;
+              const qNow = Math.abs(signedAcc) * relNow;
+              const dEkNow = 0.5 * mass * (vNow * vNow - entrySpeed * entrySpeed);
+              return {
+                phase: "slip",
+                landed: false,
+                t: tClamped,
+                x: xNow,
+                y: 0,
+                theta: 0,
+                speed: vNow,
+                vx: vNow,
+                vy: 0,
+                tension: 0,
+                friction: mass * signedAcc,
+                liveBlockSlip: xNow,
+                liveBeltSlip: beltNow,
+                liveRelSlip: relNow,
+                liveMotorWork: wNow,
+                liveHeat: qNow,
+                liveDeltaEk: dEkNow,
+                ekNow: 0.5 * mass * vNow * vNow,
+                flightX: 0,
+                flightY: 0,
+                distFromC: 0
+              };
+            }
+            if (tClamped < beltEnd) {
+              const tauCommon = tClamped - slipEnd;
+              const xNow = slipDistance + exitSpeed * tauCommon;
+              const beltSlip = beltSpeed * slipTime;
+              const relTotal = Math.abs(beltSlip - slipDistance);
+              const wTotal = signedAcc * beltSpeed * slipTime;
+              const qTotal = Math.abs(signedAcc) * relTotal;
+              const dEkTotal = 0.5 * mass * (exitSpeed * exitSpeed - entrySpeed * entrySpeed);
+              return {
+                phase: "common",
+                landed: false,
+                t: tClamped,
+                x: xNow,
+                y: 0,
+                theta: 0,
+                speed: exitSpeed,
+                vx: exitSpeed,
+                vy: 0,
+                tension: 0,
+                friction: 0,
+                liveBlockSlip: slipDistance,
+                liveBeltSlip: beltSlip,
+                liveRelSlip: relTotal,
+                liveMotorWork: wTotal,
+                liveHeat: qTotal,
+                liveDeltaEk: dEkTotal,
+                ekNow: 0.5 * mass * exitSpeed * exitSpeed,
+                flightX: 0,
+                flightY: 0,
+                distFromC: 0
+              };
+            }
+            const tauAir = Math.min(flightTime, Math.max(0, tClamped - beltEnd));
+            const fx = exitSpeed * tauAir;
+            const fy = 0.5 * gravity * tauAir * tauAir;
+            const vy = gravity * tauAir;
+            const speed = Math.hypot(exitSpeed, vy);
+            const beltSlip = beltSpeed * slipTime;
+            const relTotal = Math.abs(beltSlip - slipDistance);
+            const wTotal = signedAcc * beltSpeed * slipTime;
+            const qTotal = Math.abs(signedAcc) * relTotal;
+            const dEkTotal = 0.5 * mass * (exitSpeed * exitSpeed - entrySpeed * entrySpeed);
+            return {
+              phase: "flight",
+              landed: tClamped >= totalTime - 0.0005,
+              t: tClamped,
+              x: length + fx,
+              y: fy,
+              theta: 0,
+              speed,
+              vx: exitSpeed,
+              vy,
+              tension: 0,
+              friction: 0,
+              liveBlockSlip: slipDistance,
+              liveBeltSlip: beltSlip,
+              liveRelSlip: relTotal,
+              liveMotorWork: wTotal,
+              liveHeat: qTotal,
+              liveDeltaEk: dEkTotal,
+              ekNow: 0.5 * mass * speed * speed,
+              flightX: fx,
+              flightY: fy,
+              distFromC: Math.hypot(fx, fy)
+            };
+          }
+        };
+      }
+
+      const ekCurveSamples = [];
+      for (let v = 0.5; v <= 10.001; v += 0.125) {
+        const mTmp = createMotion(v);
+        ekCurveSamples.push({ v, ek: mTmp.landingEnergy });
+      }
+
+      const phaseNames = { swing: "悬绳下摆", slip: "相对滑动", common: "共速匀速", flight: "平抛运动" };
+
+      function drawArrow(ctx, x1, y1, x2, y2, color, width) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 3) return;
+        const ux = dx / len;
+        const uy = dy / len;
+        const head = Math.min(9, len * 0.38);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width || 2.3;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - ux * head - uy * head * 0.45, y2 - uy * head + ux * head * 0.45);
+        ctx.lineTo(x2 - ux * head + uy * head * 0.45, y2 - uy * head - ux * head * 0.45);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawMainCanvas(canvas, t, motion) {
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.save();
+        ctx.setTransform(w / 760, 0, 0, h / 400, 0, 0);
+
+        const scale = 42;
+        const b = 114;
+        const top = 84;
+        const c = b + motionConstants.length * scale;
+        const radius = motionConstants.radius * scale;
+        const st = motion.stateAt(t);
+        const px = b + st.x * scale;
+        const py = top + st.y * scale;
+
+        const line = (x1, y1, x2, y2, color, dash, lw) => {
+          ctx.beginPath();
+          ctx.setLineDash(dash || []);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lw || 2;
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        };
+        const label = (txt, x, y, color, font) => {
+          ctx.fillStyle = color || "#334155";
+          ctx.font = font || '600 13.5px "Segoe UI", "Microsoft YaHei UI", sans-serif';
+          ctx.fillText(txt, x, y);
+        };
+
+        // 浅网格背景
+        ctx.fillStyle = "#f6f8fc";
+        ctx.fillRect(0, 0, 760, 400);
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.035)";
+        ctx.lineWidth = 1;
+        for (let gx = b % 21; gx < 760; gx += 21) {
+          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, 400); ctx.stroke();
+        }
+        for (let gy = top % 21; gy < 400; gy += 21) {
+          ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(760, gy); ctx.stroke();
+        }
+
+        // 摆动圆弧轨迹 A->B
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 1.5;
+        ctx.arc(b, top - scale, scale, Math.PI / 2, Math.PI / 2 + thetaStart);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        line(b, top - scale, b, top, "#94a3b8", [4, 4], 1.5);
+
+        // 传送带轮廓 + 滚轮辐条旋转
+        const pulleyY = top + 12;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.roundRect(b - 12, top, c - b + 24, 24, 12);
+        ctx.fill();
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        const rotAngle = (t * motion.beltSpeed * scale) / 10;
+        for (const x of [b, c]) {
+          ctx.beginPath();
+          ctx.arc(x, pulleyY, 8, 0, 2 * Math.PI);
+          ctx.strokeStyle = "#334155";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          line(x - 6 * Math.cos(rotAngle), pulleyY - 6 * Math.sin(rotAngle), x + 6 * Math.cos(rotAngle), pulleyY + 6 * Math.sin(rotAngle), "#64748b", [], 1.5);
+          line(x + 6 * Math.sin(rotAngle), pulleyY - 6 * Math.cos(rotAngle), x - 6 * Math.sin(rotAngle), pulleyY + 6 * Math.cos(rotAngle), "#64748b", [], 1.5);
+        }
+
+        // 传送带表面流动箭头
+        const offset = (t * motion.beltSpeed * scale) % 18;
+        for (let x = b + 12 + offset; x < c - 10; x += 18) {
+          line(x, top + 4.5, x + 7, top + 4.5, "#6c86f0", [], 2);
+        }
+        drawArrow(ctx, b + 88, top - 16, b + 162, top - 16, "#3b5bdb", 2.2);
+        label(`v = ${motion.beltSpeed.toFixed(2)} m/s`, b + 92, top - 23, "#3b5bdb", '700 12.5px "Segoe UI", sans-serif');
+
+        // 四分之一圆弧 DE
+        ctx.beginPath();
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 2.8;
+        ctx.arc(c, top, radius, 0, Math.PI / 2);
+        ctx.stroke();
+        line(c, top, c + radius, top, "#cbd5e1", [5, 5], 1.6);
+        line(c, top, c, top + radius, "#cbd5e1", [5, 5], 1.6);
+
+        // 关键点标注
+        label("A", b - 42, top - 13);
+        label("B", b - 6, top + 42);
+        label("O", b + 8, top - scale - 6);
+        label("C", c - 6, top - 10);
+        label("D", c - 17, top + radius + 18);
+        label("E", c + radius + 7, top + 4);
+        label("BC = 6 m", (b + c) / 2 - 26, top + 40, "#475569", '600 12px "Segoe UI", sans-serif');
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(b, top - scale, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 实时对比条：物块滑动位移 x_物 vs 皮带位移 x_传
+        if (st.liveBeltSlip > 0.01 || st.liveBlockSlip > 0.01) {
+          const barTop = top + 56;
+          const xObjEnd = Math.min(c, b + st.liveBlockSlip * scale);
+          const xBeltEnd = b + st.liveBeltSlip * scale;
+          // 物块位移条
+          line(b, barTop, xObjEnd, barTop, "#3b5bdb", [], 5);
+          label(`物块 x_物 = ${st.liveBlockSlip.toFixed(2)} m`, b, barTop - 7, "#3b5bdb", '700 12px "Segoe UI", sans-serif');
+          // 皮带位移条
+          line(b, barTop + 20, xBeltEnd, barTop + 20, "#087b58", [], 5);
+          label(`皮带 x_传 = ${st.liveBeltSlip.toFixed(2)} m`, b, barTop + 36, "#087b58", '700 12px "Segoe UI", sans-serif');
+          // 相对滑行 Δx 高亮
+          const dxStart = Math.min(xObjEnd, xBeltEnd);
+          const dxEnd = Math.max(xObjEnd, xBeltEnd);
+          if (dxEnd - dxStart > 4) {
+            line(dxStart, barTop + 10, dxEnd, barTop + 10, "#b7791f", [3, 2], 2);
+            label(`Δx = ${st.liveRelSlip.toFixed(2)} m`, (dxStart + dxEnd) / 2 - 22, barTop + 53, "#b7791f", '700 12px "Segoe UI", sans-serif');
+          }
+        }
+
+        // 悬绳与阶段矢量
+        if (st.phase === "swing") {
+          line(b, top - scale, px, py - 4, "#1e293b", [], 2.2);
+          // 拉力 F 沿绳指向 O
+          const ux = (b - px);
+          const uy = (top - scale - (py - 4));
+          const uLen = Math.hypot(ux, uy) || 1;
+          const fLen = 18 + (st.tension / 14) * 24;
+          drawArrow(ctx, px, py - 6, px + (ux / uLen) * fLen, py - 6 + (uy / uLen) * fLen, "#b33643", 2.3);
+          label(`F = ${st.tension.toFixed(1)} N`, px + 14, py - 24, "#b33643", '700 12.5px "Segoe UI", sans-serif');
+          drawArrow(ctx, px, py - 6, px, py + 24, "#475569", 2);
+          label("mg", px + 5, py + 24, "#475569", '600 11.5px "Segoe UI", sans-serif');
+        }
+
+        if (st.phase === "slip") {
+          const dir = Math.sign(st.friction);
+          drawArrow(ctx, px, py - 7, px + dir * 34, py - 7, "#b33643", 2.4);
+          label(`f = ${Math.abs(st.friction).toFixed(0)} N`, px + (dir > 0 ? 8 : -54), py - 15, "#b33643", '700 12px "Segoe UI", sans-serif');
+        }
+
+        if (st.phase === "flight") {
+          // 抛物线轨迹
+          ctx.beginPath();
+          ctx.moveTo(c, top);
+          ctx.strokeStyle = "#3b5bdb";
+          ctx.lineWidth = 2.5;
+          for (let i = 1; i <= 36; i++) {
+            const tm = motion.beltEnd + (t - motion.beltEnd) * i / 36;
+            const p = motion.stateAt(tm);
+            ctx.lineTo(b + p.x * scale, top + p.y * scale);
+          }
+          ctx.stroke();
+
+          // 几何直角三角形 x, y, r
+          line(c, top, px, top, "#3b5bdb", [4, 4], 1.6);
+          line(px, top, px, py, "#087b58", [4, 4], 1.8);
+          line(c, top, px, py, st.landed ? "#087b58" : "#b7791f", st.landed ? [] : [6, 4], st.landed ? 2.4 : 1.9);
+          label(`x = ${st.flightX.toFixed(2)} m`, (c + px) / 2 - 22, top - 7, "#3b5bdb", '700 12px "Segoe UI", sans-serif');
+          label(`y = ${st.flightY.toFixed(2)} m`, px + 8, (top + py) / 2, "#087b58", '700 12px "Segoe UI", sans-serif');
+          label(
+            st.landed ? `r = R = 6.93 m` : `r = ${st.distFromC.toFixed(2)} m`,
+            (c + px) / 2 - 36,
+            (top + py) / 2 + 16,
+            st.landed ? "#087b58" : "#b7791f",
+            '700 12.5px "Segoe UI", sans-serif'
+          );
+
+          // 速度矢量 vx, vy
+          drawArrow(ctx, px, py - 6, px + st.vx * 3.8, py - 6, "#3b5bdb", 2);
+          drawArrow(ctx, px, py - 6, px, py - 6 + st.vy * 3.8, "#087b58", 2);
+          drawArrow(ctx, px, py - 6, px + st.vx * 3.8, py - 6 + st.vy * 3.8, "#b33643", 2.2);
+        }
+
+        // 物块
+        ctx.fillStyle = "#d97706";
+        ctx.strokeStyle = "#78350f";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(px - 8, py - 14, 16, 14, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function drawGraphCanvas(canvas, graphMode, t, motion) {
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.save();
+        ctx.setTransform(w / 440, 0, 0, h / 270, 0, 0);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, 440, 270);
+
+        const padL = 48, padR = 20, padT = 28, padB = 38;
+        const gw = 440 - padL - padR;
+        const gh = 270 - padT - padB;
+
+        // 坐标轴
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padL, padT);
+        ctx.lineTo(padL, padT + gh);
+        ctx.lineTo(padL + gw, padT + gh);
+        ctx.stroke();
+
+        if (graphMode === "vt") {
+          const beltDur = Math.max(0.4, motion.beltEnd - motion.swingEnd);
+          const maxV = 11;
+          const toX = (tau) => padL + (tau / beltDur) * gw;
+          const toY = (v) => padT + gh - (v / maxV) * gh;
+
+          // 虚线网格
+          ctx.font = '600 11px "Segoe UI", sans-serif';
+          ctx.fillStyle = "#64748b";
+          for (const tickV of [2, 6, 8, 10]) {
+            const yy = toY(tickV);
+            ctx.strokeStyle = "rgba(15,23,42,0.06)";
+            ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + gw, yy); ctx.stroke();
+            ctx.fillText(`${tickV}`, 24, yy + 4);
+          }
+          ctx.fillText("v (m/s)", 10, 16);
+          ctx.fillText(`t_带 (总 ${beltDur.toFixed(2)} s)`, padL + gw - 74, padT + gh + 26);
+
+          // 阴影面积：只绘制至滑动结束或当前带内时间
+          const tauSlip = motion.slipTime;
+          const x0 = toX(0);
+          const xSlip = toX(tauSlip);
+          const yVb = toY(motionConstants.entrySpeed);
+          const yBelt = toY(motion.beltSpeed);
+          const yExit = toY(motion.exitSpeed);
+          const yZero = toY(0);
+
+          // 相对滑动差三角形（琥珀淡底）
+          ctx.fillStyle = "rgba(183, 121, 31, 0.16)";
+          ctx.beginPath();
+          ctx.moveTo(x0, yBelt);
+          ctx.lineTo(xSlip, yBelt);
+          ctx.lineTo(xSlip, yExit);
+          ctx.lineTo(x0, yVb);
+          ctx.closePath();
+          ctx.fill();
+
+          // 物块位移面积（靛蓝淡底）
+          ctx.fillStyle = "rgba(59, 91, 219, 0.16)";
+          ctx.beginPath();
+          ctx.moveTo(x0, yZero);
+          ctx.lineTo(x0, yVb);
+          ctx.lineTo(xSlip, yExit);
+          ctx.lineTo(toX(beltDur), yExit);
+          ctx.lineTo(toX(beltDur), yZero);
+          ctx.closePath();
+          ctx.fill();
+
+          // 皮带水平速度线
+          ctx.strokeStyle = "#087b58";
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(x0, yBelt);
+          ctx.lineTo(toX(beltDur), yBelt);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // 物块速度折线
+          ctx.strokeStyle = "#3b5bdb";
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(x0, yVb);
+          ctx.lineTo(xSlip, yExit);
+          ctx.lineTo(toX(beltDur), yExit);
+          ctx.stroke();
+
+          // 标记当前时刻竖游标
+          const tauNow = Math.max(0, Math.min(beltDur, t - motion.swingEnd));
+          if (t >= motion.swingEnd) {
+            const cx = toX(tauNow);
+            ctx.strokeStyle = "#b33643";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + gh); ctx.stroke();
+          }
+
+          ctx.fillStyle = "#087b58";
+          ctx.fillText(`皮带 ${motion.beltSpeed.toFixed(1)} m/s`, x0 + 6, Math.max(padT + 12, yBelt - 6));
+          ctx.fillStyle = "#b7791f";
+          ctx.fillText(`Δx = ${Math.abs(motion.beltDistanceWhileSlipping - motion.slipDistance).toFixed(2)} m`, x0 + 8, (yBelt + yVb) / 2 + 4);
+          ctx.fillStyle = "#3b5bdb";
+          ctx.fillText(`x_物 = ${motion.slipDistance.toFixed(2)} m`, x0 + 8, yZero - 10);
+        } else {
+          // 落点动能 E_k(v) 极值曲线
+          const minV = 0.5, maxV = 10;
+          const minEk = 50, maxEk = 86;
+          const toX = (v) => padL + ((v - minV) / (maxV - minV)) * gw;
+          const toY = (ek) => padT + gh - ((ek - minEk) / (maxEk - minEk)) * gh;
+
+          ctx.font = '600 11px "Segoe UI", sans-serif';
+          ctx.fillStyle = "#64748b";
+          for (const ekTick of [55, 60, 70, 80]) {
+            const yy = toY(ekTick);
+            ctx.strokeStyle = "rgba(15,23,42,0.06)";
+            ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(padL + gw, yy); ctx.stroke();
+            ctx.fillText(`${ekTick}`, 20, yy + 4);
+          }
+          for (const vTick of [2, 4, 6, 8, 10]) {
+            ctx.fillText(`${vTick}`, toX(vTick) - 5, padT + gh + 16);
+          }
+          ctx.fillText("E_k (J)", 10, 16);
+          ctx.fillText("传送带速度 v (m/s)", padL + gw - 98, padT + gh + 30);
+
+          // 曲线
+          ctx.strokeStyle = "#3b5bdb";
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ekCurveSamples.forEach((pt, idx) => {
+            const xx = toX(pt.v);
+            const yy = toY(Math.min(maxEk, pt.ek));
+            if (idx === 0) ctx.moveTo(xx, yy);
+            else ctx.lineTo(xx, yy);
+          });
+          ctx.stroke();
+
+          // 极小值点星标
+          const optX = toX(OPT_SPEED);
+          const optY = toY(60);
+          ctx.fillStyle = "#087b58";
+          ctx.beginPath(); ctx.arc(optX, optY, 5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillText("极小值 (6.32, 60 J)", optX - 46, optY + 18);
+
+          // 当前带速高亮红点
+          const curX = toX(motion.beltSpeed);
+          const curY = toY(Math.min(maxEk, motion.landingEnergy));
+          ctx.strokeStyle = "rgba(179, 54, 67, 0.35)";
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.moveTo(curX, padT + gh); ctx.lineTo(curX, curY); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = "#b33643";
+          ctx.beginPath(); ctx.arc(curX, curY, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.fillText(`当前 ${motion.landingEnergy.toFixed(1)} J`, Math.min(padL + gw - 74, curX + 8), Math.max(padT + 14, curY - 8));
+        }
+
+        ctx.restore();
+      }
+
+      const simState = {
+        beltSpeed: OPT_SPEED,
+        time: 0,
+        playing: false,
+        graphMode: "vt",
+        motion: createMotion(OPT_SPEED)
+      };
+
+      const motionModal = document.getElementById("motionModal");
+
+      function renderTelemetryCards(containerId, st, motion) {
+        const host = document.querySelector(`[data-sim-telemetry="${containerId}"]`);
+        if (!host) return;
+        const isOpt = Math.abs(motion.beltSpeed - OPT_SPEED) < 0.08;
+        const stageLabel = st.landed ? "已落圆弧" : phaseNames[st.phase];
+
+        const forceTitle = st.phase === "swing" ? "悬绳实时拉力 F"
+          : st.phase === "slip" ? "滑动摩擦力 f"
+          : st.phase === "common" ? "传送带摩擦力"
+          : "空中重力 G";
+        const forceMain = st.phase === "swing" ? `${st.tension.toFixed(1)} N`
+          : st.phase === "slip" ? `${Math.abs(st.friction).toFixed(1)} N`
+          : st.phase === "common" ? "0.0 N"
+          : "10.0 N";
+        const forceSub = st.phase === "swing"
+          ? `距 B 高度 h = ${(1 - Math.cos(st.theta)).toFixed(2)} m`
+          : st.phase === "slip"
+            ? (st.friction > 0 ? "方向向右 · 推动加速" : "方向向左 · 阻碍减速")
+            : st.phase === "common" ? "共速无相对滑动" : "水平抛体 · 不计阻力";
+
+        const vSub = st.phase === "flight"
+          ? `v_x = ${st.vx.toFixed(2)} · v_y = ${st.vy.toFixed(2)} m/s`
+          : st.phase === "swing" ? `最大可达 2.00 m/s` : `带速 v = ${motion.beltSpeed.toFixed(2)} m/s`;
+
+        host.innerHTML = `
+          <div class="tele-card is-live-active">
+            <div class="tele-label"><span>当前运动阶段</span><span class="tele-badge">${stageLabel}</span></div>
+            <div class="tele-value">t = ${st.t.toFixed(2)} s</div>
+            <div class="tele-sub">全程耗时 ${motion.totalTime.toFixed(2)} s</div>
+          </div>
+          <div class="tele-card">
+            <div class="tele-label"><span>物块瞬时速率</span><span class="tele-badge">v</span></div>
+            <div class="tele-value">${st.speed.toFixed(2)} m/s</div>
+            <div class="tele-sub">${vSub}</div>
+          </div>
+          <div class="tele-card">
+            <div class="tele-label"><span>${forceTitle}</span><span class="tele-badge">受力</span></div>
+            <div class="tele-value">${forceMain}</div>
+            <div class="tele-sub">${forceSub}</div>
+          </div>
+          <div class="tele-card ${st.phase === "slip" ? "is-live-active" : ""}">
+            <div class="tele-label"><span>滑动位移（物 vs 带）</span><span class="tele-badge">Δx = ${st.liveRelSlip.toFixed(2)} m</span></div>
+            <div class="tele-value">${st.liveBlockSlip.toFixed(2)} / ${st.liveBeltSlip.toFixed(2)} m</div>
+            <div class="tele-sub">总滑移：物 ${motion.slipDistance.toFixed(2)} m · 带 ${motion.beltDistanceWhileSlipping.toFixed(2)} m</div>
+          </div>
+          <div class="tele-card ${st.phase === "slip" ? "is-live-active" : ""}">
+            <div class="tele-label"><span>实时能量账本 W_电</span><span class="tele-badge">ΔE_k + Q</span></div>
+            <div class="tele-value">${st.liveMotorWork.toFixed(1)} J</div>
+            <div class="tele-sub">ΔE_k ${st.liveDeltaEk.toFixed(1)} J ＋ 生热 Q ${st.liveHeat.toFixed(1)} J</div>
+          </div>
+          <div class="tele-card ${isOpt ? "is-optimal-hit" : ""}">
+            <div class="tele-label"><span>瞬时动能 / 落点预测</span><span class="tele-badge">${isOpt ? "★ 极小值" : "E_k"}</span></div>
+            <div class="tele-value">${st.ekNow.toFixed(1)} J <span style="font-size:13px;font-weight:650;color:var(--prism-muted)">→ 落 ${motion.landingEnergy.toFixed(1)} J</span></div>
+            <div class="tele-sub">${st.phase === "flight" ? `距 C 距离 r = ${st.distFromC.toFixed(2)} m (R = 6.93 m)` : `出带速度 v_C = ${motion.exitSpeed.toFixed(2)} m/s`}</div>
+          </div>
+        `;
+      }
+
+      function rebuildLandmarks() {
+        const m = simState.motion;
+        const marks = [
+          ["A 释放", 0],
+          ["B 断绳", m.swingEnd],
+          ...(m.reachesBeltSpeed && m.slipTime > 0 ? [["达到共速", m.slipEnd]] : []),
+          ["C 抛出", m.beltEnd],
+          ["落圆弧", m.totalTime]
+        ];
+        ["inline", "modal"].forEach((scope) => {
+          const wrap = document.querySelector(`[data-sim-landmarks="${scope}"]`);
+          if (!wrap) return;
+          wrap.innerHTML = "";
+          marks.forEach(([label, tm]) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = label;
+            b.addEventListener("click", () => {
+              simState.playing = false;
+              simState.time = tm;
+              syncAllSimViews();
+            });
+            wrap.appendChild(b);
+          });
+        });
+      }
+
+      function syncAllSimViews() {
+        const m = simState.motion;
+        const st = m.stateAt(simState.time);
+
+        document.querySelectorAll("[data-sim-preset]").forEach((btn) => {
+          const val = btn.getAttribute("data-sim-preset");
+          const target = val === "opt" ? OPT_SPEED : Number(val);
+          btn.setAttribute("aria-pressed", String(Math.abs(simState.beltSpeed - target) < 0.02));
+        });
+
+        document.querySelectorAll("[data-sim-graph]").forEach((btn) => {
+          btn.setAttribute("aria-pressed", String(btn.getAttribute("data-sim-graph") === simState.graphMode));
+        });
+
+        const graphHintText = simState.graphMode === "vt"
+          ? `梯形面积为物块滑动位移 ${m.slipDistance.toFixed(2)} m；上方三角形为相对打滑 ${Math.abs(m.beltDistanceWhileSlipping - m.slipDistance).toFixed(2)} m；总矩形为皮带位移 ${m.beltDistanceWhileSlipping.toFixed(2)} m。`
+          : `落点动能先随带速增大而减小、再随带速过大而回升；当 v = 2√10 ≈ 6.32 m/s 时取全局极小值 60.0 J。`;
+        document.getElementById("inlineGraphHint").textContent = graphHintText;
+        document.getElementById("modalGraphHint").textContent = graphHintText;
+
+        ["inline", "modal"].forEach((scope) => {
+          const tSlider = document.querySelector(`[data-sim-time="${scope}"]`);
+          const sSlider = document.querySelector(`[data-sim-speed="${scope}"]`);
+          const sOut = document.querySelector(`[data-sim-speed-out="${scope}"]`);
+          const pBtn = document.querySelector(`[data-sim-play="${scope}"]`);
+          if (tSlider) { tSlider.max = String(m.totalTime); tSlider.value = String(simState.time); }
+          if (sSlider) sSlider.value = String(simState.beltSpeed);
+          if (sOut) sOut.textContent = `${simState.beltSpeed.toFixed(2)} m/s`;
+          if (pBtn) pBtn.textContent = simState.playing ? "⏸ 暂停" : "▶ 播放";
+          renderTelemetryCards(scope, st, m);
+        });
+
+        drawMainCanvas(document.getElementById("inlineMainCanvas"), simState.time, m);
+        drawGraphCanvas(document.getElementById("inlineGraphCanvas"), simState.graphMode, simState.time, m);
+        if (motionModal.classList.contains("open")) {
+          drawMainCanvas(document.getElementById("modalMainCanvas"), simState.time, m);
+          drawGraphCanvas(document.getElementById("modalGraphCanvas"), simState.graphMode, simState.time, m);
+        }
+      }
+
+      function setSimConfig(speed, jumpKey, graphMode) {
+        simState.beltSpeed = speed;
+        simState.motion = createMotion(speed);
+        simState.playing = false;
+        if (graphMode) simState.graphMode = graphMode;
+        const m = simState.motion;
+        if (jumpKey === "B") simState.time = m.swingEnd;
+        else if (jumpKey === "common") simState.time = m.reachesBeltSpeed ? m.slipEnd : m.beltEnd;
+        else if (jumpKey === "C") simState.time = m.beltEnd;
+        else if (jumpKey === "land") simState.time = m.totalTime;
+        else simState.time = 0;
+        rebuildLandmarks();
+        syncAllSimViews();
+      }
+
+      let lastFrame = performance.now();
+      function animStep(now) {
+        if (simState.playing) {
+          const dt = Math.min(now - lastFrame, 50) / 1650;
+          simState.time = Math.min(simState.motion.totalTime, simState.time + dt);
+          if (simState.time >= simState.motion.totalTime - 0.0005) {
+            simState.playing = false;
+          }
+          syncAllSimViews();
+        }
+        lastFrame = now;
+        window.requestAnimationFrame(animStep);
+      }
+      window.requestAnimationFrame(animStep);
+
+      document.querySelectorAll("[data-sim-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = btn.getAttribute("data-sim-preset");
+          const spd = val === "opt" ? OPT_SPEED : Number(val);
+          const gMode = val === "opt" ? "ek" : "vt";
+          setSimConfig(spd, undefined, gMode);
+        });
+      });
+
+      document.querySelectorAll("[data-sim-graph]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          simState.graphMode = btn.getAttribute("data-sim-graph");
+          syncAllSimViews();
+        });
+      });
+
+      document.querySelectorAll("[data-sim-play]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (simState.time >= simState.motion.totalTime - 0.0005) simState.time = 0;
+          simState.playing = !simState.playing;
+          syncAllSimViews();
+        });
+      });
+
+      document.querySelectorAll("[data-sim-reset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          simState.playing = false;
+          simState.time = 0;
+          syncAllSimViews();
+        });
+      });
+
+      document.querySelectorAll("[data-sim-time]").forEach((sl) => {
+        sl.addEventListener("input", (e) => {
+          simState.playing = false;
+          simState.time = Number(e.target.value);
+          syncAllSimViews();
+        });
+      });
+
+      document.querySelectorAll("[data-sim-speed]").forEach((sl) => {
+        sl.addEventListener("input", (e) => {
+          setSimConfig(Number(e.target.value));
+        });
+      });
+
+      const openCenterMotionModal = (contextLabel) => {
+        document.getElementById("modalMotionContext").textContent = contextLabel ? `· ${contextLabel}` : "";
+        motionModal.classList.add("open");
+        syncAllSimViews();
+      };
+
+      document.getElementById("popCenterSimBtn").addEventListener("click", () => openCenterMotionModal("第二章主演示"));
+      document.getElementById("sidebarOpenMotionBtn").addEventListener("click", () => openCenterMotionModal("自由交互"));
+      document.getElementById("closeMotionModalBtn").addEventListener("click", () => {
+        simState.playing = false;
+        motionModal.classList.remove("open");
+        syncAllSimViews();
+      });
+      motionModal.addEventListener("click", (e) => {
+        if (e.target === motionModal) {
+          simState.playing = false;
+          motionModal.classList.remove("open");
+          syncAllSimViews();
+        }
+      });
+
+      document.querySelectorAll("[data-sim-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const presetAttr = btn.getAttribute("data-sim-preset");
+          const jumpKey = btn.getAttribute("data-sim-jump");
+          const graphMode = btn.getAttribute("data-sim-graph-mode");
+          const spd = presetAttr ? (presetAttr === "opt" ? OPT_SPEED : Number(presetAttr)) : simState.beltSpeed;
+          setSimConfig(spd, jumpKey, graphMode);
+          openCenterMotionModal(btn.textContent.replace("▶ 居中演示：", ""));
+        });
+      });
+
+      rebuildLandmarks();
+      syncAllSimViews();
+
+      /* -------- 2. 报头下拉菜单 + 第二章纯装置图/转写评分标准切换 -------- */
+      const versionBtn = document.getElementById("versionMenuBtn");
+      const versionPopover = document.getElementById("versionPopover");
+      versionBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = versionPopover.classList.toggle("open");
+        versionBtn.setAttribute("aria-expanded", String(open));
+      });
+      document.addEventListener("click", () => {
+        versionPopover.classList.remove("open");
+        versionBtn.setAttribute("aria-expanded", "false");
+      });
+      versionPopover.querySelectorAll(".version-option").forEach((opt) => {
+        opt.addEventListener("click", () => {
+          versionPopover.querySelectorAll(".version-option").forEach((x) => x.classList.remove("active"));
+          opt.classList.add("active");
+          document.getElementById("versionLabelText").textContent = opt.getAttribute("data-ver");
+          versionPopover.classList.remove("open");
+        });
+      });
+
+      const tabDiagramPanel = document.getElementById("tabDiagramPanel");
+      const tabRubricPanel = document.getElementById("tabRubricPanel");
+      document.querySelectorAll("[data-scan-tab]").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          const key = tab.getAttribute("data-scan-tab");
+          document.querySelectorAll("[data-scan-tab]").forEach((t) => t.classList.toggle("active", t === tab));
+          tabDiagramPanel.style.display = key === "diagram" ? "flex" : "none";
+          tabRubricPanel.classList.toggle("active", key === "rubric");
+        });
+      });
+
+      /* -------- 3. 学生手写切片数据 + 悬停高斯模糊放大 + 课堂投屏灯箱 -------- */
+      const deck = [
+        {
+          id: "013-1-3",
+          title: "样本 #013 · 第(1)问实录",
+          group: "第(1)问 · 最低点向心力遗漏重力",
+          quote: "$F_m = m\\frac{v_0^2}{d}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-013-1-3.webp",
+          why: "前一步已算对速度 2 m/s，本行把绳子拉力直接等同于向心力，漏掉了竖直向下的重力项 $-mg$，算出 4 N。",
+          lead: "追问：若物块静止挂在最低点（$v_B=0$），按你这个公式拉力为 0，绳子难道没受力吗？"
+        },
+        {
+          id: "024-1-3",
+          title: "样本 #024 · 第(1)问实录",
+          group: "第(1)问 · 径向合力对但错代半径 $R$",
+          quote: "$\\frac{mv^2}{R} = F - mg$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-024-1-3.webp",
+          why: "最低点受力关系完全写对，却把悬线长 $d=1\\text{ m}$ 错写成了右侧四分之一圆弧半径 $R$。",
+          lead: "提示：第(1)问物块绕 $O$ 点摆动，右侧圆弧 $R$ 此时还没有参与运动，专有半径符号必须用 $d$。"
+        },
+        {
+          id: "028-1-2",
+          title: "样本 #028 · 第(1)问实录",
+          group: "第(1)问 · 动能项误写为向心项",
+          quote: "$v_B = \\sqrt{2}\\text{ m/s}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-028-1-2.webp",
+          why: "列动能定理时把 $\\frac{1}{2}mv_B^2$ 错写成 $m\\frac{v_B^2}{d}$；在 $d=1\\text{ m}$ 时恰好只差系数 2，导致算出 $v_B=\\sqrt{2}\\text{ m/s}$。",
+          lead: "量纲快检：等号左边是重力做功（单位焦耳），右边能出现除以长度的牛顿吗？"
+        },
+        {
+          id: "028-2-3",
+          title: "样本 #028 · 第(2)问实录（跨问污染）",
+          group: "第(2)问 · 沿用第(1)问错误初速",
+          quote: "$t = \\frac{8-\\sqrt{2}}{6}\\text{ s}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-028-2-3.webp",
+          why: "第(2)问开头直接把第(1)问算错的 $\\sqrt{2}\\text{ m/s}$ 代入加速度时间公式，导致第(2)问结果全盘跑偏。",
+          lead: "提醒：先回头校准第(1)问入带速度 $v_B=2\\text{ m/s}$，再重新核对加速位移和加速时间。"
+        },
+        {
+          id: "013-1-2",
+          title: "样本 #013 · 第(2)问实录（对照示范）",
+          group: "第(2)问 · 成功隔离第(1)问拉力失误",
+          quote: "$v_0 = 2\\text{ m/s}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-013-1-2.webp",
+          why: "虽然第(1)问最大拉力算错，但第(2)问明确引用正确的 $v_B=2\\text{ m/s}$，没有连累后续得分。",
+          lead: "对照小结：两张卷同时第(1)问失分，要看清第(1)问究竟哪一个量才是第(2)问的接口。"
+        },
+        {
+          id: "004-2-2",
+          title: "样本 #004 · 第(2)问实录",
+          group: "第(2)问 · 加速位移计算有误",
+          quote: "$x_1 = 3\\text{ m}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-004-2-2.webp",
+          why: "列出了正确的速度平方差关系，但数值代算出错，把 $\\frac{64-4}{12}=5\\text{ m}$ 算成 $3\\text{ m}$。",
+          lead: "算完加速位移务必用 $v-t$ 梯形面积 $\\frac{2+8}{2}\\times 1 = 5\\text{ m}$ 顺手复核一遍。"
+        },
+        {
+          id: "017-2-2",
+          title: "样本 #017 · 第(2)问分段实录",
+          group: "第(2)问 · 已完成共速分段比较",
+          quote: "$5\\text{ m} < 6\\text{ m}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-017-2-2.webp",
+          why: "该生运动学基础扎实，算对 $x_1=5\\text{ m}$ 后主动与带长 $L=6\\text{ m}$ 比大小，判出了先加速后匀速。",
+          lead: "肯定前置分段完全正确，接着单独解决下一步的研究对象切换。"
+        },
+        {
+          id: "017-2-4",
+          title: "样本 #017 · 第(2)问做功实录",
+          group: "第(2)问 · 错用物块位移 $5\\text{ m}$ 算电机功",
+          quote: "$W = fs = 6 \\times 5 = 30\\text{ J}$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-017-2-4.webp",
+          why: "把摩擦力对物块做的功 $30\\text{ J}$ 当成了电动机多做的功，漏掉了同步产生的 $18\\text{ J}$ 摩擦生热。",
+          lead: "追问：1 秒内物块走 $5\\text{ m}$、皮带走 $8\\text{ m}$。只出 $30\\text{ J}$ 刚够加速，打滑的 $18\\text{ J}$ 热量谁来买单？"
+        },
+        {
+          id: "074-3-3",
+          title: "样本 #074 · 第(3)问实录",
+          group: "第(3)问 · 缺少圆弧落点约束",
+          quote: "$h = \\frac{1}{2}gt^2,\\quad x = v_0 t$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-074-3-3.webp",
+          why: "写对了两个平抛位移式，但没有列 $x^2+y^2=R^2$ 绑定圆弧落点，而是强行代了 $1\\text{ m}$ 和 $6\\text{ m}$。",
+          lead: "先看图画直角三角形：水平边 $x$、竖直边 $y$，落到圆弧上必有斜边长等于 $R$。"
+        },
+        {
+          id: "019-3-3",
+          title: "样本 #019 · 第(3)问实录",
+          group: "第(3)问 · 丢平方号导致量纲错误",
+          quote: "$v_2 t + 5t^2 = R^2 = 48$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-019-3-3.webp",
+          why: "意识到了勾股圆弧条件，但在代入 $x=v_2t, y=5t^2$ 时漏了平方号，写成了长度相加等于面积。",
+          lead: "规范：先分两行写 $x=v_0t_1$、$y=5t_1^2$，第三行再套模板 $(x)^2+(y)^2=R^2$。"
+        },
+        {
+          id: "001-3-4",
+          title: "样本 #001 · 第(3)问实录",
+          group: "第(3)问 · 几何已立，停在消元求极值前",
+          quote: "$E_k = \\frac{1}{2}m(v_y^2 + v_c^2)$",
+          img: "../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/evidence-001-3-4.webp",
+          why: "几何约束和动能式都已经写出，卡在没有用落点约束消去水平速度 $v_c^2$ 化成单变量对勾函数。",
+          lead: "只差一步消元：反解 $v_0^2 = \\frac{R^2}{t_1^2} - \\frac{1}{4}g^2 t_1^2$ 代入动能式，立刻就能用均值不等式！"
+        }
+      ];
+
+      /* 鼠标移入自动高斯模糊放大预览 */
+      const hoverOverlay = document.getElementById("hoverPreviewOverlay");
+      const hoverImg = document.getElementById("hoverPreviewImg");
+      const hoverTitle = document.getElementById("hoverPreviewTitle");
+      const hoverQuote = document.getElementById("hoverPreviewQuote");
+
+      const showHoverPreview = (src, title, quote) => {
+        hoverImg.src = src;
+        hoverTitle.textContent = title;
+        hoverQuote.textContent = quote;
+        hoverOverlay.classList.add("open");
+        renderMath(hoverOverlay);
+      };
+      const hideHoverPreview = () => hoverOverlay.classList.remove("open");
+
+      document.querySelectorAll("[data-projector-id]").forEach((btn) => {
+        const id = btn.getAttribute("data-projector-id");
+        const item = deck.find((d) => d.id === id);
+        if (!item) return;
+        btn.addEventListener("pointerenter", (e) => {
+          if (e.pointerType === "mouse") showHoverPreview(item.img, item.title, item.quote);
+        });
+        btn.addEventListener("pointerleave", hideHoverPreview);
+      });
+
+      document.querySelectorAll(".hover-zoom-target").forEach((el) => {
+        el.addEventListener("pointerenter", (e) => {
+          if (e.pointerType === "mouse") {
+            showHoverPreview(el.getAttribute("data-zoom-img"), el.getAttribute("data-zoom-title"), el.getAttribute("data-zoom-quote"));
+          }
+        });
+        el.addEventListener("pointerleave", hideHoverPreview);
+      });
+
+      const projModal = document.getElementById("projectorModal");
+      let projIndex = 0;
+
+      function openProjectorAt(idx) {
+        hideHoverPreview();
+        projIndex = (idx + deck.length) % deck.length;
+        const item = deck[projIndex];
+        document.getElementById("projTitle").textContent = item.title;
+        document.getElementById("projGroup").textContent = item.group;
+        document.getElementById("projQuote").textContent = item.quote;
+        document.getElementById("projImg").src = item.img;
+        document.getElementById("projWhy").textContent = item.why;
+        document.getElementById("projLead").textContent = item.lead;
+        document.getElementById("projCounter").textContent = `第 ${projIndex + 1} / ${deck.length} 张`;
+        projModal.classList.add("open");
+        renderMath(projModal);
+      }
+
+      document.querySelectorAll("[data-projector-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const targetId = btn.getAttribute("data-projector-id");
+          const found = deck.findIndex((d) => d.id === targetId);
+          openProjectorAt(found >= 0 ? found : 0);
+        });
+      });
+
+      const openCustomZoom = (src, title, group, quote, why, lead) => {
+        hideHoverPreview();
+        document.getElementById("projTitle").textContent = title;
+        document.getElementById("projGroup").textContent = group;
+        document.getElementById("projQuote").textContent = quote;
+        document.getElementById("projImg").src = src;
+        document.getElementById("projWhy").textContent = why;
+        document.getElementById("projLead").textContent = lead;
+        document.getElementById("projCounter").textContent = "原图对照";
+        projModal.classList.add("open");
+        renderMath(projModal);
+      };
+
+      document.getElementById("diagramPreviewFrame").addEventListener("click", () => {
+        openCustomZoom("./question-diagram.png", "原题物理装置示意图", "悬绳摆动 · 水平传送带 · 四分之一圆弧", "$d=1\\text{ m},\\ L=6\\text{ m},\\ R=4\\sqrt{3}\\text{ m}$", "已裁去左侧冗余题干文本，仅保留三段核心装置几何关系。", "点击「下一张」可浏览全班学生手写切片。");
+      });
+      document.getElementById("zoomDiagramBtn").addEventListener("click", () => {
+        document.getElementById("diagramPreviewFrame").click();
+      });
+      document.getElementById("viewOfficialScanBtn").addEventListener("click", () => {
+        openCustomZoom("../../.data/history-assets/43de5ef4-e0e6-4f25-aa04-976a52f889ea/reference-3941ad68-fee5-411f-935d-e3399019c67d.png", "官方参考解答原卷扫描", "采分细则原档对照", "(1) $14\\text{ N}$　(2) $48\\text{ J}$　(3) $2\\sqrt{10}\\text{ m/s}$", "标准纸面评分细则原图，供核对原始分步赋分点。", "平时备课可直接查看标签页内的转写排版版公式。");
+      });
+
+      document.getElementById("openProjectorTopBtn").addEventListener("click", () => openProjectorAt(0));
+      document.getElementById("sidebarOpenProjectorBtn").addEventListener("click", () => openProjectorAt(0));
+      document.getElementById("projPrevBtn").addEventListener("click", () => openProjectorAt(projIndex - 1));
+      document.getElementById("projNextBtn").addEventListener("click", () => openProjectorAt(projIndex + 1));
+      document.getElementById("closeProjectorBtn").addEventListener("click", () => projModal.classList.remove("open"));
+      projModal.addEventListener("click", (e) => { if (e.target === projModal) projModal.classList.remove("open"); });
+
+      /* -------- 4. 第四章 答案展开 & 5 分钟限时微测 -------- */
+      document.querySelectorAll(".toggle-sol-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const box = document.getElementById(btn.getAttribute("data-target"));
+          const isOpen = box.classList.toggle("open");
+          btn.textContent = isOpen ? "收起参考答案（当堂测）" : "展开参考答案与防坑要点";
+          if (isOpen) renderMath(box);
+        });
+      });
+
+      const quizModal = document.getElementById("quizModal");
+      let quizSeconds = 300;
+      let quizRunning = false;
+      const updateTimerView = () => {
+        const mm = String(Math.floor(quizSeconds / 60)).padStart(2, "0");
+        const ss = String(quizSeconds % 60).padStart(2, "0");
+        document.getElementById("quizTimerDisplay").textContent = `${mm}:${ss}`;
+        document.getElementById("quizTimerToggleBtn").textContent = quizRunning ? "暂停计时" : "开始计时";
+      };
+      window.setInterval(() => {
+        if (!quizRunning) return;
+        if (quizSeconds > 0) quizSeconds -= 1;
+        else quizRunning = false;
+        updateTimerView();
+      }, 1000);
+
+      const openQuiz = () => {
+        quizModal.classList.add("open");
+        renderMath(quizModal);
+      };
+      document.getElementById("openQuizProjectorBtn").addEventListener("click", openQuiz);
+      document.getElementById("sidebarOpenQuizBtn").addEventListener("click", openQuiz);
+      document.getElementById("closeQuizBtn").addEventListener("click", () => {
+        quizRunning = false;
+        quizModal.classList.remove("open");
+      });
+      quizModal.addEventListener("click", (e) => {
+        if (e.target === quizModal) { quizRunning = false; quizModal.classList.remove("open"); }
+      });
+      document.getElementById("quizTimerToggleBtn").addEventListener("click", () => {
+        quizRunning = !quizRunning;
+        updateTimerView();
+      });
+      document.getElementById("quizTimerResetBtn").addEventListener("click", () => {
+        quizRunning = false;
+        quizSeconds = 300;
+        updateTimerView();
+      });
+      document.getElementById("toggleQuizAnsBtn").addEventListener("click", () => {
+        const box = document.getElementById("quizAnswerRevealBox");
+        box.style.display = box.style.display === "none" ? "block" : "none";
+        if (box.style.display === "block") renderMath(box);
+      });
+
+      /* -------- 5. 键盘快捷键 + 滚动目录高亮 + KaTeX 渲染 -------- */
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          hideHoverPreview();
+          projModal.classList.remove("open");
+          quizRunning = false;
+          quizModal.classList.remove("open");
+          simState.playing = false;
+          motionModal.classList.remove("open");
+        } else if (projModal.classList.contains("open")) {
+          if (e.key === "ArrowLeft") openProjectorAt(projIndex - 1);
+          else if (e.key === "ArrowRight") openProjectorAt(projIndex + 1);
+        }
+      });
+
+      const spySections = ["sec-overview", "sec-question", "sec-subquestions", "sec-variants"]
+        .map((id) => document.getElementById(id))
+        .filter(Boolean);
+      const spyLinks = document.querySelectorAll("[data-spy]");
+      const updateScrollSpy = () => {
+        const y = window.scrollY + 130;
+        let currentId = spySections[0]?.id;
+        for (const sec of spySections) {
+          if (sec.offsetTop <= y) currentId = sec.id;
+        }
+        spyLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("data-spy") === currentId));
+      };
+      window.addEventListener("scroll", updateScrollSpy, { passive: true });
+
+      window.addEventListener("DOMContentLoaded", () => {
+        renderMath(document.body);
+      });
+    })();
+  </script>
+</body>
+</html>

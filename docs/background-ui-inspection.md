@@ -37,6 +37,8 @@ npm run ui:inspect -- screenshot --name history-small
 
 `resize` 参数是 Electron 外窗 DIP 尺寸，受产品最小尺寸 1180×720 约束；真实内容区、系统缩放与截图像素尺寸以 `status` 返回值为准。
 
+主页面和离屏内嵌网页使用相同的本机 `devicePixelRatio`，不再将内嵌网页强制为 100% DPI。`status.dpi` 返回缩放比例和有效 DPI（本机当前为 1.25 / 120 DPI，即 Windows 125%）；迁移到其他显示器后按实际值读取，不硬编码 1.25。截图按原始像素保存，比较布局时同时核对 DIP 视口和 DPI。
+
 `layout` 返回视口、标题位置、滚动容器、横向越界元素、图片加载状态及正文。它不读取 input 值。DOM 几何检查用于定位线索，最终须打开实际截图确认；SVG/KaTeX 内部形状不应被直接当成页面溢出。
 
 `screenshot` 默认 `--target composite`：分别截取真实主页面和已挂载的内嵌网页，按实际视图坐标、尺寸和系统缩放合成 `<name>.png`，同时保留 `.host.png` 与 `.target.png` 原始文件。内嵌网页在检查模式使用离屏渲染，并将其布局视口同步为原生视图尺寸，避免隐藏 `WebContentsView` 的 `UnknownVizError` 及全窗口尺寸错配。普通运行仍使用原生渲染。

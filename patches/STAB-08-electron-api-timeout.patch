@@ -1,0 +1,132 @@
+﻿diff --git a/electron/main.ts b/electron/main.ts
+index f6a490d..117914d 100644
+--- a/electron/main.ts
++++ b/electron/main.ts
+@@ -1,4 +1,4 @@
+-import { app, BrowserWindow, dialog, ipcMain, Notification } from "electron";
++import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+ import { fork, type ChildProcess } from "node:child_process";
+ import { createHash, randomBytes } from "node:crypto";
+ import { existsSync } from "node:fs";
+@@ -6,12 +6,15 @@ import { appendFile, mkdir } from "node:fs/promises";
+ import path from "node:path";
+ import { fileURLToPath } from "node:url";
+ import type {
++  AnalyticsPdfExportRequest,
++  AnalyticsPdfExportResult,
+   BrowserAction,
+   BrowserSurfaceBounds,
+   ModelConnectionTestResult,
+   ModelSetupStatus,
+   PipelineControl,
+   PipelineDryRunOptions,
++  PipelineStartOptions,
+   PipelineSubmissionRecordInput,
+   PipelineTaskSelection,
+   PipelineTemplateContext,
+@@ -36,6 +39,7 @@ import { EmbeddedBrowserSession } from "./browserSession.js";
+ import { PipelineTaskStore, type PersistedPipelineTaskSelection } from "./sessionPersistence.js";
+ import { configureStableUserData } from "./userData.js";
+ import { readUiInspectionOptions, startUiInspection } from "./uiInspection.js";
++import { createAnalyticsPdfExporter } from "./analyticsPdfExport.js";
+ 
+ app.commandLine.appendSwitch("disable-gpu-sandbox");
+ 
+@@ -156,7 +160,8 @@ async function flushAllBrowserStorage() {
+ async function apiJson<T>(pathname: string, init?: RequestInit): Promise<T> {
+   const headers = new Headers(init?.headers);
+   headers.set("X-Hengzhun-Token", localApiToken);
+-  const response = await fetch(`http://127.0.0.1:${apiPort}${pathname}`, { ...init, headers });
++  const signal = init?.signal ?? AbortSignal.timeout(30_000);
++  const response = await fetch(`http://127.0.0.1:${apiPort}${pathname}`, { ...init, headers, signal });
+   const body = await response.json().catch(() => ({})) as { error?: string };
+   if (!response.ok) throw new Error(body.error || `本地服务返回 ${response.status}`);
+   return body as T;
+@@ -666,6 +671,12 @@ ipcMain.on("plugin:status", (event, payload: PluginStatus) => {
+   requireBrowserSession().updatePlugin(payload);
+ });
+ 
++ipcMain.on("plugin:request-start", (event) => {
++  if (!browserSession || event.sender !== browserSession.view.webContents) return;
++  if (!hostWindow || hostWindow.isDestroyed()) return;
++  hostWindow.webContents.send("pipeline:request-start");
++});
++
+ ipcMain.on("plugin:response", (event, payload: PluginResponse) => {
+   if (!browserSession || event.sender !== browserSession.view.webContents) return;
+   browserSession.resolvePluginResponse(payload);
+@@ -733,7 +744,7 @@ ipcMain.handle("window:set-material", (event, material: WindowMaterial) => {
+     hostWindow.setBackgroundMaterial("none");
+   }
+ });
+-ipcMain.handle("pipeline:control", async (event, control: PipelineControl) => {
++ipcMain.handle("pipeline:control", async (event, control: PipelineControl, options?: PipelineStartOptions) => {
+   requireHostSender(event);
+   await restorePipelineTask();
+   if (control === "start" && !activePipelineTask) {
+@@ -741,7 +752,17 @@ ipcMain.handle("pipeline:control", async (event, control: PipelineControl) => {
+     recordPipelineEvent({ type: "pipeline_start_rejected", phase: "failed", reason });
+     throw new Error(reason);
+   }
+-  return requireBrowserSession().controlPipeline(control);
++  const session = requireBrowserSession();
++  const sanitizedOptions: PipelineStartOptions | undefined =
++    typeof options?.pauseAfterCount === "number" && Number.isFinite(options.pauseAfterCount) && Math.floor(options.pauseAfterCount) >= 1
++      ? { pauseAfterCount: Math.floor(options.pauseAfterCount) }
++      : undefined;
++  if (sanitizedOptions !== undefined) {
++    if (session.view.webContents.isDestroyed()) return { ok: false, message: "目标网页已关闭" };
++    session.view.webContents.send("plugin:command", { control, options: sanitizedOptions });
++    return { ok: true };
++  }
++  return session.controlPipeline(control);
+ });
+ 
+ ipcMain.handle("notification:show", (event, options: { title: string; body: string; silent?: boolean }) => {
+@@ -771,6 +792,46 @@ ipcMain.handle("notification:show", (event, options: { title: string; body: stri
+   }
+ });
+ 
++const analyticsPdfExporter = createAnalyticsPdfExporter({
++  getHostWindow: () => hostWindow,
++  showSaveDialog: (options) => {
++    if (!hostWindow || hostWindow.isDestroyed()) {
++      throw new Error("工作台主窗口尚未就绪，无法打开 PDF 保存对话框");
++    }
++    return dialog.showSaveDialog(hostWindow, options);
++  },
++  getDocumentsPath: () => {
++    try {
++      return app.getPath("documents");
++    } catch {
++      return app.getPath("userData");
++    }
++  },
++  createPrintWindow: (options) => new BrowserWindow(options),
++  showItemInFolder: (fullPath) => shell.showItemInFolder(fullPath),
++  getBaseUrl: () => localBaseUrl(),
++  isTrustedHostUrl,
++  preloadPath: path.join(currentDirectory, "preload.cjs"),
++  localApiToken,
++  uiInspection
++});
++
++ipcMain.handle("analytics:export-pdf", async (event, request: AnalyticsPdfExportRequest): Promise<AnalyticsPdfExportResult> => {
++  requireHostSender(event);
++  try {
++    return await analyticsPdfExporter.exportAnalyticsPdf(request);
++  } catch (err: unknown) {
++    const message = err instanceof Error ? err.message : String(err || "导出学情 A4 PDF 失败");
++    recordStartupLog("导出学情 A4 PDF 失败", err);
++    return { ok: false, message };
++  }
++});
++
++ipcMain.handle("analytics:reveal-exported-pdf", (event, filePath: string) => {
++  requireHostSender(event);
++  return analyticsPdfExporter.revealExportedPdf(filePath);
++});
++
+ ipcMain.on("browser:set-surface", (event, bounds: BrowserSurfaceBounds) => {
+   if (!isTrustedHostSender(event)) return;
+   requireBrowserSession().setSurface(bounds);

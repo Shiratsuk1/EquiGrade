@@ -1,0 +1,36 @@
+﻿diff --git a/server/jsonFileCache.ts b/server/jsonFileCache.ts
+index 508a1d0..1589286 100644
+--- a/server/jsonFileCache.ts
++++ b/server/jsonFileCache.ts
+@@ -3,6 +3,22 @@ import path from "node:path";
+ import { randomUUID } from "node:crypto";
+ import { watch, type BigIntStats, type FSWatcher } from "node:fs";
+ 
++async function atomicRenameWithRetry(source: string, destination: string, maxAttempts = 3): Promise<void> {
++  for (let attempt = 0; ; attempt++) {
++    try {
++      await rename(source, destination);
++      return;
++    } catch (error) {
++      const code = (error as NodeJS.ErrnoException).code;
++      if (attempt < maxAttempts && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
++        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
++        continue;
++      }
++      throw error;
++    }
++  }
++}
++
+ /** One immutable snapshot per file version. Readers share loads; writes publish only after rename. */
+ export class JsonFileCache<T> {
+   private cached?: { value: T; revision: string };
+@@ -86,7 +102,7 @@ export class JsonFileCache<T> {
+         this.ensureWatcher();
+         await writeFile(temporary, JSON.stringify(value, null, 2), "utf8");
+         const staged = await stat(temporary, { bigint: true });
+-        await rename(temporary, this.file);
++        await atomicRenameWithRetry(temporary, this.file);
+         const published = await stat(this.file, { bigint: true });
+         // An external writer may replace our file immediately after rename.
+         this.cached = staged.ino === published.ino && staged.size === published.size && staged.mtimeNs === published.mtimeNs
