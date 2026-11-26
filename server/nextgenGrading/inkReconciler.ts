@@ -726,6 +726,8 @@ export function reconcileNextGenGrading(params: {
   conflictsBySubquestion: ReadonlyMap<string, NextGenConflictTrigger[]>;
   stage3Map: ReadonlyMap<string, NextGenConflictArbiterItem>;
   directFirstMode?: boolean;
+  /** Controlled ablation option: bypass local deterministic symbolic equivalence override. */
+  disableSymbolicOverride?: boolean;
 }): ReconcileAllSubquestionsResult {
   const {
     rubric,
@@ -910,7 +912,8 @@ export function reconcileNextGenGrading(params: {
     // If model judged `incorrect` solely due to unsimplified radical (e.g. 2\sqrt{8} vs 4\sqrt{2}) with no sigfig/unit violation,
     // verify via deterministic symbolic evaluator; NEVER override Stage 3 arbiter or trailing-zero / sigfig / unit violations.
     if (
-      !s3
+      !params.disableSymbolicOverride
+      && !s3
       && rubric.questionType === "small"
       && finalExpression
       && !requiresHumanReview

@@ -49,6 +49,26 @@ export interface NextGenPreparedStudentAnswer {
   modelImages: NextGenImageAsset[];
 }
 
+export type NextGenAblationPresetId = "B1" | "B2" | "A1" | "A2" | "A3" | "Full";
+
+/**
+ * Optional read-only ablation switches for controlled paper benchmark experiments.
+ * Leaving `ablation` undefined preserves 100% of production NextGen behavior.
+ */
+export interface NextGenAblationOptions {
+  preset?: NextGenAblationPresetId;
+  /** B1: Single-pass VLM direct grading without Stage 3 arbiter or symbolic override. */
+  singlePassDirect?: boolean;
+  /** A1 (w/o Zero-Prior): Expose reference answer cues during Stage 1 blind perception. */
+  leakReferenceToStage1?: boolean;
+  /** A2 (w/o Ink Layering): Collapse ink layers and Tree-CoT structure slots into a single flat transcription. */
+  disableInkLayering?: boolean;
+  /** A3 (w/o Reconciler & Sym): Bypass local symbolic precheck, anti-washout conflict guard, and Stage 3 arbiter. */
+  disableReconcilerAndSymbolic?: boolean;
+  /** Deterministic experiment seed recorded for reproducibility metadata. */
+  seed?: number;
+}
+
 export interface NextGenStudentGradingInput {
   id: string;
   studentId: string;
@@ -64,6 +84,8 @@ export interface NextGenStudentGradingInput {
   previousResultId?: string;
   regradedAt?: string;
   regradeReason?: string;
+  /** Controlled ablation switches; omitted in all production calls. */
+  ablation?: NextGenAblationOptions;
 }
 
 export type SymbolicValueRelation = "exact_equal" | "unequal" | "sign_inverted" | "unparsed";
