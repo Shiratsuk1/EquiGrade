@@ -1003,7 +1003,19 @@ export interface SystemLogSnapshot {
   serverTime: string;
 }
 
-export type LiveModelStreamPhase = "connecting" | "headers" | "thinking" | "streaming" | "completed" | "failed";
+export type LiveModelStreamPhase =
+  | "connecting"
+  | "headers"
+  | "thinking"
+  | "streaming"
+  | "done"
+  | "error"
+  | "completed"
+  | "failed";
+
+export function isTerminalModelStreamPhase(phase: LiveModelStreamPhase): boolean {
+  return phase === "done" || phase === "error" || phase === "completed" || phase === "failed";
+}
 
 /** Ephemeral in-memory telemetry for an in-flight model call (never persisted to disk). */
 export interface LiveModelStreamTelemetry {
@@ -1018,12 +1030,17 @@ export interface LiveModelStreamTelemetry {
   startedAt: string;
   updatedAt: string;
   elapsedMs: number;
+  /** Time to first response headers / first byte in milliseconds. */
+  ttfbMs?: number;
   headersMs?: number;
   firstContentMs?: number;
+  /** Total received stream characters (reasoning + output). */
+  receivedChars?: number;
   reasoningChars: number;
   outputChars: number;
   charsPerSec: number;
   imagesCount: number;
+  transport?: "chat_completions" | "responses_agent" | "agy_acp";
 }
 
 export type SystemLogStreamEvent =
@@ -1040,6 +1057,7 @@ export type SystemLogStreamEvent =
     }
   | {
       kind: "model_stream";
+      eventType?: "model_stream_telemetry";
       telemetry: LiveModelStreamTelemetry;
       serverTime: string;
     }

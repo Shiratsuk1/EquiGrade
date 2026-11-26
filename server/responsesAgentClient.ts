@@ -6,11 +6,18 @@ import {
   repairLatexJsonEscapes,
   SAFE_LATEX_PROTOCOL_INSTRUCTION
 } from "../shared/formulaProtocol.js";
-import type { ModelConfigInput, TeacherReasoningEffort } from "../shared/types.js";
+import type { LiveModelStreamPhase, ModelConfigInput, ModelRouteKey, TeacherReasoningEffort } from "../shared/types.js";
 import { assertSafeModelBaseUrl } from "./outboundUrlPolicy.js";
 import { getOutboundProxyDispatcher } from "./outboundTransport.js";
 import { findInvalidFormulaPath } from "./formulaValidation.js";
-import { getOperationSignal, isOperationCancelled, logEvent, OperationCancelledError, throwIfOperationCancelled } from "./systemLog.js";
+import {
+  getOperationSignal,
+  isOperationCancelled,
+  logEvent,
+  OperationCancelledError,
+  publishModelStreamTelemetry,
+  throwIfOperationCancelled
+} from "./systemLog.js";
 import {
   cloudflareAccessHeaders,
   endpointConcurrencyKey,
@@ -51,6 +58,7 @@ export interface ResponsesAgentCallInput<T = unknown> {
   baseUrl: string;
   apiKey: string;
   model: string;
+  routeKey?: ModelRouteKey;
   instructions: string;
   input: unknown[];
   images?: ResponsesAgentImageInput[];
@@ -264,13 +272,25 @@ function streamOutputIndex(event: Record<string, unknown>): number | undefined {
     : undefined;
 }
 
+type ResponsesStreamProgressCallback = (update: {
+  phase: LiveModelStreamPhase;
+  firstContentMs?: number;
+  reasoningChars: number;
+  outputChars: number;
+}) => void;
+
 /**
  * Read a Responses SSE stream and retain the same complete response shape used
  * by the non-streaming path.  The completed event is authoritative when a
  * compatible gateway provides it; the output-item map is a conservative
  * fallback for gateways that omit the embedded response object.
  */
-async function readResponsesStream(httpResponse: Response, deadline: ReturnType<typeof createModelRequestDeadline>): Promise<ResponsesPayload> {
+async function readResponsesStream(
+  httpResponse: Response,
+  requestStartedAt: number,
+  deadline: ReturnType<typeof createModelRequestDeadline>,
+  onStreamProgress?: ResponsesStreamProgressCallback
+): Promise<ResponsesPayload> {
   if (!httpResponse.body) throw new Error("Responses Agent 流式响应没有可读取的响应体");
   const reader = httpResponse.body.getReader();
   const detach = cancelReaderOnAbort(reader, deadline.signal);
@@ -283,6 +303,41 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
   let terminalType: string | undefined;
   let terminalResponse: Record<string, unknown> | undefined;
   let nextOutputIndex = 0;
+  let firstContentAt: number | undefined;
+  let lastProgressAt = 0;
+  let lastReportedReasoning = 0;
+  let lastReportedOutput = 0;
+  let lastReportedPhase: LiveModelStreamPhase = "headers";
+  const STREAM_TELEMETRY_THROTTLE_MS = 150;
+
+  const currentCharTotals = () => {
+    let reasoningChars = 0;
+    for (const value of reasoningTextDeltas.values()) reasoningChars += value.length;
+    let outputChars = 0;
+    for (const value of outputTextDeltas.values()) outputChars += value.length;
+    for (const value of functionArguments.values()) outputChars += value.length;
+    return { reasoningChars, outputChars };
+  };
+
+  const emitStreamProgress = (force = false) => {
+    if (!onStreamProgress) return;
+    const { reasoningChars, outputChars } = currentCharTotals();
+    const phase: LiveModelStreamPhase = outputChars > 0 ? "streaming" : reasoningChars > 0 ? "thinking" : "headers";
+    const phaseChanged = phase !== lastReportedPhase;
+    if (!force && !phaseChanged && reasoningChars === lastReportedReasoning && outputChars === lastReportedOutput) return;
+    const now = performance.now();
+    if (!force && !phaseChanged && now - lastProgressAt < STREAM_TELEMETRY_THROTTLE_MS) return;
+    lastProgressAt = now;
+    lastReportedReasoning = reasoningChars;
+    lastReportedOutput = outputChars;
+    lastReportedPhase = phase;
+    onStreamProgress({
+      phase,
+      ...(firstContentAt !== undefined ? { firstContentMs: Math.round(firstContentAt - requestStartedAt) } : {}),
+      reasoningChars,
+      outputChars
+    });
+  };
 
   const findOutputIndex = (event: Record<string, unknown>): number | undefined => {
     const direct = streamOutputIndex(event);
@@ -363,9 +418,11 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
       const { key, index } = resolveDeltaKey(event);
       if (type.endsWith(".done")) {
         if (typeof event.text === "string" && event.text) {
+          if (firstContentAt === undefined) firstContentAt = performance.now();
           outputTextDeltas.set(key, event.text);
         }
       } else if (typeof event.delta === "string" && event.delta) {
+        if (firstContentAt === undefined) firstContentAt = performance.now();
         outputTextDeltas.set(key, `${outputTextDeltas.get(key) ?? ""}${event.delta}`);
       }
       const latestText = outputTextDeltas.get(key);
@@ -382,6 +439,7 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
           });
         }
       }
+      emitStreamProgress(false);
     } else if (/^response\.reasoning(?:_text|_summary_text)?\.(?:delta|done)$/.test(type)) {
       const { key, index } = resolveDeltaKey(event);
       if (type.endsWith(".done")) {
@@ -400,6 +458,7 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
           summary: [{ type: "summary_text", text: latestReasoning }]
         });
       }
+      emitStreamProgress(false);
     } else if (type === "response.function_call_arguments.delta" || type === "response.function_call_arguments.done") {
       const itemId = typeof event.item_id === "string" ? event.item_id : undefined;
       const index = findOutputIndex(event);
@@ -408,9 +467,11 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
       if (key) {
         if (type.endsWith(".done")) {
           if (typeof event.arguments === "string") {
+            if (event.arguments && firstContentAt === undefined) firstContentAt = performance.now();
             functionArguments.set(key, event.arguments);
           }
         } else if (typeof event.delta === "string") {
+          if (event.delta && firstContentAt === undefined) firstContentAt = performance.now();
           functionArguments.set(key, `${functionArguments.get(key) ?? ""}${event.delta}`);
         }
         const targetIndex = index ?? [...outputItems.entries()].find(([, item]) => item.id === key)?.[0];
@@ -418,6 +479,7 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
           const target = outputItems.get(targetIndex) ?? {};
           outputItems.set(targetIndex, { ...target, arguments: functionArguments.get(key) ?? "" });
         }
+        emitStreamProgress(false);
       }
     }
     if (type === "response.completed" || type === "response.failed" || type === "response.incomplete" || type === "response.cancelled") {
@@ -465,6 +527,7 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
     reader.releaseLock();
   }
 
+  emitStreamProgress(true);
   if (!terminalType) throw new Error("Responses Agent 流式响应未返回完成事件");
   const assembledItems = [...outputItems.entries()].sort(([left], [right]) => left - right).map(([, item]) => item);
   const fallbackOutputText = [...outputTextDeltas.values()].join("").trim();
@@ -484,13 +547,29 @@ async function readResponsesStream(httpResponse: Response, deadline: ReturnType<
   return { raw: JSON.stringify(response), response };
 }
 
-async function readResponsesPayload(httpResponse: Response, deadline: ReturnType<typeof createModelRequestDeadline>): Promise<ResponsesPayload> {
+async function readResponsesPayload(
+  httpResponse: Response,
+  requestStartedAt: number,
+  deadline: ReturnType<typeof createModelRequestDeadline>,
+  onStreamProgress?: ResponsesStreamProgressCallback
+): Promise<ResponsesPayload> {
   const contentType = httpResponse.headers.get("content-type") ?? "";
-  if (/text\/event-stream/i.test(contentType)) return readResponsesStream(httpResponse, deadline);
+  if (/text\/event-stream/i.test(contentType)) {
+    return readResponsesStream(httpResponse, requestStartedAt, deadline, onStreamProgress);
+  }
   const raw = await readModelResponseText(httpResponse, deadline.signal);
   try {
     const response = JSON.parse(raw) as unknown;
     if (!isRecord(response)) throw new Error("响应 JSON 不是对象");
+    const text = extractMessageText(response);
+    if (onStreamProgress && text) {
+      onStreamProgress({
+        phase: "streaming",
+        firstContentMs: Math.round(performance.now() - requestStartedAt),
+        reasoningChars: 0,
+        outputChars: text.length
+      });
+    }
     return { raw, response };
   } catch (error) {
     throw new Error(`Responses Agent 返回不是 JSON：${error instanceof Error ? error.message : String(error)}`);
@@ -551,12 +630,55 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
   await assertSafeModelBaseUrl(endpoint);
   const dispatcher = getOutboundProxyDispatcher();
   const startedAt = performance.now();
+  const startedIso = new Date().toISOString();
+  const liveCallId = crypto.randomUUID();
   let callLogged = false;
   let httpStatus = 0;
   let responseHeadersMs: number | undefined;
+  let liveFirstContentMs: number | undefined;
+  let liveReasoningChars = 0;
+  let liveOutputChars = 0;
+  let telemetrySettled = false;
   let retryAfter: string | null = null;
   let rawErrorBody = "";
   let receivingResponse = true;
+  const emitLiveTelemetry = (
+    phase: LiveModelStreamPhase,
+    update?: { headersMs?: number; firstContentMs?: number; reasoningChars?: number; outputChars?: number }
+  ) => {
+    if (telemetrySettled) return;
+    if (phase === "done" || phase === "error" || phase === "completed" || phase === "failed") {
+      telemetrySettled = true;
+    }
+    if (update?.headersMs !== undefined) responseHeadersMs = update.headersMs;
+    if (update?.firstContentMs !== undefined) liveFirstContentMs = update.firstContentMs;
+    if (update?.reasoningChars !== undefined) liveReasoningChars = update.reasoningChars;
+    if (update?.outputChars !== undefined) liveOutputChars = update.outputChars;
+    const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+    const receivedChars = liveReasoningChars + liveOutputChars;
+    const activeWindowMs = responseHeadersMs !== undefined ? Math.max(100, elapsedMs - responseHeadersMs) : Math.max(100, elapsedMs);
+    publishModelStreamTelemetry({
+      callId: liveCallId,
+      operationId: input.operationId ?? "",
+      model: input.model,
+      routeKey: input.routeKey ?? "large_question_responses_agent",
+      schemaName: input.schemaName,
+      attempt,
+      maxAttempts,
+      phase,
+      startedAt: startedIso,
+      updatedAt: new Date().toISOString(),
+      elapsedMs,
+      ...(responseHeadersMs !== undefined ? { ttfbMs: responseHeadersMs, headersMs: responseHeadersMs } : {}),
+      ...(liveFirstContentMs !== undefined ? { firstContentMs: liveFirstContentMs } : {}),
+      receivedChars,
+      reasoningChars: liveReasoningChars,
+      outputChars: liveOutputChars,
+      charsPerSec: receivedChars > 0 ? Math.round((receivedChars / activeWindowMs) * 1000) : 0,
+      imagesCount: input.images?.length ?? 0,
+      transport: "responses_agent"
+    });
+  };
   const recordCall = (result: {
     status: number;
     raw: string;
@@ -570,6 +692,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
   };
   const operationSignal = getOperationSignal(input.operationId);
   const deadline = createModelRequestDeadline(input.config.responsesAgent?.timeoutMs ?? input.config.timeoutMs, operationSignal);
+  emitLiveTelemetry("connecting");
   try {
     const inputItems = input.input.length > 0
       ? input.input
@@ -637,6 +760,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
       httpResponse = await fetch(endpoint, requestInit);
       httpStatus = httpResponse.status;
       responseHeadersMs = Math.round(performance.now() - startedAt);
+      emitLiveTelemetry("headers", { headersMs: responseHeadersMs });
     } catch (error) {
       deadline.signal.throwIfAborted();
       throw new Error(`Responses Agent URL ${redactSecrets(endpoint)} 请求失败：${redactSecrets(error instanceof Error ? error.message : String(error))}`);
@@ -650,7 +774,12 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
       throw new Error(modelError(httpResponse.status, rawErrorBody));
     }
     recordEndpointSuccess(concurrencyKey, input.config.maxConcurrency);
-    const { raw, response } = await readResponsesPayload(httpResponse, deadline);
+    const { raw, response } = await readResponsesPayload(httpResponse, startedAt, deadline, (update) => {
+      emitLiveTelemetry(update.phase, {
+        headersMs: responseHeadersMs,
+        ...update
+      });
+    });
     receivingResponse = false;
     const durationMs = Math.round(performance.now() - startedAt);
     const outputItems = extractOutputItems(response);
@@ -694,9 +823,14 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
       recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls }, error);
       throw error;
     }
+    emitLiveTelemetry("done", {
+      headersMs: responseHeadersMs,
+      outputChars: Math.max(liveOutputChars, messageText?.length ?? 0)
+    });
     recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls });
     return result;
   } catch (error) {
+    emitLiveTelemetry("error", { headersMs: responseHeadersMs });
     if (operationSignal?.aborted) throw new OperationCancelledError();
     if (isOperationCancelled(error)) throw error;
     const failure = deadline.signal.aborted && (httpStatus === 0 || (httpStatus >= 200 && httpStatus < 300))
@@ -715,6 +849,9 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
     if (retryDelayMs !== undefined) throw new ResponsesRetry(lastError, retryDelayMs);
     throw lastError;
   } finally {
+    if (!telemetrySettled) {
+      emitLiveTelemetry("error", { headersMs: responseHeadersMs });
+    }
     deadline.dispose();
   }
 }

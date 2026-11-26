@@ -32,7 +32,8 @@ import { MAX_IMAGE_BYTES, pluginFontStacks, pluginMonoFontStacks, teacherUiToken
 import {
   DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE, DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
   DEFAULT_RESPONSES_AGENT_MAX_REGIONS, DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSES_AGENT_TIMEOUT_MS,
-  DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD
+  DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD,
+  isTerminalModelStreamPhase
 } from "../shared/types";
 import type {
   ExtractedQuestionFigure, FinalAnswerPrecisionPolicy, FinalAnswerRule, FinalAnswerSignPolicy,
@@ -4794,6 +4795,7 @@ function useRealtimeSystemLogs() {
     reload();
     if (!autoRefresh) {
       setLiveStreamConnected(false);
+      setLiveModelStreams([]);
       return;
     }
 
@@ -4831,7 +4833,9 @@ function useRealtimeSystemLogs() {
               ...event.snapshot,
               entries: mergeEntries(event.snapshot.entries, pipelineEntriesRef.current)
             });
-            setLiveModelStreams(event.liveModelStreams);
+            setLiveModelStreams(
+              (event.liveModelStreams ?? []).filter((item) => !isTerminalModelStreamPhase(item.phase))
+            );
             return;
           }
           if (event.kind === "entry") {
@@ -4846,7 +4850,7 @@ function useRealtimeSystemLogs() {
             const telemetry = event.telemetry;
             setLiveModelStreams((prev) => {
               const filtered = prev.filter((item) => item.callId !== telemetry.callId);
-              if (telemetry.phase === "completed" || telemetry.phase === "failed") {
+              if (isTerminalModelStreamPhase(telemetry.phase)) {
                 return filtered;
               }
               return [telemetry, ...filtered];
@@ -4864,6 +4868,7 @@ function useRealtimeSystemLogs() {
         onError: () => {
           if (disposed) return;
           setLiveStreamConnected(false);
+          setLiveModelStreams([]);
           startFallbackPoll();
           reconnectTimer = window.setTimeout(connectSse, 3000);
         }

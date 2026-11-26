@@ -1,8 +1,10 @@
 import type { PluginPhase, PluginStatus } from "../../shared/electron";
-import type {
-  ActiveOperation,
-  LiveModelStreamTelemetry,
-  SystemLogEntry
+import {
+  isTerminalModelStreamPhase,
+  type ActiveOperation,
+  type LiveModelStreamPhase,
+  type LiveModelStreamTelemetry,
+  type SystemLogEntry
 } from "../../shared/types";
 import type {
   FoldedSpan,
@@ -43,10 +45,32 @@ export interface ChamberTelemetry {
   subtitle: string;
   eventCount: number;
   active: boolean;
+  activeStreamCount: number;
   lastStepLabel?: string;
   lastDurationMs?: number;
   lastModelName?: string;
   liveStream?: LiveModelStreamTelemetry;
+}
+
+export function formatLiveStreamPhaseLabel(phase: LiveModelStreamPhase): string {
+  switch (phase) {
+    case "connecting":
+      return "连接中";
+    case "headers":
+      return "首包就绪";
+    case "thinking":
+      return "深度思考";
+    case "streaming":
+      return "流式生成";
+    case "done":
+    case "completed":
+      return "已完成";
+    case "error":
+    case "failed":
+      return "已中断";
+    default:
+      return "待命";
+  }
 }
 
 export interface SealedVerdictSnapshot {
@@ -102,6 +126,10 @@ export interface ModelLatencyBarPoint {
   totalMs: number;
   failed: boolean;
   retries: number;
+  isLive?: boolean;
+  livePhase?: LiveModelStreamPhase;
+  receivedChars?: number;
+  charsPerSec?: number;
 }
 
 export interface TokenRatePoint {
@@ -158,7 +186,18 @@ export interface AmbientWorldSnapshot {
     thinking: number;
     stream: number;
   };
+  /** Live throughput in tok/s — strictly 0 when no model stream is active. */
   currentTokPerSec: number;
+  /** Historical average throughput in tok/s from completed model calls. */
+  historicalAvgTokPerSec: number;
+  /** Aggregate live stream metrics across all active in-flight model streams (strictly 0 when idle). */
+  liveCharsPerSec: number;
+  liveReceivedChars: number;
+  liveReasoningChars: number;
+  liveOutputChars: number;
+  liveTtfbMs?: number;
+  liveElapsedMs?: number;
+  livePhase?: LiveModelStreamPhase;
   verdictItems: VerdictMatrixItem[];
   eventPulses: EventPulsePoint[];
   modelLatencyBars: ModelLatencyBarPoint[];
@@ -343,13 +382,15 @@ export function buildAmbientWorldSnapshot(input: {
     liveStreamConnected = false
   } = input;
 
+  const activeStreams = liveModelStreams.filter((stream) => !isTerminalModelStreamPhase(stream.phase));
+
   const pluginBusy = Boolean(
     pluginStatus?.connected &&
       ["preflight", "extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next"].includes(
         pluginStatus.phase
       )
   );
-  const isRunning = activeOperations.length > 0 || liveModelStreams.length > 0 || pluginBusy;
+  const isRunning = activeOperations.length > 0 || activeStreams.length > 0 || pluginBusy;
 
   const chambers: AmbientWorldSnapshot["chambers"] = {
     perceive: {
@@ -358,7 +399,8 @@ export function buildAmbientWorldSnapshot(input: {
       title: "光学感知 · 盲读",
       subtitle: "零先验墨迹分层",
       eventCount: 0,
-      active: false
+      active: false,
+      activeStreamCount: 0
     },
     judge: {
       id: "judge",
@@ -366,7 +408,8 @@ export function buildAmbientWorldSnapshot(input: {
       title: "标尺比对 · 判分",
       subtitle: "双视野与采分点",
       eventCount: 0,
-      active: false
+      active: false,
+      activeStreamCount: 0
     },
     arbiter: {
       id: "arbiter",
@@ -374,7 +417,8 @@ export function buildAmbientWorldSnapshot(input: {
       title: "反洗白仲裁旁路",
       subtitle: "涂改 / 歧义独立复审",
       eventCount: 0,
-      active: false
+      active: false,
+      activeStreamCount: 0
     },
     seal: {
       id: "seal",
@@ -382,7 +426,8 @@ export function buildAmbientWorldSnapshot(input: {
       title: "定分封印 · 回读",
       subtitle: "后端权威与防串卷",
       eventCount: 0,
-      active: false
+      active: false,
+      activeStreamCount: 0
     }
   };
 
@@ -402,22 +447,25 @@ export function buildAmbientWorldSnapshot(input: {
     }
   }
 
-  // Bind real in-flight model streams directly to their corresponding chamber
-  for (const stream of liveModelStreams) {
-    const c = classifyStepToChamber(stream.schemaName, stream.routeKey, "info");
-    if (c === "perceive" || c === "judge" || c === "arbiter") {
-      chambers[c].liveStream = stream;
-      chambers[c].active = true;
-      chambers[c].lastModelName = stream.model;
+  // Bind all real in-flight model streams directly to their corresponding chamber
+  for (const stream of activeStreams) {
+    const classified = classifyStepToChamber(stream.schemaName, stream.routeKey, "info");
+    const targetChamber: "perceive" | "judge" | "arbiter" =
+      classified === "perceive" || classified === "arbiter" ? classified : "judge";
+    chambers[targetChamber].active = true;
+    chambers[targetChamber].activeStreamCount += 1;
+    if (!chambers[targetChamber].liveStream) {
+      chambers[targetChamber].liveStream = stream;
+      chambers[targetChamber].lastModelName = stream.model;
     }
   }
 
   // Determine real active chamber strictly from live state (or latest real event if idle)
   let activeChamber: OpticalChamberId = "standby";
-  if (liveModelStreams.length > 0) {
-    const lead = liveModelStreams[0];
-    activeChamber = classifyStepToChamber(lead.schemaName, lead.routeKey, "info");
-    if (activeChamber === "standby") activeChamber = "judge";
+  if (activeStreams.length > 0) {
+    const lead = activeStreams[0];
+    const classified = classifyStepToChamber(lead.schemaName, lead.routeKey, "info");
+    activeChamber = classified === "perceive" || classified === "arbiter" ? classified : "judge";
   } else if (activeOperations.length > 0) {
     const leadOp = activeOperations[0];
     activeChamber = classifyStepToChamber(leadOp.step, undefined, "info");
@@ -490,23 +538,63 @@ export function buildAmbientWorldSnapshot(input: {
   const siteProbes = resolveSiteProbes(pluginStatus, metrics);
 
   // Real reasoning ratio & 3-phase timing shares (zero fabrication when no data)
-  const leadLive = liveModelStreams[0];
+  const leadLive = activeStreams[0];
+  const liveReasoningChars = activeStreams.reduce((acc, s) => acc + Math.max(0, s.reasoningChars), 0);
+  const liveOutputChars = activeStreams.reduce((acc, s) => acc + Math.max(0, s.outputChars), 0);
+  const liveReceivedChars = activeStreams.reduce(
+    (acc, s) => acc + Math.max(0, s.receivedChars ?? (s.reasoningChars + s.outputChars)),
+    0
+  );
+  const liveCharsPerSec = activeStreams.reduce((acc, s) => acc + Math.max(0, s.charsPerSec), 0);
+  const liveTtfbMs = leadLive ? (leadLive.ttfbMs ?? leadLive.headersMs) : undefined;
+  const liveElapsedMs = leadLive ? leadLive.elapsedMs : undefined;
+  const livePhase = leadLive?.phase;
+
   let reasoningFillRatio = 0;
-  if (leadLive && leadLive.reasoningChars + leadLive.outputChars > 0) {
-    reasoningFillRatio = leadLive.reasoningChars / (leadLive.reasoningChars + leadLive.outputChars);
+  if (activeStreams.length > 0 && liveReasoningChars + liveOutputChars > 0) {
+    reasoningFillRatio = liveReasoningChars / (liveReasoningChars + liveOutputChars);
   } else if (metrics.tokens.completion + metrics.tokens.reasoning > 0) {
     reasoningFillRatio = metrics.tokens.reasoning / (metrics.tokens.completion + metrics.tokens.reasoning);
   }
 
-  const sumTimingMs = metrics.modelCalls.avgHeadersMs + metrics.modelCalls.avgThinkingMs + metrics.modelCalls.avgStreamMs;
+  const computeLiveTimingBreakdown = (stream: LiveModelStreamTelemetry) => {
+    const totalMs = Math.max(1, stream.elapsedMs);
+    const ttfb = stream.ttfbMs ?? stream.headersMs;
+    const headersMs = ttfb !== undefined ? Math.min(totalMs, Math.max(0, ttfb)) : totalMs;
+    const afterHeaders = Math.max(0, totalMs - headersMs);
+    let thinkingMs = 0;
+    let streamMs = 0;
+    if (stream.firstContentMs !== undefined) {
+      thinkingMs = Math.min(afterHeaders, Math.max(0, stream.firstContentMs - headersMs));
+      streamMs = Math.max(0, afterHeaders - thinkingMs);
+    } else if (stream.phase === "thinking" || stream.reasoningChars > 0) {
+      thinkingMs = afterHeaders;
+      streamMs = 0;
+    } else if (stream.phase === "streaming" || stream.outputChars > 0) {
+      thinkingMs = 0;
+      streamMs = afterHeaders;
+    }
+    return { headersMs, thinkingMs, streamMs, totalMs };
+  };
+
+  let sumTimingMs = metrics.modelCalls.avgHeadersMs + metrics.modelCalls.avgThinkingMs + metrics.modelCalls.avgStreamMs;
+  let timingShares = { headers: 0, thinking: 0, stream: 0 };
+  if (leadLive && leadLive.elapsedMs > 0) {
+    const liveTiming = computeLiveTimingBreakdown(leadLive);
+    sumTimingMs = liveTiming.totalMs;
+    timingShares = {
+      headers: liveTiming.headersMs / liveTiming.totalMs,
+      thinking: liveTiming.thinkingMs / liveTiming.totalMs,
+      stream: liveTiming.streamMs / liveTiming.totalMs
+    };
+  } else if (sumTimingMs > 0) {
+    timingShares = {
+      headers: metrics.modelCalls.avgHeadersMs / sumTimingMs,
+      thinking: metrics.modelCalls.avgThinkingMs / sumTimingMs,
+      stream: metrics.modelCalls.avgStreamMs / sumTimingMs
+    };
+  }
   const hasTimingData = sumTimingMs > 0;
-  const timingShares = hasTimingData
-    ? {
-        headers: metrics.modelCalls.avgHeadersMs / sumTimingMs,
-        thinking: metrics.modelCalls.avgThinkingMs / sumTimingMs,
-        stream: metrics.modelCalls.avgStreamMs / sumTimingMs
-      }
-    : { headers: 0, thinking: 0, stream: 0 };
 
   // Real Verdict Matrix items (chronological left-to-right, up to 24 recent real grading traces)
   const verdictItems: VerdictMatrixItem[] = gradingTraces
@@ -586,6 +674,27 @@ export function buildAmbientWorldSnapshot(input: {
     retries: Math.max(0, (s.modelDetails?.attempt ?? 1) - 1)
   }));
 
+  for (const stream of activeStreams) {
+    const liveTiming = computeLiveTimingBreakdown(stream);
+    modelLatencyBars.push({
+      id: `live-bar-${stream.callId}`,
+      operationId: stream.operationId,
+      timestampMs: Date.parse(stream.updatedAt) || Date.now(),
+      model: stream.model,
+      routeLabel: `${formatLiveStreamPhaseLabel(stream.phase)} · ${stream.routeKey ?? stream.schemaName}`,
+      headersMs: liveTiming.headersMs,
+      thinkingMs: liveTiming.thinkingMs,
+      streamMs: liveTiming.streamMs,
+      totalMs: liveTiming.totalMs,
+      failed: false,
+      retries: Math.max(0, stream.attempt - 1),
+      isLive: true,
+      livePhase: stream.phase,
+      receivedChars: stream.receivedChars ?? (stream.reasoningChars + stream.outputChars),
+      charsPerSec: stream.charsPerSec
+    });
+  }
+
   // Real Metrology Strip Track 3: Real token throughput steps (strictly from real model calls + live streams)
   const tokenRatePoints: TokenRatePoint[] = modelSpansChron.flatMap((s) => {
     if (!s.tokenUsage || s.durationMs <= 0) return [];
@@ -604,22 +713,24 @@ export function buildAmbientWorldSnapshot(input: {
     ];
   });
 
-  if (leadLive && leadLive.charsPerSec > 0) {
-    // Approximate real chars/s -> display only as live telemetry tip (using conservative 2.2 chars/tok for CJK+LaTeX)
+  if (activeStreams.length > 0 && liveCharsPerSec > 0 && leadLive) {
+    // Approximate real chars/s -> display only as live telemetry tip (conservative 2.2 chars/tok for CJK+LaTeX)
     tokenRatePoints.push({
       id: `live-${leadLive.callId}`,
       operationId: leadLive.operationId,
       timestampMs: Date.parse(leadLive.updatedAt) || Date.now(),
-      tokPerSec: Number((leadLive.charsPerSec / 2.2).toFixed(1)),
-      totalTokens: Math.round((leadLive.reasoningChars + leadLive.outputChars) / 2.2),
-      reasoningTokens: Math.round(leadLive.reasoningChars / 2.2),
+      tokPerSec: Number((liveCharsPerSec / 2.2).toFixed(1)),
+      totalTokens: Math.round(liveReceivedChars / 2.2),
+      reasoningTokens: Math.round(liveReasoningChars / 2.2),
       isLive: true
     });
   }
 
-  const currentTokPerSec = leadLive && leadLive.charsPerSec > 0
-    ? Number((leadLive.charsPerSec / 2.2).toFixed(1))
-    : metrics.modelCalls.avgTokPerSec;
+  // Strict zero-when-idle live throughput; historical average is kept separate for caption reference.
+  const currentTokPerSec = activeStreams.length > 0 && liveCharsPerSec > 0
+    ? Number((liveCharsPerSec / 2.2).toFixed(1))
+    : 0;
+  const historicalAvgTokPerSec = metrics.modelCalls.avgTokPerSec;
 
   const activeTrace = traces.find((t) => t.status === "running");
   const activeOp = activeOperations[0];
@@ -653,7 +764,7 @@ export function buildAmbientWorldSnapshot(input: {
     siteProbes,
     chambers,
     latestVerdict,
-    liveModelStreams,
+    liveModelStreams: activeStreams,
     activeModelName: leadLive?.model || metrics.modelCalls.latestModelName,
     activeOperationLabel: activeOp?.label || activeTrace?.friendlyTitle,
     activeProgressPercent: activeTrace?.latestProgress?.percent,
@@ -662,6 +773,14 @@ export function buildAmbientWorldSnapshot(input: {
     avgTotalTimingMs: sumTimingMs,
     timingShares,
     currentTokPerSec,
+    historicalAvgTokPerSec,
+    liveCharsPerSec,
+    liveReceivedChars,
+    liveReasoningChars,
+    liveOutputChars,
+    liveTtfbMs,
+    liveElapsedMs,
+    livePhase,
     verdictItems,
     eventPulses,
     modelLatencyBars,

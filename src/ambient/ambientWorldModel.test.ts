@@ -7,6 +7,10 @@ import {
   buildAmbientWorldSnapshot,
   classifyStepToChamber
 } from "./ambientWorldModel";
+import {
+  createInitialOpticalKinematics,
+  stepOpticalBenchKinematics
+} from "./opticalBenchRenderer";
 
 function emptySnapshot(): SystemLogSnapshot {
   return {
@@ -33,6 +37,8 @@ describe("ambientWorldModel", () => {
     expect(world.isRunning).toBe(false);
     expect(world.activeChamber).toBe("standby");
     expect(world.pathMode).toBe("idle");
+    expect(world.currentTokPerSec).toBe(0);
+    expect(world.liveCharsPerSec).toBe(0);
     expect(world.latestVerdict).toBeNull();
     expect(world.reasoningFillRatio).toBe(0);
     expect(world.hasTimingData).toBe(false);
@@ -40,6 +46,81 @@ describe("ambientWorldModel", () => {
     expect(world.modelLatencyBars).toEqual([]);
     expect(world.tokenRatePoints).toEqual([]);
     expect(world.verdictItems).toEqual([]);
+  });
+
+  it("resets live throughput to strict 0 when streams settle even if historical model calls exist", () => {
+    const obs = buildLogsObservatoryModel({
+      activeOperations: [],
+      serverTime: "2026-11-21T06:00:10.000Z",
+      entries: [
+        {
+          id: "m-1",
+          operationId: "op-hist",
+          timestamp: "2026-11-21T06:00:05.000Z",
+          level: "success",
+          status: "completed",
+          scope: "model",
+          step: "model_call",
+          message: "模型调用完成：nextgen_rubric_judge",
+          details: {
+            kind: "model_call",
+            model: "deepseek-v4.1-flash",
+            routeKey: "nextgen_rubric_judge",
+            schemaName: "nextgen_rubric_judge",
+            outputMode: "json_schema",
+            attempt: 1,
+            maxAttempts: 2,
+            durationMs: 2000,
+            responseHeadersMs: 200,
+            firstContentMs: 800,
+            streamDurationMs: 1200,
+            outputChars: 440,
+            usage: { promptTokens: 200, reasoningTokens: 100, completionTokens: 200 },
+            request: { systemPrompt: "", userPrompt: "", images: [] }
+          }
+        }
+      ]
+    });
+
+    const settledWorld = buildAmbientWorldSnapshot({
+      traces: obs.traces,
+      foldedStream: obs.foldedStream,
+      metrics: obs.metrics,
+      activeOperations: [],
+      liveModelStreams: [
+        {
+          callId: "stale-done",
+          operationId: "op-hist",
+          model: "deepseek-v4.1-flash",
+          routeKey: "nextgen_rubric_judge",
+          schemaName: "nextgen_rubric_judge",
+          attempt: 1,
+          maxAttempts: 2,
+          phase: "done",
+          startedAt: "2026-11-21T06:00:03.000Z",
+          updatedAt: "2026-11-21T06:00:05.000Z",
+          elapsedMs: 2000,
+          ttfbMs: 200,
+          receivedChars: 440,
+          reasoningChars: 120,
+          outputChars: 320,
+          charsPerSec: 220,
+          imagesCount: 1
+        }
+      ],
+      pluginStatus: EMPTY_PLUGIN_STATUS
+    });
+
+    expect(settledWorld.isRunning).toBe(false);
+    expect(settledWorld.liveModelStreams).toHaveLength(0);
+    expect(settledWorld.currentTokPerSec).toBe(0);
+    expect(settledWorld.liveCharsPerSec).toBe(0);
+    expect(settledWorld.historicalAvgTokPerSec).toBeGreaterThan(0);
+    expect(settledWorld.modelLatencyBars.some((b) => b.isLive)).toBe(false);
+
+    // Optical bench kinematics must enter strict 0-frame sleep when idle
+    const kin = createInitialOpticalKinematics(settledWorld);
+    expect(stepOpticalBenchKinematics(kin, settledWorld, null, 0.016, 1280, 560, true)).toBe(false);
   });
 
   it("maps real NextGen steps and conflict arbiter accurately to optical chambers", () => {
