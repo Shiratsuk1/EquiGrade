@@ -7,7 +7,7 @@ import {
   AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bell, BookOpenCheck, Bot,
   Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay,
   Code2, Compass, Eye, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus,
-  Layers, LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen,
+  LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen,
   Plug, Plus, RefreshCw, RotateCcw, Save, Search, Settings, ShieldCheck, SkipForward,
   SlidersHorizontal, Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, X, XCircle
 } from "lucide-react";
@@ -41,6 +41,9 @@ import type {
   SavedAsset, StructuredRubricResult, SystemLogEntry, SystemLogSnapshot, SystemLogStreamEvent
 } from "../shared/types";
 import { api, subscribeAuthorizedSse, uploadDocument } from "./api";
+import emptyRecordsIllustration from "./assets/illustrations/empty-records.svg";
+import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
+import reviewAllClearIllustration from "./assets/illustrations/review-all-clear.svg";
 import { cleanPipelineError, getCriticalNotificationDetails, pipelineEventLabel, pipelineEventTone } from "../shared/pipelineEvents";
 import { playUniqueNotificationSound } from "./notificationSound";
 import { detectHighRiskDeductions } from "../shared/reviewSignals";
@@ -875,11 +878,7 @@ function DesktopTopChrome({
   return (
     <header className="optical-top-chrome">
       <a className="optical-brand" href="/?electron=1">
-        <span className="optical-brand-emblem"><ShieldCheck size={16} /></span>
-        <div>
-          <strong>衡准</strong>
-          <small>物理自动评分台</small>
-        </div>
+        <img src="/brand/hengzhun-wordmark-light.svg" width={120} height={28} alt="衡准 · EquiGrade" />
       </a>
 
       <nav className="optical-top-tabs" aria-label="主工作区导航">
@@ -1702,7 +1701,7 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
             <div className="optical-rail-list">
               {visibleStreamRows.length === 0 ? (
                 <div className="optical-rail-empty">
-                  <Layers size={18} />
+                  <img className="brand-rail-illustration" src={streamFilter === "pending_review" ? reviewAllClearIllustration : emptyRecordsIllustration} width={140} height={84} alt="" />
                   <span>{streamFilter === "pending_review" ? "近期答卷均已自动完成，无待处理异常" : "等待自动批改产生答卷记录"}</span>
                 </div>
               ) : (
@@ -2101,7 +2100,12 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone
       const active = !commercialStandalone && activeTemplateId === item.id;
       return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}>{item.title}</strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
     })}
-    {!visibleTemplates.length && <tr><td colSpan={commercialStandalone ? 8 : 9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : "还没有评分标准，先新建本次阅卷题目的标准。"}</td></tr>}
+    {!visibleTemplates.length && <tr><td colSpan={commercialStandalone ? 8 : 9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : (
+      <div className="brand-table-empty">
+        <img src={emptyTemplatesIllustration} width={132} height={79} alt="" />
+        <span>还没有评分标准，先新建本次阅卷题目的标准。</span>
+      </div>
+    )}</td></tr>}
   </tbody></table></div></>;
 }
 
@@ -4462,7 +4466,12 @@ function HistoryPage({
                         清空筛选条件
                       </button>
                     </div>
-                  ) : "暂无批改记录"}
+                  ) : (
+                    <div className="brand-table-empty">
+                      <img src={emptyRecordsIllustration} width={132} height={79} alt="" />
+                      <span>暂无批改记录</span>
+                    </div>
+                  )}
                 </td>
               </tr>
             )}

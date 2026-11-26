@@ -134,13 +134,16 @@ async function worker() {
     api.on('exit', code => { if (!closing) { void writeFile(path.join(directory, 'error.json'), JSON.stringify({ error: `API 意外退出：${code}` })); void cleanup(); } });
     const deadline = Date.now() + 45_000;
     let c;
+    let status;
     while (Date.now() < deadline && !closing) {
-      try { c = { ...await readJson(path.join(directory, 'connection.json')), directory }; if ((await request(c, { action: 'status' }, 2000)).renderer.ready) break; } catch { /* Startup is still in progress. */ }
+      try { c = { ...await readJson(path.join(directory, 'connection.json')), directory }; status = await request(c, { action: 'status' }, 2000); if (status.renderer.ready) break; } catch { /* Startup is still in progress. */ }
       c = undefined; await sleep(300);
     }
     if (!c) throw new Error('隐藏 Electron 启动超时，请检查 electron.log 和 api.log');
     // Use the actual frontend and IPC bridge, with isolated preferences and a local target.
-    await request(c, { action: 'evaluate', target: 'host', expression: `window.electronHost.navigateBrowser(${JSON.stringify(`http://127.0.0.1:${webPort}/zhixue-mock`)})` });
+    if (status.target) {
+      await request(c, { action: 'evaluate', target: 'host', expression: `window.electronHost.navigateBrowser(${JSON.stringify(`http://127.0.0.1:${webPort}/zhixue-mock`)})` });
+    }
     await request(c, { action: 'navigate', path: '/' });
     await waitForRenderer(c, '/');
     await writeFile(path.join(directory, 'ready.json'), JSON.stringify({ directory, workerPid: process.pid, electronPid: electron.pid, apiPid: api.pid, webPort, apiPort, artifactsCopied: args.includes('--with-artifacts'), snapshot: !args.includes('--empty') }, null, 2));

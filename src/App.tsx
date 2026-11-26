@@ -15,6 +15,7 @@ import type {
 import { isPlaceholderMaterialText } from "../shared/rubricTitle";
 import { resolveCommercialUiCapabilities, resolveProductMode, type ResolvedProductMode } from "../shared/productMode";
 import { api, uploadDocument } from "./api";
+import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
 import {
   extractNextGenSubquestionEvidence,
   formatArtifactTeacherLabel,
@@ -237,7 +238,12 @@ function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand-mark"><ShieldCheck size={20} /><span>衡准</span></div>
+        <div className="brand-mark">
+          <picture>
+            <source media="(max-width: 1050px)" srcSet="/brand/hengzhun-mark.svg" />
+            <img src="/brand/hengzhun-wordmark-dark.svg" alt="衡准 · EquiGrade" />
+          </picture>
+        </div>
         <nav aria-label="主导航">
           <a className={view === "workspace" ? "nav-item active" : "nav-item"} href="/grading" aria-current={view === "workspace" ? "page" : undefined} onClick={(event) => navigateFromLink(event, { view: "workspace" })}>
             {taskActivity ? <LoaderCircle className="spin" size={18} /> : <ClipboardCheck size={18} />}<span>批改任务</span>
@@ -1974,7 +1980,7 @@ function HistoryPage({ revision, onOpen }: { revision: number; onOpen: (id: stri
         <time>{new Date(template.updatedAt).toLocaleString("zh-CN", { hour12: false })}</time>
         <ChevronRight size={17} />
       </button>)}
-      {!loading && templates.length === 0 && <div className="empty-state"><History size={28} /><strong>还没有历史模板</strong><p>确认并保存评分标准后会自动出现在这里。</p></div>}
+      {!loading && templates.length === 0 && <div className="empty-state"><img src={emptyTemplatesIllustration} width={132} height={79} alt="" /><strong>还没有历史模板</strong><p>确认并保存评分标准后会自动出现在这里。</p></div>}
     </section>
   </div>;
 }

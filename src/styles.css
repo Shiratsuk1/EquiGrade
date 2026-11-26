@@ -133,7 +133,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .app-shell { min-height: 100vh; display: grid; grid-template-columns: 216px minmax(0, 1fr); background: var(--canvas); }
 .sidebar { position: sticky; top: 0; height: 100vh; background: rgba(23,33,38,.94); -webkit-backdrop-filter: blur(20px) saturate(125%); backdrop-filter: blur(20px) saturate(125%); box-shadow: inset -1px 0 var(--prism-glass-edge); color: #fff; padding: 24px 14px 18px; display: flex; flex-direction: column; }
 .brand-mark { height: 40px; padding: 0 12px; display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 750; }
-.brand-mark svg { color: #74c49f; }
+.brand-mark img { display: block; width: 154px; max-width: 100%; height: 36px; object-fit: contain; }
 .sidebar nav { display: grid; gap: 5px; margin-top: 30px; }
 .nav-item { width: 100%; height: 42px; border: 0; border-radius: 6px; background: transparent; color: #aeb8bc; display: flex; align-items: center; gap: 11px; padding: 0 12px; font-weight: 650; text-align: left; text-decoration: none; }
 .nav-item:hover { color: #fff; background: #2a3337; }
@@ -540,7 +540,8 @@ input:focus, textarea:focus, select:focus { border-color: #62a486; box-shadow: 0
 
 @media (max-width: 1050px) {
   .app-shell { grid-template-columns: 76px minmax(0, 1fr); }
-  .brand-mark span, .nav-item span, .sidebar-status div { display: none; }
+  .brand-mark img { width: 36px; }
+  .nav-item span, .sidebar-status div { display: none; }
   .brand-mark, .nav-item { justify-content: center; padding: 0; }
   .sidebar-status { grid-template-columns: 1fr; justify-items: center; }
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
@@ -689,7 +690,7 @@ html[data-reduce-motion="true"] .prism-score-emphasis { animation: none; }
 /* 桌面端引导页（Web 版下线后的入口提示） */
 .desktop-only-notice { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: linear-gradient(150deg, #eef2f9 0%, #f8faff 55%, #e6edf8 100%); padding: 24px; }
 .desktop-only-notice-card { width: min(520px, 100%); background: #fff; border: 1px solid #dbe4f0; border-radius: 16px; padding: 40px 36px; text-align: center; box-shadow: 0 18px 44px rgba(15, 23, 42, .08); }
-.desktop-only-notice-mark { display: inline-block; padding: 4px 10px; border-radius: 6px; background: linear-gradient(135deg, #3b5bdb 0%, #2b4acb 100%); color: #fff; font-size: 13px; font-weight: 800; letter-spacing: .08em; }
+.desktop-only-notice-mark { display: block; margin: 0 auto; object-fit: contain; }
 .desktop-only-notice-card h1 { margin: 18px 0 10px; font-size: 24px; color: #0f172a; }
 .desktop-only-notice-card p { margin: 0 0 26px; font-size: 14px; line-height: 1.8; color: #475569; }
 .desktop-only-notice-card nav { display: flex; gap: 12px; justify-content: center; }

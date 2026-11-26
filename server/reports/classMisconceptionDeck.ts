@@ -19,6 +19,7 @@ import {
   formatScoreNumber,
   renderEvidenceOverlaySvg,
   renderOfflineMathHtml,
+  reportCoverCrestHtml,
   resolveSubquestionEvidenceBox,
   sanitizeReportProse,
   type EvidenceBoxAnnotation,
@@ -630,6 +631,7 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
       <div class="slide-inner cover-layout">
         <div class="cover-left">
           <div class="eyebrow-row">
+            ${reportCoverCrestHtml}
             <span class="brand-pill">${escapeHtml(model.institutionName)}</span>
             ${model.className ? `<span class="class-pill">${escapeHtml(model.className)}</span>` : ""}
             <span class="privacy-pill">课堂隐私脱敏 · 零学生 PII</span>
@@ -880,7 +882,8 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
       gap: 28px;
       align-items: center;
     }
-    .eyebrow-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .eyebrow-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .report-cover-crest { flex: 0 0 auto; }
     .brand-pill, .class-pill, .privacy-pill {
       padding: 4px 11px;
       border-radius: 999px;
