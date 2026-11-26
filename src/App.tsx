@@ -13,6 +13,7 @@ import type {
   StructuredRubricResult, SystemLogEntry, SystemLogSnapshot
 } from "../shared/types";
 import { isPlaceholderMaterialText } from "../shared/rubricTitle";
+import { resolveCommercialUiCapabilities, resolveProductMode, type ResolvedProductMode } from "../shared/productMode";
 import { api, uploadDocument } from "./api";
 import {
   extractNextGenSubquestionEvidence,
@@ -179,14 +180,22 @@ function currentResultVersions(results: GradingResult[]) {
 function App() {
   const [route, setRoute] = useState<AppRoute>(() => parseRoute(window.location.pathname));
   const [config, setConfig] = useState<PublicModelConfig | null>(null);
+  const [productMode, setProductMode] = useState<ResolvedProductMode>(() => resolveProductMode());
   const [notice, setNotice] = useState<string>("");
   const [taskActivity, setTaskActivity] = useState<string | null>(null);
   const [historyRevision, setHistoryRevision] = useState(0);
   const view = route.view;
+  const uiCapabilities = useMemo(() => resolveCommercialUiCapabilities(productMode), [productMode]);
 
   const refreshConfig = async () => {
     try { setConfig(await api<PublicModelConfig | null>("/api/model-config")); }
     catch { setConfig(null); }
+    try {
+      const mode = await api<ResolvedProductMode>("/api/product-mode");
+      if (mode) setProductMode(mode);
+    } catch {
+      // Keep default product mode if endpoint is unreachable.
+    }
   };
   const handleTemplateSaved = useCallback(() => setHistoryRevision((value) => value + 1), []);
 
@@ -250,7 +259,14 @@ function App() {
         </div>
       </aside>
 
-      <main className="main-content">
+      <main className="main-content" data-product-mode={productMode.mode}>
+        {uiCapabilities.showComplianceBanner && (
+          <div className="global-notice" role="status">
+            <ShieldCheck size={16} />
+            <strong>{uiCapabilities.complianceBannerText}</strong>
+            <span>（独立商业合规模式 · 零第三方网阅注入）</span>
+          </div>
+        )}
         {notice && <div className="global-notice"><CheckCircle2 size={16} />{notice}<button title="关闭提示" onClick={() => setNotice("")}><XCircle size={16} /></button></div>}
         <div className="route-stage">
           <div hidden={view !== "workspace"}>

@@ -9,7 +9,18 @@ import { DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD, 
 import type { ModelConfigInput, Rubric } from "../shared/types.js";
 import { MAX_IMAGE_BYTES } from "../shared/uiConstants.js";
 import { normalizeUserEditedRubricTitle } from "../shared/rubricTitle.js";
-import { activateCustomEndpoint, readModelConfig, requireModelConfig, saveModelConfig, toPublicConfig } from "./configStore.js";
+import { COMMERCIAL_MODE_BLOCKED_CODE, isCommercialComplianceError, PRODUCT_MODES } from "../shared/productMode.js";
+import { guardServerPipelineGrade, guardServerSiteSubmission } from "./complianceGuard.js";
+import {
+  activateCustomEndpoint,
+  ProductModeEnvLockedError,
+  readEffectiveProductMode,
+  readModelConfig,
+  requireModelConfig,
+  saveModelConfig,
+  saveProductModePreference,
+  toPublicConfig
+} from "./configStore.js";
 import { createDemoResults, demoQuestion, demoReference, demoRubric } from "./demoData.js";
 import { extractDocumentContent } from "./documentExtractor.js";
 import { shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
@@ -312,9 +323,36 @@ function asyncRoute(handler: (req: express.Request, res: express.Response) => Pr
   };
 }
 
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, version: APP_VERSION, time: new Date().toISOString() });
+app.get("/api/health", asyncRoute(async (_req, res) => {
+  const productMode = await readEffectiveProductMode();
+  res.json({
+    ok: true,
+    version: APP_VERSION,
+    time: new Date().toISOString(),
+    productMode: productMode.mode,
+    compliance: productMode.compliance,
+    lockedByEnv: productMode.lockedByEnv
+  });
+}));
+
+app.get("/api/product-mode", asyncRoute(async (_req, res) => {
+  res.json(await readEffectiveProductMode());
+}));
+
+const productModeUpdateSchema = z.object({
+  productMode: z.enum(PRODUCT_MODES).optional(),
+  compliance: z.object({
+    disableExternalWebGrading: z.boolean().optional(),
+    disableThirdPartyDomInjection: z.boolean().optional(),
+    disableAutoScoreSubmission: z.boolean().optional(),
+    requireTeacherFinalSignoff: z.boolean().optional()
+  }).optional()
 });
+
+app.put("/api/product-mode", asyncRoute(async (req, res) => {
+  const input = productModeUpdateSchema.parse(req.body ?? {});
+  res.json(await saveProductModePreference(input));
+}));
 
 app.get("/api/logs", (req, res) => {
   const limit = Math.max(1, Math.min(1000, Number(req.query.limit ?? 300) || 300));
@@ -447,6 +485,13 @@ app.put("/api/model-config", asyncRoute(async (req, res) => {
     // always persists strict JSON Schema and ignores both capability flags.
     smallQuestionBlindReviewEnabled: z.boolean().optional().default(true),
     nextgenBlindPerceptionEnabled: z.boolean().optional().default(true),
+    productMode: z.enum(PRODUCT_MODES).optional(),
+    compliance: z.object({
+      disableExternalWebGrading: z.boolean().optional(),
+      disableThirdPartyDomInjection: z.boolean().optional(),
+      disableAutoScoreSubmission: z.boolean().optional(),
+      requireTeacherFinalSignoff: z.boolean().optional()
+    }).optional(),
     supportsJsonSchema: z.boolean().optional().default(true),
     supportsJsonObject: z.boolean().optional().default(false),
     supportsBase64Images: z.boolean(), enabled: z.boolean()
@@ -708,6 +753,7 @@ const siteSubmissionSchema = z.object({
 });
 
 app.post("/api/history-records/:id/site-submission", asyncRoute(async (req, res) => {
+  guardServerSiteSubmission(await readEffectiveProductMode());
   const submission = siteSubmissionSchema.parse(req.body);
   const updated = await updateHistoryRecordSiteSubmission({
     recordId: String(req.params.id),
@@ -1127,6 +1173,7 @@ app.post("/api/pipeline/grade", upload.single("image"), asyncRoute(async (req, r
     ? JSON.parse(req.body.sourceContext)
     : undefined;
   const sourceContext = sourceContextRaw ? pipelineSourceContextSchema.parse(sourceContextRaw) : undefined;
+  guardServerPipelineGrade(await readEffectiveProductMode(), sourceContext);
   const answerImage = req.file;
   if (!answerImage || !answerImage.mimetype.startsWith("image/")) throw new Error("没有收到有效的网页答卷图片");
   const actualImageHash = createHash("sha256").update(answerImage.buffer).digest("hex");
@@ -1341,6 +1388,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, next: exp
   }
   let status: number;
   let rawMessage: string;
+  let errorCode: string | undefined;
   if (error instanceof multer.MulterError) {
     const mapped = formatMulterErrorMessage(error);
     status = mapped.status;
@@ -1354,6 +1402,14 @@ app.use((error: unknown, _req: express.Request, res: express.Response, next: exp
   } else if (error instanceof RubricCalibrationPreconditionError) {
     status = 400;
     rawMessage = error.message;
+  } else if (isCommercialComplianceError(error)) {
+    status = 403;
+    rawMessage = error.message;
+    errorCode = COMMERCIAL_MODE_BLOCKED_CODE;
+  } else if (error instanceof ProductModeEnvLockedError) {
+    status = 409;
+    rawMessage = error.message;
+    errorCode = error.code;
   } else if (isOperationCancelled(error)) {
     status = 409;
     rawMessage = error instanceof Error ? error.message : "任务已被用户强制停止";
@@ -1363,7 +1419,7 @@ app.use((error: unknown, _req: express.Request, res: express.Response, next: exp
   }
   const message = redactSecrets(rawMessage);
   console.error(`[api] ${message}`);
-  res.status(status).json({ error: message });
+  res.status(status).json(errorCode ? { error: message, code: errorCode } : { error: message });
 });
 
 async function startServer() {

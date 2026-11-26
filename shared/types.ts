@@ -1,3 +1,5 @@
+import type { ProductCompliancePolicy, ProductMode, ResolvedProductMode } from "./productMode.js";
+
 export type DecisionStatus = "satisfied" | "not_satisfied" | "not_present" | "unreadable" | "insufficient_evidence" | "not_required";
 export type FinalAnswerStatus = "correct" | "incorrect" | "missing" | "uncertain";
 /** Whether the image contains a meaningful student-written answer. */
@@ -885,18 +887,25 @@ export interface ModelConfigInput {
   smallQuestionBlindReviewEnabled?: boolean;
   /** NextGen 引擎是否启用第一阶段独立零先验盲审（默认 true；关闭后走一轮直评：直接给评分标准+原卷一轮完成，仅低置信度/存疑空位拉起 Stage 3 复审） */
   nextgenBlindPerceptionEnabled?: boolean;
+  /** 产品运行模式：full_internal（默认内部全功能）或 standalone_commercial（对外商业独立合规模式，零第三方网阅注入）。 */
+  productMode?: ProductMode;
+  /** 对外商业合规开关（disableExternalWebGrading=true 时物理隔离第三方网阅注入与自动提交）。 */
+  compliance?: Partial<ProductCompliancePolicy>;
   supportsJsonSchema: boolean;
   supportsJsonObject: boolean;
   supportsBase64Images: boolean;
   enabled: boolean;
 }
 
-export interface PublicModelConfig extends Omit<ModelConfigInput, "apiKey" | "reviewApiKey" | "responsesAgent" | "customEndpoints"> {
+export interface PublicModelConfig extends Omit<ModelConfigInput, "apiKey" | "reviewApiKey" | "responsesAgent" | "customEndpoints" | "productMode" | "compliance"> {
   id: string;
   apiKeyMasked: string;
   hasApiKey: boolean;
   reviewApiKeyMasked: string;
   hasReviewApiKey: boolean;
+  productMode: ProductMode;
+  compliance: ProductCompliancePolicy;
+  resolvedProductMode?: ResolvedProductMode;
   customEndpoints?: PublicNamedModelEndpoint[];
   responsesAgent?: Omit<ResponsesAgentConfigInput, "apiKey" | "verifierApiKey"> & {
     apiKeyMasked: string;

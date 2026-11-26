@@ -1,3 +1,4 @@
+import type { ResolvedProductMode } from "./productMode.js";
 import type { Rubric, SiteSubmissionStatus } from "./types.js";
 
 export type BrowserSecurityState = "local" | "secure" | "insecure" | "unknown";
@@ -337,6 +338,7 @@ export interface PipelineEvent extends Record<string, unknown> {
 
 export interface BrowserActionResult {
   ok: boolean;
+  code?: string;
   path?: string;
   message?: string;
 }
@@ -364,6 +366,9 @@ export interface ElectronHostBridge {
   isElectron: true;
   version: string;
   apiToken?: string;
+  initialProductMode?: ResolvedProductMode;
+  getProductMode?(): Promise<ResolvedProductMode>;
+  syncProductMode?(): Promise<ResolvedProductMode>;
   getModelSetupStatus(): Promise<ModelSetupStatus>;
   testModelConnection(): Promise<ModelConnectionTestResult>;
   inspectTargetPage(): Promise<TargetPageInspection>;
