@@ -92,8 +92,14 @@ export function decodeSafeLatexTokens<T>(value: T): T {
   return value;
 }
 
-const AMBIGUOUS_JSON_ESCAPE_LATEX_COMMAND = /^(?:bar|beta|begin|big|bigl|bigr|boldsymbol|binom|bullet|boxed|bmod|bot|bm|frac|nabla|neq|nu|right|rho|rangle|rbrace|rceil|rfloor|rm|text|textrm|textbf|times|theta|tau|tan|triangle|to|tfrac|tilde)(?![A-Za-z])|^not(?=[=\s\\{]|$)/;
+const AMBIGUOUS_JSON_ESCAPE_LATEX_COMMAND = /^(?:bar|beta|begin|big|bigl|bigr|boldsymbol|binom|bullet|boxed|bmod|bot|bm|frac|forall|nabla|neq|nu|rightleftharpoons|rightarrow|Rightarrow|right|rho|rangle|rbrace|rceil|rfloor|rm|text|textrm|textbf|times|theta|tau|tan|triangle|top|to|tfrac|tilde)(?![A-Za-z])|^not(?=[=\s\\{]|$)/;
 const NON_JSON_ESCAPE_LATEX_COMMAND = /^[A-Za-z]+|^[,;:!]/;
+
+/**
+ * Explicit audit pattern covering cross-subject LaTeX commands prone to raw single-backslash
+ * JSON escaping bugs (including chemistry `\ce` / `\rightleftharpoons` and math `\to` / `\cup` / `\cap` / `\neq` / `\forall`).
+ */
+export const unsafeLatexJsonEscapePattern = /(?<!\\)\\(?:ce|cup|cap|rightleftharpoons|rightarrow|Rightarrow|to|top|neq|forall|bar|beta|begin|big|bigl|bigr|boldsymbol|binom|bullet|boxed|bmod|bot|bm|frac|nabla|nu|right|rho|rangle|rbrace|rceil|rfloor|rm|text|textrm|textbf|times|theta|tau|tan|triangle|tfrac|tilde)(?![A-Za-z])/;
 
 function repairLatexEscapesInJsonStringStateMachine(rawJson: string): { json: string; repaired: boolean } {
   let out = "";
@@ -182,7 +188,7 @@ export function repairLatexJsonEscapes(rawJson: string): { json: string; repaire
   return repairLatexEscapesInJsonStringStateMachine(rawJson);
 }
 
-const damagedLatexControlPattern = /(?:\u0008(?=ar|eta|egin|ig|oldsymbol|inom|ullet|oxed|mod|ot\b|m\b)|\f(?=rac)|\n(?=abla|eq|u\b|ot(?=[=\s\\{]))|\r(?=ight|ho|angle|brace|ceil|floor|m\b)|\t(?=ext|imes|heta|au|an|riangle|frac|ilde|o(?![A-Za-z])))/;
+const damagedLatexControlPattern = /(?:\u0008(?=ar|eta|egin|ig|oldsymbol|inom|ullet|oxed|mod|ot\b|m\b)|\f(?=rac|orall(?![A-Za-z]))|\n(?=abla|eq|u\b|ot(?=[=\s\\{]))|\r(?=ightleftharpoons|ightarrow|ight|ho|angle|brace|ceil|floor|m\b)|\t(?=ext|imes|heta|au|an|riangle|frac|ilde|op(?![A-Za-z])|o(?![A-Za-z])))/;
 
 export function findDamagedLatexControlPath(value: unknown, path = "$model"): string | null {
   if (typeof value === "string") return damagedLatexControlPattern.test(value) ? path : null;

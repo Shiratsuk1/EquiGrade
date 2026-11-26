@@ -1,10 +1,74 @@
 import katex from "katex";
+import "katex/contrib/mhchem";
 import { decodeSafeLatexTokens, SAFE_LATEX_BACKSLASH_TOKEN } from "../shared/formulaProtocol";
 
-export function isLikelyFormula(value: string): boolean {
+const MATH_FUNC_WORDS = new Set(["sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "log", "exp", "sqrt", "lim", "max", "min", "mod", "ln"]);
+
+function looksLikeEnglishProsePhrase(text: string): boolean {
+  // Hyphenated English compound words such as `well-known`, `up-to-date`, `state-of-the-art`
+  if (/\b[A-Za-z]{2,}-[A-Za-z]{2,}\b/.test(text)) return true;
+  // Multi-word English prose (2+ alphabetic words of length >= 3 that are not math functions)
+  const proseWords = (text.match(/\b[A-Za-z]{3,}\b/g) ?? []).filter(
+    (word) => !MATH_FUNC_WORDS.has(word.toLowerCase())
+  );
+  if (proseWords.length >= 2) return true;
+  // Common English section/numbering labels like `Part 2`, `Unit 3`, `Step 1`, `Question 4`
+  if (/^(?:[A-Za-z]{2,}\s+\d+(?:\.\d+)?(?:\s+[A-Za-z0-9-]+)*)$/.test(text)) return true;
+  return false;
+}
+
+function isMathIntervalOrNumericSet(text: string): boolean {
+  // e.g. `(-1, 3]`, `[-1, 3]`, `(-\infty, 2)`, `{1, -2}`
+  const intervalPattern = /^[(\[]\s*[+-]?(?:\d+(?:\.\d+)?|\\infty|∞)\s*,\s*[+-]?(?:\d+(?:\.\d+)?|\\infty|∞)\s*[)\]]$/;
+  if (intervalPattern.test(text)) return true;
+  const numericSetPattern = /^\{\s*[+-]?\d+(?:\.\d+)?(?:\s*,\s*[+-]?\d+(?:\.\d+)?)+\s*\}$/;
+  return numericSetPattern.test(text);
+}
+
+export function isLikelyFormula(value: string, options?: { autoDetectInlineFormula?: boolean }): boolean {
   const text = value.trim();
   if (!text) return false;
-  return text.includes(SAFE_LATEX_BACKSLASH_TOKEN) || /\\[a-zA-Z]+|[=^_]|[+*/<>]|√|\d\s*[a-zA-Z]|[a-zA-Z]\s*\d/.test(text);
+
+  // Explicit LaTeX commands or legacy safe backslash tokens are always formulas
+  if (text.includes(SAFE_LATEX_BACKSLASH_TOKEN) || /\\[a-zA-Z]+/.test(text)) {
+    return true;
+  }
+
+  if (options?.autoDetectInlineFormula === false) {
+    return false;
+  }
+
+  // Strong mathematical operators (always math unless prose guard applies below)
+  if (/[=^_<>√]/.test(text)) {
+    return true;
+  }
+
+  // Explicit mathematical intervals or numeric sets such as `(-1, 3]` or `{1, -2}`
+  if (isMathIntervalOrNumericSet(text)) {
+    return true;
+  }
+
+  // Guard ordinary English phrases & hyphenated words (e.g. `Part 2`, `well-known`, `Part 2 well-known`, `and/or`)
+  if (looksLikeEnglishProsePhrase(text)) {
+    return false;
+  }
+
+  // `+` or `*` operators, or mathematical `/` (excluding English word slashes like `and/or`, `he/she`)
+  if (/[+*]/.test(text)) return true;
+  if (text.includes("/") && !/^[A-Za-z]{2,}\s*\/\s*[A-Za-z]{2,}$/.test(text)) return true;
+
+  // Single-letter variable with adjacent digit (e.g. `v0`, `R1`, `H2O`, `2m`, `3gR`, `10 N`),
+  // strictly excluding English ordinals (`1st`, `2nd`, `3rd`, `4th`) and multi-letter words followed by space + digit (`Part 2`).
+  if (/(?<![A-Za-z])[A-Za-z]\d/.test(text)) return true;
+  const digitLetterMatch = /\d\s*([A-Za-z]+)/.exec(text);
+  if (digitLetterMatch) {
+    const suffix = digitLetterMatch[1]!;
+    if (/^(?:st|nd|rd|th)$/i.test(suffix)) return false;
+    // Allow short physics/math/chemistry tokens (e.g. `2m`, `3gR`, `10Hz`, `5mol`, `2H2O`), reject long English words
+    if (suffix.length <= 3) return true;
+  }
+
+  return false;
 }
 
 function readBalancedGroup(value: string, start: number, open: string, close: string): { content: string; end: number } | null {
@@ -82,14 +146,68 @@ function normalizeRootNotation(value: string): string {
 function restoreDamagedLatexCommands(value: string): string {
   return value
     .replace(/\r\n/g, "\n")
-    .replace(/\r(?=\s*(?:ight|angle|ho|vert|Vert|mathrm|m)\b)/g, "\\r")
-    .replace(/\f(?=\s*rac\b)/g, "\\f")
-    .replace(/\t(?=\s*(?:ext|imes|heta|au|an|riangle)\b)/g, "\\t")
+    .replace(/\r(?=\s*(?:ightleftharpoons|ightarrow|ight|angle|ho|vert|Vert|mathrm|m)\b)/g, "\\r")
+    .replace(/\f(?=\s*(?:rac|orall)\b)/g, "\\f")
+    .replace(/\t(?=\s*(?:ext|imes|heta|au|an|riangle|op|o)\b)/g, "\\t")
     .replace(/\u0008(?=\s*(?:egin|ig|eta|ar|inom|oldsymbol|mod|ullet)\b)/g, "\\b")
     .replace(/\n(?=\s*(?:eq|abla|ot|u)\b)/g, "\\n")
     // A model that double-serializes JSON often emits `\\frac`. Collapse
     // only the command prefix; preserve `\\` line-breaks in aligned math.
     .replace(/(^|[^\\])\\{2}(?=[A-Za-z])/g, (_, prefix: string) => `${prefix}\\`);
+}
+
+function normalizeMhchemBody(body: string): string {
+  // Models frequently emit standard LaTeX arrows inside `\ce{...}` (e.g. `\ce{A \rightleftharpoons B}`
+  // or `\ce{A \to B}`), whereas KaTeX's mhchem expects `<=>` / `->`.
+  return body
+    .replace(/\\rightleftharpoons\b/g, "<=>")
+    .replace(/\\(?:rightarrow|longrightarrow|to)\b/g, "->")
+    .replace(/⇌|⇄/g, "<=>")
+    .replace(/→/g, "->");
+}
+
+function protectBalancedCommandGroups(
+  value: string,
+  commands: readonly string[],
+  protectedGroups: string[]
+): string {
+  let out = "";
+  let cursor = 0;
+
+  while (cursor < value.length) {
+    if (value[cursor] === "\\") {
+      let matchedCmd: string | null = null;
+      for (const cmd of commands) {
+        if (
+          value.startsWith(`\\${cmd}`, cursor)
+          && !/[A-Za-z]/.test(value[cursor + 1 + cmd.length] ?? "")
+        ) {
+          matchedCmd = cmd;
+          break;
+        }
+      }
+      if (matchedCmd) {
+        let braceStart = cursor + 1 + matchedCmd.length;
+        while (/\s/.test(value[braceStart] ?? "")) braceStart += 1;
+        if (value[braceStart] === "{") {
+          const group = readBalancedGroup(value, braceStart, "{", "}");
+          if (group) {
+            const fullMatch = matchedCmd === "ce"
+              ? `\\ce{${normalizeMhchemBody(group.content)}}`
+              : value.slice(cursor, group.end);
+            const idx = protectedGroups.push(fullMatch) - 1;
+            out += `__FORMULA_PROTECTED_${idx}__`;
+            cursor = group.end;
+            continue;
+          }
+        }
+      }
+    }
+    out += value[cursor];
+    cursor += 1;
+  }
+
+  return out;
 }
 
 export function normalizeLatex(value: string): string {
@@ -114,9 +232,10 @@ export function normalizeLatex(value: string): string {
   }
 
   // A truncated OCR fraction can lose the closing brace immediately before
-  // a `\\right` delimiter. Close only the unmatched braces in that prefix.
-  const rightIndex = formula.indexOf("\\right");
-  if (rightIndex >= 0) {
+  // a `\right` delimiter (never match `\rightleftharpoons` or `\rightarrow`).
+  const rightMatch = /\\right(?![A-Za-z])/.exec(formula);
+  if (rightMatch) {
+    const rightIndex = rightMatch.index;
     const prefix = formula.slice(0, rightIndex);
     const openBraces = (prefix.match(/{/g) ?? []).length;
     const closeBraces = (prefix.match(/}/g) ?? []).length;
@@ -146,13 +265,15 @@ export function normalizeLatex(value: string): string {
   // following `/n` can be normalized into a stacked fraction.
   formula = normalizeRootNotation(formula);
 
-  // Protect textual/unit groups. A slash in `\mathrm{m/s}` is a unit
-  // separator, not a mathematical fraction.
+  // Protect chemistry (`\ce{...}`, `\pu{...}`) and textual/unit groups BEFORE
+  // fraction / operator rewrites so chemical arrows, charges, and unit slashes
+  // remain intact for KaTeX + mhchem.
   const protectedGroups: string[] = [];
-  formula = formula.replace(/\\(?:mathrm|text|textbf|textrm|textit|textsf|texttt)\{(?:[^{}]|\{[^{}]*\})*\}/g, (match) => {
-    const index = protectedGroups.push(match) - 1;
-    return `__FORMULA_PROTECTED_${index}__`;
-  });
+  formula = protectBalancedCommandGroups(
+    formula,
+    ["ce", "pu", "mathrm", "text", "textbf", "textrm", "textit", "textsf", "texttt"],
+    protectedGroups
+  );
 
   // Model answers often append a bare unit such as `m/s` after the expression.
   // Keep that slash as a unit separator; a mathematical `U/I`-style quotient

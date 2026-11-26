@@ -1,0 +1,80 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { Formula, MathText } from "./Formula";
+import { isLikelyFormula, renderFormulaHtml } from "./math";
+
+describe("G5 multi-subject formula rendering (mhchem, math intervals/sets, English prose protection)", () => {
+  it("renders chemistry equations with KaTeX mhchem without raw backslashes or fallbacks", () => {
+    const combustionHtml = renderFormulaHtml(String.raw`\ce{2H2 + O2 -> 2H2O}`);
+    expect(combustionHtml).toBeTruthy();
+    expect(combustionHtml).toContain("katex-html");
+    const combustionVisual = (combustionHtml ?? "").split('<span class="katex-html"')[1] ?? "";
+    expect(combustionVisual).not.toContain("\\ce");
+    expect(combustionVisual).toContain("x-arrow");
+
+    const reversibleHtml = renderFormulaHtml(String.raw`\ce{CH3COOH <=> CH3COO- + H+}`);
+    expect(reversibleHtml).toBeTruthy();
+    expect(reversibleHtml).toContain("katex-html");
+    expect((reversibleHtml ?? "").split('<span class="katex-html"')[1] ?? "").not.toContain("\\ce");
+
+    const latexArrowInsideCeHtml = renderFormulaHtml(String.raw`\ce{CH3COOH \rightleftharpoons CH3COO- + H+}`);
+    expect(latexArrowInsideCeHtml).toBeTruthy();
+    expect(latexArrowInsideCeHtml).toContain("katex-html");
+    expect((latexArrowInsideCeHtml ?? "").split('<span class="katex-html"')[1] ?? "").not.toContain("\\rightleftharpoons");
+
+    const sulfuricHtml = renderFormulaHtml(String.raw`\ce{H2SO4}`);
+    expect(sulfuricHtml).toBeTruthy();
+    expect((sulfuricHtml ?? "").split('<span class="katex-html"')[1] ?? "").not.toContain("\\ce");
+  });
+
+  it("renders math intervals, unions, and sets cleanly via KaTeX", () => {
+    const intervalHtml = renderFormulaHtml(String.raw`(-1, 3] \cup [5, +\infty)`);
+    expect(intervalHtml).toBeTruthy();
+    expect(intervalHtml).toContain("katex-html");
+
+    const setHtml = renderFormulaHtml(String.raw`\{1, -2\}`);
+    expect(setHtml).toBeTruthy();
+    expect(setHtml).toContain("katex-html");
+  });
+
+  it("does not misclassify English phrases or hyphenated words as math formulas (zero space-eating)", () => {
+    expect(isLikelyFormula("Part 2")).toBe(false);
+    expect(isLikelyFormula("well-known")).toBe(false);
+    expect(isLikelyFormula("Part 2 well-known")).toBe(false);
+    expect(isLikelyFormula("and/or")).toBe(false);
+    expect(isLikelyFormula("Unit 3 is a well-known topic")).toBe(false);
+    expect(isLikelyFormula("1st place")).toBe(false);
+
+    // Physics / math formulas continue to be detected
+    expect(isLikelyFormula("v0")).toBe(true);
+    expect(isLikelyFormula("2m")).toBe(true);
+    expect(isLikelyFormula("(-1, 3]")).toBe(true);
+    expect(isLikelyFormula(String.raw`\ce{H2SO4}`)).toBe(true);
+
+    const englishMarkup = renderToStaticMarkup(
+      createElement(MathText, { value: "Part 2 well-known", formulaByDefault: true })
+    );
+    expect(englishMarkup).toContain("Part 2 well-known");
+    expect(englishMarkup).not.toContain("katex");
+    expect(englishMarkup).not.toContain("formula-fallback");
+
+    const englishSubjectMarkup = renderToStaticMarkup(
+      createElement(Formula, { value: "Part 2 well-known", auto: true, subject: "english" })
+    );
+    expect(englishSubjectMarkup).toContain("Part 2 well-known");
+    expect(englishSubjectMarkup).not.toContain("katex");
+  });
+
+  it("renders mixed English prose, math intervals/sets, and chemistry equations together seamlessly", () => {
+    const markup = renderToStaticMarkup(
+      createElement(MathText, {
+        value: String.raw`Part 2 well-known: 反应 $\ce{2H2 + O2 -> 2H2O}$ 与平衡 $\ce{CH3COOH <=> CH3COO- + H+}$，区间 $(-1, 3]$、集合 $\{1, -2\}$`,
+        formulaByDefault: true
+      })
+    );
+    expect(markup).toContain("Part 2 well-known");
+    expect(markup).toContain("katex-html");
+    expect(markup).not.toContain("formula-fallback");
+  });
+});

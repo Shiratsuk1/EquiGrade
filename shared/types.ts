@@ -1,10 +1,35 @@
 import type { ProductCompliancePolicy, ProductMode, ResolvedProductMode } from "./productMode.js";
+import type { GradeLevel, GradingParadigm, ScoringAggregation, SubjectId } from "./subjectPacks.js";
+export {
+  DEFAULT_SUBJECT_ID,
+  GRADE_LEVELS,
+  GRADING_PARADIGMS,
+  SCORING_AGGREGATIONS,
+  SUBJECT_IDS,
+  SUBJECT_PACKS,
+  getSubjectPack,
+  isSubjectId,
+  listSubjectPacks,
+  normalizeGradingParadigm,
+  resolveRubricProfile
+} from "./subjectPacks.js";
+export type {
+  GradeLevel,
+  GradingParadigm,
+  ResolvedRubricProfile,
+  ScoringAggregation,
+  SubjectId,
+  SubjectPack,
+  SubjectRendererPolicy,
+  SubjectVerifierPolicy,
+  SubjectVerifierStrategy
+} from "./subjectPacks.js";
 
 export type DecisionStatus = "satisfied" | "not_satisfied" | "not_present" | "unreadable" | "insufficient_evidence" | "not_required";
 export type FinalAnswerStatus = "correct" | "incorrect" | "missing" | "uncertain";
 /** Whether the image contains a meaningful student-written answer. */
 export type AnswerPresence = "no_effective_answer" | "probable_answer" | "confirmed_answer" | "unreadable_answer" | "image_unreliable";
-export type ScoringDisposition = "awarded" | "partially_awarded" | "not_awarded" | "awarded_by_visual_review" | "not_awarded_by_visual_review" | "not_deducted_by_final_answer" | "not_deducted_by_score_floor" | "uncertain_no_deduction";
+export type ScoringDisposition = "awarded" | "partially_awarded" | "not_awarded" | "awarded_by_visual_review" | "not_awarded_by_visual_review" | "not_deducted_by_final_answer" | "not_deducted_by_score_floor" | "uncertain_no_deduction" | "capped_by_any_k_rule" | "not_selected_alternative_path";
 export type DecisionSource = "model" | "normalized_uncertain" | "synthetic_missing" | "final_answer_authority" | "large_question_point_review" | "unreadable_local_review" | "local_numeric_review" | "visual_local_review" | "small_question_risk_guard";
 
 export const DEFAULT_UNREADABLE_REVIEW_THRESHOLD = 2;
@@ -213,6 +238,18 @@ export interface FinalAnswerRule {
   signConvention?: string;
 }
 
+export const SCORE_POINT_KINDS = [
+  "formula",
+  "substitution",
+  "result",
+  "text",
+  "proof_step",
+  "keypoint",
+  "diagram_feature",
+  "rubric_dimension"
+] as const;
+export type ScorePointKind = typeof SCORE_POINT_KINDS[number];
+
 export interface ScorePoint {
   id: string;
   title: string;
@@ -223,6 +260,14 @@ export interface ScorePoint {
   commonResponses?: string[];
   alternativeMethods?: string[];
   acceptedEquivalents?: string[];
+  /** Optional multi-subject fine-grained point kind (e.g. proof_step, keypoint, diagram_feature, rubric_dimension). */
+  pointKind?: ScorePointKind;
+  /** Optional mutually exclusive solution-path identifier for `best_of_paths` aggregation. */
+  pathId?: string;
+  /** Optional prerequisite conditions for proof steps (e.g. line-plane parallelism premises). */
+  requiredPremises?: string[];
+  /** Optional curriculum module boundary (e.g. politics/history module scope). */
+  requiredModuleScope?: string;
 }
 
 export interface DeductionRule {
@@ -232,6 +277,31 @@ export interface DeductionRule {
   exclusiveGroup: string;
 }
 
+export interface AlternativeSolutionPath {
+  pathId: string;
+  title: string;
+  scorePointIds: string[];
+}
+
+export interface BandDefinition {
+  bandId: string;
+  label: string;
+  minScore: number;
+  maxScore: number;
+  criteriaSummary: string;
+  anchorDescriptors?: string[];
+}
+
+export interface GlobalDeductionRule {
+  id: string;
+  kind: "word_count_shortfall" | "missing_title" | "typo_per_char" | "off_topic_cap" | "custom";
+  description: string;
+  params?: Record<string, number | string | boolean>;
+  maxDeduct?: number;
+}
+
+export type MathAnswerKind = "scalar" | "interval" | "set" | "tuple" | "inequality";
+
 export interface SubquestionRubric {
   id: string;
   title: string;
@@ -240,6 +310,24 @@ export interface SubquestionRubric {
   finalAnswers: FinalAnswerRule[];
   scorePoints: ScorePoint[];
   deductions: DeductionRule[];
+  /** Multi-subject aggregation mode; defaults to "sum_points" for legacy physics rubrics. */
+  scoringAggregation?: ScoringAggregation;
+  /** Maximum number of distinct points counted under `any_k_cap` aggregation. */
+  pointCapCount?: number;
+  /** Mutually exclusive solution paths evaluated under `best_of_paths` aggregation. */
+  alternativePaths?: AlternativeSolutionPath[];
+  /** Band definitions for `band_matrix` essay/rubric scoring. */
+  bandDefinitions?: BandDefinition[];
+  /** Global deduction rules (word count, missing title, typos) for `band_matrix` scoring. */
+  globalDeductions?: GlobalDeductionRule[];
+  /** Literal matching strictness policy for language/terminology blanks. */
+  literalMatchPolicy?: "strict_literal" | "semantic_or_math" | "case_sensitive_literal";
+  /** Optional custom choice/boolean regex pattern (e.g. "^[A-G]{1,7}$" or "^(T|F)$"). */
+  choiceDomainPattern?: string;
+  /** Optional math answer structure hint for deterministic local verification. */
+  mathAnswerKind?: MathAnswerKind;
+  /** Optional curriculum module scope requirement (e.g. politics/history). */
+  requiredModuleScope?: string;
 }
 
 export type TemplateImageStorageKind = "figures_only" | "legacy_full_pages";
@@ -252,6 +340,12 @@ export interface Rubric {
   /** `locked` is accepted only for templates created by older releases. */
   status: "draft" | "saved" | "locked";
   questionType: QuestionType;
+  /** Optional subject identifier; omitted legacy templates default to "physics". */
+  subject?: SubjectId;
+  /** Optional grade level; omitted legacy templates default to "high". */
+  gradeLevel?: GradeLevel;
+  /** Optional L1 grading paradigm; omitted legacy templates derive from questionType. */
+  gradingParadigm?: GradingParadigm;
   totalScore: number;
   subquestions: SubquestionRubric[];
   warnings: string[];
@@ -691,6 +785,10 @@ export interface SubquestionResult {
   studentFinalAnswer?: string;
   referenceFinalAnswer?: string;
   processAuditSummary?: ProcessAuditSummary;
+  scoringAggregation?: ScoringAggregation;
+  selectedPathId?: string;
+  pathScores?: Array<{ pathId: string; title: string; score: number; selected: boolean }>;
+  anyKCapApplied?: { capCount?: number; awardedPointCount: number; cappedPointIds: string[] };
   decisions: Array<RubricDecision & { awardedScore: number; maxScore: number }>;
   deductions: Array<AppliedDeduction & { deductedScore: number; scoringDisposition?: ScoringDisposition }>;
   auditDeductions?: Array<AppliedDeduction & { deductedScore: number; scoringDisposition: ScoringDisposition }>;

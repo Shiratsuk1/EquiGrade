@@ -1,4 +1,4 @@
-import { DEFAULT_UNREADABLE_REVIEW_THRESHOLD } from "../shared/types.js";
+import { DEFAULT_UNREADABLE_REVIEW_THRESHOLD, resolveRubricProfile } from "../shared/types.js";
 import type {
   AnswerEvidence,
   AppliedDeduction,
@@ -7,6 +7,8 @@ import type {
   GradingResult,
   Rubric,
   RubricDecision,
+  ScoringAggregation,
+  ScoringDisposition,
   TeacherCommentary
 } from "../shared/types.js";
 import { logEvent } from "./systemLog.js";
@@ -256,6 +258,9 @@ export function calculateGrade(input: {
     ? configuredThreshold
     : DEFAULT_UNREADABLE_REVIEW_THRESHOLD;
 
+  const rubricProfile = resolveRubricProfile(input.rubric);
+  const subquestionGrantsFullCredit = new Map<string, boolean>();
+
   const subquestions = input.rubric.subquestions.map((subquestion) => {
     const finalEvidenceItems = input.evidence.finalAnswers.filter((item) => item.subquestionId === subquestion.id);
     const modelJudgement = input.finalAnswerJudgements.find((item) => item.subquestionId === subquestion.id);
@@ -294,9 +299,38 @@ export function calculateGrade(input: {
       reviewReasons.add(`${subquestion.title}的教师模型最终答案判定缺少可定位的图像证据，需要人工复核。`);
     }
 
-    // The teacher model is the sole authority for final-answer correctness.
-    // Process work is still audited, but cannot reduce a correct final answer.
-    const grantsFullCredit = finalAnswerStatus === "correct";
+    // Legacy untyped physics fixtures without v3 multi-subject metadata keep historical
+    // final-answer full-credit shortcut behavior. Explicit multi-subject / v3 rubrics
+    // strictly respect `finalAnswerPolicy: "process_required"` (e.g. math proofs cannot
+    // receive full credit by copying the printed conclusion) and non-shortcut aggregations.
+    const isLegacyUntypedPhysicsRubric =
+      !rubricProfile.isExplicitMultiSubject
+      && subquestion.scoringAggregation === undefined
+      && subquestion.pointCapCount === undefined
+      && subquestion.alternativePaths === undefined
+      && subquestion.bandDefinitions === undefined
+      && subquestion.globalDeductions === undefined
+      && !subquestion.scorePoints.some((pt) =>
+        pt.pointKind === "proof_step"
+        || pt.pointKind === "keypoint"
+        || pt.pointKind === "diagram_feature"
+        || pt.pointKind === "rubric_dimension"
+      );
+    const aggregationMode: ScoringAggregation = subquestion.scoringAggregation ?? "sum_points";
+    const paradigmForbidsShortcut =
+      rubricProfile.gradingParadigm === "point_matching"
+      || rubricProfile.gradingParadigm === "rubric_band_essay"
+      || rubricProfile.gradingParadigm === "visual_diagram";
+    const aggregationForbidsShortcut =
+      aggregationMode === "any_k_cap"
+      || aggregationMode === "band_matrix";
+    const grantsFullCredit = isLegacyUntypedPhysicsRubric
+      ? finalAnswerStatus === "correct"
+      : subquestion.finalAnswerPolicy === "full_credit"
+        && !paradigmForbidsShortcut
+        && !aggregationForbidsShortcut
+        && finalAnswerStatus === "correct";
+    subquestionGrantsFullCredit.set(subquestion.id, grantsFullCredit);
     const confirmedNoEffectiveAnswer = finalAnswerStatus === "missing"
       && finalAnswerJudgement.answerPresence === "no_effective_answer";
     if (input.operationId) {
@@ -394,22 +428,22 @@ export function calculateGrade(input: {
                   ? (modelScore ?? 0)
                   : 0
       );
-      const scoringDisposition = grantsFullCredit
-        ? "not_deducted_by_final_answer" as const
+      const scoringDisposition: ScoringDisposition = grantsFullCredit
+        ? "not_deducted_by_final_answer"
         : confirmedNoEffectiveAnswer
-          ? "not_awarded" as const
+          ? "not_awarded"
           : reviewedScore !== undefined
-            ? reviewedScore > 0 ? "awarded_by_visual_review" as const : "not_awarded_by_visual_review" as const
+            ? reviewedScore > 0 ? "awarded_by_visual_review" : "not_awarded_by_visual_review"
             : decision.status === "satisfied"
-              ? "awarded" as const
+              ? "awarded"
               : decision.status === "not_satisfied" && modelScore !== undefined
-                ? modelScore > 0 && modelScore < point.score ? "partially_awarded" as const : modelScore > 0 ? "awarded" as const : "not_awarded" as const
-                : "not_awarded" as const;
+                ? modelScore > 0 && modelScore < point.score ? "partially_awarded" : modelScore > 0 ? "awarded" : "not_awarded"
+                : "not_awarded";
       if (requiresReview) reviewReasons.add(decision.reviewReason || `${point.title}需要人工复核`);
       return {
         ...decision,
         requiresReview,
-        scoringDisposition,
+        scoringDisposition: scoringDisposition as ScoringDisposition,
         maxScore: point.score,
         awardedScore,
         uncertainScore: 0
@@ -458,7 +492,121 @@ export function calculateGrade(input: {
         items.push({ ...deduction, deductedScore: safeDeduct });
         return items;
       }, []);
-    const processScore = roundScore(pointDecisions.reduce((sum, item) => sum + item.awardedScore, 0));
+    let processScore = roundScore(pointDecisions.reduce((sum, item) => sum + item.awardedScore, 0));
+    let selectedPathId: string | undefined;
+    let pathScores: Array<{ pathId: string; title: string; score: number; selected: boolean }> | undefined;
+    let anyKCapApplied: { capCount?: number; awardedPointCount: number; cappedPointIds: string[] } | undefined;
+
+    if (!grantsFullCredit && aggregationMode === "any_k_cap") {
+      const capCount =
+        typeof subquestion.pointCapCount === "number"
+        && Number.isFinite(subquestion.pointCapCount)
+        && subquestion.pointCapCount > 0
+          ? Math.floor(subquestion.pointCapCount)
+          : undefined;
+      const indexedAwarded = pointDecisions
+        .map((decision, index) => ({ decision, index }))
+        .filter((entry) => entry.decision.awardedScore > 0);
+      indexedAwarded.sort((a, b) => (b.decision.awardedScore - a.decision.awardedScore) || (a.index - b.index));
+
+      const keptIndices = new Set<number>();
+      const cappedPointIds: string[] = [];
+      let runningSum = 0;
+
+      for (const entry of indexedAwarded) {
+        const withinCountCap = capCount === undefined || keptIndices.size < capCount;
+        const withinScoreCap = runningSum + 1e-9 < subquestion.maxScore;
+        if (withinCountCap && withinScoreCap) {
+          keptIndices.add(entry.index);
+          runningSum = roundScore(runningSum + entry.decision.awardedScore);
+        } else {
+          cappedPointIds.push(entry.decision.pointId);
+          entry.decision.scoringDisposition = "capped_by_any_k_rule";
+        }
+      }
+
+      processScore = roundScore(Math.min(subquestion.maxScore, runningSum));
+      anyKCapApplied = {
+        ...(capCount !== undefined ? { capCount } : {}),
+        awardedPointCount: keptIndices.size,
+        cappedPointIds
+      };
+    } else if (!grantsFullCredit && aggregationMode === "best_of_paths") {
+      const resolvedPaths: Array<{ pathId: string; title: string; pointIdSet: Set<string> }> = [];
+      if (subquestion.alternativePaths && subquestion.alternativePaths.length > 0) {
+        for (const pathDef of subquestion.alternativePaths) {
+          resolvedPaths.push({
+            pathId: pathDef.pathId,
+            title: pathDef.title,
+            pointIdSet: new Set(pathDef.scorePointIds)
+          });
+        }
+      } else {
+        const grouped = new Map<string, Set<string>>();
+        for (const pt of subquestion.scorePoints) {
+          if (!pt.pathId) continue;
+          let set = grouped.get(pt.pathId);
+          if (!set) {
+            set = new Set<string>();
+            grouped.set(pt.pathId, set);
+          }
+          set.add(pt.id);
+        }
+        for (const [pathId, pointIdSet] of grouped.entries()) {
+          resolvedPaths.push({ pathId, title: pathId, pointIdSet });
+        }
+      }
+
+      if (resolvedPaths.length > 0) {
+        const allPathPointIds = new Set<string>();
+        for (const pathDef of resolvedPaths) {
+          for (const pid of pathDef.pointIdSet) allPathPointIds.add(pid);
+        }
+
+        const sharedScore = roundScore(
+          pointDecisions
+            .filter((d) => !allPathPointIds.has(d.pointId))
+            .reduce((sum, d) => sum + d.awardedScore, 0)
+        );
+
+        const evaluatedPaths = resolvedPaths.map((pathDef) => {
+          const pathScore = roundScore(
+            pointDecisions
+              .filter((d) => pathDef.pointIdSet.has(d.pointId))
+              .reduce((sum, d) => sum + d.awardedScore, 0)
+          );
+          return { pathDef, score: pathScore };
+        });
+
+        let bestIdx = 0;
+        for (let i = 1; i < evaluatedPaths.length; i += 1) {
+          if (evaluatedPaths[i]!.score > evaluatedPaths[bestIdx]!.score) {
+            bestIdx = i;
+          }
+        }
+        const bestPath = evaluatedPaths[bestIdx]!;
+        selectedPathId = bestPath.pathDef.pathId;
+        pathScores = evaluatedPaths.map((entry, idx) => ({
+          pathId: entry.pathDef.pathId,
+          title: entry.pathDef.title,
+          score: entry.score,
+          selected: idx === bestIdx
+        }));
+
+        for (const decision of pointDecisions) {
+          if (
+            allPathPointIds.has(decision.pointId)
+            && !bestPath.pathDef.pointIdSet.has(decision.pointId)
+            && decision.awardedScore > 0
+          ) {
+            decision.scoringDisposition = "not_selected_alternative_path";
+          }
+        }
+
+        processScore = roundScore(Math.min(subquestion.maxScore, roundScore(sharedScore + bestPath.score)));
+      }
+    }
+
     const uncertainScore = 0;
     const scoreBeforeDeduction = grantsFullCredit
       ? roundScore(subquestion.maxScore)
@@ -528,6 +676,10 @@ export function calculateGrade(input: {
         unreadable: pointDecisions.filter((item) => item.status === "unreadable" || item.status === "insufficient_evidence").length,
         reviewRequired: pointDecisions.filter((item) => item.requiresReview).length
       },
+      ...(subquestion.scoringAggregation ? { scoringAggregation: aggregationMode } : {}),
+      ...(selectedPathId ? { selectedPathId } : {}),
+      ...(pathScores ? { pathScores } : {}),
+      ...(anyKCapApplied ? { anyKCapApplied } : {}),
       decisions: pointDecisions,
       deductions: subDeductions,
       auditDeductions
@@ -623,7 +775,7 @@ export function calculateGrade(input: {
   const score = roundScore(Math.max(0, Math.min(input.rubric.totalScore, rawTotalScore)));
   const maximumPossibleScore = score;
   const scoreResolutionReasons = subquestions.flatMap((subquestion) => {
-    if (subquestion.finalAnswerStatus === "correct") return [];
+    if (subquestionGrantsFullCredit.get(subquestion.id)) return [];
     const reasons: string[] = [];
     if (subquestion.finalAnswerStatus === "uncertain") {
       reasons.push(`${subquestion.title}最终答案仍不确定，复核可能改变该小问得分`);

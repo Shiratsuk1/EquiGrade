@@ -70,9 +70,21 @@ function isDiagramSubquestion(sq: SubquestionRubric, region?: NextGenBlindRegion
   return /图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim());
 }
 
+function resolveChoiceDomainRegex(sq: SubquestionRubric): RegExp {
+  if (sq.choiceDomainPattern) {
+    try {
+      return new RegExp(sq.choiceDomainPattern, "i");
+    } catch {
+      // Fall back to default physics choice regex
+    }
+  }
+  return /^[A-F]{1,6}$/i;
+}
+
 function isChoiceSubquestion(sq: SubquestionRubric, region?: NextGenBlindRegion): boolean {
   if (region?.structureSlots?.kind === "choice_set") return true;
-  return sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => /^[A-F]{1,6}$/i.test(a.expression.trim()));
+  const choiceRegex = resolveChoiceDomainRegex(sq);
+  return sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => choiceRegex.test(a.expression.trim()));
 }
 
 function recordHighConfidenceSlotBox(key: string, subquestionId: string, box: NormalizedBox): void {

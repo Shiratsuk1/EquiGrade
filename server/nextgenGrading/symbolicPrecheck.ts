@@ -1,5 +1,7 @@
-import type { FinalAnswerRule, SubquestionRubric } from "../../shared/types.js";
+import type { FinalAnswerRule, SubjectId, SubquestionRubric } from "../../shared/types.js";
 import { comparePhysicsAnswer, type PhysicsAnswerComparisonStatus } from "../physicsAnswerEquivalence.js";
+import { verifyChemistryAnswerAgainstRules, verifyExtendedChoiceOrBooleanAgainstRules } from "./chemistryVerifier.js";
+import { verifyMathExpressionAgainstRules } from "./mathExpressionVerifier.js";
 import { compareSymbolicExpressionsByProbing, parseSymbolicPhysicsExpression } from "./symbolicEvaluator.js";
 import { comparePhysicalUnitValues, parsePhysicalUnitExpression } from "./unitDimensions.js";
 import type {
@@ -677,7 +679,12 @@ function classifyNumericValueMatchWithPrecision(
 
 export function evaluateSingleExpressionAgainstRules(
   expression: string,
-  finalAnswers: readonly FinalAnswerRule[]
+  finalAnswers: readonly FinalAnswerRule[],
+  options?: {
+    subject?: SubjectId;
+    choiceDomainPattern?: string;
+    mathAnswerKind?: SubquestionRubric["mathAnswerKind"];
+  }
 ): SingleExpressionEvaluation {
   const trimmed = expression.trim();
   if (!trimmed || finalAnswers.length === 0) {
@@ -687,6 +694,53 @@ export function evaluateSingleExpressionAgainstRules(
       valueRelation: "unparsed",
       precisionRelation: "not_applicable"
     };
+  }
+
+  // -2. Multi-subject deterministic verifiers (never weakens legacy physics single-value guardrails)
+  const subject = options?.subject;
+  if (subject === "chemistry") {
+    const chemResult = verifyChemistryAnswerAgainstRules(trimmed, finalAnswers);
+    if (chemResult.status !== "no_match") {
+      return {
+        status: chemResult.status,
+        reason: chemResult.reason,
+        valueRelation: chemResult.status === "equivalent" ? "exact_equal" : "unequal",
+        precisionRelation: "not_applicable",
+        ...(chemResult.matchedRuleIndex !== undefined ? { matchedRuleIndex: chemResult.matchedRuleIndex } : {})
+      };
+    }
+  }
+
+  if (subject === "math" || options?.mathAnswerKind) {
+    const mathResult = verifyMathExpressionAgainstRules(trimmed, finalAnswers, {
+      mathAnswerKind: options?.mathAnswerKind
+    });
+    if (mathResult.status !== "no_match") {
+      return {
+        status: mathResult.status,
+        reason: mathResult.reason,
+        valueRelation: mathResult.status === "equivalent" ? "exact_equal" : "unequal",
+        precisionRelation: "not_applicable",
+        ...(mathResult.matchedRuleIndex !== undefined ? { matchedRuleIndex: mathResult.matchedRuleIndex } : {})
+      };
+    }
+  }
+
+  // -1. Extended choice (`A-G`) and boolean (`T/F`) domain verification when configured or non-physics
+  if (options?.choiceDomainPattern || (subject && subject !== "physics")) {
+    const extChoice = verifyExtendedChoiceOrBooleanAgainstRules(trimmed, finalAnswers, {
+      choiceDomainPattern: options?.choiceDomainPattern,
+      allowExtendedChoiceG: subject === "english" || subject === "chemistry" || subject === "biology" || subject === "chinese"
+    });
+    if (extChoice) {
+      return {
+        status: extChoice.status,
+        reason: extChoice.reason,
+        valueRelation: extChoice.status === "equivalent" ? "exact_equal" : "unequal",
+        precisionRelation: "not_applicable",
+        ...(extChoice.matchedRuleIndex !== undefined ? { matchedRuleIndex: extChoice.matchedRuleIndex } : {})
+      };
+    }
   }
 
   // 0. Multi-part tuple comparison (for legacy merged multi-blank subquestions such as "$4$  $4\sqrt{2}$" vs "$v_0=4\mathrm{m/s}$, $v=4\sqrt{2}\mathrm{m/s}$")
@@ -1345,10 +1399,16 @@ export function runSymbolicPrecheckForSubquestion(params: {
   subquestion: SubquestionRubric;
   effectiveExpression: string;
   ambiguousCandidates: readonly string[];
+  subject?: SubjectId;
 }): SymbolicPrecheckSummary {
-  const { subquestion, effectiveExpression, ambiguousCandidates } = params;
+  const { subquestion, effectiveExpression, ambiguousCandidates, subject } = params;
   const rules = subquestion.finalAnswers;
-  const primary = evaluateSingleExpressionAgainstRules(effectiveExpression, rules);
+  const evalOptions = {
+    ...(subject ? { subject } : {}),
+    ...(subquestion.choiceDomainPattern ? { choiceDomainPattern: subquestion.choiceDomainPattern } : {}),
+    ...(subquestion.mathAnswerKind ? { mathAnswerKind: subquestion.mathAnswerKind } : {})
+  };
+  const primary = evaluateSingleExpressionAgainstRules(effectiveExpression, rules, evalOptions);
 
   const matchedRule = primary.matchedRuleIndex !== undefined
     ? rules[primary.matchedRuleIndex]
@@ -1370,7 +1430,7 @@ export function runSymbolicPrecheckForSubquestion(params: {
   )];
 
   for (const candidate of uniqueCandidates) {
-    let evalRes = evaluateSingleExpressionAgainstRules(candidate, rules);
+    let evalRes = evaluateSingleExpressionAgainstRules(candidate, rules, evalOptions);
     if (evalRes.status !== "equivalent") {
       // Strip leading physics symbol prefix ONLY when starting with a letter/LaTeX symbol followed by explicit '=', whitespace, or ellipsis ('…' / '..+')
       // Never swallow leading digits/decimals/radical coefficients (e.g. "25", "12.5", "10", "2\sqrt{3}").
@@ -1381,7 +1441,7 @@ export function runSymbolicPrecheckForSubquestion(params: {
         )
         .trim();
       if (strippedPrefix && strippedPrefix !== candidate) {
-        const strippedEval = evaluateSingleExpressionAgainstRules(strippedPrefix, rules);
+        const strippedEval = evaluateSingleExpressionAgainstRules(strippedPrefix, rules, evalOptions);
         if (strippedEval.status === "equivalent") {
           evalRes = strippedEval;
         }
