@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SAFE_LATEX_BACKSLASH_TOKEN } from "../shared/formulaProtocol.js";
 import type { ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
-import { callStructured, chatCompletionsEndpoint, testModelConnection } from "./modelClient.js";
+import {
+  callStructured,
+  chatCompletionsEndpoint,
+  endpointConcurrencyKey,
+  getEndpointConcurrencyStateForTests,
+  resetEndpointConcurrencyForTests,
+  testModelConnection,
+  withModelCallSlot
+} from "./modelClient.js";
 import {
   beginOperation,
   clearCompletedLogs,
@@ -61,6 +69,7 @@ function sseData(payload: unknown): string {
 describe("model call audit logging", () => {
   beforeEach(() => {
     clearCompletedLogs();
+    resetEndpointConcurrencyForTests();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -570,7 +579,7 @@ describe("model call audit logging", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("caps retries for each output mode at one extra attempt", async () => {
+  it("caps structure correction at one extra attempt even with transport retries available", async () => {
     const fetchMock = vi.fn().mockImplementation(() => new Response(JSON.stringify({
       choices: [{ finish_reason: "stop", message: { content: "not-json" } }]
     }), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -590,6 +599,105 @@ describe("model call audit logging", () => {
     })).rejects.toThrow("完整有效的 JSON");
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a 503 even when the error body never finishes", async () => {
+    const cancel = vi.fn();
+    const fault = new Response(new ReadableStream({ cancel }), { status: 503 });
+    const fetchMock = vi.fn().mockResolvedValueOnce(fault).mockResolvedValueOnce(sseResponse([
+      sseData({ choices: [{ delta: { content: '{"status":"ok"}' }, finish_reason: "stop" }] }),
+      "data: [DONE]\n\n"
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(callStructured({ ...config, timeoutMs: 10_000, maxRetries: 1 }, {
+      model: config.textModel, system: "Return JSON.", prompt: "Return status.", schemaName: "stalled_503", schema: { type: "object" }
+    })).resolves.toMatchObject({ data: { status: "ok" } });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  }, 3_000);
+
+  it("uses the configured retry budget across SSE provider errors and HTTP errors", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sseResponse([sseData({ error: { code: 503, message: "busy" } })]))
+      .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }))
+      .mockResolvedValueOnce(sseResponse([
+        sseData({ choices: [{ delta: { content: '{"status":"ok"}' }, finish_reason: "stop" }] }), "data: [DONE]\n\n"
+      ]));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(callStructured({ ...config, maxRetries: 2 }, {
+      model: config.textModel, system: "Return JSON.", prompt: "Return status.", schemaName: "transport_budget", schema: { type: "object" }
+    })).resolves.toMatchObject({ data: { status: "ok" } });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a stream alive beyond its initial deadline while reasoning and content advance", async () => {
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      const response = new Response(new ReadableStream({
+        start(controller) {
+          setTimeout(() => controller.enqueue(encoder.encode(sseData({ choices: [{ delta: { reasoning_content: "thinking" } }] }))), 800);
+          setTimeout(() => controller.enqueue(encoder.encode(sseData({ choices: [{ delta: { content: '{"status":' } }] }))), 1_500);
+          setTimeout(() => {
+            controller.enqueue(encoder.encode(sseData({ choices: [{ delta: { content: '"ok"}' }, finish_reason: "stop" }] }) + "data: [DONE]\n\n"));
+            controller.close();
+          }, 2_200);
+        }
+      }), { headers: { "Content-Type": "text/event-stream" } });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+      const request = callStructured(config, {
+        model: config.textModel, system: "Return JSON.", prompt: "Return status.", schemaName: "progress_deadline", schema: { type: "object" }
+      });
+      const assertion = expect(request).resolves.toMatchObject({ data: { status: "ok" } });
+      await vi.advanceTimersByTimeAsync(2_200);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("expires an idle stream even while SSE keepalives arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      const cancel = vi.fn();
+      const response = new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(sseData({ choices: [{ delta: { reasoning_content: "thinking" } }] })));
+          setTimeout(() => controller.enqueue(encoder.encode(": keepalive\n\n")), 800);
+        },
+        cancel
+      }), { headers: { "Content-Type": "text/event-stream" } });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+      const request = callStructured(config, {
+        model: config.textModel, system: "Return JSON.", prompt: "Return status.", schemaName: "idle_deadline", schema: { type: "object" }
+      });
+      const assertion = expect(request).rejects.toThrow("连续输出间隔超时");
+      await vi.advanceTimersByTimeAsync(1_010);
+      await assertion;
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases the slot while backing off and cancels a pending retry", async () => {
+    const operationId = beginOperation("grading", "批改测试", "vision_direct_grade");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("busy", { status: 503, headers: { "Retry-After": "10" } }))
+      .mockResolvedValueOnce(sseResponse([
+        sseData({ choices: [{ delta: { content: '{}' }, finish_reason: "stop" }] }), "data: [DONE]\n\n"
+      ]));
+    vi.stubGlobal("fetch", fetchMock);
+    const input = { model: config.textModel, system: "Return JSON.", prompt: "Return status.", schemaName: "cancel_backoff", schema: { type: "object" } };
+    const request = callStructured({ ...config, maxRetries: 1 }, { ...input, operationId });
+    const assertion = expect(request).rejects.toThrow("任务已被用户强制停止");
+    await vi.waitFor(() => expect(getOperationModelCalls(operationId)[0]?.details.retryDelayMs).toBe(10_000));
+    await callStructured(config, input);
+    expect(forceStopOperation(operationId)).not.toBeNull();
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    releaseOperationModelCalls(operationId);
   });
 
   it("rejects streamed JSON when the provider ends with the token limit", async () => {
@@ -681,8 +789,8 @@ describe("model call audit logging", () => {
     releaseOperationModelCalls("operation-semantic-completeness-retry");
   });
 
-  it("passes all six configured reasoning efforts through to the provider and audit log", async () => {
-    const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] as const;
+  it("passes all three configured reasoning efforts through to the provider and audit log", async () => {
+    const efforts = ["low", "medium", "high"] as const;
     const operationId = "operation-reasoning-efforts";
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
       choices: [{ finish_reason: "stop", message: { content: "{\"status\":\"ok\"}" } }]
@@ -795,8 +903,11 @@ describe("model call audit logging", () => {
     expect(result.data.evidenceQuote).toBe(String.raw`$\Delta x=\left\{x_1-x_2\right\}$`);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const retryBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
-    expect(retryBody.messages[1].content[0].text).toContain("$model.evidenceQuote");
-    expect(retryBody.messages[1].content[0].text).toContain("\\left\\{");
+    const userBlocks = retryBody.messages[1].content as Array<{ type: string; text?: string }>;
+    expect(userBlocks[0]?.text).toBe("Return a formula.");
+    const lastBlock = userBlocks[userBlocks.length - 1];
+    expect(lastBlock?.text).toContain("$model.evidenceQuote");
+    expect(lastBlock?.text).toContain("\\left\\{");
 
   });
 
@@ -936,5 +1047,314 @@ describe("model call audit logging", () => {
       ...config,
       baseUrl: "https://my-proxy.test/v1beta"
     }, "text")).rejects.toThrow("如果使用 Google Gemini 官方服务，OpenAI 兼容 Base URL 请配置为 https://generativelanguage.googleapis.com/v1beta/openai");
+  });
+
+  it("attaches x-opencode-session for OpenCode Go endpoints/keys and redacts oc_sk_ secrets", async () => {
+    const fetchOk = vi.fn((_url: string | URL | Request, _init?: RequestInit) => Promise.resolve(new Response(JSON.stringify({
+      choices: [{ finish_reason: "stop", message: { content: "{\"status\":\"ok\"}" } }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal("fetch", fetchOk);
+
+    await testModelConnection({
+      ...config,
+      baseUrl: "https://opencode.ai/zen/go/v1",
+      apiKey: "oc_sk_unit_test_secret_token",
+      textModel: "deepseek-v4.1-flash"
+    }, "text", "op-test-123");
+
+    const openCodeHeaders = fetchOk.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(openCodeHeaders["x-opencode-session"]).toBe("ses_op-test-123");
+
+    // Non-OpenCode hosts with standard keys must NOT receive x-opencode-session
+    fetchOk.mockClear();
+    await testModelConnection(config, "text");
+    const standardHeaders = fetchOk.mock.calls[0][1]?.headers as Record<string, string>;
+    expect(standardHeaders["x-opencode-session"]).toBeUndefined();
+
+    // Error messages must redact oc_sk_ tokens
+    const fetchErr = vi.fn().mockResolvedValue(new Response(
+      "upstream rejected key oc_sk_unit_test_secret_token",
+      { status: 401, headers: { "Content-Type": "text/plain" } }
+    ));
+    vi.stubGlobal("fetch", fetchErr);
+    await expect(testModelConnection({
+      ...config,
+      baseUrl: "https://opencode.ai/zen/go/v1",
+      apiKey: "oc_sk_unit_test_secret_token"
+    }, "text")).rejects.not.toThrow("oc_sk_unit_test_secret_token");
+  });
+
+  it("captures SSE reasoning_content and nested completion_tokens_details.reasoning_tokens", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+      "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"先检查版面坐标，\"}}]}\n\n",
+      "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"再核对单位量纲。\"}}]}\n\n",
+      "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"status\\\":\\\"ok\\\"}\"}}]}\n\n",
+      "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":85,\"completion_tokens_details\":{\"reasoning_tokens\":70}}}\n\n",
+      "data: [DONE]\n\n"
+    ])));
+
+    const opId = beginOperation("grading", "cot-capture-test", "test");
+    try {
+      await callStructured(config, {
+        model: config.textModel,
+        system: "sys",
+        prompt: "user",
+        schemaName: "cot_test",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["status"],
+          properties: { status: { type: "string" } }
+        },
+        operationId: opId
+      });
+      const calls = getOperationModelCalls(opId);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.details.response?.reasoningContent).toBe("先检查版面坐标，再核对单位量纲。");
+      expect(calls[0]?.details.usage?.reasoningTokens).toBe(70);
+    } finally {
+      releaseOperationModelCalls(opId);
+    }
+  });
+
+  it("sends stream_options.include_usage and falls back cleanly when an upstream gateway rejects stream_options", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("{\"error\":{\"message\":\"Unknown parameter: stream_options\"}}", { status: 400 }))
+      .mockResolvedValueOnce(sseResponse([
+        "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"status\\\":\\\"ok\\\"}\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n"
+      ]));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await callStructured<{ status: string }>(config, {
+      model: config.textModel,
+      system: "sys",
+      prompt: "user",
+      schemaName: "stream_opts_fallback_test",
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["status"],
+        properties: { status: { type: "string" } }
+      }
+    });
+
+    expect(res.data).toEqual({ status: "ok" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
+    expect(firstBody.stream_options).toEqual({ include_usage: true });
+    expect(secondBody.stream_options).toBeUndefined();
+  });
+
+  it("extracts trailing SSE usage with empty choices[], parses cachedPromptTokens variants, preserves message_snapshot, and falls back from empty reasoning_content", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+      sseData({ choices: [{ delta: { reasoning_content: "", reasoning: "思考片段" } }] }),
+      sseData({ choices: [{ delta: { content: '{"status":"ok"}' }, finish_reason: "stop" }] }),
+      sseData({
+        choices: [],
+        usage: {
+          prompt_tokens: 1000,
+          completion_tokens: 40,
+          prompt_tokens_details: { cached_tokens: 800 },
+          completion_tokens_details: { reasoning_tokens: 25 }
+        }
+      }),
+      "data: [DONE]\n\n"
+    ])));
+
+    const opId = beginOperation("grading", "sse-trailing-usage", "test");
+    try {
+      const res = await callStructured<{ status: string }>(config, {
+        model: config.textModel,
+        system: "sys",
+        prompt: "user",
+        schemaName: "sse_usage_test",
+        schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"] },
+        operationId: opId
+      });
+      expect(res.data).toEqual({ status: "ok" });
+      const call = getOperationModelCalls(opId)[0]!;
+      expect(call.details.response?.reasoningContent).toBe("思考片段");
+      expect(call.details.usage).toEqual({
+        promptTokens: 1000,
+        completionTokens: 40,
+        reasoningTokens: 25,
+        cachedPromptTokens: 800
+      });
+    } finally {
+      releaseOperationModelCalls(opId);
+    }
+
+    // Also verify message_snapshot ignores empty trailing snapshot and DeepSeek prompt_cache_hit_tokens is parsed.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+      sseData({ choices: [{ message: { content: '{"status":"ok"}' } }] }),
+      sseData({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+      sseData({ choices: [], usage: { prompt_tokens: 300, prompt_cache_hit_tokens: 240 } }),
+      "data: [DONE]\n\n"
+    ])));
+    const op2 = beginOperation("grading", "sse-snapshot-empty-tail", "test");
+    try {
+      const res2 = await callStructured<{ status: string }>(config, {
+        model: config.textModel,
+        system: "sys",
+        prompt: "user",
+        schemaName: "sse_snapshot_test",
+        schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"] },
+        operationId: op2
+      });
+      expect(res2.data).toEqual({ status: "ok" });
+      expect((getOperationModelCalls(op2)[0]?.details.usage as { cachedPromptTokens?: number } | undefined)?.cachedPromptTokens).toBe(240);
+    } finally {
+      releaseOperationModelCalls(op2);
+    }
+  });
+
+  it("retains truncated partialContent and partialReasoningContent in audit logs when a stream interrupts", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([
+      sseData({ choices: [{ delta: { reasoning_content: "partial-cot-trace" } }] }),
+      sseData({ choices: [{ delta: { content: '{"partial":"val' } }] })
+    ])));
+    const opId = beginOperation("grading", "partial-stream-audit", "test");
+    try {
+      await expect(callStructured(config, {
+        model: config.textModel,
+        system: "sys",
+        prompt: "user",
+        schemaName: "partial_audit_test",
+        schema: { type: "object" },
+        operationId: opId
+      })).rejects.toThrow("[DONE] 前中断");
+      const failedCall = getOperationModelCalls(opId)[0];
+      expect(failedCall?.details.response?.content).toBe('{"partial":"val');
+      expect(failedCall?.details.response?.reasoningContent).toBe("partial-cot-trace");
+    } finally {
+      releaseOperationModelCalls(opId);
+    }
+  });
+
+  it("orders Prompt Caching blocks strictly, forwards promptCacheKey, and strips unsupported prompt_cache_key silently", async () => {
+    const prefixImg = Buffer.from("prefix-figure").toString("base64");
+    const studentImg = Buffer.from("student-answer").toString("base64");
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('{"error":{"message":"Unknown parameter: prompt_cache_key"}}', { status: 400 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: '{"status":"bad"}' } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }]
+      }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await callStructured<{ status: string }>({ ...config, maxRetries: 1 }, {
+      model: config.visionModel,
+      system: "sys",
+      staticPrefixText: "STATIC_RUBRIC_PREFIX",
+      staticPrefixImages: [{ mimeType: "image/png", base64: prefixImg }],
+      promptCacheKey: "tpl-rubric-v1",
+      prompt: "DYNAMIC_STUDENT_PROMPT",
+      images: [{ mimeType: "image/png", base64: studentImg }],
+      schemaName: "prompt_cache_order_test",
+      schema: { type: "object", properties: { status: { type: "string" } }, required: ["status"] },
+      validate: (value) => {
+        const typed = value as { status?: string };
+        if (typed.status !== "ok") throw new Error("status 必须为 ok");
+        return { status: typed.status };
+      }
+    });
+
+    expect(res.data).toEqual({ status: "ok" });
+    const firstBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    const secondBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
+
+    expect(firstBody.prompt_cache_key).toBe("tpl-rubric-v1");
+    expect(secondBody.prompt_cache_key).toBeUndefined();
+
+    const firstBlocks = firstBody.messages[1].content as Array<{ type: string; text?: string; image_url?: { url: string } }>;
+    expect(firstBlocks.map((b) => b.type)).toEqual(["text", "image_url", "text", "image_url"]);
+    expect(firstBlocks[0]?.text).toBe("STATIC_RUBRIC_PREFIX");
+    expect(firstBlocks[1]?.image_url?.url).toContain(prefixImg);
+    expect(firstBlocks[2]?.text).toBe("DYNAMIC_STUDENT_PROMPT");
+    expect(firstBlocks[3]?.image_url?.url).toContain(studentImg);
+
+    const retryBlocks = retryBody.messages[1].content as Array<{ type: string; text?: string }>;
+    expect(retryBlocks.map((b) => b.type)).toEqual(["text", "image_url", "text", "image_url", "text"]);
+    expect(retryBlocks[0]?.text).toBe("STATIC_RUBRIC_PREFIX");
+    expect(retryBlocks[2]?.text).toBe("DYNAMIC_STUDENT_PROMPT");
+    expect(retryBlocks[4]?.text).toContain("status 必须为 ok");
+  });
+
+  it("rejects HTTP 200 HTML responses without retrying and omits Authorization header when apiKey is empty", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      "<!DOCTYPE html><html><body>Login Portal</body></html>",
+      { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(callStructured({ ...config, apiKey: "", maxRetries: 2 }, {
+      model: config.textModel,
+      system: "sys",
+      prompt: "user",
+      schemaName: "html_200_test",
+      schema: { type: "object" }
+    })).rejects.toThrow("HTML 页面（HTTP 200）");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it("applies per-endpoint AIMD concurrency (halve on 429/529, +1 after 5 successes), prevents NaN deadlocks, and checks cancellation in withModelCallSlot", async () => {
+    const aimdConfig: ModelConfigInput = { ...config, maxConcurrency: 4, maxRetries: 0 };
+    const key = endpointConcurrencyKey(aimdConfig.baseUrl, aimdConfig.textModel);
+
+    // 1. NaN concurrency must not deadlock.
+    await expect(withModelCallSlot({ maxConcurrency: Number.NaN }, undefined, async () => "ok", "nan-endpoint")).resolves.toBe("ok");
+
+    // 2. Cancelled operation fails fast before acquiring slot.
+    const stoppedOp = beginOperation("grading", "cancelled-slot", "test");
+    forceStopOperation(stoppedOp);
+    await expect(withModelCallSlot(aimdConfig, stoppedOp, async () => "never")).rejects.toThrow("强制停止");
+
+    // 3. HTTP 429 halves effective concurrency from 4 -> 2, and 5 consecutive successes recover 2 -> 3.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"error":{"message":"rate limit"}}', { status: 429 })));
+    await expect(callStructured(aimdConfig, {
+      model: aimdConfig.textModel,
+      system: "sys",
+      prompt: "user",
+      schemaName: "aimd_429",
+      schema: { type: "object" }
+    })).rejects.toThrow("429");
+    expect(getEndpointConcurrencyStateForTests(key, 4).effectiveLimit).toBe(2);
+
+    // Different endpoint/model bucket remains completely unaffected at 4.
+    const otherKey = endpointConcurrencyKey("https://other.example.test/v1", "other-model");
+    expect(getEndpointConcurrencyStateForTests(otherKey, 4).effectiveLimit).toBe(4);
+
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({
+      choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }]
+    }), { status: 200, headers: { "Content-Type": "application/json" } }))));
+
+    for (let i = 0; i < 4; i += 1) {
+      await callStructured(aimdConfig, {
+        model: aimdConfig.textModel,
+        system: "sys",
+        prompt: "user",
+        schemaName: "aimd_ok",
+        schema: { type: "object" }
+      });
+    }
+    expect(getEndpointConcurrencyStateForTests(key, 4).effectiveLimit).toBe(2);
+
+    // 5th consecutive success increments effectiveLimit by +1 (2 -> 3).
+    await callStructured(aimdConfig, {
+      model: aimdConfig.textModel,
+      system: "sys",
+      prompt: "user",
+      schemaName: "aimd_ok_5",
+      schema: { type: "object" }
+    });
+    expect(getEndpointConcurrencyStateForTests(key, 4).effectiveLimit).toBe(3);
   });
 });

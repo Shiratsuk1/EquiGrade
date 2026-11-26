@@ -173,16 +173,54 @@ describe("grading artifact store", () => {
       "student-answer-preprocessed.webp",
       "question-01.webp",
       "reference-01.webp",
-      "agent-responses-agent-student-grid.webp",
-      "agent-responses-agent-region-1.webp",
+      "agent-01-responses-agent-student-grid.webp",
+      "agent-02-responses-agent-region-1.webp",
       "grading-result.json",
       "artifact-manifest.json"
     ]));
     expect(names).not.toContain("ocr.raw.jsonl");
-    expect(await readFile(path.join(directory, "agent-responses-agent-region-1.webp"))).toEqual(webp);
+    expect(await readFile(path.join(directory, "agent-02-responses-agent-region-1.webp"))).toEqual(webp);
     const persistedResult = JSON.parse(await readFile(path.join(directory, "grading-result.json"), "utf8")) as GradingResult;
     expect(persistedResult.gradingPipeline).toBe("large_question_responses_agent");
     expect(persistedResult.responsesAgentAudit?.store).toBe(false);
     expect(persistedResult.responsesAgentAudit?.inputImages[0]?.audit?.quality).toBe(90);
+  });
+
+  it("prefixes and truncates non-ASCII or overly long subquestion crop filenames without collision", async () => {
+    temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "hengzhun-crop-names-"));
+    vi.stubEnv("HENGZHUN_GRADING_ARTIFACT_DIR", temporaryDirectory);
+    const cropA = Buffer.from("crop-a");
+    const cropB = Buffer.from("crop-b");
+    const cropLong = Buffer.from("crop-long");
+    const veryLongName = `${"subquestion_very_long_segment_".repeat(10)}.webp`;
+
+    const artifacts = await saveGradingArtifacts({
+      result: { ...result, id: "artifact-crop-collision", ocrAudit: undefined },
+      source: {
+        preprocessedStudentAnswer: { buffer: Buffer.from("base"), mimeType: "image/webp", fileName: "answer.webp" },
+        questionImages: [],
+        referenceImages: [],
+        rubric,
+        subquestionCrops: [
+          { fileName: "第一问作答.webp", mimeType: "image/webp", category: "agent_region", buffer: cropA },
+          { fileName: "第二问作答.webp", mimeType: "image/webp", category: "agent_region", buffer: cropB },
+          { fileName: veryLongName, mimeType: "image/webp", category: "agent_region", buffer: cropLong }
+        ]
+      },
+      modelCalls: []
+    });
+
+    const cropArtifacts = artifacts.filter((item) => item.id.startsWith("answer-crop-"));
+    expect(cropArtifacts).toHaveLength(3);
+    expect(new Set(cropArtifacts.map((item) => item.id)).size).toBe(3);
+    expect(cropArtifacts[0]?.id).toMatch(/^answer-crop-01-/);
+    expect(cropArtifacts[1]?.id).toMatch(/^answer-crop-02-/);
+    expect(cropArtifacts[2]?.id).toMatch(/^answer-crop-03-/);
+    expect(cropArtifacts[2]!.id.length).toBeLessThanOrEqual(160);
+
+    const dir = path.join(getGradingArtifactDirectory(), "artifact-crop-collision");
+    expect(await readFile(path.join(dir, cropArtifacts[0]!.id))).toEqual(cropA);
+    expect(await readFile(path.join(dir, cropArtifacts[1]!.id))).toEqual(cropB);
+    expect(await readFile(path.join(dir, cropArtifacts[2]!.id))).toEqual(cropLong);
   });
 });

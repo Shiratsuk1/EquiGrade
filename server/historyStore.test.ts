@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { GradingResult, Rubric } from "../shared/types.js";
@@ -376,6 +377,10 @@ describe("aggregated history record queries", () => {
       const rows = await store.listGradingRecords(10);
       expect(rows.map((row) => row.record.result.id)).toEqual(["result-duplicate", "result-original"]);
       expect(rows[0]?.record.result.duplicateOfResultId).toBe("result-original");
+
+      const summarySnapshot = await store.getHistoryRecordsSnapshot(10, true);
+      expect(summarySnapshot.records[0]?.record.result.duplicateOfResultId).toBe("result-original");
+      expect(summarySnapshot.records[0]?.templateBuiltIn).toBe(false);
     });
   });
 
@@ -481,6 +486,348 @@ describe("aggregated history record queries", () => {
       expect(confirmedRow?.record.humanReview?.status).toBe("manual_site_edit_confirmed");
       expect(confirmedRow?.record.humanReview?.manualSiteEditConfirmedAt).toBeTruthy();
       expect(confirmedRow?.record.siteSubmission?.submittedScore).toBe(saved.result.score);
+    });
+  });
+
+  it("shards per-template records into history-records/<templateId>.json and writes only the touched shard", async () => {
+    await withTempStore(async (store) => {
+      const heavyOcr = {
+        provider: "paddleocr" as const,
+        model: "PaddleOCR-VL-1.6",
+        jobId: "heavy-job",
+        rawJsonl: "x".repeat(32_000),
+        markdownText: "m".repeat(16_000),
+        durationMs: 12
+      };
+      const templateA = await saveSampleRecord(store, {
+        resultId: "result-a1",
+        resultPatch: { ocrAudit: heavyOcr }
+      });
+      const templateB = await saveSampleRecord(store, {
+        resultId: "result-b1",
+        resultPatch: { ocrAudit: heavyOcr }
+      });
+
+      const indexPath = path.join(tempDirectory, "history.json");
+      const shardAPath = path.join(tempDirectory, "history-records", `${templateA.summary.id}.json`);
+      const shardBPath = path.join(tempDirectory, "history-records", `${templateB.summary.id}.json`);
+
+      expect(existsSync(shardAPath)).toBe(true);
+      expect(existsSync(shardBPath)).toBe(true);
+
+      const indexRaw = await readFile(indexPath, "utf8");
+      const indexJson = JSON.parse(indexRaw) as {
+        templates: Array<{ id: string; records: unknown[]; recordsShardFile?: string }>;
+      };
+      expect(Buffer.byteLength(indexRaw, "utf8")).toBeLessThan(8_000);
+      for (const tpl of indexJson.templates) {
+        expect(tpl.records).toEqual([]);
+        expect(tpl.recordsShardFile).toBe(`history-records/${tpl.id}.json`);
+      }
+
+      const shardBBefore = await stat(shardBPath, { bigint: true });
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+
+      // 对模板 A 新增记录、更新站点提交状态与人工复核时，严禁触碰未变更的模板 B 分片文件。
+      await store.saveGradingRecord({
+        templateId: templateA.summary.id,
+        answerImage: {
+          buffer: Buffer.from("fake-png-a2"),
+          originalname: "answer-a2.png",
+          mimetype: "image/png"
+        } as Express.Multer.File,
+        result: {
+          ...templateA.result,
+          id: "result-a2",
+          studentId: "学生 A2",
+          score: 2
+        },
+        rubricSnapshot: templateA.rubric,
+        operationId: crypto.randomUUID()
+      });
+      await store.updateHistoryRecordSiteSubmission({
+        recordId: "result-a2",
+        submission: { status: "submitted_verified", submittedScore: 2, submittedMaxScore: 2 }
+      });
+      await store.updateHistoryRecordHumanReview({
+        recordId: "result-a2",
+        review: { status: "confirmed_ai", reviewNote: "核对无误" }
+      });
+
+      const shardBAfter = await stat(shardBPath, { bigint: true });
+      expect(shardBAfter.ino).toBe(shardBBefore.ino);
+      expect(shardBAfter.mtimeNs).toBe(shardBBefore.mtimeNs);
+      expect(shardBAfter.size).toBe(shardBBefore.size);
+
+      const detailA = await store.getTemplate(templateA.summary.id);
+      const detailB = await store.getTemplate(templateB.summary.id);
+      expect(detailA?.records.map((r) => r.result.id)).toEqual(["result-a2", "result-a1"]);
+      expect(detailB?.records.map((r) => r.result.id)).toEqual(["result-b1"]);
+    });
+  });
+
+  it("reads legacy monolithic inline history.json seamlessly and migrates shards on write", async () => {
+    tempDirectory = await mkdtemp(path.join(os.tmpdir(), "hz-history-legacy-"));
+    process.env.APP_DATA_DIR = tempDirectory;
+    try {
+      const legacyRubric = { ...smallRubric };
+      delete (legacyRubric as Partial<Rubric>).questionType;
+      const now = new Date().toISOString();
+      const makeLegacyTemplate = (id: string, resultId: string, createdAt: string) => ({
+        id,
+        title: `旧模板-${id}`,
+        totalScore: 2,
+        builtIn: false,
+        createdAt: now,
+        updatedAt: now,
+        questionText: "旧版题目",
+        referenceText: "旧版答案",
+        rubric: legacyRubric,
+        questionImages: [],
+        referenceImages: [],
+        records: [{
+          id: `rec-${resultId}`,
+          createdAt,
+          answerImage: {
+            id: `asset-${resultId}`,
+            fileName: "answer.png",
+            mimeType: "image/png",
+            diskName: "answer-legacy.png",
+            url: `/api/history-assets/${id}/answer-legacy.png`
+          },
+          result: {
+            id: resultId,
+            studentId: `S-${resultId}`,
+            fileName: "answer.png",
+            score: 1,
+            maxScore: 2,
+            status: "completed",
+            reviewReasons: [],
+            evidence: { lines: [], finalAnswers: [], ambiguities: [] },
+            subquestions: [],
+            metrics: { ruleCoverage: 1, evidenceTraceability: 1, autoDecisionRate: 1, ambiguityRate: 0, durationMs: 1 },
+            modelName: "legacy-model",
+            rubricVersion: 1
+          },
+          rubricSnapshot: legacyRubric,
+          siteSubmission: { status: "not_submitted" },
+          humanReview: { status: "unreviewed" }
+        }]
+      });
+
+      const indexPath = path.join(tempDirectory, "history.json");
+      await writeFile(indexPath, JSON.stringify({
+        templates: [
+          makeLegacyTemplate("legacy-tpl-1", "legacy-res-1", "2026-01-01T10:00:00.000Z"),
+          makeLegacyTemplate("legacy-tpl-2", "legacy-res-2", "2026-01-01T11:00:00.000Z")
+        ]
+      }, null, 2), "utf8");
+
+      const store = await loadStore();
+
+      // 纯读取阶段：无需提前迁移即可无缝读取旧内联记录并补齐 questionType。
+      const initialRows = await store.listGradingRecords(10);
+      expect(initialRows.map((row) => row.record.result.id)).toEqual(["legacy-res-2", "legacy-res-1"]);
+      expect(initialRows[0]?.rubric.questionType).toBe("large");
+
+      // 触发写操作后：自动将内联记录拆入各自 history-records/<id>.json 分片，并将顶层 history.json 瘦身。
+      await store.updateHistoryRecordHumanReview({
+        recordId: "legacy-res-1",
+        review: { status: "confirmed_ai", reviewNote: "旧数据迁移复核" }
+      });
+
+      const migratedIndex = JSON.parse(await readFile(indexPath, "utf8")) as {
+        templates: Array<{ id: string; records: unknown[]; recordsShardFile?: string }>;
+      };
+      expect(migratedIndex.templates.map((t) => ({ id: t.id, len: t.records.length, shard: t.recordsShardFile }))).toEqual([
+        { id: "legacy-tpl-1", len: 0, shard: "history-records/legacy-tpl-1.json" },
+        { id: "legacy-tpl-2", len: 0, shard: "history-records/legacy-tpl-2.json" }
+      ]);
+      expect(existsSync(path.join(tempDirectory, "history-records", "legacy-tpl-1.json"))).toBe(true);
+      expect(existsSync(path.join(tempDirectory, "history-records", "legacy-tpl-2.json"))).toBe(true);
+
+      const updated = await store.findGradingRecord("legacy-res-1");
+      expect(updated?.record.humanReview?.reviewNote).toBe("旧数据迁移复核");
+      expect((await store.findGradingRecord("legacy-res-2"))?.record.result.score).toBe(1);
+    } finally {
+      delete process.env.APP_DATA_DIR;
+      await rm(tempDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it("detects external shard edits in getHistoryRevision and cleans up shard files on deleteTemplates", async () => {
+    await withTempStore(async (store) => {
+      const tplA = await saveSampleRecord(store, { resultId: "shard-edit-a" });
+      const tplB = await saveSampleRecord(store, { resultId: "shard-edit-b" });
+
+      const snapBefore = await store.getHistoryRecordsSnapshot(10, false, "shard-edit-a");
+      const revBefore = await store.getHistoryRevision();
+      expect(snapBefore.revision).toBe(revBefore);
+      expect(snapBefore.records[0]?.record.result.score).toBe(1);
+
+      const shardAPath = path.join(tempDirectory, "history-records", `${tplA.summary.id}.json`);
+      const shardBPath = path.join(tempDirectory, "history-records", `${tplB.summary.id}.json`);
+      const shardDisk = JSON.parse(await readFile(shardAPath, "utf8")) as {
+        version: number;
+        templateId: string;
+        records: Array<{ result: { score: number } }>;
+      };
+      shardDisk.records[0].result.score = 2;
+      await writeFile(shardAPath, JSON.stringify(shardDisk, null, 2), "utf8");
+
+      const revAfter = await store.getHistoryRevision();
+      expect(revAfter).not.toBe(revBefore);
+      const snapAfter = await store.getHistoryRecordsSnapshot(10, false, "shard-edit-a");
+      expect(snapAfter.revision).toBe(revAfter);
+      expect(snapAfter.records[0]?.record.result.score).toBe(2);
+
+      const deletion = await store.deleteTemplates([tplA.summary.id]);
+      expect(deletion).toEqual({ deletedTemplates: 1, deletedRecords: 1 });
+      expect(existsSync(shardAPath)).toBe(false);
+      expect(existsSync(shardBPath)).toBe(true);
+    });
+  });
+
+  it("enforces figures_only image isolation, text fallback for legacy templates, and in-place upgrade via updateTemplateMaterials", async () => {
+    await withTempStore(async (store) => {
+      const makeUpload = (name: string, content: string) => ({
+        buffer: Buffer.from(content),
+        originalname: name,
+        mimetype: "image/png"
+      }) as Express.Multer.File;
+
+      // 1. New figures_only template preserves pure question figures and always returns referenceImages: []
+      const cleanRubric: Rubric = {
+        ...smallRubric,
+        title: "12.纯粹物理题图模板",
+        recognizedQuestionText: "识别后题干文本",
+        recognizedReferenceText: "识别后参考答案文本"
+      };
+      const cleanSummary = await store.saveTemplate({
+        questionText: "识别后题干文本",
+        referenceText: "识别后参考答案文本",
+        rubric: cleanRubric,
+        questionImages: [makeUpload("pure-figure.webp", "pure-figure-bytes")],
+        referenceImages: [],
+        imageStorageKind: "figures_only",
+        operationId: crypto.randomUUID()
+      });
+      const cleanCtx = await store.getTemplateGradingContext(cleanSummary.id);
+      expect(cleanCtx?.questionText).toBe("识别后题干文本");
+      expect(cleanCtx?.referenceText).toBe("识别后参考答案文本");
+      expect(cleanCtx?.questionImages.map((i) => i.fileName)).toEqual(["pure-figure.webp"]);
+      expect(cleanCtx?.referenceImages).toEqual([]);
+
+      // 2. Legacy full-page template with placeholder questionText stops sending full screenshots & falls back to recognized texts
+      const legacySummary = await store.saveTemplate({
+        questionText: "见图片",
+        referenceText: "略",
+        rubric: {
+          ...smallRubric,
+          title: "13.旧版截图档案",
+          recognizedQuestionText: "旧版识别题干：$x=2$",
+          recognizedReferenceText: "旧版识别标准答案：$x=2$"
+        },
+        questionImages: [makeUpload("legacy-stem-page.png", "legacy-stem-bytes")],
+        referenceImages: [makeUpload("legacy-ref-page.png", "legacy-ref-bytes")],
+        imageStorageKind: "legacy_full_pages",
+        operationId: crypto.randomUUID()
+      });
+      await store.saveGradingRecord({
+        templateId: legacySummary.id,
+        answerImage: makeUpload("student.png", "student-bytes"),
+        result: {
+          id: "legacy-rec-1",
+          studentId: "S1",
+          fileName: "student.png",
+          score: 2,
+          maxScore: 2,
+          status: "completed",
+          reviewReasons: [],
+          evidence: { lines: [], finalAnswers: [], ambiguities: [] },
+          subquestions: [],
+          metrics: { ruleCoverage: 1, evidenceTraceability: 1, autoDecisionRate: 1, ambiguityRate: 0, durationMs: 1 },
+          modelName: "teacher",
+          rubricVersion: 1
+        },
+        rubricSnapshot: legacySummary ? cleanRubric : cleanRubric,
+        operationId: crypto.randomUUID()
+      });
+
+      const legacyCtx = await store.getTemplateGradingContext(legacySummary.id);
+      expect(legacyCtx?.questionText).toBe("旧版识别题干：$x=2$");
+      expect(legacyCtx?.referenceText).toBe("旧版识别标准答案：$x=2$");
+      expect(legacyCtx?.questionImages).toEqual([]);
+      expect(legacyCtx?.referenceImages).toEqual([]);
+
+      const legacyRegradeCtx = await store.getRegradeContext(legacySummary.id, "legacy-rec-1");
+      expect(legacyRegradeCtx?.questionText).toBe("旧版识别题干：$x=2$");
+      expect(legacyRegradeCtx?.referenceText).toBe("旧版识别标准答案：$x=2$");
+      expect(legacyRegradeCtx?.questionImages).toEqual([]);
+      expect(legacyRegradeCtx?.referenceImages).toEqual([]);
+
+      // 3. Upgrade legacy template in place -> deletes legacy disk files and switches to figures_only
+      const legacyDetail = (await store.getTemplate(legacySummary.id))!;
+      const legacyStemPath = store.resolveAssetPath(legacySummary.id, legacyDetail.questionImages[0]!.url.split("/").pop()!)!;
+      const legacyRefPath = store.resolveAssetPath(legacySummary.id, legacyDetail.referenceImages[0]!.url.split("/").pop()!)!;
+      expect(existsSync(legacyStemPath)).toBe(true);
+      expect(existsSync(legacyRefPath)).toBe(true);
+
+      const upgraded = await store.updateTemplateMaterials({
+        templateId: legacySummary.id,
+        questionText: "整理后的统一题干",
+        referenceText: "整理后的统一答案",
+        keepFigureIds: [],
+        newFigureImages: [makeUpload("cropped-figure.webp", "cropped-bytes")],
+        operationId: crypto.randomUUID()
+      });
+      expect(upgraded.imageStorageKind).toBe("figures_only");
+      expect(upgraded.questionText).toBe("整理后的统一题干");
+      expect(upgraded.referenceText).toBe("整理后的统一答案");
+      expect(upgraded.questionImages.map((i) => i.fileName)).toEqual(["cropped-figure.webp"]);
+      expect(upgraded.referenceImages).toEqual([]);
+      expect(existsSync(legacyStemPath)).toBe(false);
+      expect(existsSync(legacyRefPath)).toBe(false);
+
+      const upgradedCtx = await store.getTemplateGradingContext(legacySummary.id);
+      expect(upgradedCtx?.questionImages.map((i) => i.fileName)).toEqual(["cropped-figure.webp"]);
+      expect(upgradedCtx?.referenceImages).toEqual([]);
+    });
+  });
+
+  it("forbids degraded shard writes so corrupted shards are never overwritten with empty records and bounds shardCaches LRU", async () => {
+    await withTempStore(async (store) => {
+      const saved = await saveSampleRecord(store, { resultId: "protect-res-1" });
+      const shardPath = path.join(tempDirectory, "history-records", `${saved.summary.id}.json`);
+      const corruptedBody = "{corrupted-json-must-not-be-wiped";
+      await writeFile(shardPath, corruptedBody, "utf8");
+
+      // Read-only queries isolate and degrade safely.
+      const degradedDetail = await store.getTemplate(saved.summary.id);
+      expect(degradedDetail?.records).toEqual([]);
+
+      // Write paths MUST abort strictly and keep the corrupted file intact on disk (never overwrite with records: []).
+      await expect(store.saveGradingRecord({
+        templateId: saved.summary.id,
+        answerImage: saved.image,
+        result: { ...saved.result, id: "protect-res-2" },
+        rubricSnapshot: saved.rubric,
+        operationId: crypto.randomUUID()
+      })).rejects.toThrow("已中止写入以防覆盖历史数据");
+      expect(await readFile(shardPath, "utf8")).toBe(corruptedBody);
+
+      await expect(store.updateHistoryRecordHumanReview({
+        recordId: "protect-res-1",
+        review: { status: "confirmed_ai" }
+      })).rejects.toThrow("已中止写入以防覆盖历史数据");
+      expect(await readFile(shardPath, "utf8")).toBe(corruptedBody);
+
+      // Verify shardCaches LRU cap (<= 16) across 20 distinct templates.
+      for (let i = 0; i < 20; i += 1) {
+        const created = await saveSampleRecord(store, { resultId: `lru-res-${i}` });
+        await store.getTemplate(created.summary.id);
+      }
+      expect(store.getShardCacheSizeForTests()).toBeLessThanOrEqual(16);
     });
   });
 });

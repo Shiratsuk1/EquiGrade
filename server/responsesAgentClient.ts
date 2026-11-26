@@ -11,7 +11,18 @@ import { assertSafeModelBaseUrl } from "./outboundUrlPolicy.js";
 import { getOutboundProxyDispatcher } from "./outboundTransport.js";
 import { findInvalidFormulaPath } from "./formulaValidation.js";
 import { getOperationSignal, isOperationCancelled, logEvent, OperationCancelledError, throwIfOperationCancelled } from "./systemLog.js";
-import { withModelCallSlot } from "./modelClient.js";
+import {
+  cloudflareAccessHeaders,
+  endpointConcurrencyKey,
+  recordEndpointRateLimit,
+  recordEndpointSuccess,
+  withModelCallSlot
+} from "./modelClient.js";
+import {
+  cancelReaderOnAbort, createModelRequestDeadline, isRetryableModelStatus, isRetryableModelTransport,
+  modelRequestAttempts, modelRetryDelay, ModelStreamProviderError, readModelErrorBody, readModelResponseText, waitForModelRetry
+} from "./modelRequestPolicy.js";
+import { redactSecrets } from "./secretRedaction.js";
 
 type JsonSchema = Record<string, unknown>;
 
@@ -106,11 +117,27 @@ function responsesEndpoint(baseUrl: string): string {
   return `${normalized}/responses`;
 }
 
-function redactSecrets(value: string): string {
-  return value
-    .replace(/(Bearer\s+)[^\s"']+/gi, "$1[REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]+\b/g, "[REDACTED]")
-    .replace(/(api[_-]?key\s*[:=]\s*)[^\s,}\]"']+/gi, "$1[REDACTED]");
+const PROCESS_OPENCODE_RESPONSES_SESSION_ID = `ses_${crypto.randomUUID().replace(/-/g, "")}`;
+
+function openCodeResponsesSessionHeaders(
+  endpoint: string,
+  apiKey: string | undefined,
+  operationId?: string
+): Record<string, string> {
+  const isOpenCodeKey = (apiKey ?? "").trim().startsWith("oc_sk_");
+  let isOpenCodeHost = false;
+  try {
+    isOpenCodeHost = /(?:^|\.)opencode\.ai$/i.test(new URL(endpoint).hostname);
+  } catch {
+    isOpenCodeHost = false;
+  }
+  if (!isOpenCodeKey && !isOpenCodeHost) return {};
+  const configuredSession = process.env.HENGZHUN_OPENCODE_SESSION_ID?.trim();
+  if (configuredSession) return { "x-opencode-session": configuredSession };
+  if (operationId?.trim()) {
+    return { "x-opencode-session": `ses_${operationId.trim().replace(/[^a-zA-Z0-9_-]/g, "")}` };
+  }
+  return { "x-opencode-session": PROCESS_OPENCODE_RESPONSES_SESSION_ID };
 }
 
 function imageMetadata(image: ResponsesAgentImageInput) {
@@ -125,7 +152,7 @@ function imageMetadata(image: ResponsesAgentImageInput) {
 }
 
 function reasoningValue(value: TeacherReasoningEffort | undefined): string | undefined {
-  return value && value !== "disabled" ? value : undefined;
+  return value;
 }
 
 function extractOutputItems(response: Record<string, unknown>): unknown[] {
@@ -243,13 +270,16 @@ function streamOutputIndex(event: Record<string, unknown>): number | undefined {
  * compatible gateway provides it; the output-item map is a conservative
  * fallback for gateways that omit the embedded response object.
  */
-async function readResponsesStream(httpResponse: Response): Promise<ResponsesPayload> {
+async function readResponsesStream(httpResponse: Response, deadline: ReturnType<typeof createModelRequestDeadline>): Promise<ResponsesPayload> {
   if (!httpResponse.body) throw new Error("Responses Agent 流式响应没有可读取的响应体");
   const reader = httpResponse.body.getReader();
+  const detach = cancelReaderOnAbort(reader, deadline.signal);
   const decoder = new TextDecoder();
   let pending = "";
   const outputItems = new Map<number, Record<string, unknown>>();
   const functionArguments = new Map<string, string>();
+  const outputTextDeltas = new Map<string, string>();
+  const reasoningTextDeltas = new Map<string, string>();
   let terminalType: string | undefined;
   let terminalResponse: Record<string, unknown> | undefined;
   let nextOutputIndex = 0;
@@ -265,15 +295,41 @@ async function readResponsesStream(httpResponse: Response): Promise<ResponsesPay
     return undefined;
   };
 
+  const resolveDeltaKey = (event: Record<string, unknown>): { key: string; index?: number } => {
+    const itemId = typeof event.item_id === "string" && event.item_id ? event.item_id : undefined;
+    const index = findOutputIndex(event);
+    const currentItem = index === undefined ? undefined : outputItems.get(index);
+    const key = itemId
+      ?? (typeof currentItem?.id === "string" && currentItem.id ? currentItem.id : undefined)
+      ?? (index !== undefined ? `idx:${index}` : "default");
+    return { key, index };
+  };
+
   const mergeOutputItem = (event: Record<string, unknown>, item: Record<string, unknown>) => {
     const index = streamOutputIndex(event) ?? (typeof item.id === "string"
       ? [...outputItems.entries()].find(([, existing]) => existing.id === item.id)?.[0]
       : undefined) ?? nextOutputIndex++;
     const previous = outputItems.get(index) ?? {};
-    const merged = { ...previous, ...item };
-    if (typeof merged.id === "string") {
-      const argumentsText = functionArguments.get(merged.id);
-      if (argumentsText !== undefined) merged.arguments = argumentsText;
+    const merged: Record<string, unknown> = { ...previous, ...item };
+    const itemKey = typeof merged.id === "string" && merged.id ? merged.id : `idx:${index}`;
+    const argumentsText = functionArguments.get(itemKey);
+    if (argumentsText !== undefined && (typeof merged.arguments !== "string" || !merged.arguments)) {
+      merged.arguments = argumentsText;
+    }
+    const accumulatedText = outputTextDeltas.get(itemKey) ?? outputTextDeltas.get(`idx:${index}`);
+    if (accumulatedText && merged.type === "message") {
+      const hasContentText = Array.isArray(merged.content)
+        && merged.content.some((part) => isRecord(part) && part.type === "output_text" && typeof part.text === "string" && part.text.length > 0);
+      if (!hasContentText) {
+        merged.content = [{ type: "output_text", text: accumulatedText }];
+      }
+    }
+    const accumulatedReasoning = reasoningTextDeltas.get(itemKey) ?? reasoningTextDeltas.get(`idx:${index}`);
+    if (accumulatedReasoning && merged.type === "reasoning") {
+      const hasSummary = Array.isArray(merged.summary) && merged.summary.length > 0;
+      if (!hasSummary) {
+        merged.summary = [{ type: "summary_text", text: accumulatedReasoning }];
+      }
     }
     outputItems.set(index, merged);
     nextOutputIndex = Math.max(nextOutputIndex, index + 1);
@@ -290,8 +346,60 @@ async function readResponsesStream(httpResponse: Response): Promise<ResponsesPay
       throw new Error("Responses Agent 流式响应包含无法解析的 SSE JSON");
     }
     const type = typeof event.type === "string" ? event.type : "";
+    if (type === "error") {
+      const payload = isRecord(event.error) ? event.error : event;
+      const message = typeof payload.message === "string" ? redactSecrets(payload.message.slice(0, 800)) : "上游返回错误事件";
+      throw new ModelStreamProviderError(`Responses Agent 流式响应报错：${message}`, payload);
+    }
+    if (typeof event.delta === "string" && event.delta && /^response\.(?:output_text|refusal|reasoning(?:_text|_summary_text)?|function_call_arguments)\.delta$/.test(type)) {
+      deadline.progress();
+    }
     if (type === "response.output_item.added" || type === "response.output_item.done") {
-      if (isRecord(event.item)) mergeOutputItem(event, event.item);
+      if (isRecord(event.item)) {
+        mergeOutputItem(event, event.item);
+        if (type.endsWith(".done") && ["message", "reasoning", "function_call"].includes(String(event.item.type))) deadline.progress();
+      }
+    } else if (type === "response.output_text.delta" || type === "response.output_text.done") {
+      const { key, index } = resolveDeltaKey(event);
+      if (type.endsWith(".done")) {
+        if (typeof event.text === "string" && event.text) {
+          outputTextDeltas.set(key, event.text);
+        }
+      } else if (typeof event.delta === "string" && event.delta) {
+        outputTextDeltas.set(key, `${outputTextDeltas.get(key) ?? ""}${event.delta}`);
+      }
+      const latestText = outputTextDeltas.get(key);
+      if (latestText !== undefined) {
+        const targetIndex = index ?? (typeof event.item_id === "string"
+          ? [...outputItems.entries()].find(([, item]) => item.id === event.item_id)?.[0]
+          : undefined);
+        if (targetIndex !== undefined) {
+          const target = outputItems.get(targetIndex) ?? { type: "message", role: "assistant" };
+          outputItems.set(targetIndex, {
+            ...target,
+            type: target.type ?? "message",
+            content: [{ type: "output_text", text: latestText }]
+          });
+        }
+      }
+    } else if (/^response\.reasoning(?:_text|_summary_text)?\.(?:delta|done)$/.test(type)) {
+      const { key, index } = resolveDeltaKey(event);
+      if (type.endsWith(".done")) {
+        if (typeof event.text === "string" && event.text) {
+          reasoningTextDeltas.set(key, event.text);
+        }
+      } else if (typeof event.delta === "string" && event.delta) {
+        reasoningTextDeltas.set(key, `${reasoningTextDeltas.get(key) ?? ""}${event.delta}`);
+      }
+      const latestReasoning = reasoningTextDeltas.get(key);
+      if (latestReasoning !== undefined && index !== undefined) {
+        const target = outputItems.get(index) ?? { type: "reasoning" };
+        outputItems.set(index, {
+          ...target,
+          type: target.type ?? "reasoning",
+          summary: [{ type: "summary_text", text: latestReasoning }]
+        });
+      }
     } else if (type === "response.function_call_arguments.delta" || type === "response.function_call_arguments.done") {
       const itemId = typeof event.item_id === "string" ? event.item_id : undefined;
       const index = findOutputIndex(event);
@@ -299,7 +407,9 @@ async function readResponsesStream(httpResponse: Response): Promise<ResponsesPay
       const key = itemId ?? (typeof currentItem?.id === "string" ? currentItem.id : undefined);
       if (key) {
         if (type.endsWith(".done")) {
-          functionArguments.set(key, typeof event.arguments === "string" ? event.arguments : "");
+          if (typeof event.arguments === "string") {
+            functionArguments.set(key, event.arguments);
+          }
         } else if (typeof event.delta === "string") {
           functionArguments.set(key, `${functionArguments.get(key) ?? ""}${event.delta}`);
         }
@@ -334,6 +444,7 @@ async function readResponsesStream(httpResponse: Response): Promise<ResponsesPay
   try {
     while (!terminalType) {
       const chunk = await reader.read();
+      deadline.signal.throwIfAborted();
       if (chunk.done) break;
       consumeFrames(decoder.decode(chunk.value, { stream: true }));
     }
@@ -349,24 +460,34 @@ async function readResponsesStream(httpResponse: Response): Promise<ResponsesPay
       }
     }
   } finally {
-    if (terminalType) await reader.cancel().catch(() => undefined);
+    detach();
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 
   if (!terminalType) throw new Error("Responses Agent 流式响应未返回完成事件");
-  const response = terminalResponse ?? {
+  const assembledItems = [...outputItems.entries()].sort(([left], [right]) => left - right).map(([, item]) => item);
+  const fallbackOutputText = [...outputTextDeltas.values()].join("").trim();
+  const response: Record<string, unknown> = terminalResponse ? { ...terminalResponse } : {
     status: terminalType.replace(/^response\./, ""),
-    output: [...outputItems.entries()].sort(([left], [right]) => left - right).map(([, item]) => item)
+    output: assembledItems
   };
-  if (!Array.isArray(response.output) && outputItems.size > 0) {
-    response.output = [...outputItems.entries()].sort(([left], [right]) => left - right).map(([, item]) => item);
+  if (!Array.isArray(response.output) && assembledItems.length > 0) {
+    response.output = assembledItems;
+  }
+  if (!extractMessageText(response) && fallbackOutputText) {
+    response.output_text = fallbackOutputText;
+    if (!Array.isArray(response.output) || response.output.length === 0) {
+      response.output = [{ type: "message", role: "assistant", content: [{ type: "output_text", text: fallbackOutputText }] }];
+    }
   }
   return { raw: JSON.stringify(response), response };
 }
 
-async function readResponsesPayload(httpResponse: Response): Promise<ResponsesPayload> {
+async function readResponsesPayload(httpResponse: Response, deadline: ReturnType<typeof createModelRequestDeadline>): Promise<ResponsesPayload> {
   const contentType = httpResponse.headers.get("content-type") ?? "";
-  if (/text\/event-stream/i.test(contentType)) return readResponsesStream(httpResponse);
-  const raw = await httpResponse.text();
+  if (/text\/event-stream/i.test(contentType)) return readResponsesStream(httpResponse, deadline);
+  const raw = await readModelResponseText(httpResponse, deadline.signal);
   try {
     const response = JSON.parse(raw) as unknown;
     if (!isRecord(response)) throw new Error("响应 JSON 不是对象");
@@ -380,20 +501,26 @@ function logResponsesCall(input: ResponsesAgentCallInput, endpoint: string, resu
   status: number;
   raw: string;
   durationMs: number;
+  responseHeadersMs?: number;
   outputItems: unknown[];
   functionCalls: ResponsesAgentFunctionCall[];
-}, error?: unknown) {
+}, attempt: number, maxAttempts: number, error?: unknown, retryDelayMs?: number) {
   if (!input.operationId) return;
   const inputImages = (input.images ?? []).map(imageMetadata);
-  logEvent(input.operationId, "model", "model_call", error ? `Responses Agent 调用失败：${input.schemaName}` : `Responses Agent 调用完成：${input.schemaName}`, {
+  const retrying = retryDelayMs !== undefined;
+  const outcome = retrying ? "准备重试" : error ? "调用失败" : "调用完成";
+  logEvent(input.operationId, "model", "model_call", `Responses Agent ${outcome}：${input.schemaName}`, {
     kind: "model_call",
     model: input.model,
-    configuration: { name: "Responses Agent", baseUrl: endpoint.replace(/\/responses$/, "") },
+    configuration: { name: "Responses Agent", baseUrl: redactSecrets(endpoint.replace(/\/responses$/, "")) },
     schemaName: input.schemaName,
     outputMode: "responses_text_json_schema",
-    attempt: input.round,
-    maxAttempts: input.round,
+    attempt,
+    maxAttempts,
+    round: input.round,
+    ...(retrying ? { retryDelayMs } : {}),
     durationMs: result.durationMs,
+    ...(result.responseHeadersMs !== undefined ? { responseHeadersMs: result.responseHeadersMs } : {}),
     request: {
       systemPrompt: redactSecrets(protectedInstructions(input.instructions)),
       userPrompt: "Responses Agent input items are recorded in the local agent audit",
@@ -407,10 +534,18 @@ function logResponsesCall(input: ResponsesAgentCallInput, endpoint: string, resu
     },
     ...(result.functionCalls.length ? { functionCalls: result.functionCalls.map((call) => ({ callId: call.callId, name: call.name })) } : {}),
     ...(error ? { error: redactSecrets(error instanceof Error ? error.message : String(error)) } : {})
-  }, error ? "error" : "success", error ? "failed" : "completed");
+  }, retrying ? "warning" : error ? "error" : "success", retrying ? "progress" : error ? "failed" : "completed");
 }
 
-async function requestResponses<T>(input: ResponsesAgentCallInput<T>): Promise<ResponsesAgentCallResult<T>> {
+class ResponsesRetry extends Error {
+  readonly code = "RESPONSES_RETRY";
+
+  constructor(error: Error, readonly delayMs: number) {
+    super(error.message, { cause: error });
+  }
+}
+
+async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: number, maxAttempts: number): Promise<ResponsesAgentCallResult<T>> {
   throwIfOperationCancelled(input.operationId);
   const endpoint = responsesEndpoint(input.baseUrl);
   await assertSafeModelBaseUrl(endpoint);
@@ -418,23 +553,23 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>): Promise<R
   const startedAt = performance.now();
   let callLogged = false;
   let httpStatus = 0;
+  let responseHeadersMs: number | undefined;
+  let retryAfter: string | null = null;
+  let rawErrorBody = "";
+  let receivingResponse = true;
   const recordCall = (result: {
     status: number;
     raw: string;
     durationMs: number;
     outputItems: unknown[];
     functionCalls: ResponsesAgentFunctionCall[];
-  }, error?: unknown) => {
+  }, error?: unknown, retryDelayMs?: number) => {
     if (callLogged) return;
     callLogged = true;
-    logResponsesCall(input, endpoint, result, error);
+    logResponsesCall(input, endpoint, { ...result, responseHeadersMs }, attempt, maxAttempts, error, retryDelayMs);
   };
-  const controller = new AbortController();
   const operationSignal = getOperationSignal(input.operationId);
-  const abortForOperation = () => controller.abort(operationSignal?.reason ?? new OperationCancelledError());
-  if (operationSignal?.aborted) abortForOperation();
-  else operationSignal?.addEventListener("abort", abortForOperation, { once: true });
-  const timeout = setTimeout(() => controller.abort(), Math.max(1_000, Math.floor(input.config.responsesAgent?.timeoutMs ?? input.config.timeoutMs)));
+  const deadline = createModelRequestDeadline(input.config.responsesAgent?.timeoutMs ?? input.config.timeoutMs, operationSignal);
   try {
     const inputItems = input.input.length > 0
       ? input.input
@@ -480,36 +615,43 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>): Promise<R
     } else if (input.toolChoice !== undefined) {
       body.tool_choice = input.toolChoice;
     }
+    const trimmedApiKey = input.apiKey?.trim();
     const requestInit: RequestInit & { dispatcher?: unknown } = {
       method: "POST",
       redirect: "manual",
       headers: {
         "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${input.apiKey}`,
-        "User-Agent": "Hengzhun-Physics-Grading/0.1"
+        Accept: "text/event-stream, application/json",
+        ...(trimmedApiKey ? { Authorization: `Bearer ${trimmedApiKey}` } : {}),
+        "User-Agent": "Hengzhun-Physics-Grading/0.1",
+        ...cloudflareAccessHeaders(endpoint),
+        ...openCodeResponsesSessionHeaders(endpoint, input.apiKey, input.operationId)
       },
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal: deadline.signal,
       ...(dispatcher ? { dispatcher } : {})
     };
+    const concurrencyKey = endpointConcurrencyKey(input.baseUrl, input.model);
     let httpResponse: Response;
     try {
       httpResponse = await fetch(endpoint, requestInit);
       httpStatus = httpResponse.status;
+      responseHeadersMs = Math.round(performance.now() - startedAt);
     } catch (error) {
-      if (operationSignal?.aborted) throw new OperationCancelledError();
-      if (controller.signal.aborted) throw new Error("Responses Agent 请求超时");
-      throw new Error(`Responses Agent URL ${endpoint} 请求失败：${error instanceof Error ? error.message : String(error)}`);
+      deadline.signal.throwIfAborted();
+      throw new Error(`Responses Agent URL ${redactSecrets(endpoint)} 请求失败：${redactSecrets(error instanceof Error ? error.message : String(error))}`);
+    }
+    if (httpResponse.status === 429 || httpResponse.status === 529) {
+      recordEndpointRateLimit(concurrencyKey, input.config.maxConcurrency);
     }
     if (httpResponse.status < 200 || httpResponse.status >= 300) {
-      const raw = await httpResponse.text();
-      const durationMs = Math.round(performance.now() - startedAt);
-      const error = new Error(modelError(httpResponse.status, raw));
-      recordCall({ status: httpResponse.status, raw, durationMs, outputItems: [], functionCalls: [] }, error);
-      throw error;
+      retryAfter = httpResponse.headers.get("retry-after");
+      rawErrorBody = await readModelErrorBody(httpResponse, deadline.signal);
+      throw new Error(modelError(httpResponse.status, rawErrorBody));
     }
-    const { raw, response } = await readResponsesPayload(httpResponse);
+    recordEndpointSuccess(concurrencyKey, input.config.maxConcurrency);
+    const { raw, response } = await readResponsesPayload(httpResponse, deadline);
+    receivingResponse = false;
     const durationMs = Math.round(performance.now() - startedAt);
     const outputItems = extractOutputItems(response);
     const functionCalls = extractFunctionCalls(outputItems);
@@ -555,23 +697,45 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>): Promise<R
     recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls });
     return result;
   } catch (error) {
+    if (operationSignal?.aborted) throw new OperationCancelledError();
     if (isOperationCancelled(error)) throw error;
+    const failure = deadline.signal.aborted && (httpStatus === 0 || (httpStatus >= 200 && httpStatus < 300))
+      ? deadline.signal.reason : error;
+    const lastError = failure instanceof Error ? failure : new Error(String(failure));
+    const transient = httpStatus >= 300 ? isRetryableModelStatus(httpStatus, rawErrorBody)
+      : receivingResponse && isRetryableModelTransport(lastError);
+    const retryDelayMs = transient && attempt < maxAttempts ? modelRetryDelay(attempt, retryAfter) : undefined;
     recordCall({
       status: httpStatus,
-      raw: "",
+      raw: rawErrorBody,
       durationMs: Math.round(performance.now() - startedAt),
       outputItems: [],
       functionCalls: []
-    }, error);
-    throw error;
+    }, lastError, retryDelayMs);
+    if (retryDelayMs !== undefined) throw new ResponsesRetry(lastError, retryDelayMs);
+    throw lastError;
   } finally {
-    clearTimeout(timeout);
-    operationSignal?.removeEventListener("abort", abortForOperation);
+    deadline.dispose();
   }
 }
 
 export async function callResponsesAgent<T>(input: ResponsesAgentCallInput<T>): Promise<ResponsesAgentCallResult<T>> {
-  return withModelCallSlot(input.config, input.operationId, () => requestResponses(input));
+  const maxAttempts = modelRequestAttempts(input.config.maxRetries);
+  const operationSignal = getOperationSignal(input.operationId);
+  const concurrencyKey = endpointConcurrencyKey(input.baseUrl, input.model);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await withModelCallSlot(
+        input.config,
+        input.operationId,
+        () => requestResponses(input, attempt, maxAttempts),
+        concurrencyKey
+      );
+    } catch (error) {
+      if (!(error instanceof ResponsesRetry)) throw error;
+      await waitForModelRetry(error.delayMs, operationSignal);
+    }
+  }
 }
 
 const connectionSchema = {

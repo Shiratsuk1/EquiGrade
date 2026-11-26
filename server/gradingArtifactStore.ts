@@ -49,6 +49,26 @@ interface PendingArtifact {
 
 const DEFAULT_ARTIFACT_DIRECTORY = path.resolve("grading-artifacts");
 const safeSegmentPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,159}$/;
+const MAX_ARTIFACT_STEM_LENGTH = 80;
+
+function sanitizeIndexedArtifactDiskName(
+  prefix: string,
+  index: number,
+  originalFileName: string,
+  mimeType: string
+): string {
+  const indexTag = String(index + 1).padStart(2, "0");
+  const rawExt = path.extname(originalFileName).toLowerCase();
+  const safeExt = /^\.[a-z0-9]{1,8}$/.test(rawExt) ? rawExt : extensionForMimeType(mimeType);
+  const rawBase = rawExt ? originalFileName.slice(0, -rawExt.length) : originalFileName;
+  const cleanedBase = rawBase
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_ARTIFACT_STEM_LENGTH)
+    .replace(/-+$/g, "");
+  const stem = cleanedBase || "item";
+  return `${prefix}-${indexTag}-${stem}${safeExt}`;
+}
 
 /** 默认位于项目根目录 grading-artifacts，可用环境变量改到其他明确目录。 */
 export function getGradingArtifactDirectory(): string {
@@ -144,13 +164,13 @@ export async function saveGradingArtifacts(input: {
     add(image.diskName, image.fileName, image.mimeType, "material", image.buffer);
   }
 
-  for (const artifact of input.source.agentArtifacts ?? []) {
-    const diskName = `agent-${artifact.fileName.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+  for (const [idx, artifact] of (input.source.agentArtifacts ?? []).entries()) {
+    const diskName = sanitizeIndexedArtifactDiskName("agent", idx, artifact.fileName, artifact.mimeType);
     add(diskName, artifact.fileName, artifact.mimeType, artifact.category, artifact.buffer);
   }
 
-  for (const artifact of input.source.subquestionCrops ?? []) {
-    const diskName = `answer-crop-${artifact.fileName.replace(/[^a-zA-Z0-9._-]/g, "-")}`;
+  for (const [idx, artifact] of (input.source.subquestionCrops ?? []).entries()) {
+    const diskName = sanitizeIndexedArtifactDiskName("answer-crop", idx, artifact.fileName, artifact.mimeType);
     add(diskName, artifact.fileName, artifact.mimeType, artifact.category, artifact.buffer);
   }
 

@@ -46,6 +46,34 @@ function completedMessage(text = '{"status":"ok"}'): Record<string, unknown> {
 describe("Responses Agent transport contract", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("replays the current round after a disconnected stream and returns only the completed tool call", async () => {
+    const tool = { type: "function_call", id: "item_ok", call_id: "call_ok", name: "probe", arguments: '{}' };
+    const fetchMock = vi.fn().mockResolvedValueOnce(streamResponse([
+      { type: "response.output_item.done", output_index: 0, item: { ...tool, call_id: "discarded" } }
+    ])).mockResolvedValueOnce(streamResponse([
+      { type: "response.completed", response: { status: "completed", output: [tool] } }
+    ]));
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await callResponsesAgent({
+      config: { ...config, maxRetries: 1 }, baseUrl: config.baseUrl, apiKey: config.apiKey!, model: config.textModel,
+      instructions: "Return JSON.", input: [], schemaName: "responses_replay", schema: { type: "object" }, round: 3
+    });
+    expect(result.functionCalls).toEqual([{ id: "item_ok", callId: "call_ok", name: "probe", arguments: '{}' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[1]?.body).toBe(fetchMock.mock.calls[1]?.[1]?.body);
+  });
+
+  it("returns a provider failure immediately when Retry-After exceeds the inline retry window", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("busy", { status: 503, headers: { "Retry-After": "60" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(callResponsesAgent({
+      config: { ...config, maxRetries: 2 }, baseUrl: config.baseUrl, apiKey: config.apiKey!, model: config.textModel,
+      instructions: "Return JSON.", input: [], schemaName: "responses_limited_retry", schema: { type: "object" }, round: 1
+    })).rejects.toThrow("503");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("sends store:false, encrypted reasoning inclusion and strict text schema", async () => {
@@ -307,5 +335,80 @@ describe("Responses Agent transport contract", () => {
       schema: { type: "object", additionalProperties: false, required: ["formula", "reasoning"], properties: { formula: { type: "string" }, reasoning: { type: "string" } } },
       round: 1
     })).rejects.toThrow(/无法由 KaTeX 渲染的公式/);
+  });
+
+  it("accumulates output_text/reasoning deltas, preserves function_call_arguments when .done omits arguments, and sends Cloudflare Access headers", async () => {
+    vi.stubEnv("HENGZHUN_CLOUDFLARE_ACCESS_HOST", "example.test");
+    vi.stubEnv("HENGZHUN_CLOUDFLARE_ACCESS_CLIENT_ID", "cf-id-resp");
+    vi.stubEnv("HENGZHUN_CLOUDFLARE_ACCESS_CLIENT_SECRET", "cf-secret-resp");
+
+    // 1. Gateway streams only output_text.delta + reasoning_text.delta without embedding output in response.completed.
+    const textFetch = vi.fn().mockResolvedValue(streamResponse([
+      { type: "response.output_item.added", output_index: 0, item: { id: "rs_1", type: "reasoning" } },
+      { type: "response.reasoning_text.delta", output_index: 0, item_id: "rs_1", delta: "检查公式推导" },
+      { type: "response.output_item.added", output_index: 1, item: { id: "msg_1", type: "message", role: "assistant", content: [] } },
+      { type: "response.output_text.delta", output_index: 1, item_id: "msg_1", delta: '{"status":' },
+      { type: "response.output_text.delta", output_index: 1, item_id: "msg_1", delta: '"ok"}' },
+      { type: "response.completed", response: { id: "resp_delta_only", status: "completed" } }
+    ]));
+    vi.stubGlobal("fetch", textFetch);
+
+    const textResult = await callResponsesAgent<{ status: string }>({
+      config,
+      baseUrl: "https://example.test/v1",
+      apiKey: config.apiKey!,
+      model: "vision-model",
+      instructions: "return JSON",
+      input: [{ role: "user", content: [{ type: "input_text", text: "ok" }] }],
+      schemaName: "delta_test",
+      schema: { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string" } } },
+      round: 1
+    });
+    expect(textResult.data).toEqual({ status: "ok" });
+    expect(textResult.reasoningItemCount).toBe(1);
+    const headers = textFetch.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(headers["CF-Access-Client-Id"]).toBe("cf-id-resp");
+    expect(headers["CF-Access-Client-Secret"]).toBe("cf-secret-resp");
+
+    // 2. function_call_arguments.done without `arguments` must NOT wipe accumulated deltas.
+    const toolFetch = vi.fn().mockResolvedValue(streamResponse([
+      { type: "response.output_item.added", output_index: 0, item: { id: "fc_1", type: "function_call", call_id: "call_keep", name: "probe", arguments: "" } },
+      { type: "response.function_call_arguments.delta", output_index: 0, item_id: "fc_1", delta: '{"k":' },
+      { type: "response.function_call_arguments.delta", output_index: 0, item_id: "fc_1", delta: '"v"}' },
+      { type: "response.function_call_arguments.done", output_index: 0, item_id: "fc_1" },
+      { type: "response.completed", response: { id: "resp_fc_keep", status: "completed" } }
+    ]));
+    vi.stubGlobal("fetch", toolFetch);
+
+    const toolResult = await callResponsesAgent({
+      config,
+      baseUrl: "https://example.test/v1",
+      apiKey: config.apiKey!,
+      model: "vision-model",
+      instructions: "call probe",
+      input: [{ role: "user", content: [{ type: "input_text", text: "call" }] }],
+      tools: [{ name: "probe", description: "probe", parameters: { type: "object", additionalProperties: false, required: [], properties: {} } }],
+      schemaName: "fc_keep_test",
+      schema: { type: "object" },
+      round: 1
+    });
+    expect(toolResult.functionCalls).toEqual([{ id: "fc_1", callId: "call_keep", name: "probe", arguments: '{"k":"v"}' }]);
+
+    // 3. Error redaction covers AQ. and AIza keys.
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      "rejected key AQ.AbCdEfGhIjKlMnOpQrStUvWx1234 and AIzaSyD1234567890abcdefghijKLMNOP",
+      { status: 401 }
+    )));
+    await expect(callResponsesAgent({
+      config,
+      baseUrl: "https://example.test/v1",
+      apiKey: config.apiKey!,
+      model: "vision-model",
+      instructions: "return JSON",
+      input: [],
+      schemaName: "redact_test",
+      schema: { type: "object" },
+      round: 1
+    })).rejects.toSatisfy((err: Error) => !err.message.includes("AQ.AbCdEfGhIj") && !err.message.includes("AIzaSyD123456"));
   });
 });

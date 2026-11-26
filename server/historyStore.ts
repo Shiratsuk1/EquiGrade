@@ -11,8 +11,11 @@ import type {
   HumanReviewRecord,
   Rubric,
   SavedAsset,
-  SiteSubmissionRecord
+  SiteSubmissionRecord,
+  TemplateImageStorageKind
 } from "../shared/types.js";
+import { isPlaceholderMaterialText } from "../shared/rubricTitle.js";
+import { LOW_CONFIDENCE_THRESHOLD } from "../shared/reviewSignals.js";
 import { JsonFileCache } from "./jsonFileCache.js";
 import { demoQuestion, demoReference, demoRubric } from "./demoData.js";
 import { pipelineFixtureQuestion, pipelineFixtureReference, pipelineFixtureRubric } from "./pipelineFixtureData.js";
@@ -41,6 +44,15 @@ interface StoredTemplate {
   rubric: Rubric;
   questionImages: StoredAsset[];
   referenceImages: StoredAsset[];
+  imageStorageKind?: TemplateImageStorageKind;
+  records: StoredHistoryRecord[];
+  /** 按模板拆分的批改记录分片文件相对路径（如 "history-records/<templateId>.json"）。 */
+  recordsShardFile?: string;
+}
+
+interface StoredTemplateRecordsShard {
+  version: 1;
+  templateId: string;
   records: StoredHistoryRecord[];
 }
 
@@ -52,7 +64,10 @@ const dataDirectory = process.env.APP_DATA_DIR
   ? path.resolve(process.env.APP_DATA_DIR)
   : path.resolve(".data");
 const assetsDirectory = path.join(dataDirectory, "history-assets");
+const recordsShardDirectory = path.join(dataDirectory, "history-records");
 const databasePath = path.join(dataDirectory, "history.json");
+/** 内置测试夹具模板在小样本时保持内联，超过上限或普通业务模板一律按模板分片持久化。 */
+const BUILTIN_INLINE_RECORDS_LIMIT = 8;
 let mutationQueue: Promise<unknown> = Promise.resolve();
 
 export const PIPELINE_FIXTURE_TEMPLATE_ID = "00000000-0000-4000-8000-000000000001";
@@ -64,18 +79,22 @@ export function migrateLegacyRubric(rubric: LegacyRubric): Rubric {
   return { ...rubric, questionType: rubric.questionType ?? "large" };
 }
 
+function migrateStoredRecord(record: StoredHistoryRecord): StoredHistoryRecord {
+  return {
+    ...record,
+    rubricSnapshot: record.rubricSnapshot
+      ? migrateLegacyRubric(record.rubricSnapshot as LegacyRubric)
+      : record.rubricSnapshot
+  };
+}
+
 export function migrateHistoryDatabase(database: HistoryDatabase): HistoryDatabase {
   return {
     ...database,
     templates: database.templates.map((template) => ({
       ...template,
       rubric: migrateLegacyRubric(template.rubric as LegacyRubric),
-      records: template.records.map((record) => ({
-        ...record,
-        rubricSnapshot: record.rubricSnapshot
-          ? migrateLegacyRubric(record.rubricSnapshot as LegacyRubric)
-          : record.rubricSnapshot
-      }))
+      records: (template.records ?? []).map(migrateStoredRecord)
     }))
   };
 }
@@ -143,20 +162,282 @@ export function normalizeLegacyReviewState(result: GradingResult): GradingResult
   };
 }
 
-const databaseCache = new JsonFileCache<HistoryDatabase>(databasePath, () => ({ templates: [] }),
-  (text) => migrateHistoryDatabase(JSON.parse(text) as HistoryDatabase));
-
-async function readDatabase(): Promise<HistoryDatabase> {
-  return (await databaseCache.read()).value;
+function defaultRecordsShardRelPath(templateId: string): string {
+  const safeStem = /^[a-zA-Z0-9._-]+$/.test(templateId) && templateId !== "." && templateId !== ".." && !templateId.includes("..")
+    ? templateId
+    : createHash("sha256").update(templateId).digest("hex");
+  return `history-records/${safeStem}.json`;
 }
 
-// Mutations own a detached draft: failed/unfinished writes cannot leak into cached reads.
-async function readDatabaseForUpdate(): Promise<HistoryDatabase> {
-  return structuredClone(await readDatabase());
+function resolveRecordsShardPath(templateId: string, shardRelPath?: string): string {
+  const expectedParent = `${path.resolve(recordsShardDirectory)}${path.sep}`;
+  if (shardRelPath?.trim()) {
+    const candidate = path.resolve(dataDirectory, shardRelPath.trim());
+    if (candidate.startsWith(expectedParent) && path.extname(candidate).toLowerCase() === ".json") {
+      return candidate;
+    }
+  }
+  return path.resolve(dataDirectory, defaultRecordsShardRelPath(templateId));
+}
+
+function shouldStoreRecordsInShard(template: Pick<StoredTemplate, "builtIn" | "records">): boolean {
+  if (!template.builtIn) return true;
+  return template.records.length > BUILTIN_INLINE_RECORDS_LIMIT;
+}
+
+function decodeRecordsShard(templateId: string, text: string): StoredTemplateRecordsShard {
+  const parsed = JSON.parse(text) as StoredTemplateRecordsShard | StoredHistoryRecord[];
+  const rawRecords = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.records)
+      ? parsed.records
+      : [];
+  return {
+    version: 1,
+    templateId,
+    records: rawRecords.map(migrateStoredRecord)
+  };
+}
+
+const indexCache = new JsonFileCache<HistoryDatabase>(
+  databasePath,
+  () => ({ templates: [] }),
+  (text) => migrateHistoryDatabase(JSON.parse(text) as HistoryDatabase)
+);
+
+const SHARD_CACHE_LRU_LIMIT = 16;
+const shardCaches = new Map<string, { filePath: string; cache: JsonFileCache<StoredTemplateRecordsShard> }>();
+let assembledSnapshotCache: { value: HistoryDatabase; revision: string; hasDegradedShard: boolean } | undefined;
+
+function getShardCache(templateId: string, shardRelPath?: string): JsonFileCache<StoredTemplateRecordsShard> {
+  const filePath = resolveRecordsShardPath(templateId, shardRelPath);
+  const existing = shardCaches.get(templateId);
+  if (existing && existing.filePath === filePath) {
+    // Refresh LRU order so recently accessed templates remain warm.
+    shardCaches.delete(templateId);
+    shardCaches.set(templateId, existing);
+    return existing.cache;
+  }
+  if (existing) {
+    existing.cache.close();
+    shardCaches.delete(templateId);
+  }
+  while (shardCaches.size >= SHARD_CACHE_LRU_LIMIT) {
+    const oldestKey = shardCaches.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = shardCaches.get(oldestKey);
+    evicted?.cache.close();
+    shardCaches.delete(oldestKey);
+  }
+  const cache = new JsonFileCache<StoredTemplateRecordsShard>(
+    filePath,
+    () => ({ version: 1, templateId, records: [] }),
+    (text) => decodeRecordsShard(templateId, text)
+  );
+  shardCaches.set(templateId, { filePath, cache });
+  return cache;
+}
+
+function closeShardCache(templateId: string): void {
+  const existing = shardCaches.get(templateId);
+  if (!existing) return;
+  existing.cache.close();
+  shardCaches.delete(templateId);
+}
+
+/** Diagnostic helper for unit tests to verify shard cache LRU eviction bounds. */
+export function getShardCacheSizeForTests(): number {
+  return shardCaches.size;
+}
+
+async function hydrateTemplateRecords(
+  diskTemplate: StoredTemplate,
+  allowDegradedShardRead: boolean
+): Promise<{ template: StoredTemplate; shardRevision?: string; degraded: boolean }> {
+  // 双向兼容：若顶层 history.json 含有旧版未迁移或外部直接写入的非空内联 records，直接读取内联记录；
+  // 否则按模板分片缓存读取 history-records/<templateId>.json，未变更分片直接复用内存缓存免重复 JSON.parse。
+  if (diskTemplate.records.length > 0) {
+    return { template: diskTemplate, degraded: false };
+  }
+  if (!diskTemplate.recordsShardFile) {
+    return { template: diskTemplate, degraded: false };
+  }
+  try {
+    const shardSnap = await getShardCache(diskTemplate.id, diskTemplate.recordsShardFile).read();
+    return {
+      template: {
+        ...diskTemplate,
+        records: shardSnap.value.records
+      },
+      shardRevision: shardSnap.revision,
+      degraded: false
+    };
+  } catch (error) {
+    if (!allowDegradedShardRead) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`模板 ${diskTemplate.id} 的历史记录分片读取失败，已中止写入以防覆盖历史数据：${reason}`);
+    }
+    logEvent(
+      "system",
+      "storage",
+      "shard_read_degraded",
+      `模板 ${diskTemplate.id} 分片文件读取异常，已实施单点故障隔离与安全降级`,
+      { error: error instanceof Error ? error.message : String(error) },
+      "error"
+    );
+    return {
+      template: {
+        ...diskTemplate,
+        records: []
+      },
+      shardRevision: "corrupted",
+      degraded: true
+    };
+  }
+}
+
+async function readTemplateById(
+  templateId: string,
+  options: { allowDegradedShardRead: boolean }
+): Promise<{
+  indexTemplates: StoredTemplate[];
+  template: StoredTemplate | null;
+  revision: string;
+}> {
+  const indexSnap = await indexCache.read();
+  const diskTemplate = indexSnap.value.templates.find((item) => item.id === templateId);
+  if (!diskTemplate) {
+    return {
+      indexTemplates: indexSnap.value.templates,
+      template: null,
+      revision: indexSnap.revision
+    };
+  }
+  const hydrated = await hydrateTemplateRecords(diskTemplate, options.allowDegradedShardRead);
+  const revision = hydrated.shardRevision !== undefined
+    ? `${indexSnap.revision}|shard:${diskTemplate.id}:${hydrated.shardRevision}`
+    : indexSnap.revision;
+  return {
+    indexTemplates: indexSnap.value.templates,
+    template: hydrated.template,
+    revision
+  };
+}
+
+async function readDatabaseSnapshot(options?: {
+  allowDegradedShardRead?: boolean;
+}): Promise<{ value: HistoryDatabase; revision: string }> {
+  const allowDegradedShardRead = options?.allowDegradedShardRead ?? true;
+  const indexSnap = await indexCache.read();
+  const shardRevisions: string[] = [];
+  const hydratedTemplates: StoredTemplate[] = [];
+  let hasDegradedShard = false;
+
+  for (const diskTemplate of indexSnap.value.templates) {
+    const hydrated = await hydrateTemplateRecords(diskTemplate, allowDegradedShardRead);
+    hydratedTemplates.push(hydrated.template);
+    if (hydrated.shardRevision !== undefined) {
+      shardRevisions.push(`shard:${diskTemplate.id}:${hydrated.shardRevision}`);
+    }
+    if (hydrated.degraded) hasDegradedShard = true;
+  }
+
+  const revision = shardRevisions.length > 0
+    ? `${indexSnap.revision}|${shardRevisions.join("|")}`
+    : indexSnap.revision;
+
+  if (
+    assembledSnapshotCache?.revision === revision
+    && (allowDegradedShardRead || !assembledSnapshotCache.hasDegradedShard)
+  ) {
+    return assembledSnapshotCache;
+  }
+  const snapshot = { value: { templates: hydratedTemplates }, revision, hasDegradedShard };
+  assembledSnapshotCache = snapshot;
+  return snapshot;
+}
+
+async function readDatabase(options?: { allowDegradedShardRead?: boolean }): Promise<HistoryDatabase> {
+  return (await readDatabaseSnapshot(options)).value;
+}
+
+/**
+ * 增量持久化模板索引与变更分片：
+ * 1. 仅对 dirtyShardTemplateIds 中实际修改了记录的模板（以及顶层残留未迁移内联记录的旧模板）原子写入其独立分片文件；
+ * 2. 其余未触碰模板的分片文件零序列化、零写盘；
+ * 3. 当传入 hydratedTemplateIds 时，未加载分片的模板保持其在 history.json 上的原有元数据与分片指向，绝不覆写或误删其分片；
+ * 4. 顶层 history.json 仅保存数 KB 的模板元数据与 recordsShardFile 索引。
+ */
+async function persistDatabaseChanges(
+  templates: StoredTemplate[],
+  dirtyShardTemplateIds: ReadonlySet<string>,
+  hydratedTemplateIds?: ReadonlySet<string>
+): Promise<void> {
+  const rawIndex = (await indexCache.read()).value;
+  const inlineOnDiskIds = new Set(
+    rawIndex.templates
+      .filter((tpl) => tpl.records.length > 0)
+      .map((tpl) => tpl.id)
+  );
+
+  const diskTemplates: StoredTemplate[] = [];
+  const staleShardPathsToRemove: Array<{ templateId: string; filePath: string }> = [];
+
+  for (const template of templates) {
+    if (hydratedTemplateIds && !hydratedTemplateIds.has(template.id)) {
+      diskTemplates.push(template);
+      continue;
+    }
+    if (shouldStoreRecordsInShard(template)) {
+      const shardRelPath = template.recordsShardFile || defaultRecordsShardRelPath(template.id);
+      const needsShardWrite = dirtyShardTemplateIds.has(template.id)
+        || inlineOnDiskIds.has(template.id)
+        || !template.recordsShardFile;
+      if (needsShardWrite) {
+        await getShardCache(template.id, shardRelPath).write({
+          version: 1,
+          templateId: template.id,
+          records: template.records
+        });
+      }
+      diskTemplates.push({
+        ...template,
+        records: [],
+        recordsShardFile: shardRelPath
+      });
+    } else {
+      if (template.recordsShardFile) {
+        staleShardPathsToRemove.push({
+          templateId: template.id,
+          filePath: resolveRecordsShardPath(template.id, template.recordsShardFile)
+        });
+      }
+      const { recordsShardFile: _removedShard, ...inlineTemplate } = template;
+      diskTemplates.push(inlineTemplate);
+    }
+  }
+
+  await indexCache.write({ templates: diskTemplates });
+  assembledSnapshotCache = undefined;
+
+  for (const stale of staleShardPathsToRemove) {
+    closeShardCache(stale.templateId);
+    await rm(stale.filePath, { force: true }).catch(() => undefined);
+  }
 }
 
 export async function getHistoryRevision(): Promise<string> {
-  return databaseCache.revision();
+  const indexSnap = await indexCache.read();
+  const shardRevisions: string[] = [];
+  for (const template of indexSnap.value.templates) {
+    if (template.records.length === 0 && template.recordsShardFile) {
+      const shardRev = await getShardCache(template.id, template.recordsShardFile).revision();
+      shardRevisions.push(`shard:${template.id}:${shardRev}`);
+    }
+  }
+  return shardRevisions.length > 0
+    ? `${indexSnap.revision}|${shardRevisions.join("|")}`
+    : indexSnap.revision;
 }
 
 function mutate<T>(operation: () => Promise<T>): Promise<T> {
@@ -200,8 +481,23 @@ function toSummary(template: StoredTemplate): GradingTemplateSummary {
     updatedAt: template.updatedAt,
     gradingCount: countCurrentGradingResults(template.records.map((record) => record.result)),
     questionImageCount: template.questionImages.length,
-    referenceImageCount: template.referenceImages.length
+    referenceImageCount: template.referenceImages.length,
+    imageStorageKind: template.imageStorageKind ?? (template.referenceImages.length === 0 && template.questionImages.length === 0 ? "figures_only" : "legacy_full_pages")
   };
+}
+
+export function resolveTemplateGradingText(
+  template: Pick<StoredTemplate, "questionText" | "referenceText" | "rubric">
+): { questionText: string; referenceText: string } {
+  const rawQuestion = template.questionText.trim();
+  const questionText = rawQuestion && !isPlaceholderMaterialText(rawQuestion)
+    ? rawQuestion
+    : (template.rubric.recognizedQuestionText?.trim() || rawQuestion);
+  const rawReference = template.referenceText.trim();
+  const referenceText = rawReference && !isPlaceholderMaterialText(rawReference)
+    ? rawReference
+    : (template.rubric.recognizedReferenceText?.trim() || rawReference);
+  return { questionText, referenceText };
 }
 
 function removeInvalidUnitClaim(value: string): string {
@@ -255,19 +551,25 @@ function migratePipelineFixtureResult(result: GradingResult): GradingResult {
 
 export async function ensurePipelineFixtureTemplate(): Promise<GradingTemplateSummary> {
   return mutate(async () => {
-    const database = await readDatabaseForUpdate();
-    const existing = database.templates.find((item) => item.id === PIPELINE_FIXTURE_TEMPLATE_ID);
+    const { indexTemplates, template: existing } = await readTemplateById(PIPELINE_FIXTURE_TEMPLATE_ID, {
+      allowDegradedShardRead: false
+    });
     if (existing) {
       if (!existing.builtIn || existing.rubric.version >= pipelineFixtureRubric.version) return toSummary(existing);
-      existing.title = "网页自动改卷测试 · 竖直圆轨道";
-      existing.totalScore = pipelineFixtureRubric.totalScore;
-      existing.questionText = pipelineFixtureQuestion;
-      existing.referenceText = pipelineFixtureReference;
-      existing.rubric = JSON.parse(JSON.stringify({ ...pipelineFixtureRubric, status: "locked" })) as Rubric;
-      existing.records = [];
-      existing.updatedAt = new Date().toISOString();
-      await databaseCache.write(database);
-      return toSummary(existing);
+      const updated: StoredTemplate = {
+        ...existing,
+        title: "网页自动改卷测试 · 竖直圆轨道",
+        totalScore: pipelineFixtureRubric.totalScore,
+        questionText: pipelineFixtureQuestion,
+        referenceText: pipelineFixtureReference,
+        rubric: JSON.parse(JSON.stringify({ ...pipelineFixtureRubric, status: "locked" })) as Rubric,
+        imageStorageKind: "figures_only",
+        records: [],
+        updatedAt: new Date().toISOString()
+      };
+      const nextTemplates = indexTemplates.map((item) => item.id === existing.id ? updated : item);
+      await persistDatabaseChanges(nextTemplates, new Set([existing.id]), new Set([existing.id]));
+      return toSummary(updated);
     }
 
     const now = new Date().toISOString();
@@ -283,10 +585,10 @@ export async function ensurePipelineFixtureTemplate(): Promise<GradingTemplateSu
       rubric: JSON.parse(JSON.stringify({ ...pipelineFixtureRubric, status: "locked" })) as Rubric,
       questionImages: [],
       referenceImages: [],
+      imageStorageKind: "figures_only",
       records: []
     };
-    database.templates.push(template);
-    await databaseCache.write(database);
+    await persistDatabaseChanges([...indexTemplates, template], new Set([template.id]), new Set([template.id]));
     return toSummary(template);
   });
 }
@@ -302,37 +604,140 @@ export async function saveTemplate(input: {
   rubric: Rubric;
   questionImages: Express.Multer.File[];
   referenceImages: Express.Multer.File[];
+  imageStorageKind?: TemplateImageStorageKind;
   operationId: string;
 }): Promise<GradingTemplateSummary> {
   return mutate(async () => {
-    const database = await readDatabaseForUpdate();
+    const indexSnap = await indexCache.read();
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const questionImages = await Promise.all(input.questionImages.map((file) => saveAsset(id, file, "question")));
-    const referenceImages = await Promise.all(input.referenceImages.map((file) => saveAsset(id, file, "reference")));
-    const template: StoredTemplate = {
-      id,
-      title: input.rubric.title,
-      totalScore: input.rubric.totalScore,
-      builtIn: false,
-      createdAt: now,
-      updatedAt: now,
-      questionText: input.questionText,
-      referenceText: input.referenceText,
-      rubric: { ...input.rubric, status: "saved" },
-      questionImages,
-      referenceImages,
-      records: []
-    };
-    database.templates.unshift(template);
-    await databaseCache.write(database);
-    logEvent(input.operationId, "storage", "template_saved", "评分标准已保存，后续仍可修改", {
-      templateId: id,
-      title: template.title,
-      questionImages: questionImages.length,
-      referenceImages: referenceImages.length
-    }, "success", "progress");
-    return toSummary(template);
+    let questionImages: StoredAsset[] = [];
+    let referenceImages: StoredAsset[] = [];
+    try {
+      questionImages = await Promise.all(input.questionImages.map((file) => saveAsset(id, file, "question")));
+      referenceImages = await Promise.all(input.referenceImages.map((file) => saveAsset(id, file, "reference")));
+      const resolvedText = resolveTemplateGradingText({
+        questionText: input.questionText,
+        referenceText: input.referenceText,
+        rubric: input.rubric
+      });
+      const imageStorageKind: TemplateImageStorageKind =
+        input.imageStorageKind ?? (referenceImages.length === 0 ? "figures_only" : "legacy_full_pages");
+      const nextRubric: Rubric = structuredClone({
+        ...input.rubric,
+        status: "saved",
+        ...(resolvedText.questionText ? { recognizedQuestionText: resolvedText.questionText } : {}),
+        ...(resolvedText.referenceText ? { recognizedReferenceText: resolvedText.referenceText } : {})
+      });
+      const template: StoredTemplate = {
+        id,
+        title: nextRubric.title,
+        totalScore: nextRubric.totalScore,
+        builtIn: false,
+        createdAt: now,
+        updatedAt: now,
+        questionText: resolvedText.questionText,
+        referenceText: resolvedText.referenceText,
+        rubric: nextRubric,
+        questionImages,
+        referenceImages,
+        imageStorageKind,
+        records: [],
+        recordsShardFile: defaultRecordsShardRelPath(id)
+      };
+      await persistDatabaseChanges([template, ...indexSnap.value.templates], new Set([id]), new Set([id]));
+      logEvent(input.operationId, "storage", "template_saved", "评分标准已保存，后续仍可修改", {
+        templateId: id,
+        title: template.title,
+        questionImages: questionImages.length,
+        referenceImages: referenceImages.length,
+        imageStorageKind
+      }, "success", "progress");
+      return toSummary(template);
+    } catch (error) {
+      if (questionImages.length > 0 || referenceImages.length > 0) {
+        await rm(path.join(assetsDirectory, id), { recursive: true, force: true }).catch(() => undefined);
+      }
+      throw error;
+    }
+  });
+}
+
+export async function updateTemplateMaterials(input: {
+  templateId: string;
+  questionText: string;
+  referenceText: string;
+  keepFigureIds: string[];
+  newFigureImages: Express.Multer.File[];
+  operationId: string;
+}): Promise<GradingTemplateDetail> {
+  return mutate(async () => {
+    const { indexTemplates, template } = await readTemplateById(input.templateId, {
+      allowDegradedShardRead: false
+    });
+    if (!template) throw new Error("找不到要更新材料的评分标准");
+    if (template.builtIn) throw new Error("内置测试评分标准不能修改材料");
+
+    const keepSet = new Set(input.keepFigureIds);
+    const keptFigures = template.questionImages.filter((img) => keepSet.has(img.id));
+    const removedAssets = [
+      ...template.questionImages.filter((img) => !keepSet.has(img.id)),
+      ...template.referenceImages
+    ];
+    let savedNewFigures: StoredAsset[] = [];
+    try {
+      savedNewFigures = await Promise.all(
+        input.newFigureImages.map((file) => saveAsset(template.id, file, "question"))
+      );
+      const nextQuestionImages = [...keptFigures, ...savedNewFigures];
+      const nextQuestionText = input.questionText.trim();
+      const nextReferenceText = input.referenceText.trim();
+      const nextRubric: Rubric = structuredClone({
+        ...template.rubric,
+        ...(nextQuestionText ? { recognizedQuestionText: nextQuestionText } : {}),
+        ...(nextReferenceText ? { recognizedReferenceText: nextReferenceText } : {})
+      });
+      const updatedTemplate: StoredTemplate = {
+        ...template,
+        questionText: nextQuestionText,
+        referenceText: nextReferenceText,
+        rubric: nextRubric,
+        questionImages: nextQuestionImages,
+        referenceImages: [],
+        imageStorageKind: "figures_only",
+        updatedAt: new Date().toISOString()
+      };
+      const nextTemplates = indexTemplates.map((item) => item.id === template.id ? updatedTemplate : item);
+      await persistDatabaseChanges(nextTemplates, new Set(), new Set([template.id]));
+      await Promise.all(
+        removedAssets.map((asset) =>
+          rm(path.join(assetsDirectory, template.id, asset.diskName), { force: true }).catch(() => {})
+        )
+      );
+      logEvent(input.operationId, "storage", "template_materials_updated", "已更新题目参考文字与纯题图，旧版全页截图已清理", {
+        templateId: updatedTemplate.id,
+        figures: nextQuestionImages.length,
+        removedLegacyAssets: removedAssets.length
+      }, "success", "progress");
+      return {
+        ...toSummary(updatedTemplate),
+        questionText: updatedTemplate.questionText,
+        referenceText: updatedTemplate.referenceText,
+        rubric: structuredClone(updatedTemplate.rubric),
+        questionImages: updatedTemplate.questionImages.map(publicAsset),
+        referenceImages: updatedTemplate.referenceImages.map(publicAsset),
+        records: updatedTemplate.records.map(toPublicHistoryRecord)
+      };
+    } catch (error) {
+      if (savedNewFigures.length > 0) {
+        await Promise.all(
+          savedNewFigures.map((asset) =>
+            rm(path.join(assetsDirectory, template.id, asset.diskName), { force: true }).catch(() => undefined)
+          )
+        );
+      }
+      throw error;
+    }
   });
 }
 
@@ -342,8 +747,9 @@ export async function updateTemplateRubric(input: {
   operationId: string;
 }): Promise<GradingTemplateSummary> {
   return mutate(async () => {
-    const database = await readDatabaseForUpdate();
-    const template = database.templates.find((item) => item.id === input.templateId);
+    const { indexTemplates, template } = await readTemplateById(input.templateId, {
+      allowDegradedShardRead: false
+    });
     if (!template) throw new Error("找不到要修改的评分标准");
     if (template.builtIn) throw new Error("内置测试评分标准不能修改");
     if (input.rubric.questionType !== template.rubric.questionType) {
@@ -353,21 +759,34 @@ export async function updateTemplateRubric(input: {
       throw new Error(`评分标准已在其他位置更新为 v${template.rubric.version}，请刷新后再修改`);
     }
     const previousRubric = structuredClone(template.rubric);
-    for (const record of template.records) {
-      record.rubricSnapshot ??= structuredClone(previousRubric);
-    }
+    let recordsMutated = false;
+    const nextRecords = template.records.map((record) => {
+      if (record.rubricSnapshot) return record;
+      recordsMutated = true;
+      return { ...record, rubricSnapshot: structuredClone(previousRubric) };
+    });
     const nextVersion = template.rubric.version + 1;
-    template.rubric = structuredClone({ ...input.rubric, version: nextVersion, status: "saved" });
-    template.title = template.rubric.title;
-    template.totalScore = template.rubric.totalScore;
-    template.updatedAt = new Date().toISOString();
-    await databaseCache.write(database);
+    const nextRubric: Rubric = structuredClone({ ...input.rubric, version: nextVersion, status: "saved" });
+    const updatedTemplate: StoredTemplate = {
+      ...template,
+      rubric: nextRubric,
+      title: nextRubric.title,
+      totalScore: nextRubric.totalScore,
+      updatedAt: new Date().toISOString(),
+      records: nextRecords
+    };
+    const nextTemplates = indexTemplates.map((item) => item.id === template.id ? updatedTemplate : item);
+    await persistDatabaseChanges(
+      nextTemplates,
+      recordsMutated ? new Set([template.id]) : new Set(),
+      new Set([template.id])
+    );
     logEvent(input.operationId, "storage", "template_updated", "评分标准修改已保存为新版本", {
-      templateId: template.id,
+      templateId: updatedTemplate.id,
       version: nextVersion,
-      existingRecords: template.records.length
+      existingRecords: updatedTemplate.records.length
     }, "success", "progress");
-    return toSummary(template);
+    return toSummary(updatedTemplate);
   });
 }
 
@@ -382,43 +801,63 @@ export async function saveGradingRecord(input: {
   siteSubmission?: SiteSubmissionRecord;
 }): Promise<void> {
   await mutate(async () => {
-    const database = await readDatabaseForUpdate();
-    const template = database.templates.find((item) => item.id === input.templateId);
+    const { indexTemplates, template } = await readTemplateById(input.templateId, {
+      allowDegradedShardRead: false
+    });
     if (!template) throw new Error("找不到当前批改模板，无法保存历史记录");
-    const modelCalls = getOperationModelCalls(input.operationId);
+    const modelCalls = structuredClone(getOperationModelCalls(input.operationId));
     const answerHash = createHash("sha256").update(input.answerImage.buffer).digest("hex");
     const duplicateOf = template.records.find((record) =>
       record.result.studentId === input.result.studentId
       && record.rubricSnapshot?.version === input.rubricSnapshot.version
       && record.answerImage.sha256 === answerHash
     );
-    const persistedResult = duplicateOf
-      ? { ...input.result, duplicateOfResultId: duplicateOf.result.id }
-      : input.result;
-    const artifacts = input.artifactSource
-      ? await saveGradingArtifacts({ result: input.result, source: input.artifactSource, modelCalls })
-      : undefined;
-    const answerImage = await saveAsset(template.id, input.answerImage, "answer");
-    template.records.unshift({
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      answerImage,
-      result: persistedResult,
-      rubricSnapshot: structuredClone(input.rubricSnapshot),
-      modelCalls,
-      ...(artifacts ? { artifacts } : {}),
-      ...(input.sourceContext ? { sourceContext: structuredClone(input.sourceContext) } : {}),
-      siteSubmission: input.siteSubmission ? structuredClone(input.siteSubmission) : { status: "not_submitted" },
-      humanReview: { status: "unreviewed" }
-    });
-    template.updatedAt = new Date().toISOString();
-    await databaseCache.write(database);
+    const persistedResult = structuredClone(
+      duplicateOf
+        ? { ...input.result, duplicateOfResultId: duplicateOf.result.id }
+        : input.result
+    );
+    let artifacts: GradingArtifact[] | undefined;
+    let answerImage: StoredAsset | undefined;
+    try {
+      artifacts = input.artifactSource
+        ? await saveGradingArtifacts({ result: persistedResult, source: input.artifactSource, modelCalls })
+        : undefined;
+      answerImage = await saveAsset(template.id, input.answerImage, "answer");
+      const newRecord: StoredHistoryRecord = {
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+        answerImage,
+        result: persistedResult,
+        rubricSnapshot: structuredClone(input.rubricSnapshot),
+        modelCalls,
+        ...(artifacts ? { artifacts: structuredClone(artifacts) } : {}),
+        ...(input.sourceContext ? { sourceContext: structuredClone(input.sourceContext) } : {}),
+        siteSubmission: input.siteSubmission ? structuredClone(input.siteSubmission) : { status: "not_submitted" },
+        humanReview: { status: "unreviewed" }
+      };
+      const updatedTemplate: StoredTemplate = {
+        ...template,
+        updatedAt: new Date().toISOString(),
+        records: [newRecord, ...template.records]
+      };
+      const nextTemplates = indexTemplates.map((item) => item.id === template.id ? updatedTemplate : item);
+      await persistDatabaseChanges(nextTemplates, new Set([template.id]), new Set([template.id]));
+    } catch (error) {
+      if (answerImage) {
+        await rm(path.join(assetsDirectory, template.id, answerImage.diskName), { force: true }).catch(() => undefined);
+      }
+      if (artifacts) {
+        await deleteGradingArtifacts([persistedResult.id]).catch(() => undefined);
+      }
+      throw error;
+    }
     releaseOperationModelCalls(input.operationId);
     logEvent(input.operationId, "storage", "grading_record_saved", "学生答卷与批改结果已写入历史记录", {
       templateId: template.id,
-      studentId: input.result.studentId,
-      score: input.result.score,
-      maxScore: input.result.maxScore,
+      studentId: persistedResult.studentId,
+      score: persistedResult.score,
+      maxScore: persistedResult.maxScore,
       modelCalls: modelCalls.length,
       artifacts: artifacts?.length ?? 0,
       ...(duplicateOf ? { duplicateOf: duplicateOf.result.id } : {})
@@ -440,8 +879,7 @@ export async function getRegradeContext(templateId: string, resultId: string): P
   previousResultId: string;
   ocrAudit?: GradingResult["ocrAudit"];
 } | null> {
-  const database = await readDatabase();
-  const template = database.templates.find((item) => item.id === templateId);
+  const { template } = await readTemplateById(templateId, { allowDegradedShardRead: true });
   const record = template?.records.find((item) => item.result.id === resultId || item.id === resultId);
   if (!template || !record) return null;
   const loadTemplateImage = async (asset: StoredAsset) => ({
@@ -449,12 +887,19 @@ export async function getRegradeContext(templateId: string, resultId: string): P
     mimeType: asset.mimeType,
     buffer: await readFile(path.join(assetsDirectory, template.id, asset.diskName))
   });
-  return {
-    rubric: structuredClone(record.rubricSnapshot ?? template.rubric),
+  const resolvedText = resolveTemplateGradingText({
     questionText: template.questionText,
     referenceText: template.referenceText,
-    questionImages: await Promise.all(template.questionImages.map(loadTemplateImage)),
-    referenceImages: await Promise.all(template.referenceImages.map(loadTemplateImage)),
+    rubric: record.rubricSnapshot ?? template.rubric
+  });
+  return {
+    rubric: structuredClone(record.rubricSnapshot ?? template.rubric),
+    questionText: resolvedText.questionText,
+    referenceText: resolvedText.referenceText,
+    questionImages: template.imageStorageKind === "figures_only"
+      ? await Promise.all(template.questionImages.map(loadTemplateImage))
+      : [],
+    referenceImages: [],
     studentId: record.result.studentId,
     fileName: normalizeUploadedFileName(record.answerImage.fileName),
     mimeType: record.answerImage.mimeType,
@@ -471,20 +916,23 @@ export async function getTemplateGradingContext(templateId: string): Promise<{
   questionImages: Array<{ fileName: string; mimeType: string; buffer: Buffer }>;
   referenceImages: Array<{ fileName: string; mimeType: string; buffer: Buffer }>;
 } | null> {
-  const database = await readDatabase();
-  const template = database.templates.find((item) => item.id === templateId);
+  const indexSnap = await indexCache.read();
+  const template = indexSnap.value.templates.find((item) => item.id === templateId);
   if (!template) return null;
   const loadImage = async (asset: StoredAsset) => ({
     fileName: normalizeUploadedFileName(asset.fileName),
     mimeType: asset.mimeType,
     buffer: await readFile(path.join(assetsDirectory, template.id, asset.diskName))
   });
+  const resolvedText = resolveTemplateGradingText(template);
   return {
     rubric: structuredClone(template.rubric),
-    questionText: template.questionText,
-    referenceText: template.referenceText,
-    questionImages: await Promise.all(template.questionImages.map(loadImage)),
-    referenceImages: await Promise.all(template.referenceImages.map(loadImage))
+    questionText: resolvedText.questionText,
+    referenceText: resolvedText.referenceText,
+    questionImages: template.imageStorageKind === "figures_only"
+      ? await Promise.all(template.questionImages.map(loadImage))
+      : [],
+    referenceImages: []
   };
 }
 
@@ -496,36 +944,51 @@ export async function saveRegradedRecord(input: {
   artifactSource?: GradingArtifactSource;
 }): Promise<void> {
   await mutate(async () => {
-    const database = await readDatabaseForUpdate();
-    const template = database.templates.find((item) => item.id === input.templateId);
+    const { indexTemplates, template } = await readTemplateById(input.templateId, {
+      allowDegradedShardRead: false
+    });
     const sourceRecord = template?.records.find((item) => item.result.id === input.sourceResultId);
     if (!template || !sourceRecord) throw new Error("找不到要重判的历史批改记录");
-    const modelCalls = getOperationModelCalls(input.operationId);
-    const artifacts = input.artifactSource
-      ? await saveGradingArtifacts({ result: input.result, source: input.artifactSource, modelCalls })
-      : undefined;
-    template.records.unshift({
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-      answerImage: sourceRecord.answerImage,
-      result: input.result,
-      rubricSnapshot: structuredClone(sourceRecord.rubricSnapshot ?? template.rubric),
-      modelCalls,
-      ...(artifacts ? { artifacts } : {}),
-      ...(sourceRecord.sourceContext ? { sourceContext: structuredClone(sourceRecord.sourceContext) } : {}),
-      siteSubmission: { status: "not_submitted" },
-      humanReview: { status: "unreviewed" }
-    });
-    template.updatedAt = new Date().toISOString();
-    await databaseCache.write(database);
+    const modelCalls = structuredClone(getOperationModelCalls(input.operationId));
+    const persistedResult = structuredClone(input.result);
+    let artifacts: GradingArtifact[] | undefined;
+    try {
+      artifacts = input.artifactSource
+        ? await saveGradingArtifacts({ result: persistedResult, source: input.artifactSource, modelCalls })
+        : undefined;
+      const newRecord: StoredHistoryRecord = {
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+        answerImage: structuredClone(sourceRecord.answerImage),
+        result: persistedResult,
+        rubricSnapshot: structuredClone(sourceRecord.rubricSnapshot ?? template.rubric),
+        modelCalls,
+        ...(artifacts ? { artifacts: structuredClone(artifacts) } : {}),
+        ...(sourceRecord.sourceContext ? { sourceContext: structuredClone(sourceRecord.sourceContext) } : {}),
+        siteSubmission: { status: "not_submitted" },
+        humanReview: { status: "unreviewed" }
+      };
+      const updatedTemplate: StoredTemplate = {
+        ...template,
+        updatedAt: new Date().toISOString(),
+        records: [newRecord, ...template.records]
+      };
+      const nextTemplates = indexTemplates.map((item) => item.id === template.id ? updatedTemplate : item);
+      await persistDatabaseChanges(nextTemplates, new Set([template.id]), new Set([template.id]));
+    } catch (error) {
+      if (artifacts) {
+        await deleteGradingArtifacts([persistedResult.id]).catch(() => undefined);
+      }
+      throw error;
+    }
     releaseOperationModelCalls(input.operationId);
     logEvent(input.operationId, "storage", "regraded_record_saved", "重判结果已作为新版本写入历史记录，原结果保持不变", {
       templateId: template.id,
       previousResultId: input.sourceResultId,
-      resultId: input.result.id,
-      studentId: input.result.studentId,
-      score: input.result.score,
-      maxScore: input.result.maxScore,
+      resultId: persistedResult.id,
+      studentId: persistedResult.studentId,
+      score: persistedResult.score,
+      maxScore: persistedResult.maxScore,
       modelCalls: modelCalls.length,
       artifacts: artifacts?.length ?? 0
     }, "success", "completed");
@@ -540,15 +1003,23 @@ export async function listTemplates(): Promise<GradingTemplateSummary[]> {
 export async function deleteTemplates(templateIds: string[]): Promise<{ deletedTemplates: number; deletedRecords: number }> {
   return mutate(async () => {
     const ids = new Set(templateIds);
-    const database = await readDatabaseForUpdate();
-    const targets = database.templates.filter((template) => ids.has(template.id));
-    const protectedTemplate = targets.find((template) => template.builtIn);
+    const indexSnap = await indexCache.read();
+    const targetDiskTemplates = indexSnap.value.templates.filter((template) => ids.has(template.id));
+    const protectedTemplate = targetDiskTemplates.find((template) => template.builtIn);
     if (protectedTemplate) throw new Error(`内置评分标准“${protectedTemplate.title}”不能删除`);
-    if (!targets.length) return { deletedTemplates: 0, deletedRecords: 0 };
+    if (!targetDiskTemplates.length) return { deletedTemplates: 0, deletedRecords: 0 };
 
-    database.templates = database.templates.filter((template) => !ids.has(template.id));
-    await databaseCache.write(database);
-    await Promise.all(targets.map((template) => rm(path.join(assetsDirectory, template.id), { recursive: true, force: true })));
+    // Only hydrate shards of templates being deleted (allow degraded read so damaged shards can still be deleted).
+    const targets = await Promise.all(
+      targetDiskTemplates.map(async (template) => (await hydrateTemplateRecords(template, true)).template)
+    );
+    const remainingTemplates = indexSnap.value.templates.filter((template) => !ids.has(template.id));
+    await persistDatabaseChanges(remainingTemplates, new Set(), new Set());
+    await Promise.all(targets.map(async (template) => {
+      closeShardCache(template.id);
+      await rm(resolveRecordsShardPath(template.id, template.recordsShardFile), { force: true });
+      await rm(path.join(assetsDirectory, template.id), { recursive: true, force: true });
+    }));
     await deleteGradingArtifacts(targets.flatMap((template) => template.records.map((record) => record.result.id)));
     return {
       deletedTemplates: targets.length,
@@ -560,15 +1031,17 @@ export async function deleteTemplates(templateIds: string[]): Promise<{ deletedT
 export async function deleteGradingRecords(recordIds: string[]): Promise<{ deletedRecords: number; deletedAssets: number }> {
   return mutate(async () => {
     const ids = new Set(recordIds);
-    const database = await readDatabaseForUpdate();
+    const database = await readDatabase({ allowDegradedShardRead: false });
     const assetsToDelete: string[] = [];
     const artifactResultIds: string[] = [];
+    const dirtyShardIds = new Set<string>();
     let deletedRecords = 0;
 
-    for (const template of database.templates) {
+    const nextTemplates = database.templates.map((template) => {
       const removed = template.records.filter((record) => matchesStoredRecordId(record, ids));
-      if (!removed.length) continue;
-      const remaining = template.records.filter((record) => !removed.includes(record));
+      if (!removed.length) return template;
+      const removedSet = new Set(removed);
+      const remaining = template.records.filter((record) => !removedSet.has(record));
       artifactResultIds.push(...removed.map((record) => record.result.id));
       const candidateDiskNames = new Set(removed.map((record) => record.answerImage.diskName));
       for (const diskName of candidateDiskNames) {
@@ -576,13 +1049,17 @@ export async function deleteGradingRecords(recordIds: string[]): Promise<{ delet
           assetsToDelete.push(path.join(assetsDirectory, template.id, diskName));
         }
       }
-      template.records = remaining;
-      template.updatedAt = new Date().toISOString();
+      dirtyShardIds.add(template.id);
       deletedRecords += removed.length;
-    }
+      return {
+        ...template,
+        records: remaining,
+        updatedAt: new Date().toISOString()
+      };
+    });
 
     if (!deletedRecords) return { deletedRecords: 0, deletedAssets: 0 };
-    await databaseCache.write(database);
+    await persistDatabaseChanges(nextTemplates, dirtyShardIds);
     await Promise.all(assetsToDelete.map((assetPath) => rm(assetPath, { force: true })));
     await deleteGradingArtifacts(artifactResultIds);
     return { deletedRecords, deletedAssets: assetsToDelete.length };
@@ -590,7 +1067,7 @@ export async function deleteGradingRecords(recordIds: string[]): Promise<{ delet
 }
 
 export async function getTemplate(id: string): Promise<GradingTemplateDetail | null> {
-  const template = (await readDatabase()).templates.find((item) => item.id === id);
+  const { template } = await readTemplateById(id, { allowDegradedShardRead: true });
   if (!template) return null;
   return {
     ...toSummary(template),
@@ -635,7 +1112,7 @@ function toSummaryHistoryRecord(record: StoredHistoryRecord): GradingHistoryReco
     deductions: []
   }));
   const minimalEvidenceLines = (result.evidence?.lines || [])
-    .filter((l) => typeof l.confidence === "number" && l.confidence < 0.6)
+    .filter((l) => typeof l.confidence === "number" && l.confidence < LOW_CONFIDENCE_THRESHOLD)
     .map((l) => ({ id: l.id, text: "", confidence: l.confidence, status: l.status }));
 
   return structuredClone({
@@ -645,6 +1122,8 @@ function toSummaryHistoryRecord(record: StoredHistoryRecord): GradingHistoryReco
     modelCallCount: modelCalls?.length ?? 0,
     result: {
       id: result.id,
+      previousResultId: result.previousResultId,
+      duplicateOfResultId: result.duplicateOfResultId,
       fileName: normalizeUploadedFileName(result.fileName),
       studentId: result.studentId,
       score: result.score,
@@ -670,6 +1149,8 @@ export interface HistoryRecordRow {
   record: GradingHistoryRecord;
   templateId: string;
   templateTitle: string;
+  templateBuiltIn?: boolean;
+  templateUpdatedAt?: string;
   /** 当次评分标准快照；旧记录缺失时回退到模板当前版本，保证详情页可展示评分依据。 */
   rubric: Rubric;
 }
@@ -687,6 +1168,8 @@ function historyRecordRows(database: HistoryDatabase, match?: (record: StoredHis
     record: summaryOnly ? toSummaryHistoryRecord(record) : toPublicHistoryRecord(record),
     templateId: template.id,
     templateTitle: template.title,
+    templateBuiltIn: Boolean(template.builtIn),
+    templateUpdatedAt: template.updatedAt,
     rubric: structuredClone(summaryOnly ? template.rubric : (record.rubricSnapshot ?? template.rubric))
   }));
 }
@@ -701,7 +1184,7 @@ export async function listGradingRecords(limit = 0, summaryOnly = false): Promis
 
 /** The response revision always describes exactly the returned snapshot. */
 export async function getHistoryRecordsSnapshot(limit: number, summaryOnly: boolean, recordId?: string): Promise<{ records: HistoryRecordRow[]; revision: string }> {
-  const { value, revision } = await databaseCache.read();
+  const { value, revision } = await readDatabaseSnapshot();
   const records = historyRecordRows(value, recordId ? (record) => record.id === recordId || record.result.id === recordId : undefined, summaryOnly, recordId ? 1 : limit);
   return { records, revision };
 }
@@ -737,21 +1220,30 @@ export async function updateHistoryRecordSiteSubmission(input: {
   submission: SiteSubmissionRecord;
 }): Promise<HistoryRecordRow | null> {
   return mutate(async () => {
-    const database = await readDatabaseForUpdate();
+    const database = await readDatabase({ allowDegradedShardRead: false });
     for (const template of database.templates) {
-      const record = template.records.find((item) => item.id === input.recordId || item.result.id === input.recordId);
-      if (!record) continue;
-      record.siteSubmission = {
-        ...input.submission,
-        submittedAt: input.submission.submittedAt ?? new Date().toISOString()
+      const recordIndex = template.records.findIndex((item) => item.id === input.recordId || item.result.id === input.recordId);
+      if (recordIndex < 0) continue;
+      const record = template.records[recordIndex];
+      const updatedRecord: StoredHistoryRecord = {
+        ...record,
+        siteSubmission: {
+          ...structuredClone(input.submission),
+          submittedAt: input.submission.submittedAt ?? new Date().toISOString()
+        }
       };
-      template.updatedAt = new Date().toISOString();
-      await databaseCache.write(database);
+      const updatedTemplate: StoredTemplate = {
+        ...template,
+        updatedAt: new Date().toISOString(),
+        records: template.records.map((item, idx) => idx === recordIndex ? updatedRecord : item)
+      };
+      const nextTemplates = database.templates.map((item) => item.id === template.id ? updatedTemplate : item);
+      await persistDatabaseChanges(nextTemplates, new Set([template.id]));
       return {
-        record: toPublicHistoryRecord(record),
-        templateId: template.id,
-        templateTitle: template.title,
-        rubric: record.rubricSnapshot ?? template.rubric
+        record: toPublicHistoryRecord(updatedRecord),
+        templateId: updatedTemplate.id,
+        templateTitle: updatedTemplate.title,
+        rubric: structuredClone(updatedRecord.rubricSnapshot ?? updatedTemplate.rubric)
       };
     }
     return null;
@@ -766,10 +1258,11 @@ export async function updateHistoryRecordHumanReview(input: {
   };
 }): Promise<HistoryRecordRow | null> {
   return mutate(async () => {
-    const database = await readDatabaseForUpdate();
+    const database = await readDatabase({ allowDegradedShardRead: false });
     for (const template of database.templates) {
-      const record = template.records.find((item) => item.id === input.recordId || item.result.id === input.recordId);
-      if (!record) continue;
+      const recordIndex = template.records.findIndex((item) => item.id === input.recordId || item.result.id === input.recordId);
+      if (recordIndex < 0) continue;
+      const record = template.records[recordIndex];
       const now = new Date().toISOString();
       const maxScore = record.result.maxScore;
       const sanitizedSuggestedScore = typeof input.review.suggestedScore === "number" && Number.isFinite(input.review.suggestedScore)
@@ -784,21 +1277,29 @@ export async function updateHistoryRecordHumanReview(input: {
         ? (record.humanReview?.manualSiteEditConfirmedAt ?? now)
         : undefined;
 
-      record.humanReview = {
-        status,
-        ...(sanitizedSuggestedScore !== undefined ? { suggestedScore: sanitizedSuggestedScore } : {}),
-        ...(input.review.flaggedSubquestionIds?.length ? { flaggedSubquestionIds: [...new Set(input.review.flaggedSubquestionIds)] } : {}),
-        ...(input.review.reviewNote?.trim() ? { reviewNote: input.review.reviewNote.trim().slice(0, 2000) } : {}),
-        reviewedAt: now,
-        ...(manualSiteEditConfirmedAt ? { manualSiteEditConfirmedAt } : {})
+      const updatedRecord: StoredHistoryRecord = {
+        ...record,
+        humanReview: {
+          status,
+          ...(sanitizedSuggestedScore !== undefined ? { suggestedScore: sanitizedSuggestedScore } : {}),
+          ...(input.review.flaggedSubquestionIds?.length ? { flaggedSubquestionIds: [...new Set(input.review.flaggedSubquestionIds)] } : {}),
+          ...(input.review.reviewNote?.trim() ? { reviewNote: input.review.reviewNote.trim().slice(0, 2000) } : {}),
+          reviewedAt: now,
+          ...(manualSiteEditConfirmedAt ? { manualSiteEditConfirmedAt } : {})
+        }
       };
-      template.updatedAt = now;
-      await databaseCache.write(database);
+      const updatedTemplate: StoredTemplate = {
+        ...template,
+        updatedAt: now,
+        records: template.records.map((item, idx) => idx === recordIndex ? updatedRecord : item)
+      };
+      const nextTemplates = database.templates.map((item) => item.id === template.id ? updatedTemplate : item);
+      await persistDatabaseChanges(nextTemplates, new Set([template.id]));
       return {
-        record: toPublicHistoryRecord(record),
-        templateId: template.id,
-        templateTitle: template.title,
-        rubric: record.rubricSnapshot ?? template.rubric
+        record: toPublicHistoryRecord(updatedRecord),
+        templateId: updatedTemplate.id,
+        templateTitle: updatedTemplate.title,
+        rubric: structuredClone(updatedRecord.rubricSnapshot ?? updatedTemplate.rubric)
       };
     }
     return null;
@@ -811,3 +1312,84 @@ export function resolveAssetPath(templateId: string, diskName: string): string |
   const expectedParent = `${path.resolve(assetsDirectory, templateId)}${path.sep}`;
   return resolved.startsWith(expectedParent) ? resolved : null;
 }
+
+export interface AnalyticsTemplateRecordSnapshot {
+  id: string;
+  createdAt: string;
+  answerImageUrl: string;
+  answerImageSha256?: string;
+  answerImageDiskName?: string;
+  result: GradingResult;
+  rubricSnapshot?: Rubric;
+  artifacts?: GradingArtifact[];
+  sourceContext?: AnswerSourceContext;
+  humanReview?: HumanReviewRecord;
+}
+
+export interface AnalyticsTemplateSnapshot {
+  id: string;
+  title: string;
+  builtIn: boolean;
+  createdAt: string;
+  updatedAt: string;
+  questionText: string;
+  referenceText: string;
+  questionImages?: SavedAsset[];
+  referenceImages?: SavedAsset[];
+  imageStorageKind?: TemplateImageStorageKind;
+  rubric: Rubric;
+  records: AnalyticsTemplateRecordSnapshot[];
+}
+
+function toAnalyticsTemplateSnapshot(template: StoredTemplate): AnalyticsTemplateSnapshot {
+  return {
+    id: template.id,
+    title: template.title,
+    builtIn: Boolean(template.builtIn),
+    createdAt: template.createdAt,
+    updatedAt: template.updatedAt,
+    questionText: template.questionText,
+    referenceText: template.referenceText,
+    questionImages: template.questionImages.map(publicAsset),
+    referenceImages: template.referenceImages.map(publicAsset),
+    imageStorageKind: template.imageStorageKind,
+    rubric: template.rubric,
+    records: template.records.map((record) => ({
+      id: record.id,
+      createdAt: record.createdAt,
+      answerImageUrl: record.answerImage.url,
+      answerImageSha256: record.answerImage.sha256,
+      answerImageDiskName: record.answerImage.diskName,
+      result: normalizeLegacyReviewState(record.result),
+      rubricSnapshot: record.rubricSnapshot,
+      artifacts: record.artifacts,
+      sourceContext: record.sourceContext,
+      humanReview: record.humanReview
+    }))
+  };
+}
+
+/** 面向学情统计引擎的高速只读快照访问，免除重型 modelCalls 与巨型 OCR 文本深拷贝开销。 */
+export async function listTemplatesForAnalytics(): Promise<{
+  revision: string;
+  templates: AnalyticsTemplateSnapshot[];
+}> {
+  const { value, revision } = await readDatabaseSnapshot();
+  return {
+    revision,
+    templates: value.templates.map(toAnalyticsTemplateSnapshot)
+  };
+}
+
+export async function getTemplateForAnalytics(templateId: string): Promise<{
+  revision: string;
+  template: AnalyticsTemplateSnapshot;
+} | null> {
+  const { template, revision } = await readTemplateById(templateId, { allowDegradedShardRead: true });
+  if (!template) return null;
+  return {
+    revision,
+    template: toAnalyticsTemplateSnapshot(template)
+  };
+}
+

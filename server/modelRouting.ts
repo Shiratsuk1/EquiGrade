@@ -11,20 +11,12 @@ import { resolveReviewModelConfig } from "./modelClient.js";
 export interface ResolvedModelRoute {
   routeKey: ModelRouteKey;
   endpoint: ModelRouteEndpoint;
+  customEndpointId?: string;
   model: string;
   reasoningEffort: TeacherReasoningEffort | undefined;
   systemPrompt: string | undefined;
   systemPromptMode: ModelRouteConfig["systemPromptMode"];
   config: ModelConfigInput;
-}
-
-function routeConfig(config: ModelConfigInput, routeKey: ModelRouteKey): ModelRouteConfig {
-  const routes = mergeModelRoutes(config);
-  const route = routes[routeKey];
-  if (!route || !route.model.trim()) {
-    throw new Error(`批改链路 ${routeKey} 未配置模型`);
-  }
-  return route;
 }
 
 function boundedNumber(value: number | undefined, fallback: number, minimum: number, maximum: number, integer = false): number {
@@ -33,15 +25,36 @@ function boundedNumber(value: number | undefined, fallback: number, minimum: num
   return Math.min(maximum, Math.max(minimum, normalized));
 }
 
-/**
- * Resolve a route into the legacy ModelConfigInput shape consumed by
- * modelClient. This keeps the transport contract centralized while allowing
- * each workflow call to select its own endpoint, model, prompt adjustment and limits.
- */
 export function resolveModelRoute(config: ModelConfigInput, routeKey: ModelRouteKey): ResolvedModelRoute {
-  const route = routeConfig(config, routeKey);
-  const baseConfig = route.endpoint === "review" ? resolveReviewModelConfig(config, route.model) : config;
-  const fallbackReasoning = route.endpoint === "review"
+  const mergedRoutes = mergeModelRoutes(config);
+  const merged = mergedRoutes[routeKey];
+  const explicitRouteModel = config.modelRoutes?.[routeKey]?.model?.trim() || "";
+  const customEndpointId = merged?.customEndpointId?.trim() || undefined;
+  let resolvedModel = merged?.model?.trim() || "";
+  let baseConfig: ModelConfigInput;
+  if (customEndpointId) {
+    const ep = config.customEndpoints?.find((item) => item.id.trim() === customEndpointId);
+    if (!ep || !ep.baseUrl.trim()) {
+      throw new Error(`批改路由 ${routeKey} 绑定的扩展 API 渠道不存在，请在模型路由设置中重新选择`);
+    }
+    resolvedModel = explicitRouteModel || ep.defaultModel?.trim() || resolvedModel;
+    if (!resolvedModel) {
+      throw new Error(`批改链路 ${routeKey} 未配置模型`);
+    }
+    baseConfig = {
+      ...config,
+      name: ep.name.trim() || config.name,
+      baseUrl: ep.baseUrl.trim().replace(/\/+$/, ""),
+      apiKey: ep.apiKey?.trim() || undefined
+    };
+  } else {
+    if (!merged || !resolvedModel) {
+      throw new Error(`批改链路 ${routeKey} 未配置模型`);
+    }
+    baseConfig = merged.endpoint === "review" ? resolveReviewModelConfig(config, resolvedModel) : config;
+  }
+  const route = merged;
+  const fallbackReasoning = !customEndpointId && route.endpoint === "review"
     ? config.reviewReasoningEffort
     : config.teacherReasoningEffort;
   const effectiveMaxRetries = route.maxRetries === undefined
@@ -56,7 +69,8 @@ export function resolveModelRoute(config: ModelConfigInput, routeKey: ModelRoute
   return {
     routeKey,
     endpoint: route.endpoint,
-    model: route.model.trim(),
+    ...(customEndpointId ? { customEndpointId } : {}),
+    model: resolvedModel,
     reasoningEffort: route.reasoningEffort ?? fallbackReasoning,
     systemPrompt: route.systemPrompt?.trim() || undefined,
     systemPromptMode: route.systemPromptMode,

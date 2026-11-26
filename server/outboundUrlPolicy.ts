@@ -1,7 +1,11 @@
 type LookupAddress = { address: string; family: number };
 type LookupAll = (hostname: string) => Promise<LookupAddress[]>;
 
-function validateOutboundUrl(value: string, label: string): URL {
+function validateOutboundUrl(
+  value: string,
+  label: string,
+  options: { allowAgyCli?: boolean } = {}
+): URL {
   let url: URL;
   try {
     url = new URL(value);
@@ -9,6 +13,13 @@ function validateOutboundUrl(value: string, label: string): URL {
     throw new Error(`${label}不是有效的 URL`);
   }
   if (url.username || url.password) throw new Error(`${label}不能包含用户名或密码`);
+  if (options.allowAgyCli && url.protocol === "agy-cli:") {
+    const host = url.hostname.toLowerCase();
+    if (host !== "local" && host !== "acp") {
+      throw new Error("本地 AGY CLI 渠道地址仅支持 agy-cli://local 或 agy-cli://acp");
+    }
+    return url;
+  }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error(`${label}必须使用 HTTP 或 HTTPS`);
   }
@@ -33,5 +44,5 @@ export async function assertSafeModelBaseUrl(
   value: string,
   _resolveAll?: LookupAll
 ) {
-  return validateOutboundUrl(value, "模型服务地址");
+  return validateOutboundUrl(value, "模型服务地址", { allowAgyCli: true });
 }

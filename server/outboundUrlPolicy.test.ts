@@ -23,4 +23,18 @@ describe("model endpoint URL policy", () => {
     await expect(assertSafeModelBaseUrl("https://user:secret@example.com/v1")).rejects.toThrow("用户名或密码");
     await expect(assertSafeModelBaseUrl("ws://models.example/v1")).rejects.toThrow("HTTP 或 HTTPS");
   });
+
+  it("accepts agy-cli://local and agy-cli://acp for model base URLs only", async () => {
+    await expect(assertSafeModelBaseUrl("agy-cli://local")).resolves.toMatchObject({
+      protocol: "agy-cli:",
+      hostname: "local"
+    });
+    await expect(assertSafeModelBaseUrl("agy-cli://acp")).resolves.toMatchObject({
+      protocol: "agy-cli:",
+      hostname: "acp"
+    });
+    await expect(assertSafeModelBaseUrl("agy-cli://evil.example")).rejects.toThrow("仅支持 agy-cli://local 或 agy-cli://acp");
+    await expect(assertSafeModelBaseUrl("agy-cli://user:pass@local")).rejects.toThrow("用户名或密码");
+    await expect(assertSafePublicHttpsUrl("agy-cli://local")).rejects.toThrow("HTTP 或 HTTPS");
+  });
 });

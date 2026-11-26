@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ModelConfigInput, ResponsesAgentConfigInput } from "../shared/types.js";
+import { AGY_CLI_BASE_URL, type ModelConfigInput, type ResponsesAgentConfigInput } from "../shared/types.js";
 
 function responsesAgent(overrides: Partial<ResponsesAgentConfigInput> & { backendGuardrailsEnabled?: boolean } = {}): ResponsesAgentConfigInput & { backendGuardrailsEnabled: boolean } {
   return {
@@ -40,7 +40,7 @@ function config(overrides: Partial<ModelConfigInput> = {}): ModelConfigInput {
     maxOutputTokens: 4_096,
     unreadableReviewThreshold: 2,
     largeQuestionWorkflow: "staged",
-    teacherReasoningEffort: "disabled",
+    teacherReasoningEffort: "low",
     reviewReasoningEffort: "low",
     responsesAgent: responsesAgent(),
     supportsJsonSchema: false,
@@ -151,6 +151,257 @@ describe("model configuration persistence", () => {
       expect(encryptedFile).not.toContain("sk-primary-secret-123456");
       expect(encryptedFile).not.toContain("sk-agent-secret-123456");
       expect(encryptedFile).not.toContain("sk-verifier-secret-123456");
+    });
+  });
+
+  it("normalizes customEndpoints, masks their keys in PublicModelConfig, retains omitted keys by id, and persists customEndpointId", async () => {
+    await withConfig(async (store) => {
+      const initial = await store.saveModelConfig(config({
+        customEndpoints: [
+          {
+            id: "  gemini-official  ",
+            name: "  Google Gemini 官方  ",
+            baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai///",
+            apiKey: "AIzaSy-secret-gemini-key-9876"
+          },
+          {
+            id: "local-gateway",
+            name: "本地代理网关",
+            baseUrl: "http://127.0.0.1:8317/v1/"
+          }
+        ],
+        modelRoutes: {
+          nextgen_blind_perception: {
+            endpoint: "teacher",
+            customEndpointId: "  gemini-official  ",
+            model: "gemini-2.5-pro"
+          },
+          nextgen_rubric_judge: {
+            endpoint: "teacher",
+            customEndpointId: "   ",
+            model: "deepseek-chat"
+          }
+        }
+      }));
+
+      expect(initial.customEndpoints).toHaveLength(2);
+      expect(initial.customEndpoints?.[0]).toEqual({
+        id: "gemini-official",
+        name: "Google Gemini 官方",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+        apiKeyMasked: expect.any(String),
+        hasApiKey: true
+      });
+      expect(initial.customEndpoints?.[0]?.apiKeyMasked).not.toContain("AIzaSy-secret-gemini-key-9876");
+      expect(initial.customEndpoints?.[0]).not.toHaveProperty("apiKey");
+      expect(initial.customEndpoints?.[1]).toEqual({
+        id: "local-gateway",
+        name: "本地代理网关",
+        baseUrl: "http://127.0.0.1:8317/v1",
+        apiKeyMasked: "",
+        hasApiKey: false
+      });
+      expect(initial.modelRoutes?.nextgen_blind_perception?.customEndpointId).toBe("gemini-official");
+      expect(initial.modelRoutes?.nextgen_rubric_judge?.customEndpointId).toBeUndefined();
+
+      // Update name/URL with blank apiKey -> must retain existing secret by id; add a new channel; remove local-gateway
+      const updated = await store.saveModelConfig(config({
+        apiKey: "",
+        reviewApiKey: "",
+        customEndpoints: [
+          {
+            id: "gemini-official",
+            name: "Google Gemini 直连",
+            baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/",
+            apiKey: ""
+          },
+          {
+            id: "deepseek-official",
+            name: "DeepSeek 官方",
+            baseUrl: "https://api.deepseek.com/v1/",
+            apiKey: "sk-deepseek-secret-654321"
+          }
+        ]
+      }));
+
+      expect(updated.customEndpoints).toHaveLength(2);
+      expect(updated.customEndpoints?.[0]?.hasApiKey).toBe(true);
+      expect(updated.customEndpoints?.[1]?.hasApiKey).toBe(true);
+
+      const active = await store.readModelConfig();
+      expect(active?.customEndpoints).toEqual([
+        {
+          id: "gemini-official",
+          name: "Google Gemini 直连",
+          baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+          apiKey: "AIzaSy-secret-gemini-key-9876"
+        },
+        {
+          id: "deepseek-official",
+          name: "DeepSeek 官方",
+          baseUrl: "https://api.deepseek.com/v1",
+          apiKey: "sk-deepseek-secret-654321"
+        }
+      ]);
+
+      const encryptedFile = await readFile(path.join(temporaryDirectory!, "model-config.enc.json"), "utf8");
+      expect(encryptedFile).not.toContain("AIzaSy-secret-gemini-key-9876");
+      expect(encryptedFile).not.toContain("sk-deepseek-secret-654321");
+    });
+  });
+
+  it("atomically promotes a custom endpoint to primary and archives the displaced primary without key loss", async () => {
+    await withConfig(async (store) => {
+      await store.saveModelConfig(config({
+        name: "OpenCode Go",
+        baseUrl: "https://opencode.ai/zen/go/v1",
+        apiKey: "oc_sk_secret_primary_0001",
+        visionModel: "deepseek-v4.1-flash",
+        textModel: "deepseek-v4.1-flash",
+        customEndpoints: [
+          {
+            id: "ep-gemini",
+            name: "Google Gemini 官方",
+            baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+            apiKey: "AQ.secret_gemini_9999",
+            defaultModel: "gemini-4-hydrogen"
+          }
+        ],
+        modelRoutes: {
+          nextgen_blind_perception: {
+            endpoint: "teacher",
+            customEndpointId: "ep-gemini",
+            model: ""
+          }
+        }
+      }));
+
+      const switched = await store.activateCustomEndpoint("ep-gemini");
+      expect(switched.name).toBe("Google Gemini 官方");
+      expect(switched.baseUrl).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
+      expect(switched.visionModel).toBe("gemini-4-hydrogen");
+      expect(switched.textModel).toBe("gemini-4-hydrogen");
+      expect(switched.hasApiKey).toBe(true);
+      expect(switched.customEndpoints).toHaveLength(1);
+      expect(switched.customEndpoints?.[0]).toMatchObject({
+        name: "OpenCode Go",
+        baseUrl: "https://opencode.ai/zen/go/v1",
+        defaultModel: "deepseek-v4.1-flash",
+        hasApiKey: true
+      });
+      expect(switched.modelRoutes?.nextgen_blind_perception?.customEndpointId).toBeUndefined();
+
+      const decrypted = await store.readModelConfig();
+      expect(decrypted?.apiKey).toBe("AQ.secret_gemini_9999");
+      expect(decrypted?.customEndpoints?.[0]?.apiKey).toBe("oc_sk_secret_primary_0001");
+    });
+  });
+
+  it("permits keyless agy-cli://local configs in requireModelConfig and marks them ready in PublicModelConfig", async () => {
+    await withConfig(async (store) => {
+      const savedPrimary = await store.saveModelConfig(config({
+        name: "AGY CLI 本地常驻 (Neon)",
+        baseUrl: AGY_CLI_BASE_URL,
+        apiKey: "",
+        visionModel: "gemini-4-neon-low",
+        textModel: "gemini-4-neon-low",
+        reviewBaseUrl: AGY_CLI_BASE_URL,
+        reviewApiKey: "",
+        responsesAgent: undefined,
+        customEndpoints: [
+          {
+            id: "ep-agy",
+            name: "AGY CLI 备用槽位",
+            baseUrl: "agy-cli://acp",
+            defaultModel: "gemini-4-neon-medium"
+          }
+        ]
+      }));
+
+      expect(savedPrimary.hasApiKey).toBe(true);
+      expect(savedPrimary.apiKeyMasked).toBe("本地 AGY 常驻免密");
+      expect(savedPrimary.hasReviewApiKey).toBe(true);
+      expect(savedPrimary.reviewApiKeyMasked).toBe("本地 AGY 常驻免密");
+      expect(savedPrimary.customEndpoints?.[0]).toMatchObject({
+        id: "ep-agy",
+        baseUrl: "agy-cli://acp",
+        hasApiKey: true,
+        apiKeyMasked: "本地 AGY 常驻免密"
+      });
+
+      const required = await store.requireModelConfig();
+      expect(required.baseUrl).toBe(AGY_CLI_BASE_URL);
+      expect(required.apiKey).toBe("");
+    });
+  });
+
+  it("defaults nextgenBlindPerceptionEnabled to true and persists false when disabled", async () => {
+    await withConfig(async (store) => {
+      const defaultSaved = await store.saveModelConfig(config({ gradingWorkflowVersion: "nextgen" }));
+      expect(defaultSaved.nextgenBlindPerceptionEnabled).toBe(true);
+      expect((await store.readModelConfig())?.nextgenBlindPerceptionEnabled).toBe(true);
+
+      const directSaved = await store.saveModelConfig(config({
+        gradingWorkflowVersion: "nextgen",
+        nextgenBlindPerceptionEnabled: false
+      }));
+      expect(directSaved.nextgenBlindPerceptionEnabled).toBe(false);
+      expect((await store.readModelConfig())?.nextgenBlindPerceptionEnabled).toBe(false);
+    });
+  });
+
+  it("normalizes legacy reasoning effort values to low/medium/high", async () => {
+    await withConfig(async (store) => {
+      const legacySaved = await store.saveModelConfig({
+        ...config(),
+        teacherReasoningEffort: "disabled" as unknown as ModelConfigInput["teacherReasoningEffort"],
+        reviewReasoningEffort: "ultra" as unknown as ModelConfigInput["reviewReasoningEffort"],
+        modelRoutes: {
+          nextgen_blind_perception: {
+            endpoint: "teacher",
+            model: "",
+            reasoningEffort: "off" as unknown as ModelConfigInput["teacherReasoningEffort"]
+          },
+          nextgen_conflict_arbiter: {
+            endpoint: "teacher",
+            model: "",
+            reasoningEffort: "xhigh" as unknown as ModelConfigInput["teacherReasoningEffort"]
+          }
+        }
+      });
+
+      expect(legacySaved.teacherReasoningEffort).toBe("low");
+      expect(legacySaved.reviewReasoningEffort).toBe("high");
+      expect(legacySaved.modelRoutes?.nextgen_blind_perception?.reasoningEffort).toBe("low");
+      expect(legacySaved.modelRoutes?.nextgen_conflict_arbiter?.reasoningEffort).toBe("high");
+    });
+  });
+
+  it("refuses to overwrite an invalid master.key and validates concurrency/retry/token numeric bounds", async () => {
+    await withConfig(async (store) => {
+      const saved = await store.saveModelConfig(config({
+        maxConcurrency: Number.NaN,
+        maxRetries: -5,
+        maxOutputTokens: 0
+      }));
+      expect(saved.maxConcurrency).toBe(2);
+      expect(saved.maxRetries).toBe(1);
+      expect(saved.maxOutputTokens).toBe(4_096);
+
+      // Concurrent saves are serialized cleanly with no leftover .tmp files.
+      await Promise.all([
+        store.saveModelConfig(config({ name: "并发配置 A", maxConcurrency: 3 })),
+        store.saveModelConfig(config({ name: "并发配置 B", maxConcurrency: 4 }))
+      ]);
+      const files = await readdir(temporaryDirectory!);
+      expect(files.some((name) => name.endsWith(".tmp"))).toBe(false);
+
+      // Corrupt master.key length: must reject without overwriting existing key file.
+      const keyFile = path.join(temporaryDirectory!, "master.key");
+      const corruptedKey = Buffer.from("short-key").toString("base64");
+      await writeFile(keyFile, corruptedKey, "utf8");
+      await expect(store.readModelConfig()).rejects.toThrow("主密钥文件长度无效");
+      expect(await readFile(keyFile, "utf8")).toBe(corruptedKey);
     });
   });
 });

@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { JsonFileCache } from "./jsonFileCache.js";
+import { atomicRenameWithRetry, getActiveDirectoryWatcherCountForTests, JsonFileCache } from "./jsonFileCache.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const module = await original<typeof import("node:fs/promises")>();
-  return { ...module, readFile: vi.fn(module.readFile) };
+  return { ...module, readFile: vi.fn(module.readFile), rename: vi.fn(module.rename) };
 });
 
 describe("history JSON snapshot cache", () => {
@@ -68,5 +68,56 @@ describe("history JSON snapshot cache", () => {
     await expect(cache.read()).rejects.toThrow();
     await fs.writeFile(file, '{"count":2}');
     expect((await cache.read()).value.count).toBe(2);
+    cache.close();
+  });
+
+  it("allows recovery write() even if an in-flight read() fails", async () => {
+    await fs.writeFile(file, "{broken");
+    const cache = new JsonFileCache(file, () => ({ count: 0 }), decoder());
+    const failedRead = cache.read();
+    const writePromise = cache.write({ count: 9 });
+    await expect(failedRead).rejects.toThrow();
+    await expect(writePromise).resolves.toBeUndefined();
+    expect((await cache.read()).value.count).toBe(9);
+    cache.close();
+  });
+
+  it("shares a single directory FSWatcher across many files and closes it when all caches close", async () => {
+    const caches: Array<JsonFileCache<{ count: number }>> = [];
+    for (let i = 0; i < 20; i += 1) {
+      const target = path.join(directory, `shard-${i}.json`);
+      await fs.writeFile(target, JSON.stringify({ count: i }));
+      const cache = new JsonFileCache(target, () => ({ count: 0 }), decoder());
+      caches.push(cache);
+      await cache.read();
+    }
+    expect(getActiveDirectoryWatcherCountForTests(directory)).toBe(1);
+    for (const cache of caches) cache.close();
+    expect(getActiveDirectoryWatcherCountForTests(directory)).toBe(0);
+  });
+
+  it("retries atomicRenameWithRetry on transient EBUSY/EPERM errors with exponential backoff", async () => {
+    const src = path.join(directory, "src.tmp");
+    const dst = path.join(directory, "dst.json");
+    await fs.writeFile(src, '{"ok":true}');
+    const actualFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const renameMock = vi.mocked(fs.rename);
+    let attempts = 0;
+    renameMock.mockImplementation(async (from, to) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        const err = new Error("busy") as NodeJS.ErrnoException;
+        err.code = attempts === 1 ? "EBUSY" : "EPERM";
+        throw err;
+      }
+      return actualFs.rename(from, to);
+    });
+    try {
+      await atomicRenameWithRetry(src, dst, 6);
+      expect(attempts).toBe(3);
+      expect(await fs.readFile(dst, "utf8")).toBe('{"ok":true}');
+    } finally {
+      renameMock.mockImplementation(actualFs.rename);
+    }
   });
 });
