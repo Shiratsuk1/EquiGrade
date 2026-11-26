@@ -11,6 +11,10 @@ const MODEL_STEP_LABELS: Record<string, string> = {
   rubric_structure_vision: "评分标准识别",
   rubric_structure_text: "评分标准识别",
   rubric_refinement: "评分标准完善",
+  cohort_learning_analytics: "批次学情教研生成",
+  nextgen_blind_perception: "NextGen 零先验盲读",
+  nextgen_rubric_judge: "NextGen 双视野判分",
+  nextgen_conflict_arbiter: "NextGen 深度冲突仲裁",
   large_question_answer_triage: "大题答案核验",
   large_question_responses_agent: "大题视觉批改",
   large_question_visual_review: "整页视觉复核",
@@ -36,10 +40,14 @@ const LOG_DETAIL_LABELS: Record<string, string> = {
   model: "模型",
   routeKey: "链路",
   gradingMode: "批改模式",
+  gradingWorkflowVersion: "引擎代际",
   largeQuestionWorkflow: "大题流程",
   imageCount: "图片",
   questionImages: "题目图",
   referenceImages: "参考图",
+  figureImages: "题图",
+  extractedFigures: "提取题图",
+  imageStorageKind: "素材模式",
   studentImages: "答卷图",
   cropImageCount: "局部图",
   blockCount: "区块",
@@ -436,6 +444,7 @@ function TechnicalDetails({ details }: { details: ModelCallLogDetails }) {
       <div className="model-call-payload"><strong>User Prompt</strong><pre>{details.request.userPrompt}</pre></div>
     </div>
     <div className="model-call-payload"><strong>模型原始 HTTP 返回</strong><pre>{response?.raw || "请求未收到 HTTP 响应。"}</pre></div>
+    {response?.reasoningContent && <div className="model-call-payload"><strong>提取出的思考链（Reasoning CoT）</strong><pre>{response.reasoningContent}</pre></div>}
     {response?.content && <div className="model-call-payload"><strong>提取出的模型正文</strong><pre>{response.content}</pre></div>}
   </details>;
 }

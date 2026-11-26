@@ -63,10 +63,10 @@ function normalizeRootNotation(value: string): string {
       continue;
     }
 
-    // Support a bare single-token radicand (`sqrt x`, `√x`) without
+    // Support a bare single-token radicand (`sqrt x`, `√v_0`, `√v_{0}`) without
     // consuming the following equation operator or punctuation.
-    const atom = value[cursor]?.match(/[A-Za-z0-9](?:[_^][A-Za-z0-9]+)?/);
-    if (atom && atom.index === 0) {
+    const atom = value.slice(cursor).match(/^[A-Za-z0-9](?:[_^](?:\{[^}]+\}|[A-Za-z0-9]+))?/);
+    if (atom) {
       output += `\\sqrt${optionalIndex}{${atom[0]}}`;
       index = cursor + atom[0].length;
       continue;
@@ -194,9 +194,20 @@ export function normalizeLatex(value: string): string {
     .replace(/◻/g, "\\square");
 }
 
+const FORMULA_HTML_CACHE_LIMIT = 512;
+const formulaHtmlCache = new Map<string, string | null>();
+
 export function renderFormulaHtml(value: string, displayMode = false): string | null {
+  const cacheKey = `${displayMode ? "1" : "0"}\u0000${value}`;
+  if (formulaHtmlCache.has(cacheKey)) {
+    const cached = formulaHtmlCache.get(cacheKey)!;
+    formulaHtmlCache.delete(cacheKey);
+    formulaHtmlCache.set(cacheKey, cached);
+    return cached;
+  }
+  let rendered: string | null;
   try {
-    return katex.renderToString(normalizeLatex(value), {
+    rendered = katex.renderToString(normalizeLatex(value), {
       displayMode,
       throwOnError: true,
       strict: "ignore",
@@ -204,12 +215,51 @@ export function renderFormulaHtml(value: string, displayMode = false): string | 
       output: "htmlAndMathml"
     });
   } catch {
-    return null;
+    rendered = null;
   }
+  formulaHtmlCache.set(cacheKey, rendered);
+  if (formulaHtmlCache.size > FORMULA_HTML_CACHE_LIMIT) {
+    const oldestKey = formulaHtmlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      formulaHtmlCache.delete(oldestKey);
+    }
+  }
+  return rendered;
+}
+
+function unwrapLatexUnitWrapper(rawUnit: string): string {
+  let current = decodeSafeLatexTokens(rawUnit).trim().replace(/^\$+|\$+$/g, "").trim();
+  for (let pass = 0; pass < 4; pass += 1) {
+    const cmdPrefix = /^\\(?:mathrm|text(?:rm|bf|sf|it|tt|normal)?|rm)\s*/.exec(current);
+    if (cmdPrefix) {
+      const rest = current.slice(cmdPrefix[0].length).trim();
+      if (rest.startsWith("{")) {
+        const group = readBalancedGroup(rest, 0, "{", "}");
+        if (group && group.end === rest.length) {
+          current = group.content.trim();
+          continue;
+        }
+      } else if (cmdPrefix[0].startsWith("\\rm") && rest) {
+        current = rest;
+        continue;
+      }
+    }
+    if (current.startsWith("{")) {
+      const group = readBalancedGroup(current, 0, "{", "}");
+      if (group && group.end === current.length) {
+        current = group.content.trim();
+        continue;
+      }
+    }
+    break;
+  }
+  return current;
 }
 
 export function formulaWithUnit(expression: string, unit?: string): string {
   if (!unit) return expression;
+  const cleanUnit = unwrapLatexUnitWrapper(unit);
+  if (!cleanUnit) return expression;
   const canonicalizeUnit = (value: string) => decodeSafeLatexTokens(value)
     .replaceAll("²", "^2")
     .replaceAll("³", "^3")
@@ -233,8 +283,47 @@ export function formulaWithUnit(expression: string, unit?: string): string {
     .replaceAll("^", "")
     .replaceAll("_", "")
     .replaceAll("\\", "");
-  const canonicalUnit = canonicalizeUnit(unit);
+  const canonicalUnit = canonicalizeUnit(cleanUnit);
   if (canonicalUnit && canonicalizeUnit(expression).endsWith(canonicalUnit)) return expression;
-  const safeUnit = unit.replace(/([{}\\])/g, "\\$1");
+  const safeUnit = cleanUnit.replace(/([%#&])/g, "\\$1");
   return `${expression}\\;\\mathrm{${safeUnit}}`;
+}
+
+const INLINE_GREEK_NAMES: Record<string, string> = {
+  alpha: "\\alpha",
+  beta: "\\beta",
+  gamma: "\\gamma",
+  delta: "\\delta",
+  Delta: "\\Delta",
+  theta: "\\theta",
+  lambda: "\\lambda",
+  mu: "\\mu",
+  omega: "\\omega",
+  Omega: "\\Omega",
+  phi: "\\phi",
+  rho: "\\rho",
+  sigma: "\\sigma",
+  tau: "\\tau"
+};
+
+/**
+ * 将中文标题中裸露的单字母物理量下标（如 `弹簧原长l_0`、`初速度v_0`）与希腊字母英文名（如 `圆心角theta`）
+ * 包装为行内 `$...$` 公式，供 `<MathText />` 渲染出标准物理排版，同时绝不误伤内部标识符。
+ */
+export function prettifyInlinePhysicsLabel(value: string): string {
+  const text = decodeSafeLatexTokens(value || "").trim();
+  if (!text || text.includes("$") || text.includes("\\(")) return text;
+  let formatted = text.replace(
+    /(?<![A-Za-z0-9_\\])([A-Za-z])_(\{[A-Za-z0-9+-]+\}|[A-Za-z0-9])(?![A-Za-z0-9_])/g,
+    (_, base: string, sub: string) => `$${base}_${sub}$`
+  );
+  formatted = formatted.replace(
+    /(?<![A-Za-z\\])(alpha|beta|gamma|delta|Delta|theta|lambda|mu|omega|Omega|phi|rho|sigma|tau)(?:_(\{[A-Za-z0-9+-]+\}|[A-Za-z0-9]))?(?![A-Za-z])/g,
+    (full, greek: string, sub?: string) => {
+      const mapped = INLINE_GREEK_NAMES[greek];
+      if (!mapped) return full;
+      return sub ? `$${mapped}_${sub}$` : `$${mapped}$`;
+    }
+  );
+  return formatted;
 }

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ShieldCheck } from "lucide-react";
+import { ChevronDown, KeyRound, Plus, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { ACTIVE_MODEL_ROUTE_DEFINITIONS } from "../shared/modelRouting";
 import { getBuiltInSystemPrompt, getBuiltInSystemPromptVariants } from "../shared/modelPrompts";
 import {
+  AGY_CLI_BASE_URL,
   DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
   DEFAULT_RESPONSES_AGENT_MAX_REGIONS,
   DEFAULT_RESPONSES_AGENT_REASONING_EFFORT,
@@ -17,12 +18,15 @@ import type {
   ModelRouteConfig,
   ModelRouteKey,
   ModelSystemPromptMode,
+  NamedModelEndpointInput,
+  PublicNamedModelEndpoint,
   ResponsesAgentConfigInput,
   TeacherReasoningEffort
 } from "../shared/types";
 
 type SettingsVariant = "web" | "desktop";
 type UpdateModelConfig = <K extends keyof ModelConfigInput>(key: K, value: ModelConfigInput[K]) => void;
+type FormCustomEndpoint = NamedModelEndpointInput & Partial<Pick<PublicNamedModelEndpoint, "apiKeyMasked" | "hasApiKey">>;
 /**
  * The guardrail flag is optional here so this settings panel stays compatible
  * with configs written by older clients while the shared contract rolls out.
@@ -31,13 +35,9 @@ type UpdateModelConfig = <K extends keyof ModelConfigInput>(key: K, value: Model
 type ResponsesAgentFormConfig = ResponsesAgentConfigInput & { backendGuardrailsEnabled?: boolean };
 
 const reasoningLabels: Record<TeacherReasoningEffort, string> = {
-  disabled: "不发送 reasoning_effort",
-  low: "low",
-  medium: "medium",
-  high: "high",
-  xhigh: "xhigh",
-  max: "max",
-  ultra: "ultra"
+  low: "低（low）",
+  medium: "中（medium）",
+  high: "高（high）"
 };
 
 const endpointLabels: Record<ModelRouteConfig["endpoint"], string> = {
@@ -58,9 +58,21 @@ const MODEL_ROUTE_GROUPS: ReadonlyArray<{
 }> = [
   {
     key: "rubric",
-    label: "评分标准",
-    description: "生成和完善当前题目的评分标准",
+    label: "评分标准结构化与校准",
+    description: "生成和完善当前题目的评分标准与采分细则",
     routeKeys: ["rubric_structure_vision", "rubric_structure_text", "rubric_refinement"]
+  },
+  {
+    key: "post-grading-analytics",
+    label: "学情讲评与逐卷聚类（一键端到端流水线）",
+    description: "批改完成后按环节指定不同渠道与模型：先逐卷标注并归纳典型错因聚类，再生成卷面证据讲评与当堂微练",
+    routeKeys: ["history_answer_annotation", "history_annotation_synthesis", "cohort_learning_analytics"]
+  },
+  {
+    key: "nextgen",
+    label: "新一代零先验分层引擎（大题 / 小题统一底座）",
+    description: "首轮无参考答案卷面墨迹识别 → 高清放大特写与公式代值预检 → 双视野细则判分 → 涂改争议复查",
+    routeKeys: ["nextgen_blind_perception", "nextgen_rubric_judge", "nextgen_conflict_arbiter"]
   },
   {
     key: "large-question",
@@ -71,7 +83,7 @@ const MODEL_ROUTE_GROUPS: ReadonlyArray<{
   {
     key: "small-question",
     label: "小题批改（切片双路核验）",
-    description: "原生分空定位后，盲审 A 与挑刺 B 双路并发核验，初检分歧按需终审",
+    description: "原生分空定位后，独立双路并发核验，初检分歧按需深度复查",
     routeKeys: [
       "small_question_blank_layout",
       "small_question_blind_transcription",
@@ -84,15 +96,21 @@ const MODEL_ROUTE_GROUPS: ReadonlyArray<{
 const routeTriggerLabels: Partial<Record<ModelRouteKey, string>> = {
   rubric_structure_vision: "有题目或参考答案图片时",
   rubric_structure_text: "题目和参考答案均为文字时",
-  rubric_refinement: "教师提交完善要求时",
+  rubric_refinement: "教师提交完善或样卷校准时",
+  history_answer_annotation: "一键讲评阶段 1 · 增量逐卷标注（空白卷本地自动跳过）",
+  history_annotation_synthesis: "一键讲评阶段 2 · 全班典型错因聚类与跨问追踪",
+  cohort_learning_analytics: "一键讲评阶段 3 · 输出卷面证据讲评、板书对照与微练",
+  nextgen_blind_perception: "第一阶段必经 · 无参考答案墨迹清点 · 默认低思考",
+  nextgen_rubric_judge: "第二阶段判分 · 高清特写与细则核对 · 默认低思考",
+  nextgen_conflict_arbiter: "涂改重叠或字形存疑时按需启动 · 默认高思考",
   large_question_layout_detection: "选用模型原生定位时，第一阶段必经",
   large_question_answer_triage: "稳定大题批改首轮，必经",
-  large_question_visual_review: "稳定链路首轮判错、判空或不确定时，按需",
-  large_question_point_review: "稳定链路首轮判错、判空或不确定的小问，按需",
+  large_question_visual_review: "首轮判错、判空或不确定时，按需",
+  large_question_point_review: "首轮未满分且已动笔的小问，按需",
   small_question_blank_layout: "小题整卷初检与定位，第一阶段必经",
-  small_question_blind_transcription: "存疑小空切片盲审转录，不知参考答案，按需",
-  small_question_skeptic_assessment: "存疑小空切片挑刺审查，对照参考答案，按需",
-  small_question_escalated_review: "初检分歧或疑点时，拉满思考预算终审，按需"
+  small_question_blind_transcription: "存疑小空独立转录（不知参考答案），按需",
+  small_question_skeptic_assessment: "存疑小空对照参考答案核查，按需",
+  small_question_escalated_review: "双路核验存在分歧时深度复查，按需"
 };
 
 function routeFallback(_form: ModelConfigInput, key: ModelRouteKey): ModelRouteConfig {
@@ -116,7 +134,7 @@ function routeValue(form: ModelConfigInput, key: ModelRouteKey): ModelRouteConfi
 
 function defaultReasoning(form: ModelConfigInput, endpoint: ModelRouteConfig["endpoint"]): TeacherReasoningEffort {
   const configured = endpoint === "review" ? form.reviewReasoningEffort : form.teacherReasoningEffort;
-  return configured ?? (endpoint === "review" ? "low" : "disabled");
+  return configured ?? "low";
 }
 
 function modelPlaceholder(modelField: "visionModel" | "textModel" | "reviewModel", form: ModelConfigInput): string {
@@ -181,10 +199,10 @@ export function ResponsesAgentSettings({ form, update, variant }: { form: ModelC
       <label className="wide"><span>Responses API Base URL</span><input value={agent.baseUrl} onChange={(event) => setAgent({ baseUrl: event.target.value })} placeholder="https://api.openai.com/v1" /></label>
       <label className="wide"><span>独立 Responses API Key</span><input type="password" value={agent.apiKey ?? ""} onChange={(event) => setAgent({ apiKey: event.target.value })} placeholder="填写 Agent 专用密钥；留空保留已保存密钥" /></label>
       <label><span>Agent 模型</span><input value={agent.model} onChange={(event) => setAgent({ model: event.target.value })} placeholder="支持视觉和 Responses API 的模型" /></label>
-      <label><span>推理强度</span><select value={agent.reasoningEffort ?? "disabled"} onChange={(event) => setAgent({ reasoningEffort: event.target.value as ResponsesAgentConfigInput["reasoningEffort"] })}>
-        {TEACHER_REASONING_EFFORTS.map((effort) => <option value={effort} key={effort}>{effort === "disabled" ? "不发送 reasoning_effort" : effort}</option>)}
+      <label><span>推理强度</span><select value={agent.reasoningEffort ?? "low"} onChange={(event) => setAgent({ reasoningEffort: event.target.value as ResponsesAgentConfigInput["reasoningEffort"] })}>
+        {TEACHER_REASONING_EFFORTS.map((effort) => <option value={effort} key={effort}>{effort}</option>)}
       </select></label>
-      <label><span>单轮超时（毫秒）</span><input type="number" min={1000} max={300000} value={agent.timeoutMs} onChange={(event) => setAgent({ timeoutMs: Number(event.target.value) })} /></label>
+      <label><span title="等待第一段推理、正文或工具调用参数的时限。">首段等待时限（毫秒）</span><input type="number" min={1000} max={300000} value={agent.timeoutMs} onChange={(event) => setAgent({ timeoutMs: Number(event.target.value) })} /></label>
       <label><span>最大输出 Token</span><input type="number" min={256} max={65536} value={agent.maxOutputTokens} onChange={(event) => setAgent({ maxOutputTokens: Number(event.target.value) })} /></label>
     </div>
     <div className="responses-agent-budget">
@@ -207,7 +225,7 @@ export function ResponsesAgentSettings({ form, update, variant }: { form: ModelC
         <label className="wide"><span>独立审验 API Key</span><input type="password" value={agent.verifierApiKey ?? ""} onChange={(event) => setAgent({ verifierApiKey: event.target.value })} placeholder="填写独立审验密钥；留空保留已保存密钥" /></label>
         <label><span>独立审验模型</span><input value={agent.verifierModel ?? ""} onChange={(event) => setAgent({ verifierModel: event.target.value })} placeholder="留空则使用 Agent 模型" /></label>
         <label><span>独立审验推理强度</span><select value={agent.verifierReasoningEffort ?? "low"} onChange={(event) => setAgent({ verifierReasoningEffort: event.target.value as ResponsesAgentConfigInput["verifierReasoningEffort"] })}>
-          {TEACHER_REASONING_EFFORTS.map((effort) => <option value={effort} key={effort}>{effort === "disabled" ? "不发送 reasoning_effort" : effort}</option>)}
+          {TEACHER_REASONING_EFFORTS.map((effort) => <option value={effort} key={effort}>{effort}</option>)}
         </select></label>
         <small className="responses-agent-verifier-note">独立审验只能提出 agree / conflict / uncertain，不会直接改变教师模型分数；冲突仍由后端计分和人工复核规则处理。</small>
       </div>}
@@ -309,13 +327,283 @@ export function StagedLayoutEngineSettings({ form, update }: { form: ModelConfig
   </div>;
 }
 
+function generateCustomEndpointId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `ep-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `ep-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function CustomEndpointPoolCard({
+  form,
+  update,
+  variant
+}: {
+  form: ModelConfigInput;
+  update: UpdateModelConfig;
+  variant: SettingsVariant;
+}) {
+  const endpoints = (form.customEndpoints ?? []) as FormCustomEndpoint[];
+  const canAddMore = endpoints.length < 20;
+
+  const countBoundRoutes = (endpointId: string): number => {
+    const routes = form.modelRoutes ?? {};
+    let count = 0;
+    for (const definition of ACTIVE_MODEL_ROUTE_DEFINITIONS) {
+      if (routes[definition.key]?.customEndpointId?.trim() === endpointId) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+
+  const addEndpoint = () => {
+    if (!canAddMore) return;
+    const next: FormCustomEndpoint[] = [
+      ...endpoints,
+      {
+        id: generateCustomEndpointId(),
+        name: "",
+        baseUrl: "",
+        apiKey: ""
+      }
+    ];
+    update("customEndpoints", next);
+  };
+
+  const addAgyCliEndpoint = () => {
+    if (!canAddMore) return;
+    const next: FormCustomEndpoint[] = [
+      ...endpoints,
+      {
+        id: generateCustomEndpointId(),
+        name: "AGY CLI 本地常驻 (Neon)",
+        baseUrl: AGY_CLI_BASE_URL,
+        defaultModel: "gemini-4-neon-low",
+        apiKey: ""
+      }
+    ];
+    update("customEndpoints", next);
+  };
+
+  const patchEndpoint = (id: string, patch: Partial<FormCustomEndpoint>) => {
+    const next = endpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep));
+    update("customEndpoints", next);
+  };
+
+  const removeEndpoint = (id: string) => {
+    const nextEndpoints = endpoints.filter((ep) => ep.id !== id);
+    update("customEndpoints", nextEndpoints);
+
+    if (form.modelRoutes) {
+      let changed = false;
+      const nextRoutes = { ...form.modelRoutes };
+      for (const [routeKey, route] of Object.entries(nextRoutes) as Array<[ModelRouteKey, ModelRouteConfig | undefined]>) {
+        if (route?.customEndpointId?.trim() === id) {
+          nextRoutes[routeKey] = {
+            ...route,
+            endpoint: "teacher",
+            customEndpointId: undefined
+          };
+          changed = true;
+        }
+      }
+      if (changed) {
+        update("modelRoutes", nextRoutes);
+      }
+    }
+  };
+
+  const fieldGridClass = variant === "desktop" ? "desktop-form-grid" : "model-route-fields model-route-basic-fields";
+
+  return (
+    <div className="staged-layout-engine-card" style={{ margin: variant === "desktop" ? "0" : "14px 0" }}>
+      <div
+        className="staged-layout-engine-header"
+        style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}
+      >
+        <div className="staged-layout-engine-title">
+          <strong style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <Server size={15} />
+            扩展 API 渠道池（多模型服务商混搭）
+          </strong>
+          <small>
+            可添加多家兼容服务商（如 Google Gemini 官方、DeepSeek 官方、本地代理），在下方步骤路由中按环节自由指派最擅长的模型渠道
+          </small>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", flexShrink: 0 }}>
+          <button
+            type="button"
+            className={variant === "desktop" ? "desktop-secondary-action" : "model-route-reset-prompt"}
+            style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
+            disabled={!canAddMore}
+            onClick={addAgyCliEndpoint}
+          >
+            <Plus size={14} />
+            添加 AGY CLI (Neon)
+          </button>
+          <button
+            type="button"
+            className={variant === "desktop" ? "desktop-secondary-action" : "model-route-reset-prompt"}
+            style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}
+            disabled={!canAddMore}
+            onClick={addEndpoint}
+          >
+            <Plus size={14} />
+            添加 API 渠道
+          </button>
+        </div>
+      </div>
+
+      {endpoints.length === 0 ? (
+        <div
+          style={{
+            marginTop: "10px",
+            padding: "10px 12px",
+            borderRadius: "8px",
+            border: "1px dashed #cbd5e1",
+            background: "#f8fafc",
+            color: "#475569",
+            fontSize: "12px",
+            lineHeight: 1.55
+          }}
+        >
+          当前未添加扩展 API 渠道，所有步骤默认走上方「教师 API」或「审验 API」。如需跨服务商混搭（例如卷面识别走 Google Gemini 官方、学情教研走 DeepSeek），请点击右上角「添加 API 渠道」。
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" }}>
+          {endpoints.map((ep, index) => {
+            const boundCount = countBoundRoutes(ep.id);
+            const keyPlaceholder = ep.hasApiKey
+              ? (ep.apiKeyMasked ? `已保存密钥 ${ep.apiKeyMasked}（留空不覆盖）` : "已保存密钥（留空不覆盖）")
+              : "输入该渠道 API Key（本地无密代理可留空）";
+            return (
+              <article
+                className="model-route-card"
+                key={ep.id}
+                style={{ padding: "12px", background: "#ffffff" }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "8px",
+                    marginBottom: "8px"
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "12px" }}>
+                      {ep.name.trim() || `扩展渠道 ${index + 1}`}
+                    </strong>
+                    <span
+                      style={{
+                        padding: "1px 7px",
+                        borderRadius: "999px",
+                        fontSize: "11px",
+                        background: boundCount > 0 ? "#ecfdf5" : "#f1f5f9",
+                        color: boundCount > 0 ? "#047857" : "#64748b",
+                        border: `1px solid ${boundCount > 0 ? "#a7f3d0" : "#e2e8f0"}`
+                      }}
+                    >
+                      {boundCount > 0 ? `已绑定 ${boundCount} 个步骤` : "暂未绑定步骤"}
+                    </span>
+                    {ep.hasApiKey && (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "3px",
+                          fontSize: "11px",
+                          color: "#0f766e"
+                        }}
+                      >
+                        <KeyRound size={11} />
+                        密钥已加密保存
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="model-route-reset-prompt"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      padding: "2px 8px",
+                      fontSize: "11px",
+                      height: "auto",
+                      color: "#b91c1c"
+                    }}
+                    title="删除该扩展 API 渠道，并将已绑定步骤恢复为教师 API"
+                    onClick={() => removeEndpoint(ep.id)}
+                  >
+                    <Trash2 size={12} />
+                    删除渠道
+                  </button>
+                </div>
+
+                <div className={fieldGridClass} style={{ marginTop: "4px" }}>
+                  <label>
+                    <span>渠道名称</span>
+                    <input
+                      value={ep.name}
+                      maxLength={120}
+                      onChange={(event) => patchEndpoint(ep.id, { name: event.target.value })}
+                      placeholder="如：Google Gemini 官方 / 本地代理"
+                    />
+                  </label>
+                  <label>
+                    <span>Base URL</span>
+                    <input
+                      value={ep.baseUrl}
+                      onChange={(event) => patchEndpoint(ep.id, { baseUrl: event.target.value })}
+                      placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
+                    />
+                  </label>
+                  <label className="wide" style={{ gridColumn: "1 / -1" }}>
+                    <span>API Key</span>
+                    <input
+                      type="password"
+                      value={ep.apiKey ?? ""}
+                      onChange={(event) => patchEndpoint(ep.id, { apiKey: event.target.value })}
+                      placeholder={keyPlaceholder}
+                    />
+                  </label>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StableRouteGroups({ form, update, includeLargeQuestion }: { form: ModelConfigInput; update: UpdateModelConfig; includeLargeQuestion: boolean }) {
   const [promptPreviewKeys, setPromptPreviewKeys] = useState<Partial<Record<ModelRouteKey, string>>>({});
   const updateRoute = (key: ModelRouteKey, patch: Partial<ModelRouteConfig>) => update("modelRoutes", { ...(form.modelRoutes ?? {}), [key]: { ...routeValue(form, key), ...patch } });
   const setNumber = (key: ModelRouteKey, field: "timeoutMs" | "maxRetries" | "maxOutputTokens", value: string) => updateRoute(key, { [field]: value.trim() === "" ? undefined : Number(value) });
   const isModelNative = form.stagedLayoutEngine === "model_native";
+  const isNextGen = form.gradingWorkflowVersion === "nextgen";
+  const nextgenBlindEnabled = form.nextgenBlindPerceptionEnabled !== false;
   const blindReviewEnabled = form.smallQuestionBlindReviewEnabled !== false;
-  const groups = MODEL_ROUTE_GROUPS.filter((group) => includeLargeQuestion || group.key !== "large-question").map((group) => {
+  const customEndpoints = (form.customEndpoints ?? []) as FormCustomEndpoint[];
+
+  const resolveChannelDisplayName = (route: ModelRouteConfig): string => {
+    const customId = route.customEndpointId?.trim();
+    if (!customId) return endpointLabels[route.endpoint];
+    const matched = customEndpoints.find((ep) => ep.id === customId);
+    if (!matched) return "扩展渠道（已失效）";
+    return matched.name.trim() ? `扩展渠道 · ${matched.name.trim()}` : "扩展渠道 · 未命名";
+  };
+
+  const groups = MODEL_ROUTE_GROUPS.filter((group) => {
+    if (group.key === "rubric" || group.key === "post-grading-analytics") return true;
+    if (isNextGen) return group.key === "nextgen";
+    if (group.key === "nextgen") return false;
+    return includeLargeQuestion || group.key !== "large-question";
+  }).map((group) => {
     if (group.key !== "large-question") return group;
     const routeKeys: readonly ModelRouteKey[] = isModelNative
       ? ["large_question_layout_detection", "large_question_answer_triage", "large_question_visual_review", "large_question_point_review"]
@@ -339,16 +627,19 @@ function StableRouteGroups({ form, update, includeLargeQuestion }: { form: Model
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <small>{definitions.length} 条业务路由</small>
-            {definitions.some((d) => routeValue(form, d.key).model.trim() !== "") && (
+            {definitions.some((d) => {
+              const r = routeValue(form, d.key);
+              return r.model.trim() !== "" || Boolean(r.customEndpointId?.trim());
+            }) && (
               <button
                 type="button"
                 className="model-route-reset-prompt"
                 style={{ padding: "2px 8px", fontSize: "11px", height: "auto" }}
-                title="将本组所有步骤清空，恢复继承主模型"
+                title="将本组所有步骤清空，恢复继承默认渠道与主模型"
                 onClick={() => {
                   const nextRoutes = { ...(form.modelRoutes ?? {}) };
                   for (const d of definitions) {
-                    nextRoutes[d.key] = { ...routeValue(form, d.key), model: "" };
+                    nextRoutes[d.key] = { ...routeValue(form, d.key), endpoint: d.endpoint, customEndpointId: undefined, model: "" };
                   }
                   update("modelRoutes", nextRoutes);
                 }}
@@ -358,6 +649,46 @@ function StableRouteGroups({ form, update, includeLargeQuestion }: { form: Model
             )}
           </div>
         </div>
+        {group.key === "post-grading-analytics" && (
+          <div className="small-question-blind-switch disabled" aria-disabled="true">
+            <div className="small-question-blind-switch-info">
+              <strong>动态物理交互图自动生成（未来功能）</strong>
+              <small>
+                后续版本将支持根据任意题目自动生成可交互的物理过程演示与实时参数仪表盘；当前版本暂未开放开启，已内置物理演示模型的考题仍可正常使用。
+              </small>
+            </div>
+            <label className="responses-agent-guardrails-toggle" title="未来功能，当前版本暂不可开启" style={{ opacity: 0.65, cursor: "not-allowed" }}>
+              <input
+                type="checkbox"
+                checked={false}
+                disabled
+                readOnly
+                aria-label="动态物理交互图自动生成（未来功能，暂不可开启）"
+              />
+              <span>未来功能 · 暂未开放</span>
+            </label>
+          </div>
+        )}
+        {group.key === "nextgen" && (
+          <div className={`small-question-blind-switch ${nextgenBlindEnabled ? "enabled" : "disabled"}`}>
+            <div className="small-question-blind-switch-info">
+              <strong>NextGen 首轮零先验盲审（Stage 1 可选开关）</strong>
+              <small>
+                {nextgenBlindEnabled
+                  ? "已启用（标准双阶段）：第一轮隔离参考答案识别卷面墨迹与涂改，再入阶段 2 双视野细则判分，争议项进 Stage 3 仲裁。"
+                  : "已关闭（高效一轮直评）：首轮直接提供评分标准与学生原卷一轮完成定位、涂改剥离与判分，仅单空置信度 < 0.85 或存疑时拉起 Stage 3 微距复审。"}
+              </small>
+            </div>
+            <label className="responses-agent-guardrails-toggle" title="切换 NextGen 是否启用首轮零先验独立盲审">
+              <input
+                type="checkbox"
+                checked={nextgenBlindEnabled}
+                onChange={(event) => update("nextgenBlindPerceptionEnabled", event.target.checked)}
+              />
+              <span>{nextgenBlindEnabled ? "盲审已启用" : "已切一轮直评"}</span>
+            </label>
+          </div>
+        )}
         {group.key === "small-question" && (
           <div className={`small-question-blind-switch ${blindReviewEnabled ? "enabled" : "disabled"}`}>
             <div className="small-question-blind-switch-info">
@@ -380,20 +711,44 @@ function StableRouteGroups({ form, update, includeLargeQuestion }: { form: Model
         )}
         <div className="model-route-list">
           {definitions.map((definition) => {
-            const isBypassed = group.key === "small-question" && !blindReviewEnabled && (definition.key === "small_question_blind_transcription" || definition.key === "small_question_escalated_review");
+            const isSmallBypassed = group.key === "small-question" && !blindReviewEnabled && (definition.key === "small_question_blind_transcription" || definition.key === "small_question_escalated_review");
+            const isNextGenBlindBypassed = group.key === "nextgen" && !nextgenBlindEnabled && definition.key === "nextgen_blind_perception";
+            const isBypassed = isSmallBypassed || isNextGenBlindBypassed;
             const isDirectSingle = group.key === "small-question" && !blindReviewEnabled && definition.key === "small_question_skeptic_assessment";
-            const triggerLabel = isBypassed
-              ? "盲审已关闭，直接绕过不调用"
-              : isDirectSingle
-              ? "存疑切片挑刺审查，直接采信结案"
-              : (routeTriggerLabels[definition.key] ?? "按当前流程调用");
+            const isNextGenDirectJudge = group.key === "nextgen" && !nextgenBlindEnabled && definition.key === "nextgen_rubric_judge";
+            const triggerLabel = isNextGenBlindBypassed
+              ? "盲审已关闭，由一轮直评直接处理"
+              : isBypassed
+                ? "盲审已关闭，直接绕过不调用"
+                : isNextGenDirectJudge
+                  ? "一轮直评：仅低置信度 < 0.85 时拉起 Stage 3"
+                  : isDirectSingle
+                    ? "存疑切片挑刺审查，直接采信结案"
+                    : (routeTriggerLabels[definition.key] ?? "按当前流程调用");
             const route = routeValue(form, definition.key);
-            const inheritedReasoning = defaultReasoning(form, route.endpoint);
+            const customId = route.customEndpointId?.trim();
+            const hasMatchingCustom = customId ? customEndpoints.some((ep) => ep.id === customId) : false;
+            const channelSelectValue = customId ? `custom:${customId}` : `builtin:${route.endpoint}`;
+            const inheritedReasoning = defaultReasoning(form, customId ? "teacher" : route.endpoint);
             const effectiveReasoning = route.reasoningEffort ?? inheritedReasoning;
-            const promptVariants = getBuiltInSystemPromptVariants(definition.key);
+            const promptVariants = getBuiltInSystemPromptVariants(definition.key, { blindPerceptionEnabled: nextgenBlindEnabled });
             const selectedPromptVariant = promptVariants.find((item) => item.key === promptPreviewKeys[definition.key]) ?? promptVariants[0]!;
             const isReplacingPrompt = route.systemPromptMode === "replace";
             const promptEditorValue = isReplacingPrompt ? route.systemPrompt ?? selectedPromptVariant.prompt : route.systemPrompt ?? "";
+            const handleChannelChange = (rawValue: string) => {
+              if (rawValue === "builtin:review") {
+                updateRoute(definition.key, { endpoint: "review", customEndpointId: undefined });
+                return;
+              }
+              if (rawValue === "builtin:teacher") {
+                updateRoute(definition.key, { endpoint: "teacher", customEndpointId: undefined });
+                return;
+              }
+              if (rawValue.startsWith("custom:")) {
+                const targetId = rawValue.slice("custom:".length);
+                updateRoute(definition.key, { endpoint: "teacher", customEndpointId: targetId });
+              }
+            };
             return <article className={`model-route-card ${isBypassed ? "model-route-card-bypassed" : ""}`} key={definition.key}>
               <div className="model-route-card-heading">
                 <div>
@@ -403,16 +758,37 @@ function StableRouteGroups({ form, update, includeLargeQuestion }: { form: Model
                 </div>
                 <div className="model-route-card-meta">
                   <span>{triggerLabel}</span>
-                  <code>{definition.key}</code>
                 </div>
               </div>
               {isBypassed && (
                 <div className="model-route-bypassed-banner">
-                  <span>此步骤已在上方小题盲审设置中关闭，流水线运行时不会调用此模型。</span>
+                  <span>
+                    {isNextGenBlindBypassed
+                      ? "此步骤已在上方 NextGen 开关中关闭（切换为一轮直评模式），流水线运行时将跳过独立盲审。"
+                      : "此步骤已在上方小题双路设置中关闭，流水线运行时不会调用此模型。"}
+                  </span>
                 </div>
               )}
               <div className="model-route-fields model-route-basic-fields">
-                <label className="model-route-model-field">
+                <label>
+                  <span>调用接口 / 渠道</span>
+                  <select value={channelSelectValue} onChange={(event) => handleChannelChange(event.target.value)}>
+                    <option value="builtin:teacher">{endpointLabels.teacher}</option>
+                    <option value="builtin:review">{endpointLabels.review}</option>
+                    {customEndpoints.map((ep, idx) => (
+                      <option value={`custom:${ep.id}`} key={ep.id}>
+                        {ep.name.trim() ? `扩展渠道 · ${ep.name.trim()}` : `扩展渠道 ${idx + 1}（未命名）`}
+                      </option>
+                    ))}
+                    {customId && !hasMatchingCustom && (
+                      <option value={`custom:${customId}`} disabled>
+                        已删除渠道（请重新选择）
+                      </option>
+                    )}
+                  </select>
+                </label>
+                <label><span>本步骤推理强度</span><select value={route.reasoningEffort ?? "inherit"} onChange={(event) => updateRoute(definition.key, { reasoningEffort: event.target.value === "inherit" ? undefined : event.target.value as ModelRouteConfig["reasoningEffort"] })}><option value="inherit">跟随默认（{reasoningLabels[inheritedReasoning]}）</option>{TEACHER_REASONING_EFFORTS.map((effort) => <option value={effort} key={effort}>{reasoningLabels[effort]}</option>)}</select><small className="model-route-effective-note">当前生效：{reasoningLabels[effectiveReasoning]}</small></label>
+                <label className="model-route-model-field" style={{ gridColumn: "1 / -1" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span>本步骤使用模型</span>
                     {route.model.trim() !== "" && (
@@ -430,12 +806,11 @@ function StableRouteGroups({ form, update, includeLargeQuestion }: { form: Model
                   <input
                     value={route.model}
                     onChange={(event) => updateRoute(definition.key, { model: event.target.value })}
-                    placeholder={modelPlaceholder(definition.modelField, form)}
+                    placeholder={customId ? "输入该渠道提供的模型标识（留空继承主模型名）" : modelPlaceholder(definition.modelField, form)}
                   />
                 </label>
-                <label><span>本步骤推理强度</span><select value={route.reasoningEffort ?? "inherit"} onChange={(event) => updateRoute(definition.key, { reasoningEffort: event.target.value === "inherit" ? undefined : event.target.value as ModelRouteConfig["reasoningEffort"] })}><option value="inherit">继承{endpointLabels[route.endpoint]}默认（当前：{reasoningLabels[inheritedReasoning]}）</option>{TEACHER_REASONING_EFFORTS.map((effort) => <option value={effort} key={effort}>{effort === "disabled" ? "本步骤不发送 reasoning_effort" : effort}</option>)}</select><small className="model-route-effective-note">当前生效：{reasoningLabels[effectiveReasoning]}</small></label>
               </div>
-              <details className="model-route-advanced"><summary><span>服务来源、System Prompt 与低频参数</span><small>{endpointLabels[route.endpoint]} · {route.systemPrompt?.trim() ? (route.systemPromptMode === "replace" ? "已替换提示词" : "已追加提示词") : "使用内置提示词"}</small></summary><div className="model-route-fields model-route-advanced-fields"><label><span>API 服务</span><select value={route.endpoint} onChange={(event) => updateRoute(definition.key, { endpoint: event.target.value as ModelRouteConfig["endpoint"] })}><option value="teacher">{endpointLabels.teacher}</option><option value="review">{endpointLabels.review}</option></select></label><label><span>超时（毫秒）</span><input type="number" min={1000} max={300000} value={route.timeoutMs ?? ""} placeholder="继承全局" onChange={(event) => setNumber(definition.key, "timeoutMs", event.target.value)} /></label><label><span>最大输出 Token</span><input type="number" min={256} max={65536} value={route.maxOutputTokens ?? ""} placeholder="继承全局" onChange={(event) => setNumber(definition.key, "maxOutputTokens", event.target.value)} /></label><label><span>本链路重试上限</span><input type="number" min={0} max={5} value={route.maxRetries ?? ""} placeholder="不超过全局" onChange={(event) => setNumber(definition.key, "maxRetries", event.target.value)} /></label><label><span>System Prompt 调整方式</span><select value={route.systemPromptMode ?? "append"} onChange={(event) => updateRoute(definition.key, { systemPromptMode: event.target.value as ModelSystemPromptMode })}>{MODEL_SYSTEM_PROMPT_MODES.map((mode) => <option value={mode} key={mode}>{systemPromptModeLabels[mode]}</option>)}</select></label>{promptVariants.length > 1 && <label className="model-route-prompt-variant-field"><span>替换模式内置版本</span><select value={selectedPromptVariant.key} onChange={(event) => setPromptPreviewKeys((current) => ({ ...current, [definition.key]: event.target.value }))}>{promptVariants.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}</select></label>}<label className="model-route-system-prompt-field"><div className="model-route-system-prompt-heading"><span>{isReplacingPrompt ? "本步骤完整 System Prompt（可直接编辑）" : "本步骤追加指令"}</span><button type="button" className="model-route-reset-prompt" disabled={!route.systemPrompt?.trim()} onClick={() => updateRoute(definition.key, { systemPrompt: undefined, systemPromptMode: undefined })}>恢复内置提示词</button></div><textarea value={promptEditorValue} maxLength={MAX_MODEL_SYSTEM_PROMPT_LENGTH} rows={6} onChange={(event) => updateRoute(definition.key, { systemPrompt: event.target.value })} placeholder={isReplacingPrompt ? "当前内置提示词会显示在这里，可直接修改" : "不追加时留空"} /><small>{isReplacingPrompt ? "替换模式下这里直接显示并保存完整提示词；恢复内置提示词会清除本步骤覆盖。" : "追加模式只保存你补充的内容；需要查看或编辑完整内置提示词时切换为替换模式。"} LaTeX 安全协议仍由系统追加。</small></label></div></details>
+              <details className="model-route-advanced"><summary><span>System Prompt 与超时重试参数</span><small>{resolveChannelDisplayName(route)} · {route.systemPrompt?.trim() ? (route.systemPromptMode === "replace" ? "已替换提示词" : "已追加提示词") : "使用内置提示词"}</small></summary><div className="model-route-fields model-route-advanced-fields"><label><span>超时（毫秒）</span><input type="number" min={1000} max={300000} value={route.timeoutMs ?? ""} placeholder="继承全局" onChange={(event) => setNumber(definition.key, "timeoutMs", event.target.value)} /></label><label><span>最大输出 Token</span><input type="number" min={256} max={65536} value={route.maxOutputTokens ?? ""} placeholder="继承全局" onChange={(event) => setNumber(definition.key, "maxOutputTokens", event.target.value)} /></label><label><span>本链路重试上限</span><input type="number" min={0} max={5} value={route.maxRetries ?? ""} placeholder="不超过全局" onChange={(event) => setNumber(definition.key, "maxRetries", event.target.value)} /></label><label><span>System Prompt 调整方式</span><select value={route.systemPromptMode ?? "append"} onChange={(event) => updateRoute(definition.key, { systemPromptMode: event.target.value as ModelSystemPromptMode })}>{MODEL_SYSTEM_PROMPT_MODES.map((mode) => <option value={mode} key={mode}>{systemPromptModeLabels[mode]}</option>)}</select></label>{promptVariants.length > 1 && <label className="model-route-prompt-variant-field"><span>替换模式内置版本</span><select value={selectedPromptVariant.key} onChange={(event) => setPromptPreviewKeys((current) => ({ ...current, [definition.key]: event.target.value }))}>{promptVariants.map((item) => <option value={item.key} key={item.key}>{item.label}</option>)}</select></label>}<label className="model-route-system-prompt-field"><div className="model-route-system-prompt-heading"><span>{isReplacingPrompt ? "本步骤完整 System Prompt（可直接编辑）" : "本步骤追加指令"}</span><button type="button" className="model-route-reset-prompt" disabled={!route.systemPrompt?.trim()} onClick={() => updateRoute(definition.key, { systemPrompt: undefined, systemPromptMode: undefined })}>恢复内置提示词</button></div><textarea value={promptEditorValue} maxLength={MAX_MODEL_SYSTEM_PROMPT_LENGTH} rows={6} onChange={(event) => updateRoute(definition.key, { systemPrompt: event.target.value })} placeholder={isReplacingPrompt ? "当前内置提示词会显示在这里，可直接修改" : "不追加时留空"} /><small>{isReplacingPrompt ? "替换模式下这里直接显示并保存完整提示词；恢复内置提示词会清除本步骤覆盖。" : "追加模式只保存你补充的内容；需要查看或编辑完整内置提示词时切换为替换模式。"} LaTeX 安全协议仍由系统追加。</small></label></div></details>
             </article>;
           })}
         </div>
@@ -456,36 +831,90 @@ export function ModelRoutingSettings({ form, update, variant }: { form: ModelCon
 
   const sectionClass = variant === "desktop" ? "desktop-section model-routing-section desktop-model-routing-section" : "settings-section model-routing-section";
   const headingClass = variant === "desktop" ? "desktop-section-heading" : "section-heading";
+  const isNextGen = form.gradingWorkflowVersion === "nextgen";
+  const customEndpointCount = form.customEndpoints?.length ?? 0;
 
   return <section className={`${sectionClass} stable-staged-mode`}>
-    <div className={headingClass}>
-      <div>
-        {variant === "desktop" ? <span>批改策略与步骤设置</span> : null}
-        <h2>批改链路与小步骤路由</h2>
-        <p>当前系统统一采用纯多模态原生视觉定位与分阶段核验链路，彻底免除外部 PaddleOCR 与 Agent 依赖。</p>
-      </div>
-    </div>
+    {variant !== "desktop" && (
+      <>
+        <div className={headingClass}>
+          <div>
+            <h2>批改引擎与步骤路由</h2>
+            <p>可在传统稳定分阶段引擎与新一代零先验分层引擎之间切换，总分始终由本地权威计分引擎重算。</p>
+          </div>
+        </div>
 
-    <div className="model-route-policy" style={{ margin: "14px 0", display: "flex", gap: "10px", alignItems: "flex-start" }}>
+        <div className="staged-layout-engine-card" style={{ margin: "14px 0" }}>
+          <div className="staged-layout-engine-header">
+            <div className="staged-layout-engine-title">
+              <strong>批改引擎选择（大题与小题同步生效）</strong>
+              <small>零先验分层引擎首轮隔离参考答案识别笔迹并自动剥离划改作废项，清晰全对小题支持一步快速满分</small>
+            </div>
+          </div>
+          <div className="staged-layout-engine-switcher" role="radiogroup" aria-label="批改引擎选择">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!isNextGen}
+              className={!isNextGen ? "selected" : ""}
+              onClick={() => update("gradingWorkflowVersion", "stable")}
+            >
+              <span className="workflow-option-kicker">经典基线</span>
+              <strong>稳定分阶段引擎</strong>
+              <small>传统大题分阶段核验与小题双路并发核查</small>
+              <em>{!isNextGen ? "当前选用" : "点击切换"}</em>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isNextGen}
+              className={isNextGen ? "selected native" : "native"}
+              onClick={() => update("gradingWorkflowVersion", "nextgen")}
+            >
+              <span className="workflow-option-kicker">新一代推荐</span>
+              <strong>NextGen 零先验分层引擎</strong>
+              <small>无先验墨迹分层识别 → 超清局部特写与公式代值预检 → 细则核对与涂改复查</small>
+              <em>{isNextGen ? "当前选用" : "点击切换"}</em>
+            </button>
+          </div>
+        </div>
+      </>
+    )}
+
+    <div className="model-route-policy" style={{ margin: variant === "desktop" ? "0 0 14px" : "14px 0", display: "flex", gap: "10px", alignItems: "flex-start" }}>
       <ShieldCheck size={18} style={{ color: "var(--desktop-green)", flexShrink: 0, marginTop: "2px" }} />
       <div>
-        <strong>当前生效链路：纯多模态原生视觉批改（免外部 OCR · 免 Agent）</strong>
-        <span>大题由多模态大模型原生分析版面与作答区域边界，首轮最终答案核验后按需局部复核与评分点审验；小题由整卷全景初检结合靶向高清切片进行正交双路核验。全流程免除外部 PaddleOCR 与 Agent 依赖，最终总分由本地计分引擎权威重算。</span>
+        <strong>{isNextGen ? "当前生效引擎：NextGen v2.0 零先验墨迹分层引擎" : "当前生效引擎：稳定分阶段视觉批改引擎"}</strong>
+        <span>
+          {isNextGen
+            ? "首轮在不看参考答案的前提下识别有效作答与划改作废笔迹，字迹清晰且完全匹配的小题一步核准满分；其余答卷自动截取超清局部特写并执行多变量公式代值校验与细则判分，存在涂改重叠时自动扩视野深度复查。"
+            : "大题由多模态视觉定位作答区域，首轮核对最终答案后按需局部复核与过程评分；小题由整卷定位结合局部高清切片进行独立双路核查。最终总分一律由本地计分引擎重算。"}
+        </span>
       </div>
     </div>
 
-    <details className="desktop-model-settings-details desktop-model-substeps-details">
-      <summary>
-        <div>
-          <strong>各业务步骤单独模型设置（可选微调）</strong>
-          <span>默认已折叠 · 评分标准、大题与小题各步骤均自动继承上方主视觉/文本模型，无需单独配置</span>
+    {variant !== "desktop" && <CustomEndpointPoolCard form={form} update={update} variant={variant} />}
+
+    {variant === "desktop" ? (
+      <StableRouteGroups form={form} update={update} includeLargeQuestion={true} />
+    ) : (
+      <details className="desktop-model-settings-details desktop-model-substeps-details" open={customEndpointCount > 0 ? true : undefined}>
+        <summary>
+          <div>
+            <strong>各业务步骤单独模型与渠道设置（可选微调）</strong>
+            <span>
+              {customEndpointCount > 0
+                ? `已配置 ${customEndpointCount} 个扩展 API 渠道 · 可在下方各步骤「调用接口 / 渠道」中按环节指派不同服务商与模型`
+                : "默认已折叠 · 评分标准、大题与小题各步骤均自动继承上方主视觉/文本模型，无需单独配置"}
+            </span>
+          </div>
+          <ChevronDown size={15} />
+        </summary>
+        <div className="desktop-model-settings-content" style={{ padding: "14px" }}>
+          <StableRouteGroups form={form} update={update} includeLargeQuestion={true} />
         </div>
-        <ChevronDown size={15} />
-      </summary>
-      <div className="desktop-model-settings-content" style={{ padding: "14px" }}>
-        <StableRouteGroups form={form} update={update} includeLargeQuestion={true} />
-      </div>
-    </details>
+      </details>
+    )}
 
     <details className="model-route-compatibility" style={{ marginTop: "14px" }}>
       <summary>本地调试与实验性历史链路说明</summary>

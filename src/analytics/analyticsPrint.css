@@ -1,0 +1,1875 @@
+/* ==========================================================================
+   A4 Publication-Grade Analytics Report & Student Worksheet Print Styles
+   (Shared by AnalyticsPrintReportPage & LearningAnalyticsPage PDF Export UI)
+   ========================================================================== */
+
+@page {
+  size: A4 portrait;
+}
+
+/* Break free from Electron desktop shell 100vh / overflow:hidden viewport lock
+   so multi-page Chromium printToPDF renders all pages instead of clipping page 1. */
+html:has(body.analytics-print-mode),
+body.analytics-print-mode,
+body.electron-host.analytics-print-mode,
+body.analytics-print-mode #root,
+body.electron-host.analytics-print-mode #root {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  background: #ffffff !important;
+}
+
+@media screen {
+  html:has(body.analytics-print-mode),
+  body.analytics-print-mode,
+  body.electron-host.analytics-print-mode {
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   LearningAnalyticsPage: PDF Export Banner & Dropdown Enhancements
+   -------------------------------------------------------------------------- */
+.analytics-pdf-export-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid #86efac;
+  border-left: 4px solid #0ca678;
+  border-radius: 8px;
+  background: linear-gradient(120deg, #ecfdf5 0%, #f8fafc 100%);
+  color: #0f172a;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-pdf-export-banner .banner-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.analytics-pdf-export-banner .banner-check {
+  flex: 0 0 auto;
+  color: #087b58;
+}
+
+.analytics-pdf-export-banner .banner-main strong {
+  color: #065f46;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.analytics-pdf-export-banner .banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.analytics-pdf-export-banner .banner-close {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  cursor: pointer;
+}
+
+.analytics-pdf-export-banner .banner-close:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+.analytics-hero-pdf-btn {
+  border-color: rgba(12, 166, 120, 0.38) !important;
+  background: #f0fdf9 !important;
+  color: #087b58 !important;
+  font-weight: 700 !important;
+}
+
+.analytics-hero-pdf-btn:hover:not(:disabled) {
+  border-color: #0ca678 !important;
+  background: #e6f8f2 !important;
+}
+
+.analytics-export-menu.is-floating-portal {
+  position: fixed !important;
+  top: auto;
+  z-index: 120 !important;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.analytics-export-menu > button.is-primary-pdf {
+  background: #f4fbf8;
+  border: 1px solid rgba(12, 166, 120, 0.24);
+}
+
+.analytics-export-menu > button.is-primary-pdf:hover:not(:disabled) {
+  background: #e6f8f2;
+}
+
+.analytics-export-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: #e2e8f0;
+}
+
+.analytics-export-menu-group-label {
+  padding: 3px 10px 1px;
+  color: #64748b;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* --------------------------------------------------------------------------
+   A4 Print Report Root, Screen Preview Toolbar & Sheet Geometry
+   -------------------------------------------------------------------------- */
+.a4-print-page-root,
+.a4-print-page-root * {
+  box-sizing: border-box;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+.a4-print-page-root {
+  width: 100%;
+  max-width: 100%;
+  color: #0f172a;
+  font-family: "Segoe UI Variable Text", "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+}
+
+.a4-print-page-root:not(.is-headless-pdf) {
+  min-height: 100vh;
+  padding: 0 0 36px;
+  background: #eef2f7;
+}
+
+.a4-print-page-root.is-headless-pdf {
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  background: #ffffff;
+}
+
+.a4-preview-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+}
+
+.a4-print-page-root.is-headless-pdf .a4-preview-toolbar {
+  display: none !important;
+}
+
+.a4-preview-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.a4-preview-brand {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.a4-preview-toolbar-left strong {
+  font-size: 13.5px;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 360px;
+}
+
+.a4-preview-mode-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #f1f5f9;
+}
+
+.a4-preview-mode-tabs button {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.a4-preview-mode-tabs button.active {
+  background: #ffffff;
+  color: #0f766e;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.a4-preview-mode-tabs button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.a4-preview-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.a4-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1e293b;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.a4-toolbar-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.a4-toolbar-btn.primary {
+  border-color: #0f766e;
+  background: #0f766e;
+  color: #ffffff;
+}
+
+.a4-toolbar-btn.primary:hover:not(:disabled) {
+  background: #115e59;
+}
+
+.a4-preview-notice-wrap {
+  width: 190mm;
+  max-width: calc(100vw - 24px);
+  margin: 12px auto 0;
+}
+
+.a4-print-status-box {
+  width: min(560px, calc(100vw - 32px));
+  margin: 48px auto;
+  padding: 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  text-align: center;
+  color: #334155;
+}
+
+.a4-print-status-box.is-error {
+  border-color: #fca5a5;
+  background: #fff5f5;
+  color: #991b1b;
+}
+
+.a4-print-status-box h2 {
+  margin: 8px 0 6px;
+  font-size: 16px;
+}
+
+.a4-print-status-box p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* Sheet container */
+.a4-report-sheet {
+  width: 100%;
+  max-width: 100%;
+  color: #0f172a;
+  font-size: 11px;
+  line-height: 1.62;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.a4-print-page-root:not(.is-headless-pdf) .a4-report-sheet {
+  width: 190mm;
+  max-width: calc(100vw - 24px);
+  margin: 16px auto 0;
+  padding: 8mm 6mm;
+  background: #ffffff;
+  border: 1px solid #dbe4f0;
+  border-radius: 8px;
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.08);
+}
+
+.a4-print-page-root.is-headless-pdf .a4-report-sheet {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #ffffff;
+}
+
+@media print {
+  .a4-preview-toolbar,
+  .a4-preview-notice-wrap {
+    display: none !important;
+  }
+
+  .a4-print-page-root,
+  .a4-print-page-root:not(.is-headless-pdf) {
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .a4-report-sheet,
+  .a4-print-page-root:not(.is-headless-pdf) .a4-report-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+}
+
+/* Prevent wide formulas or images from causing horizontal page overflow */
+.a4-report-sheet img,
+.a4-report-sheet svg,
+.a4-report-sheet table,
+.a4-report-sheet code,
+.a4-report-sheet pre,
+.a4-report-sheet .formula-rendered,
+.a4-report-sheet .formula-fallback,
+.a4-report-sheet .katex-display {
+  max-width: 100%;
+}
+
+.a4-report-sheet .formula-rendered {
+  font-size: 11.5px;
+  color: #0f172a;
+}
+
+.a4-report-sheet .formula-rendered.display {
+  margin: 4px 0;
+  padding: 5px 9px;
+  border-left: 2.5px solid #0f766e;
+  background: #f8fafc;
+  overflow-x: hidden;
+}
+
+.a4-report-sheet .formula-rendered.display .katex-display > .katex {
+  white-space: normal;
+}
+
+/* --------------------------------------------------------------------------
+   Scientific Pagination Rules (Anti-Slicing & Anti-Orphan Headings)
+   NEVER set break-inside: avoid on .a4-section, .a4-subq-section, or list stacks!
+   -------------------------------------------------------------------------- */
+.a4-sec-heading,
+.a4-subq-banner,
+.a4-subblock-label {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.a4-cover-header,
+.a4-kpi-grid,
+.a4-dist-card,
+.a4-cross-radar-box,
+.a4-weakness-card,
+.a4-attribution-row,
+.a4-essence-grid,
+.a4-step-row,
+.a4-step-guidance,
+.a4-loss-bar-item,
+.a4-cluster-card,
+.a4-process-card,
+.a4-exemplar-card,
+.a4-summary-callout,
+.a4-script-item,
+.a4-variant-card,
+.a4-worksheet-header,
+.a4-worksheet-norm-tip,
+.a4-worksheet-item {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+/* --------------------------------------------------------------------------
+   Cover Header & Anchor Callout
+   -------------------------------------------------------------------------- */
+.a4-cover-header {
+  padding-bottom: 11px;
+  margin-bottom: 13px;
+  border-bottom: 2px solid #0f172a;
+}
+
+.a4-cover-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.a4-cover-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.a4-badge-qtype {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #e6f8f2;
+  border: 1px solid #99f6e4;
+  color: #0f766e;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.a4-badge-score {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #3730a3;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.a4-privacy-note {
+  color: #475569;
+  font-size: 10px;
+}
+
+.a4-cover-title {
+  margin: 0 0 6px;
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: #0f172a;
+}
+
+.a4-cover-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  color: #475569;
+  font-size: 10.5px;
+}
+
+.a4-anchor-callout {
+  display: block;
+  margin-top: 9px;
+  padding: 8px 11px;
+  border: 1px solid #fcd34d;
+  border-left: 4px solid #d97706;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.a4-anchor-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.a4-anchor-subline {
+  padding-top: 3px;
+  border-top: 1px dashed rgba(217, 119, 6, 0.25);
+  color: #92400e;
+  font-size: 11px;
+}
+
+.a4-anchor-callout strong {
+  color: #92400e;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Section Headings
+   -------------------------------------------------------------------------- */
+.a4-section {
+  margin-bottom: 15px;
+}
+
+.a4-sec-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 0 9px;
+  padding: 4px 0 4px 9px;
+  border-left: 3.5px solid #0f766e;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.a4-sec-heading h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.a4-sec-heading > span {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.a4-subblock-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 10px 0 6px;
+}
+
+.a4-subblock-label strong {
+  font-size: 11.5px;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.a4-subblock-label > span {
+  color: #64748b;
+  font-size: 10px;
+}
+
+/* --------------------------------------------------------------------------
+   Section 1: 4-Column KPI Grid, Histogram + Bands, Cross Radar & Weaknesses
+   -------------------------------------------------------------------------- */
+.a4-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.a4-kpi-card {
+  padding: 8px 9px;
+  border: 1px solid #cbd5e1;
+  border-top: 2.5px solid #0f766e;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-kpi-card.tone-blue {
+  border-top-color: #2563eb;
+}
+
+.a4-kpi-card.tone-indigo {
+  border-top-color: #4f46e5;
+}
+
+.a4-kpi-card.tone-amber {
+  border-top-color: #d97706;
+}
+
+.a4-kpi-card > span {
+  display: block;
+  color: #64748b;
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.a4-kpi-card > strong {
+  display: block;
+  margin: 3px 0 2px;
+  color: #0f172a;
+  font-size: 12.5px;
+  line-height: 1.3;
+  font-weight: 800;
+}
+
+.a4-kpi-card > small {
+  display: block;
+  color: #475569;
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+
+.a4-kpi-card > small.disc-good {
+  color: #0f766e;
+  font-weight: 700;
+}
+
+.a4-kpi-card > small.disc-ok {
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.a4-kpi-card > small.disc-warn {
+  color: #b45309;
+  font-weight: 600;
+}
+
+/* Score distribution card */
+.a4-dist-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 0.92fr);
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fbfcfe;
+}
+
+.a4-dist-title {
+  display: block;
+  margin-bottom: 6px;
+  color: #334155;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.a4-hist-bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: 5px;
+  padding: 6px 6px 4px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-hist-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.a4-hist-col .h-count {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.a4-hist-well {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  max-width: 26px;
+  height: 76px;
+  margin: 3px 0 4px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+
+.a4-hist-well > i {
+  display: block;
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: #0f766e;
+}
+
+.a4-hist-well > i.is-full {
+  background: #059669;
+}
+
+.a4-hist-well > i.is-zero {
+  background: #94a3b8;
+}
+
+.a4-hist-col .h-bucket {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.a4-hist-col .h-rate {
+  font-size: 8.5px;
+  color: #64748b;
+}
+
+.a4-bands-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.a4-band-row {
+  padding: 5px 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  background: #ffffff;
+}
+
+.a4-band-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.a4-band-row-top span {
+  color: #475569;
+  font-weight: 600;
+}
+
+.a4-band-row-top strong {
+  font-size: 10.5px;
+  font-weight: 750;
+}
+
+.a4-band-row.excellent strong { color: #059669; }
+.a4-band-row.good strong { color: #2563eb; }
+.a4-band-row.pass strong { color: #b45309; }
+.a4-band-row.weak strong { color: #b91c1c; }
+
+.a4-band-track {
+  height: 5px;
+  margin-top: 3px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+
+.a4-band-track > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.a4-band-row.excellent .a4-band-track > i { background: #10b981; }
+.a4-band-row.good .a4-band-track > i { background: #3b82f6; }
+.a4-band-row.pass .a4-band-track > i { background: #f59e0b; }
+.a4-band-row.weak .a4-band-track > i { background: #ef4444; }
+
+/* Cross-cohort radar reference */
+.a4-cross-radar-box {
+  padding: 7px 10px;
+  margin-bottom: 9px;
+  border: 1px solid #dbe4f0;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.a4-cross-radar-title {
+  display: block;
+  margin-bottom: 5px;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.a4-cross-radar-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.a4-cross-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: 10px;
+}
+
+.a4-cross-pill strong {
+  color: #1e293b;
+  font-weight: 650;
+}
+
+.a4-cross-pill em {
+  color: #0f766e;
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Common weaknesses cards + quantitative loss table */
+.a4-weakness-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+
+.a4-weakness-card {
+  padding: 8px 11px;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #0f766e;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-weakness-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.a4-competency-tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.a4-weakness-head > strong {
+  color: #b91c1c;
+  font-size: 10.5px;
+  font-weight: 750;
+}
+
+.a4-weakness-card h3 {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: #0f172a;
+}
+
+.a4-weakness-evidence {
+  display: block;
+  margin-top: 2px;
+  color: #475569;
+  font-size: 10.5px;
+}
+
+.a4-weakness-rx {
+  margin: 5px 0 0;
+  padding-top: 4px;
+  border-top: 1px dashed #e2e8f0;
+  color: #0f172a;
+  font-size: 10.8px;
+  line-height: 1.56;
+}
+
+.a4-weakness-rx > strong {
+  color: #0f766e;
+}
+
+.a4-loss-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.2px;
+  margin-top: 4px;
+}
+
+.a4-loss-table th,
+.a4-loss-table td {
+  padding: 5px 7px;
+  border: 1px solid #cbd5e1;
+  text-align: left;
+  vertical-align: top;
+}
+
+.a4-loss-table th {
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.a4-attribution-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.a4-attribution-row {
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-attribution-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.a4-attribution-meta > strong {
+  font-size: 10.5px;
+  color: #0f172a;
+}
+
+.a4-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.a4-bar-track > i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.a4-bar-track > i.red { background: #dc2626; }
+.a4-bar-track > i.amber { background: #d97706; }
+.a4-bar-track > i.violet { background: #4f46e5; }
+.a4-bar-track > i.blue { background: #2563eb; }
+.a4-bar-track > i.slate { background: #64748b; }
+
+.a4-attribution-hint {
+  display: block;
+  margin-top: 4px;
+  color: #475569;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.a4-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.a4-cat-pill.red { background: #fff1f2; color: #be123c; border: 1px solid #fecdd3; }
+.a4-cat-pill.amber { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+.a4-cat-pill.violet { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; }
+.a4-cat-pill.blue { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
+.a4-cat-pill.slate { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+
+/* --------------------------------------------------------------------------
+   Section 2: Original Question Stem, Diagrams & Standard Reference Solution
+   -------------------------------------------------------------------------- */
+.a4-materials-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.a4-materials-grid.is-stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.a4-material-pane {
+  padding: 9px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-material-pane-label {
+  display: block;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #e2e8f0;
+  color: #0f766e;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+}
+
+.a4-material-prose {
+  color: #0f172a;
+  font-size: 11px;
+  line-height: 1.66;
+  white-space: pre-wrap;
+}
+
+.a4-material-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.a4-material-images:first-of-type {
+  margin-top: 2px;
+}
+
+.a4-material-images img {
+  display: block;
+  max-height: 220px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  background: #ffffff;
+}
+
+.a4-ref-fallback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.a4-ref-fallback-item {
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* --------------------------------------------------------------------------
+   Section 3: All Subquestions Deep-Dive (Zero Fold, Print-Friendly Chalkboard)
+   -------------------------------------------------------------------------- */
+.a4-subq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.a4-subq-section {
+  padding-top: 2px;
+}
+
+.a4-subq-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 11px;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #0f766e;
+  border-radius: 6px;
+  background: #f8fafc;
+  margin-bottom: 8px;
+}
+
+.a4-subq-banner-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.a4-subq-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: #0f766e;
+  color: #ffffff;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.a4-subq-heading-main h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.a4-chip-warn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.a4-chip-amber {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #b45309;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 650;
+}
+
+.a4-chip-scope {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #3730a3;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.a4-subq-ref-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 10.2px;
+}
+
+.a4-ref-code {
+  padding: 1px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 10.8px;
+}
+
+.a4-subq-kpis {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  flex: 0 0 auto;
+}
+
+.a4-subq-kpis > div {
+  text-align: right;
+}
+
+.a4-subq-kpis > div > span {
+  display: block;
+  color: #64748b;
+  font-size: 9px;
+}
+
+.a4-subq-kpis > div > strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.a4-subq-kpis > div > strong.is-low { color: #b91c1c; }
+.a4-subq-kpis > div > strong.is-high { color: #059669; }
+
+/* Essence + Print-friendly mint chalkboard box (Zero solid black ink block!) */
+.a4-essence-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+  gap: 10px;
+  padding: 9px 11px;
+  margin-bottom: 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-essence-grid.single-col {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.a4-essence-label {
+  display: block;
+  margin-bottom: 4px;
+  color: #0f766e;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.a4-essence-copy p {
+  margin: 0;
+  color: #0f172a;
+  font-size: 10.8px;
+  line-height: 1.62;
+  white-space: pre-line;
+}
+
+.a4-print-chalkboard {
+  padding: 8px 11px;
+  border: 1px solid #99f6e4;
+  border-left: 3.5px solid #0f766e;
+  border-radius: 6px;
+  background: #f0fdf9;
+  color: #0f172a;
+}
+
+.a4-print-chalkboard-title {
+  display: block;
+  margin-bottom: 4px;
+  color: #0f766e;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.a4-print-chalkboard-body,
+.a4-print-chalkboard-body .chalkboard-lines,
+.a4-print-chalkboard-body .chalkboard-line,
+.a4-print-chalkboard-body .pedagogical-math-prose,
+.a4-print-chalkboard-body .math-text-copy,
+.a4-print-chalkboard-body .formula-rendered,
+.a4-print-chalkboard-body .katex,
+.a4-print-chalkboard-body .katex * {
+  color: #0f172a !important;
+  font-size: 11.2px;
+  line-height: 1.65;
+}
+
+.a4-print-chalkboard-body .formula-rendered.display {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 1px 0 !important;
+  margin: 0 !important;
+}
+
+/* Step completion progress rows */
+.a4-steps-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.a4-step-row {
+  display: grid;
+  grid-template-columns: minmax(195px, 1fr) minmax(0, 1.15fr) 74px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-step-row.is-bottleneck {
+  border-color: #fda4af;
+  background: #fffafb;
+}
+
+.a4-step-meta-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.a4-pt-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.a4-pt-type {
+  color: #64748b;
+  font-size: 9.5px;
+}
+
+.a4-step-expected {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 10.2px;
+}
+
+.a4-step-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.a4-step-bar-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #0f766e;
+}
+
+.a4-step-row.is-bottleneck .a4-step-bar-track > span {
+  background: #e11d48;
+}
+
+.a4-step-captions {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 9.5px;
+}
+
+.a4-step-rate {
+  text-align: right;
+}
+
+.a4-step-rate > strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.a4-step-rate > strong.is-low {
+  color: #be123c;
+}
+
+.a4-step-rate > span {
+  color: #64748b;
+  font-size: 9px;
+}
+
+.a4-step-guidance {
+  padding: 7px 10px;
+  margin-bottom: 8px;
+  border: 1px solid #fde68a;
+  border-left: 3px solid #d97706;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #78350f;
+  font-size: 10.6px;
+  line-height: 1.58;
+}
+
+/* Subquestion loss breakdown bars */
+.a4-loss-bars-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+.a4-loss-bars-grid.single-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.a4-loss-bar-item {
+  padding: 6px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #fbfcfe;
+}
+
+.a4-loss-bar-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 10px;
+}
+
+.a4-loss-bar-top span {
+  font-weight: 650;
+  color: #1e293b;
+}
+
+.a4-loss-bar-top b {
+  color: #334155;
+  white-space: nowrap;
+}
+
+.a4-loss-bar-hint {
+  display: block;
+  margin-top: 3px;
+  color: #475569;
+  font-size: 9.6px;
+  line-height: 1.45;
+}
+
+/* Wrong answer clusters, wrong process equations & exemplar cards */
+.a4-clusters-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.a4-cluster-card,
+.a4-process-card,
+.a4-exemplar-card {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-exemplar-card {
+  border-color: #99f6e4;
+  background: #f8fffe;
+}
+
+.a4-cluster-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.a4-cluster-expr-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.a4-rank-pill {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.a4-expr-box {
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #f8fafc;
+  font-size: 11.5px;
+}
+
+.a4-cluster-stats {
+  text-align: right;
+  font-size: 10px;
+  color: #475569;
+}
+
+.a4-cluster-stats strong {
+  margin-right: 6px;
+  font-size: 11.5px;
+  color: #b91c1c;
+}
+
+.a4-pedagogy-lines {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 5px;
+  background: #fbfcfe;
+}
+
+.a4-pedagogy-lines p {
+  margin: 0;
+  font-size: 10.6px;
+  line-height: 1.58;
+  color: #0f172a;
+}
+
+.a4-pedagogy-lines p + p {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.a4-pedagogy-lines .why-tag {
+  color: #991b1b;
+  font-weight: 750;
+}
+
+.a4-pedagogy-lines .lead-tag {
+  color: #0f766e;
+  font-weight: 750;
+}
+
+/* Side-by-side handwriting slice cards (height: 104px) */
+.a4-sample-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.a4-sample-card {
+  margin: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.a4-sample-card.is-exemplar {
+  border-color: #5eead4;
+}
+
+.a4-sample-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 104px;
+  padding: 4px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.a4-sample-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 96px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.a4-sample-caption {
+  padding: 4px 7px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 9.3px;
+  line-height: 1.35;
+}
+
+.a4-sample-card.is-exemplar .a4-sample-caption {
+  background: #f0fdf9;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   Section 4: 45-Min Lecture Timeline & Targeted Variant Exercises
+   -------------------------------------------------------------------------- */
+.a4-summary-callout {
+  padding: 8px 11px;
+  margin-bottom: 10px;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #0f766e;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.a4-summary-callout > span {
+  display: block;
+  margin-bottom: 3px;
+  color: #0f766e;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.a4-summary-callout p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.62;
+  color: #0f172a;
+}
+
+.a4-script-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.a4-script-item {
+  display: grid;
+  grid-template-columns: 98px minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-left-width: 3.5px;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-script-item.critical { border-left-color: #dc2626; }
+.a4-script-item.moderate { border-left-color: #2563eb; }
+.a4-script-item.brief { border-left-color: #64748b; }
+
+.a4-script-time {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.a4-script-time > span {
+  font-size: 9.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.a4-script-time > strong {
+  font-size: 12.5px;
+  color: #0f172a;
+  font-weight: 800;
+}
+
+.a4-prio-pill {
+  display: inline-block;
+  width: fit-content;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.a4-prio-pill.critical { background: #fff1f2; color: #be123c; }
+.a4-prio-pill.moderate { background: #eff6ff; color: #1d4ed8; }
+.a4-prio-pill.brief { background: #f1f5f9; color: #475569; }
+
+.a4-script-detail h4 {
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  color: #0f172a;
+}
+
+.a4-script-evidence {
+  display: block;
+  margin-bottom: 3px;
+  color: #475569;
+  font-size: 10px;
+}
+
+.a4-script-detail p {
+  margin: 0;
+  font-size: 10.6px;
+  line-height: 1.56;
+  color: #1e293b;
+}
+
+.a4-variants-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.a4-variant-card {
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.a4-variant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.a4-variant-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.a4-variant-badge {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.a4-variant-head h4 {
+  margin: 0;
+  font-size: 12px;
+  color: #0f172a;
+}
+
+.a4-variant-target {
+  color: #b45309;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.a4-variant-stem {
+  padding: 6px 0;
+  font-size: 11.2px;
+  line-height: 1.7;
+  color: #0f172a;
+}
+
+.a4-variant-solution {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.42fr) minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 5px;
+  padding: 7px 10px;
+  border: 1px solid #99f6e4;
+  border-radius: 5px;
+  background: #f0fdf9;
+}
+
+.a4-variant-solution > div > span {
+  display: block;
+  margin-bottom: 2px;
+  color: #0f766e;
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.a4-variant-solution > div > div {
+  font-size: 10.8px;
+  line-height: 1.58;
+  color: #0f172a;
+}
+
+.a4-empty-note {
+  margin: 4px 0;
+  padding: 7px 10px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 10.5px;
+}
+
+/* --------------------------------------------------------------------------
+   Student 5-Minute Targeted Worksheet Mode (100% Answer-Free!)
+   -------------------------------------------------------------------------- */
+.a4-worksheet-header {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 2px solid #0f172a;
+}
+
+.a4-worksheet-header h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.a4-worksheet-student-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.a4-worksheet-focus-line {
+  font-size: 10.8px;
+  color: #334155;
+}
+
+.a4-worksheet-norm-tip {
+  padding: 7px 11px;
+  margin-bottom: 12px;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #0f766e;
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 10.6px;
+  line-height: 1.56;
+  color: #1e293b;
+}
+
+.a4-worksheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.a4-worksheet-item {
+  padding: 11px 13px;
+  border: 1px solid #94a3b8;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.a4-worksheet-qhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.a4-worksheet-qhead strong {
+  font-size: 12.5px;
+  color: #0f172a;
+}
+
+.a4-worksheet-qhead span {
+  font-size: 10.5px;
+  color: #b45309;
+  font-weight: 650;
+}
+
+.a4-worksheet-stem {
+  font-size: 12.5px;
+  line-height: 1.78;
+  color: #0f172a;
+}
+
+.a4-worksheet-space {
+  height: 160px;
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px dashed #94a3b8;
+  color: #64748b;
+  font-size: 10px;
+}

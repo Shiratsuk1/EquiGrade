@@ -76,11 +76,33 @@ describe("answer detail selection cache", () => {
     expect(states.at(-1)).toEqual({ id: "195", row: null, loading: false, error: "图片读取失败" });
   });
 
-  it("bounds memory with LRU eviction and does not publish after unmount", async () => {
+  it("bounds memory with LRU eviction and supports silent unmount cancel without publishing", async () => {
     const { cache, dependencies, states } = setup(2);
     await cache.select("191"); await cache.select("192"); await cache.select("191"); await cache.select("193"); await cache.select("192");
     expect(dependencies.load).toHaveBeenCalledTimes(4);
-    const pending = cache.select("190"); const length = states.length; cache.cancel(); await pending;
+    const pending = cache.select("190"); const length = states.length; cache.cancel({ silent: true }); await pending;
     expect(states).toHaveLength(length);
+  });
+
+  it("clears loading deadlock on cancel and invalidate and allows subsequent refresh", async () => {
+    const { cache, dependencies, setRevision, states } = setup();
+    await cache.select("192");
+    let resolveSlow!: (value: { row: { id: string; version: string }; revision: string }) => void;
+    dependencies.load.mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }));
+    const pending = cache.select("193");
+    await vi.waitFor(() => expect(dependencies.load).toHaveBeenCalledTimes(2));
+    expect(states.at(-1)?.loading).toBe(true);
+
+    cache.cancel();
+    expect(states.at(-1)?.loading).toBe(false);
+    resolveSlow({ row: { id: "193", version: "v1" }, revision: "v1" });
+    await pending;
+
+    setRevision("v2");
+    await cache.refresh();
+    expect(states.at(-1)).toEqual({ id: "193", row: { id: "193", version: "v2" }, loading: false, error: "" });
+
+    cache.invalidate("193");
+    expect(states.at(-1)).toEqual({ id: "193", row: null, loading: false, error: "" });
   });
 });

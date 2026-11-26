@@ -6,12 +6,21 @@ import {
   History, KeyRound, LoaderCircle, Maximize2, Play, RefreshCw, RotateCcw, Save,
   ScrollText, ShieldCheck, Sparkles, Square, Trash2, Upload, X, XCircle, ZoomIn, ZoomOut
 } from "lucide-react";
-import { DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS, DEFAULT_RESPONSES_AGENT_MAX_REGIONS, DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSES_AGENT_TIMEOUT_MS, DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD } from "../shared/types";
+import { DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE, DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS, DEFAULT_RESPONSES_AGENT_MAX_REGIONS, DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSES_AGENT_TIMEOUT_MS, DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD } from "../shared/types";
 import type {
-  GradingArtifact, GradingResult, GradingTemplateDetail, GradingTemplateSummary, ModelCallHistoryEntry,
-  ModelConfigInput, ModelCallLogDetails, PublicModelConfig, Rubric, SystemLogEntry, SystemLogSnapshot
+  ExtractedQuestionFigure, GradingArtifact, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
+  ModelCallHistoryEntry, ModelConfigInput, ModelCallLogDetails, PublicModelConfig, QuestionType, Rubric,
+  StructuredRubricResult, SystemLogEntry, SystemLogSnapshot
 } from "../shared/types";
+import { isPlaceholderMaterialText } from "../shared/rubricTitle";
 import { api, uploadDocument } from "./api";
+import {
+  extractNextGenSubquestionEvidence,
+  formatArtifactTeacherLabel,
+  formatSubquestionShortLabel,
+  formatTeacherPointCode,
+  sanitizeTeacherCopy
+} from "./HumanReviewPanel";
 import { LOW_CONFIDENCE_THRESHOLD, detectHighRiskDeductions, summarizeGradingReliability } from "../shared/reviewSignals";
 import { systemLogScopeLabels } from "../shared/uiConstants";
 import {
@@ -19,7 +28,7 @@ import {
   imageOffsetAfterZoom, type ViewerPoint, type ViewerSize
 } from "./answerImageViewer";
 import { MathText } from "./Formula";
-import { formulaWithUnit } from "./math";
+import { formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
 import { directionFromPopState, replaceRoute, runRouteTransition } from "./navigation";
 import { ScorePointGuidance } from "./ScorePointGuidance";
 import { ModelRoutingSettings } from "./ModelRoutingSettings";
@@ -29,15 +38,31 @@ export { LogDetailsSummary, ModelCallDetails, ModelCallHistory } from "./logPres
 type View = "workspace" | "history" | "logs" | "models";
 type AppRoute = { view: View; templateId?: string; resultId?: string };
 type StudentFile = { id: string; studentId: string; file: File; preview: string };
-type MaterialImage = { id: string; file: File; preview: string; source: "paste" | "upload" };
+type MaterialImage = { id: string; file: File; preview: string; source: "paste" | "upload" | "extracted" };
 type ActivityLog = { id: string; time: string; message: string; status: "done" | "active" | "error" };
+
+function extractedFigureToMaterial(figure: ExtractedQuestionFigure): MaterialImage {
+  const binary = atob(figure.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const mimeType = figure.mimeType || "image/webp";
+  const file = new File([bytes], figure.fileName || "题图.webp", { type: mimeType });
+  return {
+    id: figure.id,
+    file,
+    preview: URL.createObjectURL(file),
+    source: "extracted"
+  };
+}
 type ResponsesAgentFormConfig = NonNullable<ModelConfigInput["responsesAgent"]> & { backendGuardrailsEnabled?: boolean };
 
 const defaultResponsesAgentConfig: ResponsesAgentFormConfig = {
   baseUrl: "https://api.openai.com/v1",
   apiKey: "",
   model: "",
-  reasoningEffort: "disabled",
+  reasoningEffort: "low",
   timeoutMs: DEFAULT_RESPONSES_AGENT_TIMEOUT_MS,
   maxOutputTokens: DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
   maxToolRounds: DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS,
@@ -231,6 +256,7 @@ function App() {
           <div hidden={view !== "workspace"}>
             <GradingWorkspace
               configReady={Boolean(config?.enabled && config.hasApiKey)}
+              modelConfig={config}
               onOpenModels={() => navigate({ view: "models" })}
               onActivityChange={setTaskActivity}
               openTemplateId={route.templateId ?? null}
@@ -410,8 +436,9 @@ function Toggle({ label, checked, onChange, disabled = false }: { label: string;
   return <label className="toggle"><input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} /><span className="toggle-track" /><span>{label}</span></label>;
 }
 
-function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTemplateId, openResultId, onResultSelected, onTemplateSaved }: {
+function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityChange, openTemplateId, openResultId, onResultSelected, onTemplateSaved }: {
   configReady: boolean;
+  modelConfig?: PublicModelConfig | null;
   onOpenModels: () => void;
   onActivityChange: (activity: string | null) => void;
   openTemplateId: string | null;
@@ -421,8 +448,10 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
 }) {
   const [questionText, setQuestionText] = useState("");
   const [referenceText, setReferenceText] = useState("");
+  const [questionType, setQuestionType] = useState<QuestionType>(DEFAULT_QUESTION_TYPE);
   const [questionImages, setQuestionImages] = useState<MaterialImage[]>([]);
   const [referenceImages, setReferenceImages] = useState<MaterialImage[]>([]);
+  const [figureImages, setFigureImages] = useState<MaterialImage[]>([]);
   const [rubric, setRubric] = useState<Rubric | null>(null);
   const [rubricJson, setRubricJson] = useState("");
   const [editingJson, setEditingJson] = useState(false);
@@ -446,6 +475,15 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
   const questionInput = useRef<HTMLInputElement>(null);
   const referenceInput = useRef<HTMLInputElement>(null);
   const studentInput = useRef<HTMLInputElement>(null);
+  const gradeAbortRef = useRef<AbortController | null>(null);
+  const figureImagesRef = useRef<MaterialImage[]>([]);
+  figureImagesRef.current = figureImages;
+  const batchConcurrency = Math.min(4, Math.max(1, modelConfig?.maxConcurrency ?? 3));
+
+  useEffect(() => () => {
+    gradeAbortRef.current?.abort();
+    figureImagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
+  }, []);
 
   const activeStep = results.length ? 3 : students.length ? 2 : rubric ? 1 : 0;
   const selectedResult = results.find((item) => item.id === selectedResultId) ?? results[0];
@@ -513,13 +551,30 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
             failures: settled.flatMap((item, index) => item.status === "rejected" ? [assets[index].fileName] : [])
           };
         };
-        const [restoredQuestions, restoredReferences] = await Promise.all([
-          restoreAssets(detail.questionImages),
-          restoreAssets(detail.referenceImages)
+        const isFiguresOnly = detail.imageStorageKind === "figures_only";
+        const [restoredFigures, restoredQuestions, restoredReferences] = await Promise.all([
+          isFiguresOnly ? restoreAssets(detail.questionImages) : Promise.resolve({ images: [], failures: [] }),
+          isFiguresOnly ? Promise.resolve({ images: [], failures: [] }) : restoreAssets(detail.questionImages),
+          isFiguresOnly ? Promise.resolve({ images: [], failures: [] }) : restoreAssets(detail.referenceImages)
         ]);
-        if (cancelled) return;
-        setQuestionText(detail.questionText);
-        setReferenceText(detail.referenceText);
+        if (cancelled) {
+          [...restoredFigures.images, ...restoredQuestions.images, ...restoredReferences.images]
+            .forEach((img) => URL.revokeObjectURL(img.preview));
+          return;
+        }
+        const resolvedQuestionText = !isPlaceholderMaterialText(detail.questionText)
+          ? detail.questionText.trim()
+          : (detail.rubric.recognizedQuestionText?.trim() || "");
+        const resolvedReferenceText = !isPlaceholderMaterialText(detail.referenceText)
+          ? detail.referenceText.trim()
+          : (detail.rubric.recognizedReferenceText?.trim() || "");
+        setQuestionText(resolvedQuestionText);
+        setReferenceText(resolvedReferenceText);
+        setQuestionType(detail.rubric.questionType ?? DEFAULT_QUESTION_TYPE);
+        setFigureImages((prev) => {
+          prev.forEach((img) => URL.revokeObjectURL(img.preview));
+          return restoredFigures.images;
+        });
         setQuestionImages(restoredQuestions.images);
         setReferenceImages(restoredReferences.images);
         setRubric(detail.rubric);
@@ -533,7 +588,7 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
         setSelectedResultId(restoredResults[0]?.id ?? null);
         setStudents([]);
         setStructureLogs([]);
-        const missingAssets = [...restoredQuestions.failures, ...restoredReferences.failures];
+        const missingAssets = [...restoredFigures.failures, ...restoredQuestions.failures, ...restoredReferences.failures];
         if (missingAssets.length) {
           setWarning(`历史场景已恢复，但 ${missingAssets.length} 张素材图片暂时无法读取：${missingAssets.join("、")}`);
         }
@@ -582,23 +637,42 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
     const now = () => new Date().toLocaleTimeString("zh-CN", { hour12: false });
     setStructureStartedAt(startedAt); setStructureElapsed(0);
     setStructureLogs([
-      { id: crypto.randomUUID(), time: now(), message: `材料校验完成：题目图 ${questionImages.length} 张，评分标准图 ${referenceImages.length} 张`, status: "done" },
-      { id: crypto.randomUUID(), time: now(), message: "正在上传材料并等待多模态模型生成结构化评分规则", status: "active" }
+      { id: crypto.randomUUID(), time: now(), message: `材料校验完成：题目图 ${questionImages.length} 张，评分标准图 ${referenceImages.length} 张，纯题图 ${figureImages.length} 张`, status: "done" },
+      { id: crypto.randomUUID(), time: now(), message: "正在上传材料并等待多模态模型转录统一文本与生成评分规则", status: "active" }
     ]);
     setBusy("structure"); setError("");
     try {
       const form = new FormData();
-      form.append("questionText", questionText.trim() || "题目文字见题目图片");
-      form.append("referenceText", referenceText.trim() || "参考答案内容见参考答案图片");
+      form.append("questionText", questionText.trim());
+      form.append("referenceText", referenceText.trim());
+      form.append("questionType", questionType);
       questionImages.forEach((image) => form.append("questionImages", image.file, image.file.name));
       referenceImages.forEach((image) => form.append("referenceImages", image.file, image.file.name));
-      const next = await api<Rubric>("/api/rubrics/structure", { method: "POST", body: form });
+      figureImages.forEach((image) => form.append("figureImages", image.file, image.file.name));
+      const generated = await api<StructuredRubricResult>("/api/rubrics/structure", { method: "POST", body: form });
+      const { extractedFigures = [], ...next } = generated;
+      if (!isPlaceholderMaterialText(next.recognizedQuestionText)) {
+        setQuestionText(next.recognizedQuestionText!.trim());
+      }
+      if (!isPlaceholderMaterialText(next.recognizedReferenceText)) {
+        setReferenceText(next.recognizedReferenceText!.trim());
+      }
+      const nextExtracted = extractedFigures.map(extractedFigureToMaterial);
+      setFigureImages((prev) => {
+        prev.filter((image) => image.source === "extracted").forEach((image) => URL.revokeObjectURL(image.preview));
+        const manual = prev.filter((image) => image.source !== "extracted");
+        const combined = [...manual, ...nextExtracted];
+        if (combined.length > 10) {
+          combined.slice(10).forEach((overflow) => URL.revokeObjectURL(overflow.preview));
+        }
+        return combined.slice(0, 10);
+      });
       setStructureLogs((logs) => [
         ...logs.map((log) => log.status === "active" ? { ...log, status: "done" as const } : log),
-        { id: crypto.randomUUID(), time: now(), message: "模型响应已接收，结构与分值校验通过", status: "done" },
+        { id: crypto.randomUUID(), time: now(), message: `模型响应已接收，已自动裁出 ${nextExtracted.length} 张纯题图并校验分值`, status: "done" },
         { id: crypto.randomUUID(), time: now(), message: `评分规则草稿生成完成，用时 ${Math.max(1, Math.round((Date.now() - startedAt) / 1000))} 秒`, status: "done" }
       ]);
-      setRubric(next); setRubricJson(JSON.stringify(next, null, 2)); setResults([]); setAnswerImageUrls({}); setArtifactsByResultId({}); setTemplateId(null);
+      setRubric(next); setQuestionType(next.questionType ?? questionType); setRubricJson(JSON.stringify(next, null, 2)); setResults([]); setAnswerImageUrls({}); setArtifactsByResultId({}); setTemplateId(null);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "结构化失败";
       setError(message);
@@ -615,6 +689,7 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
     try {
       const demo = await api<{ questionText: string; referenceText: string; rubric: Rubric; results: GradingResult[] }>("/api/demo");
       setQuestionText(demo.questionText); setReferenceText(demo.referenceText); setRubric(demo.rubric);
+      setQuestionType(demo.rubric.questionType ?? DEFAULT_QUESTION_TYPE);
       setQuestionImages([]); setReferenceImages([]);
       setRubricJson(JSON.stringify(demo.rubric, null, 2)); setResults(demo.results); setAnswerImageUrls({}); setArtifactsByResultId({}); setSelectedResultId(demo.results[0]?.id ?? null); setTemplateId(null);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "演示数据加载失败"); }
@@ -647,7 +722,19 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
     if (!rubric) return;
     setBusy("save"); setError("");
     try {
-      const savedRubric: Rubric = { ...rubric, status: "saved" };
+      const effectiveQuestionText = !isPlaceholderMaterialText(questionText)
+        ? questionText.trim()
+        : (rubric.recognizedQuestionText?.trim() || "");
+      const effectiveReferenceText = !isPlaceholderMaterialText(referenceText)
+        ? referenceText.trim()
+        : (rubric.recognizedReferenceText?.trim() || "");
+      const savedRubric: Rubric = {
+        ...rubric,
+        questionType: rubric.questionType ?? questionType,
+        status: "saved",
+        ...(effectiveQuestionText ? { recognizedQuestionText: effectiveQuestionText } : {}),
+        ...(effectiveReferenceText ? { recognizedReferenceText: effectiveReferenceText } : {})
+      };
       if (templateId) {
         const detail = await api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}/rubric`, {
           method: "PUT",
@@ -660,11 +747,10 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
         return;
       }
       const form = new FormData();
-      form.append("questionText", questionText);
-      form.append("referenceText", referenceText);
+      form.append("questionText", effectiveQuestionText);
+      form.append("referenceText", effectiveReferenceText);
       form.append("rubric", JSON.stringify(savedRubric));
-      questionImages.forEach((image) => form.append("questionImages", image.file, image.file.name));
-      referenceImages.forEach((image) => form.append("referenceImages", image.file, image.file.name));
+      figureImages.forEach((image) => form.append("figureImages", image.file, image.file.name));
       const saved = await api<GradingTemplateSummary>("/api/templates", { method: "POST", body: form });
       setRubric(savedRubric);
       setRubricJson(JSON.stringify(savedRubric, null, 2));
@@ -701,38 +787,96 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
       setError("当前学生作答均已批改完成；如需重新批改请先移除或重新添加答卷。");
       return;
     }
-    setBusy("grade"); setProgress(0); setError("");
-    const completed: GradingResult[] = [];
+    const controller = new AbortController();
+    gradeAbortRef.current = controller;
+    setBusy("grade"); setProgress(0); setError(""); setWarning("");
+    const orderedCompleted: Array<GradingResult | undefined> = new Array(pending.length);
     const nextGradedIds = new Set(gradedStudentIds);
+    let cursor = 0;
+    let finishedCount = 0;
+    let fatalError: unknown = null;
+    const concurrency = Math.min(4, Math.max(1, modelConfig?.maxConcurrency ?? 3));
+
     try {
-      for (let index = 0; index < pending.length; index += 1) {
-        const student = pending[index];
-        const form = new FormData();
-        form.append("image", student.file); form.append("studentId", student.studentId); form.append("rubric", JSON.stringify(rubric));
-        form.append("questionText", questionText); form.append("referenceText", referenceText);
-        questionImages.forEach((image) => form.append("questionImages", image.file, image.file.name));
-        referenceImages.forEach((image) => form.append("referenceImages", image.file, image.file.name));
-        if (templateId) form.append("templateId", templateId);
-        const completedResult = await api<GradingResult>("/api/grading/grade", { method: "POST", body: form });
-        if (templateId) {
+      const workerCount = Math.min(concurrency, pending.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (!controller.signal.aborted && !fatalError) {
+          const currentIndex = cursor;
+          cursor += 1;
+          if (currentIndex >= pending.length) break;
+          const student = pending[currentIndex];
           try {
-            const artifacts = await api<GradingArtifact[]>(`/api/history-records/${encodeURIComponent(completedResult.id)}/artifacts`);
-            setArtifactsByResultId((previous) => ({ ...previous, [completedResult.id]: artifacts }));
-          } catch {
-            // 产物链接不应让已完成的批改结果回滚；历史详情仍会在下次打开时重读。
+            const effectiveQuestionText = !isPlaceholderMaterialText(questionText)
+              ? questionText.trim()
+              : (rubric.recognizedQuestionText?.trim() || "");
+            const effectiveReferenceText = !isPlaceholderMaterialText(referenceText)
+              ? referenceText.trim()
+              : (rubric.recognizedReferenceText?.trim() || "");
+            const form = new FormData();
+            form.append("image", student.file);
+            form.append("studentId", student.studentId);
+            form.append("rubric", JSON.stringify(rubric));
+            form.append("questionText", effectiveQuestionText);
+            form.append("referenceText", effectiveReferenceText);
+            figureImages.forEach((image) => form.append("figureImages", image.file, image.file.name));
+            if (templateId) form.append("templateId", templateId);
+            const completedResult = await api<GradingResult>("/api/grading/grade", {
+              method: "POST",
+              body: form,
+              signal: controller.signal
+            });
+            if (templateId && !controller.signal.aborted) {
+              try {
+                const artifacts = await api<GradingArtifact[]>(
+                  `/api/history-records/${encodeURIComponent(completedResult.id)}/artifacts`,
+                  { signal: controller.signal }
+                );
+                setArtifactsByResultId((previous) => ({ ...previous, [completedResult.id]: artifacts }));
+              } catch {
+                // 产物链接不应让已完成的批改结果回滚；历史详情仍会在下次打开时重读。
+              }
+            }
+            orderedCompleted[currentIndex] = completedResult;
+            nextGradedIds.add(student.id);
+            setGradedStudentIds(new Set(nextGradedIds));
+            setAnswerImageUrls((previous) => ({ ...previous, [completedResult.id]: student.preview }));
+            finishedCount += 1;
+            const snapshot = orderedCompleted.filter((item): item is GradingResult => Boolean(item));
+            setResults([...snapshot, ...priorResults]);
+            setProgress(finishedCount / pending.length);
+          } catch (workerErr) {
+            if (controller.signal.aborted) break;
+            if (!fatalError) {
+              fatalError = workerErr;
+              controller.abort();
+            }
+            break;
           }
         }
-        completed.push(completedResult);
-        nextGradedIds.add(student.id);
-        setGradedStudentIds(new Set(nextGradedIds));
-        setAnswerImageUrls((previous) => ({ ...previous, [completedResult.id]: student.preview }));
-        setResults([...completed, ...priorResults]); setProgress((index + 1) / pending.length);
+      });
+
+      await Promise.all(workers);
+      const completed = orderedCompleted.filter((item): item is GradingResult => Boolean(item));
+      if (completed[0]) {
+        setSelectedResultId(completed[0].id);
+        if (templateId) onResultSelected(templateId, completed[0].id);
       }
-      setSelectedResultId(completed[0]?.id ?? null);
-      if (templateId && completed[0]) onResultSelected(templateId, completed[0].id);
-      if (templateId) onTemplateSaved();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "批改执行失败"); }
-    finally { setBusy(null); }
+      if (templateId && completed.length > 0) onTemplateSaved();
+
+      if (fatalError) {
+        throw fatalError;
+      }
+      if (controller.signal.aborted) {
+        setWarning(`已暂停批量批改（已完成 ${completed.length} / ${pending.length} 份），可随时继续批改剩余答卷。`);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "批改执行失败");
+    } finally {
+      if (gradeAbortRef.current === controller) {
+        gradeAbortRef.current = null;
+      }
+      setBusy(null);
+    }
   };
 
   const regrade = async (resultId: string) => {
@@ -782,13 +926,52 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
 
       <section className="workspace-section">
         <div className="section-title-row"><div><span className="section-index">01</span><h2>题目与评分标准</h2></div><span className="section-meta">支持 TXT、MD、DOCX、文本型 PDF</span></div>
-        <div className="material-grid">
-          <DocumentBox title="题目原文" icon={<FileText size={19} />} text={questionText} images={questionImages} onText={setQuestionText} onImages={setQuestionImages} onUpload={() => questionInput.current?.click()} placeholder="粘贴题目文字；有题图时可直接按 Ctrl+V 粘贴截图……" />
-          <DocumentBox title="参考答案与评分标准" icon={<FileCheck2 size={19} />} text={referenceText} images={referenceImages} onText={setReferenceText} onImages={setReferenceImages} onUpload={() => referenceInput.current?.click()} placeholder="粘贴按点给分的参考答案；支持同时粘贴图片……" />
+        <div className="workspace-question-type-bar" role="radiogroup" aria-label="选择评分标准题型">
+          <span>题型模式</span>
+          <div>
+            <button type="button" role="radio" aria-checked={questionType === "large"} className={questionType === "large" ? "active" : ""} onClick={() => setQuestionType("large")}>大题（解答/推导题）</button>
+            <button type="button" role="radio" aria-checked={questionType === "small"} className={questionType === "small" ? "active" : ""} onClick={() => setQuestionType("small")}>小题（填空/实验/选择题）</button>
+          </div>
         </div>
+        <div className="material-grid">
+          <DocumentBox title="题目原文" icon={<FileText size={19} />} text={questionText} images={questionImages} onText={setQuestionText} onImages={setQuestionImages} onUpload={() => questionInput.current?.click()} placeholder="粘贴题目文字；有题图或综合截图时可直接按 Ctrl+V 粘贴（将自动转为统一文本与纯题图）……" />
+          <DocumentBox title="参考答案与评分标准" icon={<FileCheck2 size={19} />} text={referenceText} images={referenceImages} onText={setReferenceText} onImages={setReferenceImages} onUpload={() => referenceInput.current?.click()} placeholder="粘贴按点给分的参考答案；支持同时粘贴答案截图（将自动转录为统一文本）……" />
+        </div>
+        {figureImages.length > 0 && (
+          <div className="desktop-figure-strip" style={{ marginTop: 10 }}>
+            <header>
+              <div>
+                <strong><ImagePlus size={14} />已提取 / 保留的纯题图（共 {figureImages.length} 张）</strong>
+                <span>保存与批改时仅提交下列纯题图与上方统一文本，不发送整页截图。</span>
+              </div>
+            </header>
+            <div className="desktop-template-image-list">
+              {figureImages.map((image) => (
+                <article key={image.id}>
+                  <img src={image.preview} alt={image.file.name} />
+                  <div>
+                    <strong>{image.file.name}</strong>
+                    <span>{image.source === "extracted" ? "自动裁剪纯题图" : "纯题图"}</span>
+                  </div>
+                  <button
+                    type="button"
+                    title="移除纯题图"
+                    disabled={Boolean(busy)}
+                    onClick={() => {
+                      URL.revokeObjectURL(image.preview);
+                      setFigureImages((prev) => prev.filter((item) => item.id !== image.id));
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
         <input ref={questionInput} hidden type="file" accept=".txt,.md,.docx,.pdf" onChange={(event) => event.target.files?.[0] && void extract(event.target.files[0], "question")} />
         <input ref={referenceInput} hidden type="file" accept=".txt,.md,.docx,.pdf" onChange={(event) => event.target.files?.[0] && void extract(event.target.files[0], "reference")} />
-        <div className="inline-action"><span>{busy === "document" ? "正在提取文档文字…" : `已附加 ${questionImages.length + referenceImages.length} 张图片；模型只生成结构化草稿。`}</span><button className="button primary" disabled={(!questionText.trim() && !questionImages.length) || (!referenceText.trim() && !referenceImages.length) || Boolean(busy)} onClick={() => void structure()}>{busy === "structure" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}{busy === "structure" ? `生成中 ${structureElapsed}s` : "生成评分规则"}</button></div>
+        <div className="inline-action"><span>{busy === "document" ? "正在提取文档文字…" : `已附加截图 ${questionImages.length + referenceImages.length} 张、纯题图 ${figureImages.length} 张；生成规则后将统一转为文本与纯题图。`}</span><button className="button primary" disabled={(!questionText.trim() && !questionImages.length && !referenceText.trim() && !referenceImages.length && !figureImages.length) || Boolean(busy)} onClick={() => void structure()}>{busy === "structure" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}{busy === "structure" ? `生成中 ${structureElapsed}s` : "生成评分规则"}</button></div>
         {structureLogs.length > 0 && <ActivityConsole logs={structureLogs} elapsed={structureElapsed} running={busy === "structure"} />}
       </section>
 
@@ -804,7 +987,7 @@ function GradingWorkspace({ configReady, onOpenModels, onActivityChange, openTem
           <span>{student.file.name}</span><small>{(student.file.size / 1024 / 1024).toFixed(2)} MB</small>
           <button className="icon-button" title="移除这份作答" onClick={() => setStudents((items) => items.filter((item) => item.id !== student.id))}><Trash2 size={16} /></button>
         </div>)}</div>}
-        <div className="inline-action grading-action"><span>{rubric.status === "draft" ? "请先保存当前评分标准版本，再开始批改。" : students.length ? `已准备 ${students.length} 份作答，将按顺序处理。` : "尚未添加学生作答。"}</span><button className="button primary" disabled={!students.length || rubric.status === "draft" || busy === "grade"} onClick={() => void grade()}>{busy === "grade" ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />}{busy === "grade" ? `正在批改 ${Math.round(progress * 100)}%` : "开始批改"}</button></div>
+        <div className="inline-action grading-action"><span>{rubric.status === "draft" ? "请先保存当前评分标准版本，再开始批改。" : students.length ? `已准备 ${students.length} 份作答，将按最多 ${batchConcurrency} 路并发处理。` : "尚未添加学生作答。"}</span><div className="grading-action-buttons">{busy === "grade" && <button type="button" className="button secondary" onClick={() => gradeAbortRef.current?.abort()}><Square size={14} />取消批改</button>}<button className="button primary" disabled={!students.length || rubric.status === "draft" || busy === "grade"} onClick={() => void grade()}>{busy === "grade" ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />}{busy === "grade" ? `正在批改 ${Math.round(progress * 100)}%` : "开始批改"}</button></div></div>
         {busy === "grade" && <div className="progress-track"><span style={{ width: `${progress * 100}%` }} /></div>}
       </section>}
 
@@ -951,9 +1134,11 @@ function decisionScoreLabel(decision: GradingResult["subquestions"][number]["dec
 }
 
 function gradingFlowLabel(result: GradingResult) {
-  if (result.gradingPipeline === "large_question_responses_agent") return "大题 Responses Agent（无 PaddleOCR）";
+  if (result.gradingPipeline === "nextgen_small") return "NextGen 智能分层引擎（小题）";
+  if (result.gradingPipeline === "nextgen_large") return "NextGen 智能分层引擎（大题）";
+  if (result.gradingPipeline === "large_question_responses_agent") return "大题自主视觉引擎";
   if (result.gradingPipeline === "large_question") return "大题分阶段批改";
-  if (result.gradingPipeline === "small_question_ocr") return "小题 OCR 独立批改";
+  if (result.gradingPipeline === "small_question_ocr") return "小题版面识别批改";
   if (result.gradingPipeline === "small_question_staged") return "小题视觉切片分阶段批改";
   return result.gradingMode === "vision_direct" ? "历史视觉直批" : "历史提取式兼容流程";
 }
@@ -967,17 +1152,30 @@ function finalAnswerSourceLabel(source: GradingResult["subquestions"][number]["f
 }
 
 function finalAnswerReasonForDisplay(subquestion: GradingResult["subquestions"][number]): string {
-  const reason = subquestion.finalAnswerReason?.trim() ?? "";
+  const reason = sanitizeTeacherCopy(subquestion.finalAnswerReason?.trim() ?? "");
   const studentAnswer = subquestion.studentFinalAnswer?.trim() ?? "";
   if (
     subquestion.finalAnswerDecisionSource === "visual_local_review" &&
     subquestion.finalAnswerStatus !== "uncertain" &&
     studentAnswer &&
-    !reason.includes(`局部视觉复核确认最终答案为“${studentAnswer}”`)
+    !reason.includes(studentAnswer)
   ) {
-    return `局部视觉复核确认最终答案为“${studentAnswer}”。`;
+    return reason ? `${reason}（卷面作答为“${studentAnswer}”）` : `卷面作答为“${studentAnswer}”。`;
   }
   return reason;
+}
+
+function formatEvidenceLocationLabel(
+  subquestion: GradingResult["subquestions"][number],
+  hasCrop: boolean
+): string {
+  const ids = (subquestion.finalAnswerEvidenceLineIds ?? []).filter(Boolean);
+  if (ids.length > 0) {
+    return `已关联原卷手写区（${ids.length} 处笔迹）`;
+  }
+  if (hasCrop) return "局部超清切片定位";
+  if (subquestion.finalAnswerStatus === "missing") return "未见有效作答笔迹";
+  return "整卷视觉定位";
 }
 
 function compactFinalAnswerLabel(status: GradingResult["subquestions"][number]["finalAnswerStatus"]) {
@@ -1023,13 +1221,40 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
   const summary = summarizeGradingReliability(result);
   const stateLabel = summary.level === "reliable" ? "可按当前分数使用" : summary.level === "caution" ? "建议快速核对" : "先人工复核";
   const cropBySubquestion = new Map<string, GradingArtifact>();
+  const artifactByFileName = new Map((artifacts ?? []).map((artifact) => [artifact.fileName, artifact]));
+
+  for (const crop of result.nextgenAudit?.crops ?? []) {
+    const matched = artifactByFileName.get(crop.artifactFileName);
+    if (matched) {
+      cropBySubquestion.set(crop.subquestionId, matched);
+      cropBySubquestion.set(crop.subquestionId.trim(), matched);
+    }
+  }
+  for (const crop of result.smallQuestionAudit?.crops ?? []) {
+    if (!crop.artifactFileName || cropBySubquestion.has(crop.subquestionId)) continue;
+    const matched = artifactByFileName.get(crop.artifactFileName);
+    if (matched) {
+      cropBySubquestion.set(crop.subquestionId, matched);
+      cropBySubquestion.set(crop.subquestionId.trim(), matched);
+    }
+  }
   for (const artifact of artifacts ?? []) {
     if (artifact.category !== "agent_region") continue;
     const stagedCrop = /^subquestion-(.+)-crop\.webp$/i.exec(artifact.fileName);
+    const nextgenCrop = /^nextgen-subquestion-(.+)-crop\.webp$/i.exec(artifact.fileName);
     const agentReviewCrop = /^responses-agent-local-review-(.+)\.webp$/i.exec(artifact.fileName);
     const smallBlankCrop = /^small-blank-(.+)-crop\.webp$/i.exec(artifact.fileName);
-    const subquestionId = stagedCrop?.[1] ?? agentReviewCrop?.[1] ?? smallBlankCrop?.[1];
-    if (subquestionId) cropBySubquestion.set(subquestionId.trim(), artifact);
+    const subquestionSlug = (stagedCrop?.[1] ?? nextgenCrop?.[1] ?? agentReviewCrop?.[1] ?? smallBlankCrop?.[1])?.trim();
+    if (!subquestionSlug) continue;
+    if (!cropBySubquestion.has(subquestionSlug)) {
+      cropBySubquestion.set(subquestionSlug, artifact);
+    }
+    for (const sq of result.subquestions) {
+      const safeSqId = String(sq.id).replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (safeSqId === subquestionSlug && !cropBySubquestion.has(sq.id)) {
+        cropBySubquestion.set(sq.id, artifact);
+      }
+    }
   }
   return <section className={`grading-reliability-panel ${summary.level}`}>
     <header className="grading-reliability-heading">
@@ -1041,29 +1266,33 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
       <div><span>最终答案依据</span><strong>{summary.finalAnswers.conclusive}/{summary.finalAnswers.total} 项明确</strong><small>{summary.finalAnswers.traceable} 项可定位到卷面</small></div>
       <div><span>过程 / 小分审验</span><strong>{summary.processAudit.points > 0 ? `${summary.processAudit.points} 个评分点` : "未触发"}</strong><small>{summary.pointReviewSubquestions > 0 ? `${summary.pointReviewSubquestions} 个小问进入小分审验` : `${summary.directFullCreditSubquestions} 个小问按答案直接判定`}</small></div>
       <div><span>局部视觉复核</span><strong>{summary.visualReview.triggered > 0 ? `${summary.visualReview.resolved}/${summary.visualReview.triggered} 项明确` : "未触发"}</strong><small>{summary.visualReview.unresolved > 0 ? `${summary.visualReview.unresolved} 项未闭环` : "没有未确认的局部复核"}</small></div>
-      <div><span>风险信号</span><strong>{summary.pendingReviewItems} 项待复核</strong><small>{summary.lowConfidenceSignals} 个低置信信号</small></div>
+      <div><span>风险信号</span><strong>{summary.pendingReviewItems} 项待复核</strong><small>{summary.lowConfidenceSignals} 个需重点核对信号</small></div>
     </div>
     <div className="grading-basis-list">
       <div className="grading-basis-list-heading"><div><strong>模型打分依据</strong><span>按小问汇总最终答案判定、卷面依据和审验去向</span></div><small>总分由本地计分引擎重算</small></div>
       {result.subquestions.map((subquestion) => {
         const crop = cropBySubquestion.get(subquestion.id) ?? cropBySubquestion.get(String(subquestion.id).trim());
+        const cropSemanticTitle = crop ? formatArtifactTeacherLabel(crop, result) : "";
+        const cleanSubTitle = prettifyInlinePhysicsLabel(
+          formatSubquestionShortLabel(subquestion.title, subquestion.id, rubric?.questionType ?? result.nextgenAudit?.questionType)
+        );
         return <article className={`grading-basis-row ${subquestion.finalAnswerStatus}`} key={subquestion.id}>
           <div className="grading-basis-score"><strong>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}</strong><span>/ {subquestion.maxScore}</span></div>
           <div className="grading-basis-content">
-            <div className="grading-basis-title"><strong>{subquestion.id} · {subquestion.title}</strong><span className={`grading-basis-verdict ${subquestion.finalAnswerStatus}`}>{compactFinalAnswerLabel(subquestion.finalAnswerStatus)}</span><small>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}{typeof subquestion.finalAnswerConfidence === "number" ? ` · ${percent(subquestion.finalAnswerConfidence)}` : ""}</small></div>
+            <div className="grading-basis-title"><strong><MathText value={cleanSubTitle} /></strong><span className={`grading-basis-verdict ${subquestion.finalAnswerStatus}`}>{compactFinalAnswerLabel(subquestion.finalAnswerStatus)}</span><small>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</small></div>
             {finalAnswerReasonForDisplay(subquestion) && <div className="grading-basis-reason"><MathText value={finalAnswerReasonForDisplay(subquestion)} formulaByDefault /></div>}
             <div className="grading-basis-facts">
               <span>学生：<MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault /></span>
               <span>参考：<MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault /></span>
-              <span>卷面依据：{subquestion.finalAnswerEvidenceLineIds?.length ? subquestion.finalAnswerEvidenceLineIds.join("、") : crop ? "小空高清切片定位" : subquestion.finalAnswerStatus === "missing" ? "模型确认未见答案" : "未记录定位"}</span>
+              <span>卷面依据：{formatEvidenceLocationLabel(subquestion, Boolean(crop))}</span>
             </div>
             <div className="grading-basis-crop">
               <span className="grading-basis-crop-label"><ImagePlus size={12} />答案区域截图</span>
               {(() => {
                 if (!crop) return <small>未捕获有效答案区域</small>;
-                const image = <img src={crop.url} alt={`${subquestion.id} 学生答案区域截图`} />;
+                const image = <img src={crop.url} alt={`${subquestion.title || subquestion.id} 学生答案区域截图`} />;
                 return onPreviewArtifact
-                  ? <button type="button" title={`预览 ${crop.fileName}`} onClick={() => onPreviewArtifact(crop)}>{image}</button>
+                  ? <button type="button" title={`放大查看：${cropSemanticTitle}`} onClick={() => onPreviewArtifact(crop)}>{image}</button>
                   : image;
               })()}
             </div>
@@ -1076,11 +1305,153 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
       <strong>注意事项</strong>
       {summary.attentionItems.length > 0
         ? summary.attentionItems.map((item, index) => <p className={item.tone} key={`${item.tone}-${index}-${item.text}`}>
-            {item.tone === "warning" ? <AlertTriangle size={13} /> : <FileCheck2 size={13} />}{item.text}
+            {item.tone === "warning" ? <AlertTriangle size={13} /> : <FileCheck2 size={13} />}{sanitizeTeacherCopy(item.text)}
           </p>)
         : <p className="clear"><CheckCircle2 size={13} />未发现需要额外处理的风险项。</p>}
     </div>
   </section>;
+}
+
+function NextGenEvidencePanel({
+  result,
+  artifacts,
+  onPreview
+}: {
+  result: GradingResult;
+  artifacts?: GradingArtifact[];
+  onPreview?: (artifact: GradingArtifact) => void;
+}) {
+  const audit = result.nextgenAudit;
+  if (!audit) return null;
+  const imageArtifacts = (artifacts ?? []).filter(
+    (item) => item.mimeType.toLowerCase().startsWith("image/") && !/\.json(l)?$/i.test(item.fileName) && Boolean(item.url)
+  );
+  const anchorArtifact = imageArtifacts.find(
+    (item) =>
+      (audit.anchorMapArtifactFileName && item.fileName === audit.anchorMapArtifactFileName) ||
+      /^nextgen-anchor-map\./i.test(item.fileName)
+  );
+  const summaryBadge = audit.blindPerceptionBypassed
+    ? (audit.fastBlankExit
+        ? "一轮直评 · 整卷空白确认"
+        : audit.arbiterSubquestionIds.length > 0
+          ? `一轮直评 · 含 ${audit.arbiterSubquestionIds.length} 处字迹存疑/涂改扩视野复核`
+          : "一轮直评 · 字迹清晰直接确认")
+    : audit.fastBlankExit
+      ? "整卷空白快速确认"
+      : audit.fastFullCreditExit
+        ? "字迹清晰全对 · 一步核准满分"
+        : audit.arbiterSubquestionIds.length > 0
+          ? `含 ${audit.arbiterSubquestionIds.length} 处涂改/字迹扩视野复查`
+          : "全卷定位与超清特写核对一致";
+
+  return (
+    <section className="nextgen-evidence-panel" aria-label="双视野卷面证据与涂改核查">
+      <header className="nextgen-evidence-header">
+        <div>
+          <span className="nextgen-evidence-eyebrow"><ShieldCheck size={14} />双视野卷面证据</span>
+          <strong>全卷题号定位与逐问笔迹超清对照</strong>
+          <p>自动剥离横线划除与涂黑作废笔迹，仅采信保留的有效作答。</p>
+        </div>
+        <div className="nextgen-evidence-header-right">
+          <span className="nextgen-evidence-summary-pill">{summaryBadge}</span>
+          {anchorArtifact && (
+            onPreview ? (
+              <button
+                type="button"
+                className="nextgen-anchor-preview-btn"
+                onClick={() => onPreview(anchorArtifact)}
+                title="放大查看全卷题号定位图"
+              >
+                <img src={anchorArtifact.url} alt="全卷题号定位缩略图" loading="lazy" />
+                <span><Maximize2 size={13} />全卷题号定位图</span>
+              </button>
+            ) : (
+              <a className="nextgen-anchor-preview-btn" href={anchorArtifact.url} target="_blank" rel="noreferrer">
+                <img src={anchorArtifact.url} alt="全卷题号定位缩略图" loading="lazy" />
+                <span>全卷题号定位图</span>
+              </a>
+            )
+          )}
+        </div>
+      </header>
+
+      <div className="nextgen-evidence-grid">
+        {result.subquestions.map((sub) => {
+          const ev = extractNextGenSubquestionEvidence(result, artifacts, sub);
+          const subLabel = formatSubquestionShortLabel(sub.title, sub.id, audit.questionType);
+          const hasAlterations = (ev?.ignoredAlterations.length ?? 0) > 0;
+          return (
+            <article className="nextgen-evidence-card" key={sub.id}>
+              <div className="nextgen-evidence-card-head">
+                <div>
+                  <strong>{subLabel}</strong>
+                  {ev?.deepReviewLabel && <span className="nextgen-recheck-chip">{ev.deepReviewLabel}</span>}
+                </div>
+                <b>{sub.score} / {sub.maxScore} 分</b>
+              </div>
+
+              {ev?.cropArtifact ? (
+                <div className="nextgen-evidence-crops">
+                  {onPreview ? (
+                    <button
+                      type="button"
+                      className="nextgen-crop-preview"
+                      onClick={() => onPreview(ev.cropArtifact!)}
+                      title={`放大查看：${subLabel} 超清特写`}
+                    >
+                      <img src={ev.cropArtifact.url} alt={`${subLabel} 超清特写`} loading="lazy" />
+                      <span><Maximize2 size={11} />超清特写</span>
+                    </button>
+                  ) : (
+                    <div className="nextgen-crop-preview static">
+                      <img src={ev.cropArtifact.url} alt={`${subLabel} 超清特写`} loading="lazy" />
+                    </div>
+                  )}
+                  {ev.expandedArtifact && onPreview && (
+                    <button
+                      type="button"
+                      className="nextgen-expanded-btn"
+                      onClick={() => onPreview(ev.expandedArtifact!)}
+                    >
+                      <Eye size={12} />查看涂改扩视野图
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="nextgen-crop-empty">
+                  {audit.fastBlankExit ? "作答区空白，无需裁切特写" : "未生成该小问局部切片"}
+                </div>
+              )}
+
+              <div className="ai-ink-dual-strip">
+                <span className="ai-ink-pill accepted">
+                  <b>采信有效作答：</b>
+                  {ev?.effectiveAnswer ? (
+                    <MathText value={ev.effectiveAnswer} formulaByDefault />
+                  ) : (
+                    <em>未写出有效结果</em>
+                  )}
+                </span>
+                {hasAlterations && ev && (
+                  <span className="ai-ink-pill ignored">
+                    <b>已忽略划改笔迹：</b>
+                    <del className="ai-ink-struck-value">
+                      <MathText value={ev.ignoredAlterations.join(" ； ")} />
+                    </del>
+                  </span>
+                )}
+              </div>
+
+              {ev?.forensicNote && (
+                <p className="nextgen-forensic-note">{ev.forensicNote}</p>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
 }
 
 export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canRegrade, regrading, onRegrade, onPreviewArtifact, onCachedReplay, cachedReplaying = false, cachedReplayUnavailable = false, scoreViewTransitionName }: { result: GradingResult; rubric?: Rubric; answerImageUrl?: string; artifacts?: GradingArtifact[]; canRegrade: boolean; regrading: boolean; onRegrade: (id: string) => Promise<void>; onPreviewArtifact?: (artifact: GradingArtifact) => void; onCachedReplay?: (id: string) => Promise<void>; cachedReplaying?: boolean; cachedReplayUnavailable?: boolean; scoreViewTransitionName?: string }) {
@@ -1099,21 +1470,27 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
       <div>
         <p className="eyebrow">逐点评分报告（仅 AI 计算依据）</p>
         <h3>{displayClueTitle}</h3>
-        <span>{result.fileName} · 评分标准 v{result.rubricVersion} · {result.modelName}</span>
-        {(result.gradingEngineVersion || result.teacherJudgementVersion) && <span className="engine-version">计分引擎 {result.gradingEngineVersion ?? "旧版"} · 教师判定 {result.teacherJudgementVersion ?? "旧版"}</span>}
-        {(result.gradingPipeline || result.gradingMode) && <span className="engine-version">批改链路：{gradingFlowLabel(result)}</span>}
-        {result.imagePreprocessAudit && <span className="engine-version">图像预处理：{result.imagePreprocessAudit.applied ? "本地轻度增强（后续仅使用结果图）" : "未增强/使用回退结果图"} · {result.imagePreprocessAudit.outputBytes.toLocaleString("zh-CN")} bytes</span>}
-        {result.reviewPolicy && <span className="engine-version">无法辨认影响 {result.reviewPolicy.unreadableAffectedScore} 分 · 人工复核阈值 {result.reviewPolicy.unreadableScoreThreshold} 分</span>}
+        <span>评分标准 v{result.rubricVersion} · {gradingFlowLabel(result)}</span>
         {result.regradedAt && <span className="engine-version">历史重判于 {new Date(result.regradedAt).toLocaleString("zh-CN", { hour12: false })}</span>}
+        <details className="detail-tech-diagnostics">
+          <summary>技术诊断明细</summary>
+          <div className="detail-tech-diagnostics-body">
+            <span>原始文件：{result.fileName} · 模型：{result.modelName}</span>
+            {(result.gradingEngineVersion || result.teacherJudgementVersion) && <span>计分引擎 {result.gradingEngineVersion ?? "旧版"} · 教师判定 {result.teacherJudgementVersion ?? "旧版"}</span>}
+            {result.imagePreprocessAudit && <span>图像预处理：{result.imagePreprocessAudit.applied ? "本地轻度增强" : "未增强/使用回退结果图"} · {result.imagePreprocessAudit.outputBytes.toLocaleString("zh-CN")} bytes</span>}
+            {result.reviewPolicy && <span>无法辨认影响 {result.reviewPolicy.unreadableAffectedScore} 分 · 人工复核阈值 {result.reviewPolicy.unreadableScoreThreshold} 分</span>}
+            {result.ocrTranscription && <span>版面识别区块：{result.ocrTranscription.blockCount} 块（已核验 {result.ocrTranscription.verifiedBlockCount} 块）</span>}
+          </div>
+        </details>
       </div>
       <div className="detail-summary-actions">
         {(canRegrade || onCachedReplay || cachedReplayUnavailable) && <details className="detail-reprocess-actions">
           <summary><RefreshCw size={14} />重新批改</summary>
           <div className="detail-reprocess-action-list">
             {canRegrade && <button type="button" className="button secondary" title="使用当前保存的评分标准和原始答卷重新执行完整批改流程；结果会保存为新记录" aria-label="完整重新批改当前答卷" disabled={regrading || cachedReplaying} onClick={() => void onRegrade(result.id)}>{regrading ? <LoaderCircle className="spin" size={15} /> : <RefreshCw size={15} />}{regrading ? "批改中" : "完整重新批改"}</button>}
-            {onCachedReplay && result.gradingPipeline === "large_question" && <button type="button" className="button secondary" title="使用本条记录保存的 PaddleOCR 区块结果，跳过 OCR，重新执行教师模型与复核流程；结果会保存为新记录" aria-label="复用本答卷 OCR 重批" disabled={regrading || cachedReplaying} onClick={() => void onCachedReplay(result.id)}>{cachedReplaying ? <LoaderCircle className="spin" size={15} /> : <RotateCcw size={15} />}{cachedReplaying ? "回放中" : "复用本答卷 OCR 重批"}</button>}
-            {cachedReplayUnavailable && result.gradingPipeline === "large_question" && <p className="detail-reprocess-note">本条记录没有保存可复用的 OCR 审计，只能使用完整重新批改。</p>}
-            {onCachedReplay && result.gradingPipeline === "large_question" && <p className="detail-reprocess-note">OCR 回放 = 复用本条记录的 OCR 原始区块与 bbox，跳过一次 OCR 请求；教师模型、复核和计分仍会重新执行。</p>}
+            {onCachedReplay && result.gradingPipeline === "large_question" && <button type="button" className="button secondary" title="复用本条记录已缓存的版面分块结果，跳过重切直接重新执行判分与复核；结果会保存为新记录" aria-label="复用本答卷缓存分块重批" disabled={regrading || cachedReplaying} onClick={() => void onCachedReplay(result.id)}>{cachedReplaying ? <LoaderCircle className="spin" size={15} /> : <RotateCcw size={15} />}{cachedReplaying ? "回放中" : "复用缓存分块重批"}</button>}
+            {cachedReplayUnavailable && result.gradingPipeline === "large_question" && <p className="detail-reprocess-note">本条记录没有保存可复用的版面分块缓存，请使用完整重新批改。</p>}
+            {onCachedReplay && result.gradingPipeline === "large_question" && <p className="detail-reprocess-note">缓存分块回放会复用本条记录已定位的版面分块，重新执行判分、复核与计分。</p>}
             <p className="detail-reprocess-note">两种操作都会生成新的批改记录，当前记录和原始证据不会被覆盖。</p>
           </div>
         </details>}
@@ -1148,22 +1525,26 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
         </div>
       </section>
     )}
+    {result.nextgenAudit && <NextGenEvidencePanel result={result} artifacts={artifacts} onPreview={onPreviewArtifact} />}
     {result.responsesAgentAudit && <ResponsesAgentAuditPanel audit={result.responsesAgentAudit} artifacts={artifacts} onPreview={onPreviewArtifact ?? (() => undefined)} />}
     <div className="detail-columns">
       <div className="detail-report-column">
         <GradingReliabilityPanel result={result} rubric={rubric} artifacts={artifacts} onPreviewArtifact={onPreviewArtifact} />
-        <div className="grading-report">{result.subquestions.map((subquestion) => {
+        <div className="grading-report">{result.subquestions.map((subquestion, subIndex) => {
           const teacherDecision = Boolean(subquestion.finalAnswerDecisionSource);
           const grantsFullCredit = subquestion.decisions.length > 0 && subquestion.decisions.every((decision) => decision.scoringDisposition === "not_deducted_by_final_answer");
           const rubricSubquestion = rubric?.subquestions.find((candidate) => candidate.id === subquestion.id);
           const highRiskItem = highRisk.items.find((item) => item.subquestionId === subquestion.id);
+          const displaySubTitle = prettifyInlinePhysicsLabel(
+            formatSubquestionShortLabel(subquestion.title, subquestion.id, rubric?.questionType ?? result.nextgenAudit?.questionType)
+          );
           return <div className="report-question" key={subquestion.id}>
-            <div className="report-question-title"><strong>{subquestion.title}</strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
+            <div className="report-question-title"><strong><MathText value={displaySubTitle} /></strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
             <div className={`final-verdict ${subquestion.finalAnswerStatus}`}>
               <div className="final-verdict-title">
               {subquestion.finalAnswerStatus === "correct" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
               <strong>{finalAnswerLabel(subquestion.finalAnswerStatus, teacherDecision, subquestion.answerPresence)}</strong>
-                <span>{subquestion.finalAnswerDecisionSource === "teacher_model" ? `教师模型 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "visual_local_review" ? `局部视觉复查 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "unreadable_local_review" ? `局部视觉复查 · ${percent(subquestion.finalAnswerConfidence ?? 0)}` : subquestion.finalAnswerDecisionSource === "local_numeric_review" ? "审验模型冲突" : subquestion.finalAnswerDecisionSource === "missing_teacher_judgement" ? "教师判定缺失" : "旧版结果"}</span>
+                <span>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</span>
               </div>
               {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><MathText value={finalAnswerReasonForDisplay(subquestion)} formulaByDefault /></div>}
               {(subquestion.studentFinalAnswer || subquestion.referenceFinalAnswer) && <div className="answer-comparison">
@@ -1183,13 +1564,15 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
               {grantsFullCredit && teacherDecision && <p className="full-credit-note">最终答案正确且评分标准允许省略过程，该小问保持满分；过程审验问题仅供查看。</p>}
             </div>
             {subquestion.processAuditSummary && <div className="process-audit-summary"><span>过程审验 {subquestion.processAuditSummary.totalPoints} 项</span><b className="audit-passed">{subquestion.processAuditSummary.satisfied} 项通过</b><b className="audit-failed">{subquestion.processAuditSummary.notSatisfied} 项错误</b>{(subquestion.processAuditSummary.notPresent ?? 0) > 0 && <b className="audit-missing">{subquestion.processAuditSummary.notPresent} 项未作答</b>}{(subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain) > 0 && <b className="audit-unreadable">{subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain} 项无法辨认</b>}{subquestion.processAuditSummary.reviewRequired > 0 && <strong>{subquestion.processAuditSummary.reviewRequired} 项待复核</strong>}</div>}
-            {subquestion.decisions.map((decision) => {
+            {subquestion.decisions.map((decision, ptIndex) => {
               const scorePoint = rubricSubquestion?.scorePoints.find((candidate) => candidate.id === decision.pointId);
+              const pointCode = formatTeacherPointCode(decision.pointId, subIndex, ptIndex);
+              const cleanedReason = sanitizeTeacherCopy(decision.reason);
               return <div className="decision-row" key={decision.pointId}>
                 <span className={`decision-icon ${decision.status}`}>{decision.status === "satisfied" ? <Check size={14} /> : decision.status === "not_satisfied" || decision.status === "not_present" ? <XCircle size={14} /> : <AlertTriangle size={14} />}</span>
                 <div>
-                  <div className="decision-heading"><strong>{decision.pointId}</strong><span className={`decision-audit-status ${decision.status}`}>{decisionAuditLabel(decision.status)}</span><small className={confidenceClass(decision.confidence)}>置信度 {percent(decision.confidence)}</small></div>
-                  <p className="decision-reason"><MathText value={decision.reason} formulaByDefault /></p>
+                  <div className="decision-heading" title={`评分点标识：${decision.pointId}`}><strong>要点 {pointCode}{scorePoint?.title ? ` · ${scorePoint.title}` : ""}</strong><span className={`decision-audit-status ${decision.status}`}>{decisionAuditLabel(decision.status)}</span></div>
+                  <p className="decision-reason"><MathText value={cleanedReason} formulaByDefault /></p>
                   <div className="decision-reference-grid">
                     <div className="decision-reference-card evidence">
                       <span className="decision-reference-label">卷面证据</span>
@@ -1208,16 +1591,16 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
                 <b>{decisionScoreLabel(decision)}</b>
               </div>;
             })}
-            {subquestion.auditDeductions && subquestion.auditDeductions.length > 0 && <div className="audit-deduction-list"><strong>扣分点审验</strong>{subquestion.auditDeductions.map((deduction) => <p key={deduction.ruleId}><b>{deduction.ruleId}</b>：<MathText value={deduction.reason} formulaByDefault />；{deduction.scoringDisposition === "not_deducted_by_final_answer" ? "最终答案正确，本次不扣分" : deduction.scoringDisposition === "not_deducted_by_score_floor" ? "当前已无可扣分值，本次不扣分" : `扣 ${deduction.deductedScore} 分`}；置信度 {percent(deduction.confidence)}</p>)}</div>}
+            {subquestion.auditDeductions && subquestion.auditDeductions.length > 0 && <div className="audit-deduction-list"><strong>扣分点审验</strong>{subquestion.auditDeductions.map((deduction, dIdx) => <p key={deduction.ruleId}><b>扣分规则 {dIdx + 1}</b>：<MathText value={sanitizeTeacherCopy(deduction.reason)} formulaByDefault />；{deduction.scoringDisposition === "not_deducted_by_final_answer" ? "最终答案正确，本次不扣分" : deduction.scoringDisposition === "not_deducted_by_score_floor" ? "当前已无可扣分值，本次不扣分" : `扣 ${deduction.deductedScore} 分`}</p>)}</div>}
           </div>;
         })}</div>
       </div>
       <aside className="transcript-panel">
         <div className="transcript-title answer-sheet-title"><ImagePlus size={16} /><strong>学生答卷</strong><span>{result.fileName}</span></div>
         <AnswerImageViewer imageUrl={answerImageUrl} fileName={result.fileName} region={activeRegion} />
-        <div className="transcript-subtitle"><FileText size={15} /><strong>卷面转录</strong><span>{transcriptLines.length} 行{result.ocrTranscription ? ` · OCR ${result.ocrTranscription.blockCount} 块 · 教师核验 ${result.ocrTranscription.verifiedBlockCount} 块` : ""}</span></div>
-        {result.ocrTranscription && result.ocrTranscription.missingBlockIds.length > 0 && <div className="transcript-audit-note">仍有 {result.ocrTranscription.missingBlockIds.length} 个 OCR 区块未返回教师核验，未作为评分依据。</div>}
-        {transcriptLines.map((line) => {
+        <div className="transcript-subtitle"><FileText size={15} /><strong>卷面转录</strong><span>{transcriptLines.length} 行</span></div>
+        {result.ocrTranscription && result.ocrTranscription.missingBlockIds.length > 0 && <div className="transcript-audit-note">仍有 {result.ocrTranscription.missingBlockIds.length} 处卷面区块未返回核验，未作为评分依据。</div>}
+        {transcriptLines.map((line, lineIdx) => {
         const latex = line.latex?.trim();
         const originalText = line.text?.trim() ?? "";
         const showOriginal = Boolean(latex && originalText && latex !== originalText);
@@ -1225,13 +1608,13 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
         const blockMetadata = "blockId" in line && "blockLabel" in line
           ? { blockId: String(line.blockId), blockLabel: String(line.blockLabel) }
           : undefined;
-        return <button type="button" title={blockMetadata ? `OCR ${blockMetadata.blockId} · ${blockMetadata.blockLabel}` : undefined} className={`transcript-line ${line.status} ${line.confidence < LOW_CONFIDENCE_THRESHOLD ? "low-confidence" : ""} ${locatable ? "locatable" : ""} ${activeLineId === line.id ? "active" : ""}`} key={line.id} onClick={() => locatable && setActiveLineId((current) => current === line.id ? null : line.id)}>
-          <span>{line.id}</span>
+        return <button type="button" title={blockMetadata ? `区块 ${blockMetadata.blockId} · ${blockMetadata.blockLabel}` : undefined} className={`transcript-line ${line.status} ${line.confidence < LOW_CONFIDENCE_THRESHOLD ? "low-confidence" : ""} ${locatable ? "locatable" : ""} ${activeLineId === line.id ? "active" : ""}`} key={line.id} onClick={() => locatable && setActiveLineId((current) => current === line.id ? null : line.id)}>
+          <span>#{lineIdx + 1}</span>
           <div className="transcript-line-content">
             {showOriginal && <strong className="transcript-original">{line.text}</strong>}
             <MathText value={latex || line.text || "[空白]"} formulaByDefault className="transcript-formula" />
           </div>
-          <small className={confidenceClass(line.confidence)}>{percent(line.confidence)}</small>
+          {line.confidence < LOW_CONFIDENCE_THRESHOLD && <small className={confidenceClass(line.confidence)}>待核</small>}
         </button>;
       })}</aside>
     </div>
@@ -1241,10 +1624,10 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
 const gradingArtifactCategoryLabels: Record<GradingArtifact["category"], string> = {
   preprocessed_answer: "预处理答卷图",
   material: "题目/参考图片",
-  ocr: "PaddleOCR",
+  ocr: "版面识别缓存",
   model: "模型调用",
   result: "批改结果",
-  agent_region: "Agent 局部图"
+  agent_region: "局部放大图"
 };
 
 function isImageArtifact(artifact: GradingArtifact) {

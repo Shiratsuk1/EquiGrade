@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import DesktopApp from "./DesktopApp";
 import MockGradingPage from "./MockGradingPage";
@@ -7,8 +7,7 @@ import "./styles.css";
 import "./desktop.css";
 import ZhixueMockPage from "./ZhixueMockPage";
 import "./zhixueMock.css";
-
-const isElectron = new URLSearchParams(window.location.search).get("electron") === "1";
+import { AnalyticsPrintReportPage, parseAnalyticsPrintRoute } from "./analytics/AnalyticsPrintReportPage";
 
 /**
  * Web 版（App.tsx）已随桌面工作台合并下线：批改入口统一走 Electron 桌面端。
@@ -29,14 +28,51 @@ function DesktopOnlyNotice() {
   </div>;
 }
 
+function RootRouter() {
+  const [loc, setLoc] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search
+  }));
+
+  useEffect(() => {
+    const syncLocation = () => {
+      setLoc({
+        pathname: window.location.pathname,
+        search: window.location.search
+      });
+    };
+    window.addEventListener("popstate", syncLocation);
+    return () => window.removeEventListener("popstate", syncLocation);
+  }, []);
+
+  const analyticsPrintRoute = parseAnalyticsPrintRoute(loc.pathname, loc.search);
+  if (analyticsPrintRoute) {
+    return (
+      <AnalyticsPrintReportPage
+        templateId={analyticsPrintRoute.templateId}
+        mode={analyticsPrintRoute.mode}
+        isHeadlessPdf={analyticsPrintRoute.isHeadlessPdf}
+        autoPrint={analyticsPrintRoute.autoPrint}
+      />
+    );
+  }
+
+  if (loc.pathname === "/mock-grading") {
+    return <MockGradingPage />;
+  }
+  if (loc.pathname === "/zhixue-mock") {
+    return <ZhixueMockPage />;
+  }
+
+  const isElectron =
+    new URLSearchParams(loc.search).get("electron") === "1" ||
+    Boolean((window as Window & { electronHost?: { isElectron?: boolean } }).electronHost?.isElectron);
+
+  return isElectron ? <DesktopApp /> : <DesktopOnlyNotice />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {window.location.pathname === "/mock-grading"
-      ? <MockGradingPage />
-      : window.location.pathname === "/zhixue-mock"
-        ? <ZhixueMockPage />
-      : isElectron
-        ? <DesktopApp />
-        : <DesktopOnlyNotice />}
+    <RootRouter />
   </StrictMode>
 );

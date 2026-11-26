@@ -18,19 +18,55 @@ export class RecordDetailCache<T> {
 
   constructor(private readonly dependencies: Dependencies<T>, private readonly capacity = 40) {}
 
-  invalidate(): void {
-    this.entries.clear();
-    this.revision = undefined;
-    this.cancel();
-  }
-
-  cancel(): void {
+  private abortActive(): void {
     this.request++;
     this.active?.abort();
+    this.active = undefined;
+  }
+
+  private emit(error = ""): void {
+    this.dependencies.publish({
+      id: this.selected,
+      row: this.displayed,
+      loading: this.loading,
+      error
+    });
+  }
+
+  invalidate(id?: string): void {
+    if (id !== undefined) {
+      this.entries.delete(id);
+      if (this.selected === id) {
+        this.revision = undefined;
+        this.displayed = null;
+        this.abortActive();
+        this.loading = false;
+        this.emit();
+      }
+      return;
+    }
+    this.entries.clear();
+    this.revision = undefined;
+    const hadState = this.loading || this.displayed !== null;
+    this.displayed = null;
+    this.abortActive();
+    this.loading = false;
+    if (hadState) {
+      this.emit();
+    }
+  }
+
+  cancel(options?: { silent?: boolean }): void {
+    const wasLoading = this.loading;
+    this.abortActive();
+    this.loading = false;
+    if (wasLoading && !options?.silent) {
+      this.emit();
+    }
   }
 
   async select(id: string): Promise<void> {
-    this.cancel();
+    this.abortActive();
     this.selected = id;
     const request = this.request;
     const controller = new AbortController();
@@ -39,7 +75,7 @@ export class RecordDetailCache<T> {
     const current = () => request === this.request && !controller.signal.aborted;
     // Keep the identified, disabled previous view until its replacement is ready.
     // A loading interstitial here would flash even on a 2 ms cache validation.
-    this.dependencies.publish({ id, row: this.displayed, loading: true, error: "" });
+    this.emit();
     try {
       const revision = await this.dependencies.revision(controller.signal);
       if (!current()) return;
@@ -62,22 +98,26 @@ export class RecordDetailCache<T> {
       this.entries.set(id, row);
       while (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
       this.displayed = row;
-      this.dependencies.publish({ id, row, loading: false, error: "" });
+      this.loading = false;
+      this.emit();
     } catch (error) {
       if (current()) {
         this.displayed = null;
-        this.dependencies.publish({ id, row: null, loading: false,
-          error: error instanceof Error ? error.message : "答卷详情读取失败，请重试" });
+        this.loading = false;
+        this.emit(error instanceof Error ? error.message : "答卷详情读取失败，请重试");
       }
     } finally { if (current()) this.loading = false; }
   }
 
   /** File changes outside this page also invalidate currently displayed evidence. */
   async refresh(): Promise<void> {
-    if (!this.selected || this.loading || this.active?.signal.aborted) return;
+    if (!this.selected || this.loading) return;
     const request = this.request;
+    const signal = this.active && !this.active.signal.aborted
+      ? this.active.signal
+      : new AbortController().signal;
     try {
-      const revision = await this.dependencies.revision(this.active!.signal);
+      const revision = await this.dependencies.revision(signal);
       if (request === this.request && revision !== this.revision) await this.select(this.selected);
     } catch { /* A selection reports actionable errors; background checks retry later. */ }
   }

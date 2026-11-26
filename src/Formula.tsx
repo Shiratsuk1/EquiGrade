@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { unescapeAnalyticsLineBreaks } from "../shared/analyticsProse";
 import { splitFormulaTextBlocks, type FormulaTextBlock } from "../shared/formulaProtocol";
 import { isLikelyFormula, renderFormulaHtml } from "./math";
 
@@ -57,13 +58,20 @@ function splitMixedFormulaText(value: string): MathTextPart[] {
   const parts: MathTextPart[] = [];
   const boundaryPattern = /([\u3400-\u9fff\u3040-\u30ff]+|[，。；：、！？]|[;:])/g;
   let cursor = 0;
+  let braceScanPos = 0;
+  let braceDepth = 0;
 
   for (const match of masked.matchAll(boundaryPattern)) {
     const index = match.index ?? 0;
-    let braceDepth = 0;
-    for (let cursor = 0; cursor < index; cursor += 1) {
-      if (masked[cursor] === "{") braceDepth += 1;
-      else if (masked[cursor] === "}") braceDepth = Math.max(0, braceDepth - 1);
+    while (braceScanPos < index) {
+      const ch = masked[braceScanPos];
+      if (ch === "\\" && braceScanPos + 1 < index) {
+        braceScanPos += 2;
+        continue;
+      }
+      if (ch === "{") braceDepth += 1;
+      else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+      braceScanPos += 1;
     }
     if (braceDepth > 0) continue;
     appendFormulaCandidate(parts, masked.slice(cursor, index), protectedBlocks);
@@ -99,16 +107,23 @@ export function Formula({ value, display = false, auto = false, className = "" }
 }
 
 export function MathText({ value, className = "", formulaByDefault = false }: { value: string; className?: string; formulaByDefault?: boolean }) {
-  const explicitBlocks = splitFormulaTextBlocks(value);
-  const hasExplicitFormula = explicitBlocks.some((block) => block.type === "math");
-  if (formulaByDefault && !hasExplicitFormula && canRenderAsWholeFormula(value)) {
-    return <span className={`math-text math-format-deterministic${className ? ` ${className}` : ""}`}><Formula value={value} display /></span>;
-  }
+  const { wholeFormula, parts } = useMemo(() => {
+    const normalizedValue = unescapeAnalyticsLineBreaks(value);
+    const explicitBlocks = splitFormulaTextBlocks(normalizedValue);
+    const hasExplicitFormula = explicitBlocks.some((block) => block.type === "math");
+    if (formulaByDefault && !hasExplicitFormula && canRenderAsWholeFormula(normalizedValue)) {
+      return { wholeFormula: normalizedValue, parts: [] as MathTextPart[] };
+    }
+    const nextParts = explicitBlocks.flatMap<MathTextPart>((block) => {
+      if (block.type === "math" || !formulaByDefault) return [block];
+      return splitMixedFormulaText(block.value);
+    });
+    return { wholeFormula: null as string | null, parts: nextParts };
+  }, [value, formulaByDefault]);
 
-  const parts = explicitBlocks.flatMap<MathTextPart>((block) => {
-    if (block.type === "math" || !formulaByDefault) return [block];
-    return splitMixedFormulaText(block.value);
-  });
+  if (wholeFormula !== null) {
+    return <span className={`math-text math-format-deterministic${className ? ` ${className}` : ""}`}><Formula value={wholeFormula} display /></span>;
+  }
 
   return <span className={`math-text math-format-deterministic${className ? ` ${className}` : ""}`}>{parts.map((part, index) => {
     if (part.type === "math") return <Formula key={index} value={part.value} display={part.display} />;

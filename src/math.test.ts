@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formulaWithUnit, isLikelyFormula, normalizeLatex, renderFormulaHtml } from "./math";
+import { formulaWithUnit, isLikelyFormula, normalizeLatex, prettifyInlinePhysicsLabel, renderFormulaHtml } from "./math";
 
 describe("formula rendering", () => {
   it("renders common physics LaTeX with accessible MathML", () => {
@@ -60,8 +60,22 @@ describe("formula rendering", () => {
     expect(isLikelyFormula(String.raw`N-mg=\frac{mv^2}{R}`)).toBe(true);
   });
 
-  it("formats units without treating them as variables", () => {
+  it("formats units without treating them as variables or leaking literal curly braces", () => {
     expect(formulaWithUnit("v=2", "m/s")).toBe(String.raw`v=2\;\mathrm{m/s}`);
+    expect(formulaWithUnit("20", String.raw`\mathrm{N/m}`)).toBe(String.raw`20\;\mathrm{N/m}`);
+    expect(formulaWithUnit("3.00", String.raw`\mathrm{cm}`)).toBe(String.raw`3.00\;\mathrm{cm}`);
+    expect(formulaWithUnit("4", "{m/s}")).toBe(String.raw`4\;\mathrm{m/s}`);
+    expect(formulaWithUnit("9.8", String.raw`\mathrm{m/s^{2}}`)).toBe(String.raw`9.8\;\mathrm{m/s^{2}}`);
+    const rendered = renderFormulaHtml(formulaWithUnit("20", String.raw`\mathrm{N/m}`)) ?? "";
+    expect(rendered).toContain('<span class="mord mathrm">N/m</span>');
+    expect(rendered).not.toContain(">\\mathrm<");
+    expect(rendered).not.toContain(">{<");
+  });
+
+  it("prettifies bare physics subscripts and Greek names in Chinese labels", () => {
+    expect(prettifyInlinePhysicsLabel("(2)第3空：弹簧原长l_0")).toBe("(2)第3空：弹簧原长$l_0$");
+    expect(prettifyInlinePhysicsLabel("求出圆心角theta")).toBe(String.raw`求出圆心角$\theta$`);
+    expect(prettifyInlinePhysicsLabel("动摩擦因数mu_0")).toBe(String.raw`动摩擦因数$\mu_0$`);
   });
 
   it("does not append a unit that is already present in the expression", () => {
@@ -88,5 +102,22 @@ describe("formula rendering", () => {
   it("renders formula labels containing Chinese subscripts", () => {
     const value = String.raw`S_{刹3}=(2\sqrt{14}+9)\rm m`;
     expect(renderFormulaHtml(value)).toContain("katex");
+  });
+
+  it("preserves bare subscripted and superscripted radicands such as √v_0 and √v_{0}", () => {
+    expect(normalizeLatex("√v_0")).toBe(String.raw`\sqrt{v_0}`);
+    expect(normalizeLatex("√v_{0}+1")).toBe(String.raw`\sqrt{v_{0}}+1`);
+    expect(normalizeLatex("sqrt x^2")).toBe(String.raw`\sqrt{x^2}`);
+    expect(renderFormulaHtml("√v_0")).toContain("katex");
+  });
+
+  it("caches repeated KaTeX renderings safely across inline and display modes", () => {
+    const expr = String.raw`E_k=\frac{1}{2}mv_0^2`;
+    const inlineFirst = renderFormulaHtml(expr, false);
+    const inlineSecond = renderFormulaHtml(expr, false);
+    const displayHtml = renderFormulaHtml(expr, true);
+    expect(inlineFirst).toBe(inlineSecond);
+    expect(inlineFirst).not.toBe(displayHtml);
+    expect(displayHtml).toContain("katex-display");
   });
 });

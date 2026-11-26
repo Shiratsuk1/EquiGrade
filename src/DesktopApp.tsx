@@ -1,13 +1,15 @@
 import { prepareAnswerImage } from "./answerImage";
 import { RecordDetailCache } from "./recordDetailCache";
+import { nextPendingReview, summarizeTeacherRecords, teacherRecordStatus } from "./teacherWorkspace";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import {
-  Activity, AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, Bell, BookOpenCheck, Bot,
+  AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bell, BookOpenCheck, Bot,
   Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay,
-  Code2, Eye, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus, KeyRound,
+  Code2, Compass, Eye, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus,
   Layers, LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen,
   Plug, Plus, RefreshCw, RotateCcw, Save, Search, Settings, ShieldCheck, SkipForward,
-  SlidersHorizontal, Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, WifiOff, X, XCircle
+  SlidersHorizontal, Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, X, XCircle
 } from "lucide-react";
 import type {
   BrowserAction, EmbeddedBrowserState, ElectronHostBridge, PipelineControl,
@@ -18,27 +20,65 @@ import type {
 } from "../shared/electron";
 import type { MotionIntensity, WindowMaterial } from "../shared/electron";
 import { EMPTY_PLUGIN_STATUS } from "../shared/electron";
-import { buildPipelineScoreAlignment, verifyQuestionAlignment } from "../shared/pipelineSetup";
-import { pluginFontStacks, pluginMonoFontStacks } from "../shared/uiConstants";
+import { buildPipelineScoreAlignment, parseQuestionNumber, verifyQuestionAlignment } from "../shared/pipelineSetup";
+import { composeCanonicalRubricTitle, isCanonicalRubricTitle, isPlaceholderMaterialText, parseLooseQuestionNumber } from "../shared/rubricTitle";
+import { MAX_IMAGE_BYTES, pluginFontStacks, pluginMonoFontStacks, teacherUiTokens } from "../shared/uiConstants";
 import {
   DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE, DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
   DEFAULT_RESPONSES_AGENT_MAX_REGIONS, DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSES_AGENT_TIMEOUT_MS,
   DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD
 } from "../shared/types";
 import type {
-  GradingArtifact, GradingHistoryRecord, GradingResult, GradingTemplateDetail, GradingTemplateSummary, ModelConfigInput,
-  ModelCallHistoryEntry, ModelCallLogDetails, PublicModelConfig, QuestionType, Rubric, SystemLogEntry, SystemLogSnapshot
+  ExtractedQuestionFigure, FinalAnswerPrecisionPolicy, FinalAnswerRule, FinalAnswerSignPolicy,
+  GradingArtifact, GradingHistoryRecord, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
+  LiveModelStreamTelemetry, ModelConfigInput, ModelCallHistoryEntry, PublicModelConfig, QuestionType, Rubric,
+  SavedAsset, StructuredRubricResult, SystemLogEntry, SystemLogSnapshot, SystemLogStreamEvent
 } from "../shared/types";
-import { api, uploadDocument } from "./api";
-import { cleanPipelineError, getCriticalNotificationDetails, isConciseLogEntry, pipelineEventLabel, pipelineEventTone } from "../shared/pipelineEvents";
+import { api, subscribeAuthorizedSse, uploadDocument } from "./api";
+import { cleanPipelineError, getCriticalNotificationDetails, pipelineEventLabel, pipelineEventTone } from "../shared/pipelineEvents";
 import { playUniqueNotificationSound } from "./notificationSound";
-import { detectHighRiskDeductions, summarizeReviewSignals } from "../shared/reviewSignals";
+import { detectHighRiskDeductions } from "../shared/reviewSignals";
 import { GradingArtifactList, GradingArtifactPreview, ResultDetail } from "./App";
-import { LogDetailsSummary, ModelCallDetails, ModelCallHistory, logScopeLabel, logStatusLabel } from "./logPresentation";
+import { ModelCallHistory } from "./logPresentation";
+import { LogsObservatory } from "./LogsObservatory";
+import { WorkbenchPageBoundary } from "./WorkbenchPageBoundary";
+import { AmbientMonitorView } from "./AmbientMonitorView";
+import { buildLogsObservatoryModel } from "./logsObservatoryModel";
 import { MathText } from "./Formula";
-import { formulaWithUnit } from "./math";
+import { formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
 import { ScorePointGuidance } from "./ScorePointGuidance";
-import { directionFromPopState, pushRoute, runRouteTransition } from "./navigation";
+import { directionFromPopState, pushRoute, replaceRoute, runRouteTransition } from "./navigation";
+import {
+  formatHistoryScorePresetLabel,
+  getTemplateParam,
+  HISTORY_SORT_LABELS,
+  compareHistoryDurations,
+  formatHistoryDuration,
+  hasActiveDrawerHistoryFilters,
+  hasActiveHistoryFilters,
+  hasReviewPendingParam,
+  hasSubFiltersBeyondTemplate,
+  matchesHistoryScorePreset,
+  patchHistoryFilters,
+  readHistoryFilterState,
+  resetHistoryFilters,
+  stripReviewPendingFromSearch,
+  writeHistoryFilterState,
+  type HistoryFilterState,
+  type HistoryScorePreset,
+  type HistorySortOption,
+  type HistoryStatusOption,
+  type HistoryTimeOption
+} from "./historyFilters";
+import {
+  buildHistoryTemplateCards,
+  collectSupersededRecordIds,
+  computeHistoryCompactStats,
+  formatHistoryPct,
+  humanizeTeacherPendingReason,
+  selectDisplayedHistoryTemplateCards,
+  type HistoryStatsInputRow
+} from "./historyStats";
 import {
   detectStartUrlPreset,
   OFFICIAL_START_URL_PRESETS,
@@ -49,7 +89,6 @@ import {
 import {
   EXPERIMENTAL_AND_TEST_ADAPTERS,
   OFFICIAL_SOURCE_ADAPTERS,
-  PIPELINE_ARCHITECTURE_STAGES,
   PLANNED_FUTURE_SOURCES,
   formatRecordTaskLabel,
   getEffectiveHumanReview,
@@ -60,16 +99,22 @@ import {
 } from "../shared/gradingPlatform";
 import {
   AiDecisionProcessPanel,
-  HumanReviewPanel,
   OpticalEvidenceStage,
+  cleanRecordDisplayTitle,
+  formatSubquestionShortLabel,
+  formatTeacherPointCode,
   humanReviewBadge,
   siteSubmissionBadge,
+  stripRawFingerprintClue,
   type HistoryRecordDetailRow
 } from "./HumanReviewPanel";
-import { ModelRoutingSettings } from "./ModelRoutingSettings";
+import { ModelCredentialsHub, type AutoSaveStatus } from "./ModelCredentialsHub";
+import { prepareModelConfigSavePayload } from "./modelConfigAutoSave";
+import { LearningAnalyticsPage } from "./LearningAnalyticsPage";
+import { GradingFlowDemo } from "./GradingFlowDemo";
 
 type DesktopRoute = {
-  id: "dashboard" | "jobs" | "job" | "templates" | "template" | "history" | "record" | "logs" | "models" | "browser-debug" | "plugins-debug" | "settings";
+  id: "dashboard" | "jobs" | "job" | "templates" | "template" | "analytics" | "history" | "record" | "logs" | "ambient" | "models" | "browser-debug" | "plugins-debug" | "settings";
   parameter?: string;
 };
 
@@ -96,11 +141,276 @@ type TemplateMaterialImage = {
   id: string;
   file: File;
   preview: string;
-  source: "paste" | "upload";
+  source: "paste" | "upload" | "extracted";
 };
+
+function extractedFigureToMaterialImage(figure: ExtractedQuestionFigure): TemplateMaterialImage {
+  const binary = atob(figure.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const mimeType = figure.mimeType || "image/webp";
+  const file = new File([bytes], figure.fileName || "题图.webp", { type: mimeType });
+  return {
+    id: figure.id,
+    file,
+    preview: URL.createObjectURL(file),
+    source: "extracted"
+  };
+}
 
 function questionTypeLabel(questionType: QuestionType | undefined): string {
   return questionType === "small" ? "小题" : "大题";
+}
+
+function formatPrecisionPolicyTag(
+  policy?: FinalAnswerPrecisionPolicy
+): { label: string; tone: "amber" | "teal" | "neutral" } | null {
+  if (!policy) return null;
+  switch (policy) {
+    case "strict_decimals":
+      return { label: "严格小数位/尾零", tone: "amber" };
+    case "strict_sigfigs":
+      return { label: "严格有效数字", tone: "amber" };
+    case "value_only":
+      return { label: "仅核对数值", tone: "teal" };
+    case "auto_from_context":
+      return { label: "按题干语境判精度", tone: "neutral" };
+  }
+}
+
+function formatSignPolicyTag(
+  answer: Pick<FinalAnswerRule, "signPolicy" | "positiveDirection">
+): { label: string; tone: "blue" | "teal" | "amber" } | null {
+  const signPolicy: FinalAnswerSignPolicy | undefined = answer.signPolicy;
+  if (!signPolicy || signPolicy === "unspecified") return null;
+  switch (signPolicy) {
+    case "magnitude_only":
+      return { label: "只看大小", tone: "teal" };
+    case "fixed_convention":
+      return {
+        label: answer.positiveDirection?.trim()
+          ? `按正方向约定（${answer.positiveDirection.trim()}）`
+          : "按正方向约定",
+        tone: "blue"
+      };
+    case "direction_dependent":
+      return { label: "正负随所设正方向", tone: "blue" };
+    case "role_reversal":
+      return { label: "施受对象反号等价", tone: "blue" };
+    case "physically_signed":
+      return { label: "严格区分正负号", tone: "amber" };
+  }
+}
+
+function FinalAnswerRulesDisplay({
+  finalAnswers,
+  compact = false
+}: {
+  finalAnswers: FinalAnswerRule[];
+  compact?: boolean;
+}) {
+  if (!finalAnswers?.length) return null;
+  return (
+    <div className={`desktop-template-final-answers ${compact ? "compact" : ""}`}>
+      <span className="final-answers-eyebrow">参考结果</span>
+      <div className="final-answers-list">
+        {finalAnswers.map((answer, index) => {
+          const precisionTag = formatPrecisionPolicyTag(answer.precisionPolicy);
+          const signTag = formatSignPolicyTag(answer);
+          return (
+            <div className="final-answer-rule-item" key={`${answer.expression}-${index}`}>
+              <div className="final-answer-formula-surface">
+                <MathText value={formulaWithUnit(answer.expression, answer.unit)} formulaByDefault />
+              </div>
+              {(precisionTag || signTag) && (
+                <div className="final-answer-policy-group">
+                  {precisionTag && (
+                    <em className={`final-answer-policy-pill ${precisionTag.tone}`}>{precisionTag.label}</em>
+                  )}
+                  {signTag && (
+                    <em className={`final-answer-policy-pill ${signTag.tone}`}>{signTag.label}</em>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const TRIAL_GRADING_BATCH_SIZE = 5;
+type StartGradingMode = "trial_5" | "full_pipeline";
+
+function StartGradingConfirmModal({
+  open,
+  submitting,
+  isPaused,
+  processedCount,
+  template,
+  onClose,
+  onConfirm
+}: {
+  open: boolean;
+  submitting: boolean;
+  isPaused: boolean;
+  processedCount: number;
+  template?: TemplateContext | null;
+  onClose: () => void;
+  onConfirm: (mode: StartGradingMode) => void | Promise<void>;
+}) {
+  const defaultMode: StartGradingMode = isPaused || processedCount > 0 ? "full_pipeline" : "trial_5";
+  const [mode, setMode] = useState<StartGradingMode>(defaultMode);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setMode(isPaused || processedCount > 0 ? "full_pipeline" : "trial_5");
+    const timer = window.setTimeout(() => {
+      dialogRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [open, isPaused, processedCount]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !submitting) {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, submitting, onClose]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  const portalTarget = document.querySelector(".desktop-shell") ?? document.body;
+  const rubricTitle = template?.rubric.title || template?.title || "当前已绑定评分标准";
+  const totalScore = template?.rubric.totalScore;
+
+  return createPortal(
+    <div
+      className="pipeline-start-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !submitting) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className="pipeline-start-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pipeline-start-modal-title"
+        tabIndex={-1}
+      >
+        <header className="pipeline-start-modal-head">
+          <div>
+            <span className="pipeline-start-modal-eyebrow">
+              <ShieldCheck size={13} />
+              真实写分确认
+            </span>
+            <h3 id="pipeline-start-modal-title">
+              {isPaused ? "选择继续批改方式" : "选择开始批改方式"}
+            </h3>
+          </div>
+          <button
+            type="button"
+            className="pipeline-start-modal-close"
+            aria-label="关闭弹窗"
+            disabled={submitting}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="pipeline-start-modal-context">
+          <div>
+            <span>当前标准</span>
+            <strong title={rubricTitle}>{rubricTitle}</strong>
+          </div>
+          {totalScore !== undefined && <b>满分 {totalScore} 分</b>}
+        </div>
+
+        <p className="pipeline-start-modal-notice">
+          启动后将向阅卷网页写入并提交真实分数，请选择运行方式：
+        </p>
+
+        <div className="pipeline-start-mode-grid" role="radiogroup" aria-label="批改启动方式">
+          <label className={`pipeline-start-mode-card ${mode === "trial_5" ? "selected" : ""}`}>
+            <input
+              type="radio"
+              name="pipeline-start-mode"
+              value="trial_5"
+              checked={mode === "trial_5"}
+              disabled={submitting}
+              onChange={() => setMode("trial_5")}
+            />
+            <span className="pipeline-start-mode-radio" aria-hidden="true" />
+            <div className="pipeline-start-mode-body">
+              <div className="pipeline-start-mode-title">
+                <strong>先试批改 {TRIAL_GRADING_BATCH_SIZE} 份</strong>
+                {!isPaused && processedCount === 0 && (
+                  <em className="pipeline-start-mode-badge">首轮推荐</em>
+                )}
+              </div>
+              <small>
+                连续批改前 {TRIAL_GRADING_BATCH_SIZE} 份答卷后自动暂停，方便抽查给分后再继续。
+              </small>
+            </div>
+          </label>
+
+          <label className={`pipeline-start-mode-card ${mode === "full_pipeline" ? "selected" : ""}`}>
+            <input
+              type="radio"
+              name="pipeline-start-mode"
+              value="full_pipeline"
+              checked={mode === "full_pipeline"}
+              disabled={submitting}
+              onChange={() => setMode("full_pipeline")}
+            />
+            <span className="pipeline-start-mode-radio" aria-hidden="true" />
+            <div className="pipeline-start-mode-body">
+              <div className="pipeline-start-mode-title">
+                <strong>直接开始流水线批改</strong>
+              </div>
+              <small>
+                连续自动批改并提交本批次答卷，期间可随时手动暂停或停止。
+              </small>
+            </div>
+          </label>
+        </div>
+
+        <footer className="pipeline-start-modal-foot">
+          <button
+            type="button"
+            className="desktop-secondary-action"
+            disabled={submitting}
+            onClick={onClose}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="desktop-save-button pipeline-start-confirm-btn"
+            disabled={submitting}
+            onClick={() => void onConfirm(mode)}
+          >
+            {submitting ? <LoaderCircle className="spin" size={15} /> : <CirclePlay size={15} />}
+            {mode === "trial_5" ? `确认试批改 ${TRIAL_GRADING_BATCH_SIZE} 份` : "直接开始流水线批改"}
+          </button>
+        </footer>
+      </div>
+    </div>,
+    portalTarget
+  );
 }
 
 const desktopFontSizes = ["compact", "comfortable", "large"] as const;
@@ -238,10 +548,12 @@ const routeTitles: Record<DesktopRoute["id"], { eyebrow: string; title: string; 
   job: { eyebrow: "当前任务", title: "实时批改", description: "对照评分标准查看网页，并控制连续批改进度。" },
   templates: { eyebrow: "评分资料", title: "评分标准", description: "管理已保存且可继续修改的题目、答案和逐点评分规则。" },
   template: { eyebrow: "评分资料", title: "评分标准详情", description: "核对题目、参考答案和每一个评分点。" },
-  history: { eyebrow: "批改记录", title: "历史记录", description: "查找本机保存的答卷结果和人工复核记录。" },
-  record: { eyebrow: "批改记录", title: "答卷详情", description: "查看单份答卷的得分、依据和教师评语。" },
+  analytics: { eyebrow: "批后教研", title: "学情与讲评台", description: "汇总全班问题处理共性薄弱环节、典型错例原卷投屏与当堂巩固变式讲义。" },
+  history: { eyebrow: "自动阅卷", title: "批改记录", description: "查看自动批改结果，对照答卷检查判分依据。" },
+  record: { eyebrow: "批改记录", title: "自动批改结果", description: "原始答卷与 AI 判分依据并列展示。" },
   logs: { eyebrow: "开发工具", title: "运行日志", description: "查看模型、评分、存储和网页自动化的详细过程。" },
-  models: { eyebrow: "应用设置", title: "教师模型", description: "配置视觉模型服务、连接参数和批改策略。" },
+  ambient: { eyebrow: "精密计量", title: "氛围工坊", description: "全屏实时物理光学审验与计量观测台。" },
+  models: { eyebrow: "模型与凭据", title: "模型凭据与渠道调度", description: "统一导入管理多服务商 API 凭据，一键切换全局主凭据或按批改阶段自由混搭。" },
   "browser-debug": { eyebrow: "开发工具", title: "浏览器诊断", description: "检查网页导航、登录状态、学生图像和页面控件。" },
   "plugins-debug": { eyebrow: "开发工具", title: "插件诊断", description: "检查站点适配、网页能力和批改流程连接状态。" },
   settings: { eyebrow: "应用设置", title: "应用设置", description: "管理启动页面、异常处理和本地数据。" }
@@ -265,7 +577,7 @@ const defaultResponsesAgentConfig: ResponsesAgentFormConfig = {
   baseUrl: "https://api.openai.com/v1",
   apiKey: "",
   model: "",
-  reasoningEffort: "disabled",
+  reasoningEffort: "low",
   timeoutMs: DEFAULT_RESPONSES_AGENT_TIMEOUT_MS,
   maxOutputTokens: DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
   maxToolRounds: DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS,
@@ -302,10 +614,12 @@ const defaultModelConfig: ModelConfigInput = {
   maxConcurrency: 2,
   maxOutputTokens: 4096,
   unreadableReviewThreshold: DEFAULT_UNREADABLE_REVIEW_THRESHOLD,
+  gradingWorkflowVersion: "stable",
   largeQuestionWorkflow: "staged",
-  stagedLayoutEngine: "paddleocr",
+  stagedLayoutEngine: "model_native",
   responsesAgent: defaultResponsesAgentConfig,
   smallQuestionBlindReviewEnabled: true,
+  nextgenBlindPerceptionEnabled: true,
   teacherReasoningEffort: DEFAULT_TEACHER_REASONING_EFFORT,
   reviewReasoningEffort: DEFAULT_REVIEW_REASONING_EFFORT,
   supportsJsonSchema: true,
@@ -315,7 +629,8 @@ const defaultModelConfig: ModelConfigInput = {
 };
 
 function getHost() {
-  return (window as Window & { electronHost?: ElectronHostBridge }).electronHost;
+  const win = window as Window & { electronHost?: ElectronHostBridge; electronAPI?: ElectronHostBridge };
+  return win.electronHost ?? win.electronAPI;
 }
 
 function normalizeBrowserAddress(value: string, currentUrl: string) {
@@ -350,15 +665,23 @@ function normalizeBrowserAddress(value: string, currentUrl: string) {
 }
 
 function parseDesktopRoute(pathname: string): DesktopRoute {
-  const parts = pathname.split("/").filter(Boolean).map((value) => decodeURIComponent(value));
+  let parts: string[];
+  try {
+    parts = pathname.split("/").filter(Boolean).map((value) => decodeURIComponent(value));
+  } catch {
+    return { id: "dashboard" };
+  }
   if (!parts.length) return { id: "dashboard" };
   if (parts[0] === "jobs" && parts[1]) return { id: "job", parameter: parts[1] };
   if (parts[0] === "jobs") return { id: "jobs" };
   if (parts[0] === "templates" && parts[1]) return { id: "template", parameter: parts[1] };
   if (parts[0] === "templates") return { id: "templates" };
+  if (parts[0] === "analytics" && parts[1]) return { id: "analytics", parameter: parts[1] };
+  if (parts[0] === "analytics") return { id: "analytics" };
   if (parts[0] === "history" && parts[1]) return { id: "record", parameter: parts[1] };
   if (parts[0] === "history") return { id: "history" };
   if (parts[0] === "logs") return { id: "logs" };
+  if (parts[0] === "ambient") return { id: "ambient" };
   if (parts[0] === "models") return { id: "models" };
   if (parts[0] === "debug" && parts[1] === "browser") return { id: "browser-debug" };
   if (parts[0] === "debug" && parts[1] === "plugins") return { id: "plugins-debug" };
@@ -372,9 +695,11 @@ function routePath(route: DesktopRoute) {
     case "job": return `/jobs/${encodeURIComponent(route.parameter || "current")}`;
     case "templates": return "/templates";
     case "template": return `/templates/${encodeURIComponent(route.parameter || "")}`;
+    case "analytics": return route.parameter ? `/analytics/${encodeURIComponent(route.parameter)}` : "/analytics";
     case "history": return "/history";
     case "record": return `/history/${encodeURIComponent(route.parameter || "")}`;
     case "logs": return "/logs";
+    case "ambient": return "/ambient";
     case "models": return "/models";
     case "browser-debug": return "/debug/browser";
     case "plugins-debug": return "/debug/plugins";
@@ -395,19 +720,34 @@ function sharedElementStyle(name: string) {
   return { viewTransitionName: name } as CSSProperties;
 }
 
+function appendPipelineEvent(previous: PipelineSummary, event: PipelineEvent): PipelineSummary {
+  const nextEvents = [...previous.events, event].slice(-50);
+  if (event.type === "pipeline_started") {
+    return {
+      processed: 0,
+      reviewed: 0,
+      skipped: 0,
+      failures: 0,
+      events: nextEvents
+    };
+  }
+  const next: PipelineSummary = { ...previous, events: nextEvents };
+  if (event.type === "page_completed") {
+    next.processed += 1;
+    if (event.requiresReview) next.reviewed += 1;
+    next.lastScore = event.score;
+    next.lastMaxScore = event.maxScore;
+  }
+  if (event.type === "page_skipped") next.skipped += 1;
+  if (event.type === "page_failed") next.failures += 1;
+  return next;
+}
+
 function reducePipelineEvents(events: PipelineEvent[]): PipelineSummary {
-  return events.reduce<PipelineSummary>((summary, event) => {
-    const next = { ...summary, events: [...summary.events, event].slice(-50) };
-    if (event.type === "page_completed") {
-      next.processed += 1;
-      if (event.requiresReview) next.reviewed += 1;
-      next.lastScore = event.score;
-      next.lastMaxScore = event.maxScore;
-    }
-    if (event.type === "page_skipped") next.skipped += 1;
-    if (event.type === "page_failed") next.failures += 1;
-    return next;
-  }, { processed: 0, reviewed: 0, skipped: 0, failures: 0, events: [] });
+  return events.reduce<PipelineSummary>(
+    (summary, event) => appendPipelineEvent(summary, event),
+    { processed: 0, reviewed: 0, skipped: 0, failures: 0, events: [] }
+  );
 }
 
 function phaseLabel(phase: PluginPhase) {
@@ -440,7 +780,7 @@ function useElectronState() {
     const host = getHost();
     if (!host) return;
     const removeBrowser = host.onBrowserState(setBrowser);
-    const removePipeline = host.onPipelineEvent((event) => setSummary((previous) => reducePipelineEvents([...previous.events, event])));
+    const removePipeline = host.onPipelineEvent((event) => setSummary((previous) => appendPipelineEvent(previous, event)));
     void host.getBrowserState().then(setBrowser);
     void host.getPipelineEvents().then((events) => setSummary(reducePipelineEvents(events)));
     return () => {
@@ -523,7 +863,7 @@ function DesktopTopChrome({
         <span className="optical-brand-emblem"><ShieldCheck size={16} /></span>
         <div>
           <strong>衡准</strong>
-          <small>智学网物理评分台</small>
+          <small>物理自动评分台</small>
         </div>
       </a>
 
@@ -539,8 +879,14 @@ function DesktopTopChrome({
           route={{ id: "history" }}
           active={recordsActive}
           icon={<History size={14} />}
-          label="记录与复核"
+          label="批改记录"
           badge={pendingReviewCount > 0 ? <em className="optical-tab-count">{pendingReviewCount}</em> : undefined}
+        />
+        <TopNavLink
+          route={{ id: "analytics" }}
+          active={route.id === "analytics"}
+          icon={<BarChart3 size={14} />}
+          label="学情讲评"
         />
         <TopNavLink
           route={{ id: "templates" }}
@@ -552,7 +898,7 @@ function DesktopTopChrome({
           route={{ id: "models" }}
           active={settingsActive}
           icon={<Bot size={14} />}
-          label="模型与设置"
+          label="设置"
         />
       </nav>
 
@@ -562,11 +908,20 @@ function DesktopTopChrome({
           <b>{browser.plugin.connected ? (official ? "智学网已连接" : "网页已连接") : "等待智学网页面"}</b>
         </span>
 
-        {browser.plugin.questionLabel && (
+        {browser.plugin.questionLabel && !workbenchActive && route.id !== "ambient" && (
           <span className="optical-question-chip">
             {browser.plugin.questionLabel}
           </span>
         )}
+
+        <a
+          className={route.id === "ambient" ? "optical-ambient-trigger active" : "optical-ambient-trigger"}
+          href={route.id === "ambient" ? "/logs?electron=1" : "/ambient?electron=1"}
+          title={route.id === "ambient" ? "退出氛围工坊并返回运行日志" : "打开全屏氛围工坊（精密光学计量台）"}
+        >
+          <Compass size={14} />
+          <span>{route.id === "ambient" ? "退出氛围工坊" : "氛围工坊"}</span>
+        </a>
 
         <div className="optical-diag-menu" ref={diagRef}>
           <button
@@ -581,10 +936,11 @@ function DesktopTopChrome({
           </button>
           {diagOpen && (
             <div className="optical-diag-popover" role="menu">
+              <a href="/ambient?electron=1" role="menuitem"><Compass size={14} />氛围工坊（全屏仪表）</a>
               <a href="/logs?electron=1" role="menuitem"><FileClock size={14} />运行日志</a>
               <a href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</a>
               <a href="/debug/plugins?electron=1" role="menuitem"><Plug size={14} />插件与能力矩阵</a>
-              <a href="/settings?electron=1" role="menuitem"><Settings size={14} />应用与外观设置</a>
+
             </div>
           )}
         </div>
@@ -609,17 +965,18 @@ function DesktopTelemetryBar({
         </span>
         <span>阶段：{phaseLabel(browser.plugin.phase)}</span>
         <span>本轮已批 <b>{summary.processed}</b></span>
-        <span>需人工复核 <b>{summary.reviewed}</b></span>
+        {summary.reviewed > 0 && <a className="teacher-exception-link" href="/history?electron=1&review=pending">待处理异常 <b>{summary.reviewed}</b></a>}
         <span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span>
       </div>
       <div className="optical-telemetry-right">
+        <a href="/ambient?electron=1">氛围工坊</a>
         <a href="/logs?electron=1">运行日志</a>
       </div>
     </footer>
   );
 }
 
-function PageHeader({ route, browser }: { route: DesktopRoute; browser: EmbeddedBrowserState }) {
+function PageHeader({ route }: { route: DesktopRoute; browser: EmbeddedBrowserState }) {
   const details = route.id === "template" && route.parameter === "new"
     ? { eyebrow: "评分标准", title: "新建评分标准", description: "导入题目和参考答案，生成、核对并保存新的评分规则。" }
     : route.id === "job" && route.parameter === "new"
@@ -631,12 +988,11 @@ function PageHeader({ route, browser }: { route: DesktopRoute; browser: Embedded
     <div className="desktop-header-status">
       {isSettingsPair && (
         <div className="optical-subroute-switch" role="navigation" aria-label="模型与应用设置切换">
-          <a className={route.id === "models" ? "active" : ""} href="/models?electron=1">教师与审验模型</a>
-          <a className={route.id === "settings" ? "active" : ""} href="/settings?electron=1">平台与外观设置</a>
+          <a className={route.id === "models" ? "active" : ""} href="/models?electron=1">模型服务</a>
+          <a className={route.id === "settings" ? "active" : ""} href="/settings?electron=1">应用设置</a>
         </div>
       )}
-      <span className={browser.plugin.connected ? "connected" : "disconnected"}>{browser.plugin.connected ? <Wifi size={14} /> : <WifiOff size={14} />}{browser.plugin.connected ? "页面已连接" : "页面未连接"}</span>
-      <span><Activity size={14} />{phaseLabel(browser.plugin.phase)}</span>
+
     </div>
   </header>;
 }
@@ -676,7 +1032,8 @@ function useTemplateContext() {
     const questionAlignment = verifyQuestionAlignment({
       pageQuestionLabel: inspection.questionLabel,
       pageTitle: inspection.pageTitle,
-      rubricTitle: detail.rubric.title || detail.title
+      rubricTitle: detail.rubric.title || detail.title,
+      recognizedQuestionText: detail.rubric.recognizedQuestionText
     });
     if (!questionAlignment.ok) {
       throw new Error(questionAlignment.issues.join("；"));
@@ -786,48 +1143,115 @@ function BrowserToolbar({ browser, compact = false }: { browser: EmbeddedBrowser
       <button title="后退" disabled={!browser.canGoBack} onClick={() => void action("back")}><ArrowLeft size={16} /></button>
       <button title="前进" disabled={!browser.canGoForward} onClick={() => void action("forward")}><ArrowRight size={16} /></button>
       <button title={browser.isLoading ? "停止加载" : "刷新"} onClick={() => void action(browser.isLoading ? "stop" : "reload")}>{browser.isLoading ? <XCircle size={16} /> : <RefreshCw className={browser.isLoading ? "spin" : ""} size={16} />}</button>
-      <button title="返回内置测试站" onClick={() => void action("home")}><Home size={16} /></button>
+      <button title="返回阅卷首页" onClick={() => void action("home")}><Home size={16} /></button>
     </div>
     <form className="desktop-address" onSubmit={submit}>
       <span title={browser.security === "secure" ? "HTTPS 安全连接" : browser.security === "local" ? "本机网页" : "非安全连接"}>{browser.security === "secure" || browser.security === "local" ? <Lock size={13} /> : <AlertTriangle size={13} />}</span>
       <input aria-label="目标阅卷网站地址" value={address} onChange={(event) => { setAddress(event.target.value); setMessage(""); }} onKeyDown={handleAddressKeyDown} spellCheck={false} enterKeyHint="go" />
     </form>
-    <span className={browser.plugin.connected ? "desktop-plugin-pill online" : "desktop-plugin-pill"}>{browser.plugin.connected ? <Plug size={13} /> : <Unplug size={13} />}{compact ? phaseLabel(browser.plugin.phase) : browser.plugin.adapterId}</span>
-    <div className="desktop-browser-tools">
+    {!compact && <span className={browser.plugin.connected ? "desktop-plugin-pill online" : "desktop-plugin-pill"}>{browser.plugin.connected ? <Plug size={13} /> : <Unplug size={13} />}{getSourceAdapterDescriptor(browser.plugin.adapterId).name}</span>}
+    {!compact && <div className="desktop-browser-tools">
       <button title="保存网页截图" onClick={() => void action("capture_screenshot")}><Camera size={16} /></button>
       <button title="打开目标网页开发者工具" onClick={() => void action("open_devtools")}><Code2 size={16} /></button>
       <button title="重新加载插件" onClick={() => void action("reload_plugin")}><RotateCcw size={16} /></button>
     </div>
+    }
     {message && <span className="desktop-toolbar-message" role="status" aria-live="polite">{message}</span>}
   </div>;
 }
 
 function PipelineControls({
   browser,
-  confirmBeforeStart,
-  template
+  template,
+  summary,
+  startModalOpen,
+  onStartModalOpenChange,
+  externalStartSeq = 0
 }: {
   browser: EmbeddedBrowserState;
-  confirmBeforeStart: boolean;
   template?: TemplateContext | null;
+  summary: PipelineSummary;
+  startModalOpen: boolean;
+  onStartModalOpenChange: (open: boolean) => void;
+  externalStartSeq?: number;
 }) {
   const [pending, setPending] = useState<PipelineControl | null>(null);
   const [error, setError] = useState("");
+  const handledExternalSeq = useRef(externalStartSeq);
+  const pendingTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+  }, []);
+  const clearPendingSoon = useCallback(() => {
+    if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current);
+    pendingTimerRef.current = window.setTimeout(() => {
+      pendingTimerRef.current = null;
+      setPending(null);
+    }, 280);
+  }, []);
   const questionAlignment = useMemo(() => {
     if (!template) return null;
     return verifyQuestionAlignment({
       pageQuestionLabel: browser.plugin.questionLabel,
       pageTitle: browser.title,
-      rubricTitle: template.rubric?.title || template.title
+      rubricTitle: template.rubric?.title || template.title,
+      recognizedQuestionText: template.rubric?.recognizedQuestionText
     });
   }, [template, browser.plugin.questionLabel, browser.title]);
 
-  const send = async (control: PipelineControl) => {
-    if (control === "start" && questionAlignment && !questionAlignment.ok) {
+  const active = ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase);
+  const questionMismatch = Boolean(questionAlignment && !questionAlignment.ok);
+  const pageReady = Boolean(template?.ready) && hasCompletePluginCapabilities(browser.plugin.capabilities) && (browser.plugin.phase === "ready" || browser.plugin.phase === "paused") && !questionMismatch;
+
+  const requestStartDialog = useCallback(() => {
+    if (active || pending !== null) return;
+    if (questionAlignment && !questionAlignment.ok) {
       setError(questionAlignment.issues[0] || "题目不一致");
       return;
     }
-    if (control === "start" && confirmBeforeStart && !window.confirm("开始批改会向当前阅卷网站写入并提交真实分数，确定继续吗？")) return;
+    if (!template?.ready) {
+      setError("请先选择并绑定可用于真实任务的评分标准");
+      return;
+    }
+    if (!pageReady) return;
+    setError("");
+    onStartModalOpenChange(true);
+  }, [active, pending, questionAlignment, template?.ready, pageReady, onStartModalOpenChange]);
+
+  useEffect(() => {
+    if (externalStartSeq === handledExternalSeq.current) return;
+    handledExternalSeq.current = externalStartSeq;
+    requestStartDialog();
+  }, [externalStartSeq, requestStartDialog]);
+
+  const confirmStart = async (mode: StartGradingMode) => {
+    if (questionAlignment && !questionAlignment.ok) {
+      onStartModalOpenChange(false);
+      setError(questionAlignment.issues[0] || "题目不一致");
+      return;
+    }
+    setPending("start");
+    setError("");
+    onStartModalOpenChange(false);
+    try {
+      const host = getHost();
+      if (!host) throw new Error("桌面端控制桥接尚未就绪");
+      if (mode === "trial_5") {
+        await host.controlPipeline("start", { pauseAfterCount: TRIAL_GRADING_BATCH_SIZE });
+      } else {
+        await host.controlPipeline("start");
+      }
+    } catch (reason) {
+      setError(cleanPipelineError(reason instanceof Error ? reason.message : reason) || "流水线控制失败");
+    } finally {
+      clearPendingSoon();
+    }
+  };
+
+  const send = async (control: Exclude<PipelineControl, "start">) => {
     setPending(control); setError("");
     try {
       const host = getHost();
@@ -836,94 +1260,29 @@ function PipelineControls({
     } catch (reason) {
       setError(cleanPipelineError(reason instanceof Error ? reason.message : reason) || "流水线控制失败");
     }
-    finally { window.setTimeout(() => setPending(null), 280); }
+    finally { clearPendingSoon(); }
   };
-  const active = ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase);
-  const questionMismatch = Boolean(questionAlignment && !questionAlignment.ok);
-  const pageReady = Boolean(template?.ready) && hasCompletePluginCapabilities(browser.plugin.capabilities) && browser.plugin.phase === "ready" && !questionMismatch;
+
   const statusMessage = error || (questionMismatch ? questionAlignment!.issues[0] : !template?.ready ? "请先选择并绑定可用于真实任务的评分标准" : browser.plugin.message);
-  return <div id="desktop-pipeline-controls" className="desktop-pipeline-controls">
-    <div><span className={active ? "desktop-live-dot online pulse" : questionMismatch ? "desktop-live-dot offline" : "desktop-live-dot"} /><div><strong>{error ? "启动失败" : questionMismatch ? "题目不匹配" : phaseLabel(browser.plugin.phase)}</strong><small title={statusMessage}>{statusMessage}</small></div></div>
-    <button className="primary" disabled={active || pending !== null || !pageReady} title={questionMismatch ? questionAlignment!.issues[0] : undefined} onClick={() => void send("start")}>{pending === "start" ? <LoaderCircle className="spin" size={15} /> : <CirclePlay size={15} />}开始批改</button>
-    <button title="暂停流水线" disabled={!active || pending !== null} onClick={() => void send("pause")}><CirclePause size={16} /></button>
-    <button title="停止流水线" disabled={!active || pending !== null} onClick={() => void send("stop")}><Square size={15} /></button>
-    <button title={browser.plugin.capabilities.skip ? "记录异常并跳过当前答卷" : "当前页面不支持跳过（批完当前份前无法进入下一份）"} disabled={pending !== null || !browser.plugin.capabilities.skip} onClick={() => void send("skip")}><SkipForward size={16} /></button>
-  </div>;
-}
-
-const pipelineStageDefinitions = [
-  { id: "extracting", label: "读取答卷" },
-  { id: "grading", label: "模型批改" },
-  { id: "writing_score", label: "写入分数" },
-  { id: "verifying", label: "校验提交" },
-  { id: "navigating_next", label: "下一份" }
-] as const;
-
-function pipelineStageIndex(phase: PluginPhase) {
-  if (phase === "completed" || phase === "skipped") return pipelineStageDefinitions.length - 1;
-  const index = pipelineStageDefinitions.findIndex((stage) => stage.id === phase);
-  return index >= 0 ? index : -1;
-}
-
-function PipelineStageRail({ phase }: { phase: PluginPhase }) {
-  const activeIndex = pipelineStageIndex(phase);
-  const terminalTone = phase === "failed" ? "error" : phase === "skipped" ? "warning" : phase === "completed" ? "success" : "active";
-  return <div className={`desktop-pipeline-rail ${terminalTone}`} aria-label="当前批改阶段">
-    {pipelineStageDefinitions.map((stage, index) => {
-      const completed = activeIndex >= 0 && index < activeIndex;
-      const active = index === activeIndex && ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next"].includes(phase);
-      return <div className={completed ? "complete" : active ? "active" : ""} key={stage.id}>
-        <span className="desktop-pipeline-rail-dot" />
-        <strong>{stage.label}</strong>
-        {index < pipelineStageDefinitions.length - 1 && <i />}
-      </div>;
-    })}
-  </div>;
-}
-
-function CapabilityMatrixList({ adapterId }: { adapterId?: string }) {
-  const descriptor = getSourceAdapterDescriptor(adapterId);
-  const items = [
-    { label: "自动读取真实学生姓名 / 学号", supported: descriptor.capabilities.supportsStudentIdentity, note: descriptor.identityBoundaryNote },
-    { label: "读取当前题目名称与页内进度", supported: descriptor.capabilities.supportsQuestionLabel && descriptor.capabilities.supportsBatchProgress, note: "从网页可观测控件读取，不推算学生档案" },
-    { label: "自动写入总分并提交校验", supported: descriptor.capabilities.supportsAutoSubmit, note: descriptor.capabilities.supportsSegmentWriteBack ? "支持分小问写分" : "智学网仅支持写入最终总分框（可选“优”标记）" },
-    { label: "人工复核后自动回写智学网", supported: descriptor.capabilities.supportsPostReviewWriteBack, note: descriptor.postReviewNote },
-    { label: "未批完跳过当前答卷", supported: descriptor.capabilities.supportsSkip, note: "智学网规则：未保存当前份前禁用“下一份”" }
-  ];
-  return (
-    <div className="optical-capabilities-tab">
-      <div className="optical-capability-banner">
-        <strong>{descriptor.name}</strong>
-        <span>{descriptor.badgeLabel}</span>
-        <p>{descriptor.summary}</p>
-      </div>
-      <ul className="optical-capability-list">
-        {items.map((item) => (
-          <li key={item.label} className={item.supported ? "yes" : "no"}>
-            <div>
-              <strong>{item.label}</strong>
-              <b>{item.supported ? "支持" : "不支持"}</b>
-            </div>
-            <small>{item.note}</small>
-          </li>
-        ))}
-      </ul>
-      <div className="optical-architecture-strip">
-        <span>解耦流水线（已预留本地图片 / PDF / 自有系统扩展）</span>
-        <ol>
-          {PIPELINE_ARCHITECTURE_STAGES.map((stage, idx) => (
-            <li key={stage.id}>
-              <i>0{idx + 1}</i>
-              <div>
-                <strong>{stage.label}</strong>
-                <small>{stage.currentRole}</small>
-              </div>
-            </li>
-          ))}
-        </ol>
-      </div>
+  return <>
+    <div id="desktop-pipeline-controls" className="desktop-pipeline-controls" data-phase={browser.plugin.phase} data-readiness={error || questionMismatch ? "error" : !template?.ready ? "setup" : "configured"}>
+      <div><span className={active ? "desktop-live-dot online pulse" : questionMismatch ? "desktop-live-dot offline" : "desktop-live-dot"} /><div><strong>{error ? "启动失败" : questionMismatch ? "题目不匹配" : !template?.ready ? "待配置评分标准" : phaseLabel(browser.plugin.phase)}</strong><small title={statusMessage}>{statusMessage}</small></div></div>
+      {(active || summary.processed > 0) && <div className="teacher-run-progress" aria-label="本轮自动阅卷进度"><span>本轮已提交 <b>{summary.processed}</b> 份</span>{summary.lastScore !== undefined && <small>最近提交 <strong>{summary.lastScore}</strong> / {summary.lastMaxScore ?? "--"} 分</small>}</div>}
+      <button className="primary" disabled={active || pending !== null || !pageReady} title={questionMismatch ? questionAlignment!.issues[0] : undefined} onClick={requestStartDialog}>{pending === "start" ? <LoaderCircle className="spin" size={15} /> : <CirclePlay size={15} />}{browser.plugin.phase === "paused" ? "继续批改" : "开始批改"}</button>
+      <button title="暂停流水线" disabled={!active || pending !== null} onClick={() => void send("pause")}><CirclePause size={16} /></button>
+      <button title="停止流水线" disabled={!active || pending !== null} onClick={() => void send("stop")}><Square size={15} /></button>
+      <button title={browser.plugin.capabilities.skip ? "记录异常并跳过当前答卷" : "当前页面不支持跳过（批完当前份前无法进入下一份）"} disabled={pending !== null || !browser.plugin.capabilities.skip} onClick={() => void send("skip")}><SkipForward size={16} /></button>
     </div>
-  );
+    <StartGradingConfirmModal
+      open={startModalOpen}
+      submitting={pending === "start"}
+      isPaused={browser.plugin.phase === "paused"}
+      processedCount={summary.processed}
+      template={template}
+      onClose={() => onStartModalOpenChange(false)}
+      onConfirm={confirmStart}
+    />
+  </>;
 }
 
 function TemplateInspector({
@@ -938,7 +1297,8 @@ function TemplateInspector({
   activeTab,
   onTabChange,
   onRecordUpdated,
-  onJumpToBrowser
+  onJumpToBrowser,
+  onSelectArtifact
 }: {
   template: TemplateContext | null;
   browser: EmbeddedBrowserState;
@@ -952,16 +1312,17 @@ function TemplateInspector({
   onTabChange: (tab: "rubric" | "review" | "capabilities") => void;
   onRecordUpdated: (row: HistoryRecordDetailRow) => void;
   onJumpToBrowser: () => void;
+  onSelectArtifact?: (artifact: GradingArtifact) => void;
 }) {
   const inspectorScroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (inspectorScroll.current) inspectorScroll.current.scrollTop = 0; }, [inspectedRow?.record.id]);
-  const emptyState = <div className="desktop-inspector-empty" role="status"><BookOpenCheck size={24} /><strong>尚未加载评分标准</strong><span>选择或绑定评分标准后，这里会显示题目原文与逐点判分依据。</span></div>;
+  const emptyState = <div className="desktop-inspector-empty teacher-setup-empty"><BookOpenCheck size={26} /><strong>开始一次自动阅卷</strong><span>选择本次题目的评分标准，在左侧打开阅卷页面即可连续批改。</span><a className="desktop-save-button" href="/templates?electron=1">选择评分标准<ChevronRight size={15} /></a><a href="/jobs/new?electron=1">首次使用？进入任务配置</a></div>;
   return <aside id="workbench-rubric-anchor" className="desktop-template-inspector">
-    <div className="desktop-inspector-head"><div><span>当前评分标准</span><strong>{template?.title || "正在读取模板"}</strong></div><b>{template?.rubric.totalScore ?? "--"} 分</b></div>
+    <div className="desktop-inspector-head"><div><span>{activeTab === "review" && inspectedRow ? `评分标准 v${inspectedRow.record.result.rubricVersion}` : "当前评分标准"}</span><strong title={activeTab === "review" && inspectedRow ? inspectedRow.templateTitle : template?.title}>{activeTab === "review" && inspectedRow ? inspectedRow.templateTitle : template?.title || "未选择评分标准"}</strong></div>{activeTab !== "review" && <b>{template?.rubric.totalScore ?? "--"} 分</b>}</div>
     <div className="desktop-segmented" role="tablist">
       <button type="button" className={activeTab === "rubric" ? "active" : ""} onClick={() => onTabChange("rubric")}>题目与标准</button>
       <button type="button" className={activeTab === "review" ? "active" : ""} onClick={() => onTabChange("review")}>判分与复核</button>
-      <button type="button" className={activeTab === "capabilities" ? "active" : ""} onClick={() => onTabChange("capabilities")}>动态与能力</button>
+      <button type="button" className={activeTab === "capabilities" ? "active" : ""} onClick={() => onTabChange("capabilities")}>运行动态</button>
     </div>
     <div className="desktop-inspector-scroll" ref={inspectorScroll} inert={detailLoading && activeTab === "review"} aria-busy={detailLoading && activeTab === "review"}>
       {activeTab === "review" ? (
@@ -973,9 +1334,11 @@ function TemplateInspector({
           </div>
         ) : inspectedRow ? (
           <AiDecisionProcessPanel
+            key={inspectedRow.record.id}
             row={inspectedRow}
             onUpdated={onRecordUpdated}
             onJumpToBrowser={onJumpToBrowser}
+            onSelectArtifact={onSelectArtifact}
           />
         ) : (
           <div className="desktop-inspector-empty" role="status">
@@ -992,7 +1355,7 @@ function TemplateInspector({
             <small>本轮已提交 {summary.processed} 份 · AI 标复核 {summary.reviewed} 份</small>
             <small className="desktop-workbench-current-state">当前网页：{browser.plugin.connected ? browser.plugin.adapterName || "已连接" : "未连接"} · {phaseLabel(browser.plugin.phase)}</small>
           </section>
-          <CapabilityMatrixList adapterId={browser.plugin.adapterId} />
+          <a href="/debug/plugins?electron=1">查看平台连接与诊断<ChevronRight size={13} /></a>
           <RecentEvents events={summary.events} limit={8} />
           <a href="/logs?electron=1">查看完整运行日志<ChevronRight size={13} /></a>
         </div>
@@ -1005,24 +1368,59 @@ function TemplateInspector({
             </details>
           )}
           <div className="desktop-rubric-copy">
-            {template.rubric.subquestions.map((question) => <details key={question.id} open>
-              <summary><div><strong>{question.id} · {question.title}</strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b><ChevronDown size={14} /></summary>
-              <ol>{question.scorePoints.map((point) => <li key={point.id}><div><span>{point.id}</span><b>{point.score} 分</b></div><strong>{point.title}</strong>{point.description && <MathText value={point.description} formulaByDefault />}{point.expected && <div className="desktop-rubric-expected"><span>判分依据</span><MathText value={point.expected} formulaByDefault /></div>}<ScorePointGuidance point={point} /></li>)}</ol>
-            </details>)}
+            {template.rubric.subquestions.map((question, subIdx) => (
+              <details className="rubric-subq-card" key={question.id} open>
+                <summary className="rubric-subq-summary">
+                  <div className="rubric-subq-title-group">
+                    <strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, template.rubric.questionType))} /></strong>
+                    <span className="rubric-subq-meta">{question.scorePoints.length} 个评分点</span>
+                  </div>
+                  <b className="rubric-subq-score">{question.maxScore} 分</b>
+                  <ChevronDown className="rubric-subq-chevron" size={14} />
+                </summary>
+                <FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} compact />
+                <ol className="rubric-point-list">
+                  {question.scorePoints.map((point, ptIdx) => (
+                    <li className="rubric-point-card" key={point.id}>
+                      <div className="rubric-point-head">
+                        <span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span>
+                        <strong className="rubric-point-title"><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>
+                        <b className="rubric-point-score">{point.score} 分</b>
+                      </div>
+                      {point.description && (
+                        <div className="rubric-point-desc">
+                          <MathText value={point.description} formulaByDefault />
+                        </div>
+                      )}
+                      {point.expected && (
+                        <div className="desktop-rubric-expected">
+                          <span className="rubric-expected-label">判分依据</span>
+                          <div className="rubric-expected-formula">
+                            <MathText value={point.expected} formulaByDefault />
+                          </div>
+                        </div>
+                      )}
+                      <ScorePointGuidance point={point} />
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            ))}
           </div>
         </div>
       )}
     </div>
     {showSwitchStatus && inspectedRow && activeTab === "review" && <span className="desktop-answer-switch-status" role="status">正在切换答卷…</span>}
-    <div className="desktop-inspector-foot"><BookOpenCheck size={13} /><span>{template?.ready ? `本次任务使用评分标准 v${template.rubric.version}` : "尚未选择评分标准"}</span></div>
+    {activeTab !== "review" && <div className="desktop-inspector-foot"><BookOpenCheck size={13} /><span>{template?.ready ? `本次任务使用评分标准 v${template.rubric.version}` : "尚未选择评分标准"}</span><div className="desktop-inspector-foot-links"><a href="/templates?electron=1">切换</a><a href="/templates/new?electron=1">新建</a></div></div>}
   </aside>;
 }
 
-function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; preferences: DesktopPreferences; diagOpen: boolean }) {
+function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq = 0 }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; diagOpen: boolean; startRequestSeq?: number }) {
   const [view, setView] = useState<"split" | "focus" | "inspector">("split");
   const [stageView, setStageView] = useState<"browser" | "evidence">("browser");
   const [inspectorTab, setInspectorTab] = useState<"rubric" | "review" | "capabilities">("rubric");
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const [startModalOpen, setStartModalOpen] = useState(false);
   const [streamFilter, setStreamFilter] = useState<"all" | "pending_review">("all");
   const [streamRows, setStreamRows] = useState<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string>("");
@@ -1037,6 +1435,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
     return () => window.clearTimeout(timer);
   }, [detailLoading, selectedRecordId]);
   const selectedRecordRef = useRef("");
+  const lastDirectUpdateRef = useRef<{ id: string; at: number } | null>(null);
   const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
   if (!detailCache.current) detailCache.current = new RecordDetailCache({
     revision: async (signal) => (await api<{ revision: string }>("/api/history-revision", { signal, cache: "no-store" })).revision,
@@ -1054,7 +1453,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
       setDetailError(error);
     }
   });
-  const [setupTourOpen, setSetupTourOpen] = useState(false);
+
 
   const loadStream = useCallback(async () => {
     try {
@@ -1069,9 +1468,20 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
 
   useEffect(() => {
     void loadStream();
-    const onUpdated = () => {
-      detailCache.current!.invalidate();
-      if (selectedRecordRef.current) void detailCache.current!.select(selectedRecordRef.current);
+    const onUpdated = (event: Event) => {
+      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+      const recentDirect = lastDirectUpdateRef.current;
+      const isDuplicateDirectUpdate = Boolean(
+        recentDirect
+        && Date.now() - recentDirect.at < 800
+        && (!detailId || detailId === recentDirect.id)
+        && selectedRecordRef.current === recentDirect.id
+      );
+      if (!isDuplicateDirectUpdate) {
+        if (detailId) detailCache.current!.invalidate(detailId);
+        else detailCache.current!.invalidate();
+        if (selectedRecordRef.current) void detailCache.current!.select(selectedRecordRef.current);
+      }
       void loadStream();
     };
     window.addEventListener("hengzhun:history-updated", onUpdated);
@@ -1084,7 +1494,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
     }
   }, [summary.processed, loadStream]);
 
-  useEffect(() => () => { detailCache.current!.cancel(); }, []);
+  useEffect(() => () => { detailCache.current!.cancel({ silent: true }); }, []);
 
   useEffect(() => {
     if (stageView !== "evidence" || !selectedRecordId) return;
@@ -1107,7 +1517,8 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
     return verifyQuestionAlignment({
       pageQuestionLabel: browser.plugin.questionLabel,
       pageTitle: browser.title,
-      rubricTitle: template.rubric?.title || template.title
+      rubricTitle: template.rubric?.title || template.title,
+      recognizedQuestionText: template.rubric?.recognizedQuestionText
     });
   }, [template, browser.plugin.questionLabel, browser.title]);
 
@@ -1125,7 +1536,27 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
     [streamRows]
   );
 
-  const pageReady = Boolean(template?.ready) && hasCompletePluginCapabilities(browser.plugin.capabilities) && browser.plugin.phase === "ready" && (!questionAlignment || questionAlignment.ok);
+  useEffect(() => {
+    if (stageView !== "evidence" || visibleStreamRows.length === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      const currentIdx = visibleStreamRows.findIndex((row) => row.record.id === selectedRecordRef.current);
+      if (currentIdx < 0) return;
+      const nextIdx = event.key === "ArrowLeft" ? currentIdx - 1 : currentIdx + 1;
+      const targetRow = visibleStreamRows[nextIdx];
+      if (!targetRow) return;
+      event.preventDefault();
+      void selectRecord(targetRow.record.id);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [stageView, visibleStreamRows, selectRecord]);
+
   const selectedSequenceIndex = useMemo(() => {
     const idx = streamRows.findIndex((row) => row.record.id === inspectedRow?.record.id);
     return idx >= 0 ? streamRows.length - idx : undefined;
@@ -1136,18 +1567,14 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
       <div className="desktop-workbench-identity">
         <span>当前阅卷任务</span>
         <strong>{template?.title || browser.plugin.questionLabel || "选择评分标准并打开智学网阅卷题目"}</strong>
-        <small>
+        {template && <small>
           {browser.plugin.questionLabel ? `题目：${browser.plugin.questionLabel}` : "等待识别网页题目"}
           {template ? ` · 满分 ${template.rubric.totalScore} 分 (v${template.rubric.version})` : ""}
-        </small>
-      </div>
-      <div className="desktop-workbench-status" aria-live="polite">
-        <span className={browser.plugin.connected ? "connected" : ""}><i />{browser.plugin.connected ? "智学网已连接" : "未连接"}</span>
-        <span className={questionAlignment && !questionAlignment.ok ? "warning" : pageReady ? "connected" : ""}><i />{questionAlignment && !questionAlignment.ok ? "题目不匹配" : !template?.ready ? "请先绑定评分标准" : pageReady ? "就绪可批改" : phaseLabel(browser.plugin.phase)}</span>
+        </small>}
       </div>
       <div className="desktop-workbench-actions">
-        <div className="desktop-workbench-view stage-mode" role="group" aria-label="中心光学舞台模式">
-          <button type="button" aria-pressed={stageView === "browser"} onClick={() => setStageView("browser")}>智学网实时网页</button>
+        <div className="desktop-workbench-view stage-mode" role="group" aria-label="阅卷内容切换">
+          <button type="button" aria-pressed={stageView === "browser"} onClick={() => setStageView("browser")}>实时阅卷</button>
           <button
             type="button"
             aria-pressed={stageView === "evidence"}
@@ -1161,22 +1588,28 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
               }
             }}
           >
-            答卷图像与复核
+            已批答卷
           </button>
         </div>
-        <button id="workbench-config-guide" className="desktop-workbench-guide-link" type="button" onClick={() => setSetupTourOpen(true)} title="查看配置步骤并进入六步安全向导">
-          <ListChecks size={14} />引导
+        <button id="workbench-config-guide" className="desktop-workbench-guide-link" type="button" onClick={() => pushRoute("/jobs/new?electron=1")} title="配置模型、评分标准和阅卷任务">
+          <ListChecks size={14} />配置任务
         </button>
         <div className="desktop-workbench-view" role="group" aria-label="工作台布局">
-          <button type="button" aria-pressed={view === "split"} onClick={() => setView("split")}>三栏</button>
-          <button type="button" aria-pressed={view === "focus"} onClick={() => setView("focus")}>专注</button>
-          <button type="button" aria-pressed={view === "inspector"} onClick={() => setView("inspector")}>核对</button>
+          <button type="button" aria-pressed={view === "split"} onClick={() => setView("split")}>分屏</button>
+          <button type="button" aria-pressed={view === "focus"} onClick={() => setView("focus")}>专注答卷</button>
+          <button type="button" aria-pressed={view === "inspector"} onClick={() => setView("inspector")}>展开依据</button>
         </div>
       </div>
     </header>
     <div className="optical-control-ribbon">
-      <PipelineControls browser={browser} confirmBeforeStart={preferences.confirmBeforeStart} template={template} />
-      <PipelineStageRail phase={browser.plugin.phase} />
+      <PipelineControls
+        browser={browser}
+        template={template}
+        summary={summary}
+        startModalOpen={startModalOpen}
+        onStartModalOpenChange={setStartModalOpen}
+        externalStartSeq={startRequestSeq}
+      />
     </div>
     {questionAlignment && !questionAlignment.ok && (
       <div className="desktop-callout desktop-question-mismatch-callout" role="alert">
@@ -1185,6 +1618,10 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
           <strong>防串题保护拦截：网页题目与当前评分标准不一致</strong>
           <p>{questionAlignment.issues[0]}</p>
         </div>
+        <div className="desktop-mismatch-actions">
+          <a className="desktop-secondary-action" href="/templates?electron=1">切换评分标准</a>
+          <a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={14} />新建本题标准</a>
+        </div>
       </div>
     )}
     <div className="desktop-workbench optical-workbench-grid">
@@ -1192,14 +1629,14 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         <header className="optical-rail-header">
           {!railCollapsed && (
             <div>
-              <strong>答卷任务流</strong>
-              <small>按时间倒序 · 仅异常需复核打标</small>
+              <strong>最近批改</strong>
+              <small>自动保存的最近 40 份答卷</small>
             </div>
           )}
           <button
             type="button"
             className="optical-rail-collapse"
-            title={railCollapsed ? "展开左侧答卷流" : "收起左侧答卷流"}
+            title={railCollapsed ? "展开最近批改" : "收起最近批改"}
             onClick={() => setRailCollapsed((prev) => !prev)}
           >
             {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
@@ -1227,7 +1664,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
               {visibleStreamRows.length === 0 ? (
                 <div className="optical-rail-empty">
                   <Layers size={18} />
-                  <span>{streamFilter === "pending_review" ? "近期记录均为 AI 自动决断，暂无待复核项" : "等待自动批改产生答卷记录"}</span>
+                  <span>{streamFilter === "pending_review" ? "近期答卷均已自动完成，无待处理异常" : "等待自动批改产生答卷记录"}</span>
                 </div>
               ) : (
                 visibleStreamRows.map(({ record }, index) => {
@@ -1235,7 +1672,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
                   const clueLabel = formatRecordTaskLabel(record, seq);
                   const siteBadge = siteSubmissionBadge(record);
                   const revBadge = humanReviewBadge(record);
-                  const selected = (inspectedRow?.record.id || selectedRecordId) === record.id && stageView === "evidence";
+                  const selected = selectedRecordId === record.id && stageView === "evidence";
                   const showSiteTag = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
                   const showReviewTag = revBadge.tone !== "auto";
                   return (
@@ -1243,13 +1680,16 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
                       key={record.id}
                       type="button"
                       className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
+                      title={clueLabel.clue}
                       onClick={() => void selectRecord(record.id)}
                     >
                       <div className="optical-stream-top">
-                        <strong>{clueLabel.title}</strong>
-                        <b className="optical-stream-score">{record.result.score}/{record.result.maxScore}</b>
+                        <strong>{cleanRecordDisplayTitle(clueLabel.title)}</strong>
+                        <b className="optical-stream-score" aria-label={`${record.result.score} 分，满分 ${record.result.maxScore}`}><span className="teacher-score-value">{record.result.score}</span><span className="teacher-score-max">/{record.result.maxScore}</span></b>
                       </div>
-                      <small className="optical-stream-clue">{clueLabel.clue}</small>
+                      {stripRawFingerprintClue(clueLabel.clue) && (
+                        <small className="optical-stream-clue">{stripRawFingerprintClue(clueLabel.clue)}</small>
+                      )}
                       {(clueLabel.isSimulated || showSiteTag || showReviewTag) && (
                         <div className="optical-stream-tags">
                           {clueLabel.isSimulated && <i className="sim">模拟</i>}
@@ -1291,12 +1731,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         )) : (
           <>
             <BrowserToolbar browser={browser} compact />
-            <BrowserSurface visible={!setupTourOpen && !diagOpen && stageView === "browser"} />
-            <footer className="desktop-workbench-footer">
-              <span>已批改 <b>{summary.processed}</b></span>
-              <span>跳过 <b>{summary.skipped}</b></span>
-              <span>连续失败 <b>{browser.plugin.consecutiveFailures} / 3</b></span>
-            </footer>
+            <BrowserSurface visible={!diagOpen && !startModalOpen && stageView === "browser"} />
           </>
         )}
         {stageView === "evidence" && detailLoading && showSwitchStatus && inspectedRow && <span className="desktop-answer-switch-status" role="status">正在切换答卷…</span>}
@@ -1306,7 +1741,7 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         template={template}
         browser={browser}
         summary={summary}
-        inspectedRow={inspectedRow}
+        inspectedRow={stageView === "evidence" ? inspectedRow : null}
         detailLoading={detailLoading}
         detailError={detailError}
         showSwitchStatus={detailLoading && showSwitchStatus}
@@ -1314,7 +1749,8 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
         activeTab={inspectorTab}
         onTabChange={setInspectorTab}
         onRecordUpdated={(updatedRow) => {
-          detailCache.current!.invalidate();
+          lastDirectUpdateRef.current = { id: updatedRow.record.id, at: Date.now() };
+          detailCache.current!.invalidate(updatedRow.record.id);
           if (selectedRecordRef.current) void detailCache.current!.select(selectedRecordRef.current);
           setStreamRows((prev) =>
             prev.map((item) =>
@@ -1325,78 +1761,10 @@ function ActiveJobPage({ browser, summary, template, preferences, diagOpen }: { 
           );
         }}
         onJumpToBrowser={() => setStageView("browser")}
+        onSelectArtifact={() => setStageView("evidence")}
       />
     </div>
-    {setupTourOpen && <WorkbenchSetupTour onClose={() => setSetupTourOpen(false)} onEnter={() => pushRoute("/jobs/new?electron=1")} />}
-  </div>;
-}
 
-function WorkbenchSetupTour({ onClose, onEnter }: { onClose: () => void; onEnter: () => void }) {
-  const steps = [
-    { anchor: null, badge: "开始", title: "欢迎来到阅卷工作台", body: "从这里完成模型、评分标准和目标阅卷页面配置，再回到工作台核对题目与安全状态。导览会指向当前真实界面，不会替你提交成绩。" },
-    { anchor: "desktop-pipeline-controls", badge: "1 / 3", title: "先完成模型与任务配置", body: "启动操作会在模型、评分标准和网页条件满足后解锁。点“进入配置向导”可逐项填写并检查必要设置。" },
-    { anchor: "workbench-rubric-anchor", badge: "2 / 3", title: "核对本次评分标准", body: "右侧面板展示当前选中的题目与评分点。开始批改前，请确认题目、满分和评分依据与目标任务一致。" },
-    { anchor: "workbench-browser-anchor", badge: "3 / 3", title: "连接并核对阅卷网页", body: "在内嵌网页中登录并打开待批改题目；工作台会检查答卷、评分控件和题目匹配状态。只有安全条件满足后才能启动。" }
-  ] as const;
-  const [stepIndex, setStepIndex] = useState(0);
-  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
-  const [bubble, setBubble] = useState<{ left: number; top: number; width: number }>({ left: 16, top: 16, width: 390 });
-  const step = steps[stepIndex];
-
-  useEffect(() => {
-    const update = () => {
-      const target = step.anchor ? document.getElementById(step.anchor) : null;
-      const width = Math.min(390, window.innerWidth - 32);
-      if (!target) {
-        setAnchor(null);
-        setBubble({ left: (window.innerWidth - width) / 2, top: Math.max(16, (window.innerHeight - 300) / 2), width });
-        return;
-      }
-      const rect = target.getBoundingClientRect();
-      const left = Math.max(16, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 16));
-      let top = rect.bottom + 16;
-      if (top + 300 > window.innerHeight - 16) top = rect.top - 300 - 16;
-      if (top < 16) top = Math.max(16, (window.innerHeight - 300) / 2);
-      setAnchor({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
-      setBubble({ left, top, width });
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    const observer = new ResizeObserver(update);
-    observer.observe(document.documentElement);
-    return () => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      observer.disconnect();
-    };
-  }, [stepIndex]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  return <div className="desktop-workbench-tour">
-    <svg className="desktop-workbench-tour-mask" aria-hidden="true">
-      <defs><mask id="workbench-tour-mask"><rect width="100%" height="100%" fill="white" />{anchor && <rect x={anchor.left - 10} y={anchor.top - 10} width={anchor.width + 20} height={anchor.height + 20} rx="12" fill="black" />}</mask></defs>
-      <rect width="100%" height="100%" fill="rgba(23, 33, 38, .72)" mask="url(#workbench-tour-mask)" />
-    </svg>
-    {anchor && <div className="desktop-workbench-tour-aura" style={{ left: anchor.left - 10, top: anchor.top - 10, width: anchor.width + 20, height: anchor.height + 20 }} />}
-    <section className="desktop-workbench-tour-bubble" style={{ left: bubble.left, top: bubble.top, width: bubble.width }} role="dialog" aria-modal="true" aria-labelledby="workbench-tour-title">
-      <header><span>{step.badge} · 配置引导</span><button type="button" onClick={onClose} aria-label="关闭配置引导" title="关闭"><X size={16} /></button></header>
-      <h2 id="workbench-tour-title">{step.title}</h2>
-      <p>{step.body}</p>
-      <footer>
-        {stepIndex > 0 && <button type="button" className="desktop-secondary-action" onClick={() => setStepIndex((value) => value - 1)}>上一步</button>}
-        {stepIndex < steps.length - 1
-          ? <button type="button" className="desktop-save-button" onClick={() => setStepIndex((value) => value + 1)}>下一步<ChevronRight size={15} /></button>
-          : <button type="button" className="desktop-save-button" onClick={onEnter}><ListChecks size={15} />进入配置向导<ChevronRight size={15} /></button>}
-      </footer>
-    </section>
   </div>;
 }
 
@@ -1442,9 +1810,15 @@ function GuidedSetupPage({ browser }: { browser: EmbeddedBrowserState }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
     const host = getHost();
-    void host?.getModelSetupStatus().then(setModel).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "模型配置读取失败"));
-    void api<GradingTemplateSummary[]>("/api/templates").then(setTemplates).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "评分模板读取失败"));
+    void host?.getModelSetupStatus()
+      .then((next) => { if (!controller.signal.aborted) setModel(next); })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "模型配置读取失败"); });
+    void api<GradingTemplateSummary[]>("/api/templates", { signal: controller.signal })
+      .then((next) => { if (!controller.signal.aborted) setTemplates(next); })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "评分模板读取失败"); });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -1453,10 +1827,12 @@ function GuidedSetupPage({ browser }: { browser: EmbeddedBrowserState }) {
 
   useEffect(() => {
     if (!templateId) { setTemplate(null); return; }
+    const controller = new AbortController();
     setDryRun(null);
-    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`)
-      .then(setTemplate)
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "模板详情读取失败"));
+    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`, { signal: controller.signal })
+      .then((next) => { if (!controller.signal.aborted) setTemplate(next); })
+      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "模板详情读取失败"); });
+    return () => controller.abort();
   }, [templateId]);
 
   useEffect(() => {
@@ -1493,7 +1869,8 @@ function GuidedSetupPage({ browser }: { browser: EmbeddedBrowserState }) {
     template && inspection ? verifyQuestionAlignment({
       pageQuestionLabel: inspection.questionLabel,
       pageTitle: inspection.pageTitle,
-      rubricTitle: template.rubric.title || template.title
+      rubricTitle: template.rubric.title || template.title,
+      recognizedQuestionText: template.rubric.recognizedQuestionText
     }) : null
   ), [inspection, template]);
   const alignmentReady = Boolean(targetReady && alignment?.ok && (!questionAlignment || questionAlignment.ok));
@@ -1611,6 +1988,8 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty }: {
   onBind: (templateId: string) => Promise<TemplateContext>;
   onEmpty?: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [questionType, setQuestionType] = useState<"all" | "large" | "small">("all");
   const [templates, setTemplates] = useState<GradingTemplateSummary[]>([]);
   const [error, setError] = useState("");
   const [pendingId, setPendingId] = useState("");
@@ -1636,7 +2015,16 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty }: {
     catch (reason) { setError(reason instanceof Error ? reason.message : "评分标准绑定失败"); }
     finally { setPendingId(""); }
   };
-  const selectableIds = templates.filter((item) => item.id !== activeTemplateId).map((item) => item.id);
+  const trimmedQuery = query.trim().toLowerCase();
+  const queriedQuestionNumber = parseLooseQuestionNumber(trimmedQuery);
+  const visibleTemplates = templates.filter((item) => {
+    if (questionType !== "all" && (item.questionType ?? "large") !== questionType) return false;
+    if (!trimmedQuery) return true;
+    if (item.title.toLowerCase().includes(trimmedQuery)) return true;
+    if (queriedQuestionNumber !== undefined && parseQuestionNumber(item.title) === queriedQuestionNumber) return true;
+    return false;
+  });
+  const selectableIds = visibleTemplates.filter((item) => item.id !== activeTemplateId).map((item) => item.id);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id));
   const toggle = (id: string) => setSelectedIds((current) => {
     const next = new Set(current);
@@ -1666,13 +2054,14 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty }: {
     }
   };
   return <>{error && <div className="desktop-error-state desktop-template-bind-error"><AlertTriangle size={18} />{error}</div>}
-    <div className="desktop-bulk-toolbar"><label><input type="checkbox" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /><span>全选可删除项</span></label><span>已选择 {selectedIds.size} 项</span><button className="desktop-danger-action" disabled={!selectedIds.size || deleting} onClick={() => void removeSelected()}>{deleting ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}{deleting ? "正在删除" : "删除所选"}</button></div>
-    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><span className="desktop-visually-hidden">选择</span></th><th>模板</th><th>状态</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th><th>当前任务</th><th /></tr></thead><tbody>
-    {templates.map((item) => {
+    <div className="teacher-template-tools"><label><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="查找题目或评分标准" aria-label="搜索评分标准" /></label><select aria-label="按题型筛选评分标准" value={questionType} onChange={(event) => setQuestionType(event.target.value as "all" | "large" | "small")}><option value="all">全部题型</option><option value="large">大题</option><option value="small">小题</option></select><span>{visibleTemplates.length} 项评分标准</span></div>
+    {selectedIds.size > 0 && <div className="desktop-bulk-toolbar"><label><input type="checkbox" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /><span>全选可删除项</span></label><span>已选择 {selectedIds.size} 项</span><button className="desktop-danger-action" disabled={!selectedIds.size || deleting} onClick={() => void removeSelected()}>{deleting ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}{deleting ? "正在删除" : "删除所选"}</button></div>}
+    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>状态</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th><th>当前任务</th><th /></tr></thead><tbody>
+    {visibleTemplates.map((item) => {
       const active = activeTemplateId === item.id;
-      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}>{item.title}</strong><small>{item.id}</small></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)} · 可编辑</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.questionImageCount + item.referenceImageCount} 张</td><td>{item.gradingCount}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td><td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "绑定到当前任务"}</button>}</td><td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
+      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}>{item.title}</strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td><td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td><td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
     })}
-    {!templates.length && <tr><td colSpan={9} className="desktop-empty-cell">暂无评分模板</td></tr>}
+    {!visibleTemplates.length && <tr><td colSpan={9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : "还没有评分标准，先新建本次阅卷题目的标准。"}</td></tr>}
   </tbody></table></div></>;
 }
 
@@ -1680,7 +2069,7 @@ function TemplatesPage({ template, onBindTemplate }: { template: TemplateContext
   return <div className="desktop-page-body"><section className="desktop-section"><div className="desktop-section-heading"><div><span>本地模板库</span><h2>已保存的评分标准</h2><p className="desktop-section-description">评分标准可以继续修改；绑定后流水线固定使用当时选定的版本。</p></div><a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={15} />新建评分标准</a></div><TemplateTable activeTemplateId={template?.templateId} onBind={onBindTemplate} /></section></div>;
 }
 
-function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, onText, onImages, onDocument }: {
+function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, onText, onImages, onDocument, onNotice }: {
   title: string;
   icon: React.ReactNode;
   text: string;
@@ -1690,40 +2079,250 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
   onText: (value: string) => void;
   onImages: (value: TemplateMaterialImage[]) => void;
   onDocument: (file: File) => void;
+  onNotice?: (message: string) => void;
 }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const documentInput = useRef<HTMLInputElement>(null);
+  const latestImagesRef = useRef<TemplateMaterialImage[]>(images);
+  const pasteSeqRef = useRef(0);
+  const [dragActive, setDragActive] = useState(false);
+  const [previewLightbox, setPreviewLightbox] = useState<{ url: string; name: string } | null>(null);
+
+  latestImagesRef.current = images;
+  useEffect(() => () => {
+    latestImagesRef.current.forEach((img) => URL.revokeObjectURL(img.preview));
+  }, []);
+
   const appendImages = (files: File[], source: TemplateMaterialImage["source"]) => {
+    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+    if (!imageFiles.length) return;
+    const oversized = imageFiles.find((file) => file.size > MAX_IMAGE_BYTES);
+    if (oversized) {
+      onNotice?.(`图片“${oversized.name}”超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB 上限，请压缩或裁剪后重试`);
+      return;
+    }
     const available = Math.max(0, 10 - images.length);
-    const next = files.filter((file) => file.type.startsWith("image/")).slice(0, available).map((file) => ({
-      id: crypto.randomUUID(), file, preview: URL.createObjectURL(file), source
-    }));
+    if (available <= 0) {
+      onNotice?.(`${title}最多添加 10 张图片`);
+      return;
+    }
+    if (imageFiles.length > available) {
+      onNotice?.(`${title}最多支持 10 张图片，已自动保留前 ${available} 张`);
+    }
+    const next = imageFiles.slice(0, available).map((rawFile) => {
+      let file = rawFile;
+      if (source === "paste" && (!rawFile.name || /^image\.(png|jpe?g|webp)$/i.test(rawFile.name))) {
+        pasteSeqRef.current += 1;
+        const ext = rawFile.type === "image/jpeg" ? "jpg" : rawFile.type === "image/webp" ? "webp" : "png";
+        file = new File([rawFile], `${title}-截图-${pasteSeqRef.current}.${ext}`, { type: rawFile.type });
+      }
+      return {
+        id: crypto.randomUUID(),
+        file,
+        preview: URL.createObjectURL(file),
+        source
+      };
+    });
     if (next.length) onImages([...images, ...next]);
   };
-  const paste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(event.clipboardData.items).filter((item) => item.kind === "file" && item.type.startsWith("image/")).map((item) => item.getAsFile()).filter((file): file is File => Boolean(file));
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLElement>) => {
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
     if (!files.length) return;
     event.preventDefault();
     appendImages(files, "paste");
   };
+
+  const handleDrop = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    const dropped = Array.from(event.dataTransfer.files || []);
+    if (!dropped.length) return;
+    const imageFiles = dropped.filter((file) => file.type.startsWith("image/"));
+    const docFile = dropped.find((file) => /\.(txt|md|docx|pdf)$/i.test(file.name));
+    if (imageFiles.length) appendImages(imageFiles, "upload");
+    if (docFile) onDocument(docFile);
+    if (!imageFiles.length && !docFile) {
+      onNotice?.("请拖入 PNG/JPG/WEBP 图片，或 TXT/MD/DOCX/文本型 PDF 文档");
+    }
+  };
+
   const removeImage = (id: string) => {
     const target = images.find((image) => image.id === id);
     if (target) URL.revokeObjectURL(target.preview);
     onImages(images.filter((image) => image.id !== id));
   };
-  return <section className="desktop-template-material">
-    <header><div>{icon}<strong>{title}</strong></div><div><button title={`为${title}添加图片`} onClick={() => imageInput.current?.click()}><ImagePlus size={15} />添加图片</button><button title={`导入${title}文档`} disabled={busy} onClick={() => documentInput.current?.click()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}导入文档</button></div></header>
-    <textarea value={text} onChange={(event) => onText(event.target.value)} onPaste={paste} placeholder={placeholder} />
+
+  return <section
+    className={`desktop-template-material ${dragActive ? "drag-active" : ""}`}
+    onPaste={handlePaste}
+    onDragOver={(event) => { event.preventDefault(); if (!dragActive) setDragActive(true); }}
+    onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false); }}
+    onDrop={handleDrop}
+  >
+    <header><div>{icon}<strong>{title}</strong></div><div><button type="button" title={`为${title}添加图片`} onClick={() => imageInput.current?.click()}><ImagePlus size={15} />添加图片</button><button type="button" title={`导入${title}文档`} disabled={busy} onClick={() => documentInput.current?.click()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}导入文档</button></div></header>
+    <textarea value={text} onChange={(event) => onText(event.target.value)} placeholder={placeholder} />
     <input ref={imageInput} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { appendImages(Array.from(event.target.files || []), "upload"); event.currentTarget.value = ""; }} />
     <input ref={documentInput} hidden type="file" accept=".txt,.md,.docx,.pdf,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => { const file = event.target.files?.[0]; if (file) onDocument(file); event.currentTarget.value = ""; }} />
-    {images.length > 0 && <div className="desktop-template-image-list">{images.map((image) => <article key={image.id}><img src={image.preview} alt={`${title}附图`} /><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板粘贴" : "本地添加"}</span></div><button title="移除图片" onClick={() => removeImage(image.id)}><Trash2 size={14} /></button></article>)}</div>}
-    <footer><span>{text.length ? `${text.length} 个字符` : "尚未输入文字"}</span><span>{images.length} / 10 张图片</span><span><ImagePlus size={12} />可在输入框按 Ctrl+V 粘贴截图</span></footer>
+    {images.length > 0 && <div className="desktop-template-image-list">{images.map((image) => <article key={image.id}><button type="button" className="desktop-template-thumb-btn" title="点击放大核对截图" onClick={() => setPreviewLightbox({ url: image.preview, name: image.file.name })}><img src={image.preview} alt={`${title}附图`} /></button><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板截图 · 点击缩略图放大" : "本地图片 · 点击缩略图放大"}</span></div><button type="button" className="desktop-template-remove-img" title="移除图片" onClick={() => removeImage(image.id)}><Trash2 size={14} /></button></article>)}</div>}
+    <footer><span>{text.length ? `${text.length} 个字符` : "可留空（传图即可）"}</span><span>{images.length} / 10 张图片</span><span><ImagePlus size={12} />支持拖拽文件或 Ctrl+V 粘贴截图</span></footer>
+    {previewLightbox && createPortal(
+      <div className="desktop-material-lightbox" role="dialog" aria-modal="true" aria-label="素材原图预览" onClick={() => setPreviewLightbox(null)}>
+        <div className="desktop-material-lightbox-card" onClick={(event) => event.stopPropagation()}>
+          <header><strong>{previewLightbox.name}</strong><button type="button" onClick={() => setPreviewLightbox(null)} aria-label="关闭预览"><X size={16} /></button></header>
+          <div className="desktop-material-lightbox-body"><img src={previewLightbox.url} alt={previewLightbox.name} /></div>
+        </div>
+      </div>,
+      document.body
+    )}
   </section>;
 }
 
-function RubricRefinement({ busy, message, onRefine }: {
+function QuestionFiguresStrip({
+  title = "纯题图（供阅卷与讲评识图）",
+  subtitle = "仅保留物理装置图、受力图、电路/光路或坐标图；整页题目与答案截图不入库。",
+  existingAssets = [],
+  images,
+  busy = false,
+  onRemoveExisting,
+  onAddFiles,
+  onRemoveImage,
+  onNotice
+}: {
+  title?: string;
+  subtitle?: string;
+  existingAssets?: SavedAsset[];
+  images: TemplateMaterialImage[];
+  busy?: boolean;
+  onRemoveExisting?: (id: string) => void;
+  onAddFiles: (files: File[], source: "upload" | "paste") => void;
+  onRemoveImage: (id: string) => void;
+  onNotice?: (message: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
+  const totalCount = existingAssets.length + images.length;
+
+  const validateAndForward = (files: File[], source: "upload" | "paste") => {
+    const valid = files.filter((file) => file.type.startsWith("image/"));
+    if (!valid.length) {
+      if (source === "upload") onNotice?.("请选择 PNG、JPG 或 WEBP 格式的纯题图");
+      return;
+    }
+    const oversized = valid.find((file) => file.size > MAX_IMAGE_BYTES);
+    if (oversized) {
+      onNotice?.(`题图“${oversized.name}”超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB 上限`);
+      return;
+    }
+    const available = Math.max(0, 10 - totalCount);
+    if (available <= 0) {
+      onNotice?.("最多支持 10 张纯题图");
+      return;
+    }
+    if (valid.length > available) {
+      onNotice?.(`最多支持 10 张纯题图，已保留前 ${available} 张`);
+    }
+    onAddFiles(valid.slice(0, available), source);
+  };
+
+  return (
+    <div
+      className={`desktop-figure-strip ${dragActive ? "drag-active" : ""}`}
+      tabIndex={0}
+      onPaste={(event) => {
+        const pasted = Array.from(event.clipboardData.items)
+          .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+          .map((item) => item.getAsFile())
+          .filter((file): file is File => Boolean(file));
+        if (!pasted.length) return;
+        event.preventDefault();
+        validateAndForward(pasted, "paste");
+      }}
+      onDragOver={(event) => { event.preventDefault(); if (!dragActive) setDragActive(true); }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false); }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragActive(false);
+        validateAndForward(Array.from(event.dataTransfer.files || []), "upload");
+      }}
+    >
+      <header>
+        <div>
+          <strong><ImagePlus size={15} />{title}</strong>
+          <span>{subtitle}</span>
+        </div>
+        <button type="button" className="desktop-secondary-action" disabled={busy || totalCount >= 10} onClick={() => inputRef.current?.click()}>
+          <ImagePlus size={14} />添加纯题图（{totalCount}/10）
+        </button>
+        <input
+          ref={inputRef}
+          hidden
+          type="file"
+          multiple
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(event) => {
+            validateAndForward(Array.from(event.target.files || []), "upload");
+            event.currentTarget.value = "";
+          }}
+        />
+      </header>
+      {totalCount > 0 ? (
+        <div className="desktop-template-image-list">
+          {existingAssets.map((asset) => (
+            <article key={asset.id}>
+              <button type="button" className="desktop-template-thumb-btn" title="点击放大查看题图" onClick={() => setLightbox({ url: asset.url, name: asset.fileName })}>
+                <img src={asset.url} alt={asset.fileName} />
+              </button>
+              <div>
+                <strong>{asset.fileName}</strong>
+                <span>已存纯题图 · 点击放大</span>
+              </div>
+              {onRemoveExisting && (
+                <button type="button" className="desktop-template-remove-img" title="移除题图" disabled={busy} onClick={() => onRemoveExisting(asset.id)}>
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </article>
+          ))}
+          {images.map((image) => (
+            <article key={image.id}>
+              <button type="button" className="desktop-template-thumb-btn" title="点击放大查看题图" onClick={() => setLightbox({ url: image.preview, name: image.file.name })}>
+                <img src={image.preview} alt={image.file.name} />
+              </button>
+              <div>
+                <strong>{image.file.name}</strong>
+                <span>{image.source === "extracted" ? "自动裁剪纯题图 · 点击放大" : image.source === "paste" ? "粘贴纯题图 · 点击放大" : "手动上传纯题图 · 点击放大"}</span>
+              </div>
+              <button type="button" className="desktop-template-remove-img" title="移除题图" disabled={busy} onClick={() => onRemoveImage(image.id)}>
+                <Trash2 size={14} />
+              </button>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="desktop-figure-strip-empty">暂无纯题图；点击右侧上传或聚焦此处按 Ctrl+V 粘贴（如纯文字题可不传图）。</div>
+      )}
+      {lightbox && createPortal(
+        <div className="desktop-material-lightbox" role="dialog" aria-modal="true" aria-label="纯题图预览" onClick={() => setLightbox(null)}>
+          <div className="desktop-material-lightbox-card" onClick={(event) => event.stopPropagation()}>
+            <header><strong>{lightbox.name}</strong><button type="button" onClick={() => setLightbox(null)} aria-label="关闭预览"><X size={16} /></button></header>
+            <div className="desktop-material-lightbox-body"><img src={lightbox.url} alt={lightbox.name} /></div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
+function RubricRefinement({ busy, message, allowStructureAdjustment = false, onRefine }: {
   busy: boolean;
   message: string;
+  allowStructureAdjustment?: boolean;
   onRefine: (instruction: string) => Promise<void>;
 }) {
   const [instruction, setInstruction] = useState("");
@@ -1738,26 +2337,108 @@ function RubricRefinement({ busy, message, onRefine }: {
     }
   };
   return <div className="desktop-rubric-refinement">
-    <div className="desktop-rubric-refinement-heading"><Sparkles size={16} /><div><strong>补充评分细节</strong><span>当前完整 JSON 会交给教师模型修改；总分、题号、评分点 ID 和分值保持不变。</span></div></div>
-    <textarea value={instruction} maxLength={4000} disabled={busy} onChange={(event) => setInstruction(event.target.value)} placeholder="例如：补充使用动量定理的替代解法；说明第三小问可接受的等价形式；明确单位错误时的判分说明。" />
-    <footer><span>{message || `${instruction.length} / 4000`}</span><button className="desktop-save-button" disabled={!instruction.trim() || busy} onClick={() => void submit()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{busy ? "教师模型正在修改" : "交给教师模型完善"}</button></footer>
+    <div className="desktop-rubric-refinement-heading"><Sparkles size={16} /><div><strong>补充或调整评分要求</strong><span>{allowStructureAdjustment ? "草稿尚未锁定：可直接用自然语言调整各空分值、拆分空格、完善命名或补充等价解法。" : "已保存模板：将补充等价解法、有效数字尺度或判分说明；总分、小问与评分点分值保持锁定。"}</span></div></div>
+    <textarea value={instruction} maxLength={4000} disabled={busy} onChange={(event) => setInstruction(event.target.value)} placeholder={allowStructureAdjustment ? "例如：改为每空 2 分、总分 6 分；把第(2)问拆成两空；补充用动量定理求解的替代给分点。" : "例如：补充使用动量定理的替代解法；说明第三小问可接受的等价形式；明确有效数字要求。"} />
+    <footer><span>{message || `${instruction.length} / 4000`}</span><button type="button" className="desktop-save-button" disabled={!instruction.trim() || busy} onClick={() => void submit()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{busy ? "正在更新评分标准" : "交给模型更新"}</button></footer>
   </div>;
 }
 
-function TemplateCreatePage() {
+function roundRubricScore(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function TemplateCreatePage({ browser, onBindTemplate }: {
+  browser?: EmbeddedBrowserState;
+  onBindTemplate?: (templateId: string) => Promise<TemplateContext>;
+}) {
   const [questionText, setQuestionText] = useState("");
   const [referenceText, setReferenceText] = useState("");
   const [questionType, setQuestionType] = useState<QuestionType>(DEFAULT_QUESTION_TYPE);
+  const [questionNumberHint, setQuestionNumberHint] = useState("");
+  const [expectedScoreInput, setExpectedScoreInput] = useState("");
   const [questionImages, setQuestionImages] = useState<TemplateMaterialImage[]>([]);
   const [referenceImages, setReferenceImages] = useState<TemplateMaterialImage[]>([]);
+  const [figureImages, setFigureImages] = useState<TemplateMaterialImage[]>([]);
+  const [storedQuestionText, setStoredQuestionText] = useState("");
+  const [storedReferenceText, setStoredReferenceText] = useState("");
+  const [previewStoredText, setPreviewStoredText] = useState(true);
+  const [docWarnings, setDocWarnings] = useState<string[]>([]);
   const [rubric, setRubric] = useState<Rubric | null>(null);
   const [rubricJson, setRubricJson] = useState("");
   const [editingJson, setEditingJson] = useState(false);
-  const [busy, setBusy] = useState<"question-document" | "reference-document" | "structure" | "refine" | "save" | null>(null);
+  const [quickScoreEdit, setQuickScoreEdit] = useState(false);
+  const [busy, setBusy] = useState<"question-document" | "reference-document" | "structure" | "refine" | "save" | "save-bind" | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState("");
   const [refinementMessage, setRefinementMessage] = useState("");
-  const materialReady = Boolean((questionText.trim() || questionImages.length) && (referenceText.trim() || referenceImages.length));
-  const invalidateRubric = () => { setRubric(null); setRubricJson(""); setEditingJson(false); setRefinementMessage(""); };
+  const abortRef = useRef<AbortController | null>(null);
+  const figureImagesRef = useRef<TemplateMaterialImage[]>([]);
+  figureImagesRef.current = figureImages;
+
+  const pageQuestionLabel = browser?.plugin.questionLabel?.trim() || "";
+  const detectedPageNumber = useMemo(() => parseQuestionNumber(pageQuestionLabel), [pageQuestionLabel]);
+  const detectedPageMaxScore = browser?.plugin.maxScore;
+  const canBindCurrentPage = Boolean(onBindTemplate && browser?.url && browser.url !== "about:blank");
+
+  const hasQuestionSide = Boolean(questionText.trim() || questionImages.length > 0 || figureImages.length > 0);
+  const hasReferenceSide = Boolean(referenceText.trim() || referenceImages.length > 0);
+  const materialReady = hasQuestionSide || hasReferenceSide;
+
+  useEffect(() => {
+    if (busy !== "structure" && busy !== "refine") {
+      setElapsedSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.max(1, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    figureImagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
+  }, []);
+
+  const syncDraftRubric = (next: Rubric) => {
+    const draft: Rubric = { ...next, questionType, status: "draft" };
+    setRubric(draft);
+    setRubricJson(JSON.stringify(draft, null, 2));
+  };
+
+  const invalidateRubric = () => {
+    setRubric(null);
+    setRubricJson("");
+    setEditingJson(false);
+    setQuickScoreEdit(false);
+    setRefinementMessage("");
+    setStoredQuestionText("");
+    setStoredReferenceText("");
+    setFigureImages((prev) => {
+      prev.filter((image) => image.source === "extracted").forEach((image) => URL.revokeObjectURL(image.preview));
+      return prev.filter((image) => image.source !== "extracted");
+    });
+  };
+
+  const addFigureFiles = (files: File[], source: "upload" | "paste") => {
+    const appended: TemplateMaterialImage[] = files.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      preview: URL.createObjectURL(file),
+      source
+    }));
+    setFigureImages((prev) => [...prev, ...appended]);
+  };
+
+  const removeFigureImage = (id: string) => {
+    setFigureImages((prev) => {
+      const target = prev.find((image) => image.id === id);
+      if (target) URL.revokeObjectURL(target.preview);
+      return prev.filter((image) => image.id !== id);
+    });
+  };
+
   const changeQuestionType = (next: QuestionType) => {
     if (next === questionType) return;
     setQuestionType(next);
@@ -1767,86 +2448,335 @@ function TemplateCreatePage() {
   const updateReferenceText = (value: string) => { setReferenceText(value); if (rubric) invalidateRubric(); };
   const updateQuestionImages = (value: TemplateMaterialImage[]) => { setQuestionImages(value); if (rubric) invalidateRubric(); };
   const updateReferenceImages = (value: TemplateMaterialImage[]) => { setReferenceImages(value); if (rubric) invalidateRubric(); };
+
+  const cancelActiveModelCall = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(null);
+    setError("已取消当前生成请求，材料仍完整保留");
+  };
+
   const extractDocument = async (file: File, target: "question" | "reference") => {
-    setBusy(target === "question" ? "question-document" : "reference-document"); setError("");
+    setBusy(target === "question" ? "question-document" : "reference-document");
+    setError("");
     try {
       const result = await uploadDocument(file);
+      if (result.warnings?.length) {
+        setDocWarnings((prev) => [...new Set([...prev, ...result.warnings!])]);
+      }
       if (target === "question") updateQuestionText(questionText.trim() ? `${questionText.trim()}\n\n${result.text}` : result.text);
       else updateReferenceText(referenceText.trim() ? `${referenceText.trim()}\n\n${result.text}` : result.text);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "文档内容提取失败"); }
-    finally { setBusy(null); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "文档内容提取失败");
+    } finally {
+      setBusy(null);
+    }
   };
+
   const structure = async () => {
     if (!materialReady) return;
-    setBusy("structure"); setError("");
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy("structure");
+    setError("");
     try {
       const form = new FormData();
-      form.append("questionText", questionText.trim() || "题目文字见题目图片");
-      form.append("referenceText", referenceText.trim() || "参考答案与评分标准见图片");
+      form.append("questionText", questionText.trim());
+      form.append("referenceText", referenceText.trim());
       form.append("questionType", questionType);
+      if (questionNumberHint.trim()) form.append("questionNumberHint", questionNumberHint.trim());
+      if (pageQuestionLabel) form.append("pageQuestionLabel", pageQuestionLabel);
+      if (expectedScoreInput.trim()) form.append("expectedTotalScore", expectedScoreInput.trim());
       questionImages.forEach((image) => form.append("questionImages", image.file, image.file.name));
       referenceImages.forEach((image) => form.append("referenceImages", image.file, image.file.name));
-      const generated = await api<Rubric>("/api/rubrics/structure", { method: "POST", body: form });
-      setRubric({ ...generated, status: "draft" });
-      setRubricJson(JSON.stringify({ ...generated, status: "draft" }, null, 2));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "评分标准生成失败"); }
-    finally { setBusy(null); }
+      figureImages.forEach((image) => form.append("figureImages", image.file, image.file.name));
+      const generated = await api<StructuredRubricResult>("/api/rubrics/structure", {
+        method: "POST",
+        body: form,
+        signal: controller.signal
+      });
+      const { extractedFigures = [], ...rubricOnly } = generated;
+      syncDraftRubric(rubricOnly);
+      const nextQuestionText = !isPlaceholderMaterialText(rubricOnly.recognizedQuestionText)
+        ? rubricOnly.recognizedQuestionText!.trim()
+        : (!isPlaceholderMaterialText(questionText) ? questionText.trim() : "");
+      const nextReferenceText = !isPlaceholderMaterialText(rubricOnly.recognizedReferenceText)
+        ? rubricOnly.recognizedReferenceText!.trim()
+        : (!isPlaceholderMaterialText(referenceText) ? referenceText.trim() : "");
+      setStoredQuestionText(nextQuestionText);
+      setStoredReferenceText(nextReferenceText);
+      setPreviewStoredText(Boolean(nextQuestionText || nextReferenceText));
+      const nextExtracted = extractedFigures.map(extractedFigureToMaterialImage);
+      setFigureImages((prev) => {
+        prev.filter((image) => image.source === "extracted").forEach((image) => URL.revokeObjectURL(image.preview));
+        const manual = prev.filter((image) => image.source !== "extracted");
+        const combined = [...manual, ...nextExtracted];
+        if (combined.length > 10) {
+          combined.slice(10).forEach((overflow) => URL.revokeObjectURL(overflow.preview));
+        }
+        return combined.slice(0, 10);
+      });
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setError(reason instanceof Error ? reason.message : "评分标准生成失败");
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(null);
+    }
   };
+
+  const normalizeDraftTitle = () => {
+    if (!rubric) return;
+    const nextTitle = composeCanonicalRubricTitle({
+      explicitQuestionNumber: questionNumberHint,
+      rawTitle: rubric.title,
+      recognizedQuestionText: rubric.recognizedQuestionText,
+      questionText,
+      referenceText,
+      subquestionHints: rubric.subquestions.flatMap((sq) => [sq.id, sq.title]),
+      pageQuestionLabel,
+      questionType,
+      totalScore: rubric.totalScore,
+      subquestions: rubric.subquestions
+    });
+    syncDraftRubric({ ...rubric, title: nextTitle });
+  };
+
+  const updatePointScore = (subIdx: number, ptIdx: number, rawValue: string) => {
+    if (!rubric) return;
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 200) return;
+    const score = roundRubricScore(parsed);
+    const nextSubquestions = rubric.subquestions.map((sub, sIndex) => {
+      if (sIndex !== subIdx) return sub;
+      const nextPoints = sub.scorePoints.map((pt, pIndex) => (pIndex === ptIdx ? { ...pt, score } : pt));
+      const nextMax = roundRubricScore(nextPoints.reduce((sum, pt) => sum + pt.score, 0));
+      return { ...sub, maxScore: nextMax, scorePoints: nextPoints };
+    });
+    const nextTotal = roundRubricScore(nextSubquestions.reduce((sum, sub) => sum + sub.maxScore, 0));
+    syncDraftRubric({
+      ...rubric,
+      totalScore: nextTotal,
+      subquestions: nextSubquestions,
+      warnings: rubric.warnings.filter((w) => !/(?:满分合计|评分点合计).*不一致/.test(w))
+    });
+  };
+
   const applyJson = () => {
     try {
       const next = JSON.parse(rubricJson) as Rubric;
       if (!next.title || !Array.isArray(next.subquestions) || !Number.isFinite(next.totalScore)) throw new Error("评分标准缺少标题、总分或小问");
       if (next.questionType !== questionType) throw new Error("JSON 中的题型与上方选择不一致，请先切换题型后再应用");
-      setRubric({ ...next, status: "draft" }); setEditingJson(false); setError("");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "JSON 格式无效"); }
+      syncDraftRubric(next);
+      setEditingJson(false);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "JSON 格式无效");
+    }
   };
+
   const refine = async (instruction: string) => {
     if (!rubric) return;
-    setBusy("refine"); setError(""); setRefinementMessage("");
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy("refine");
+    setError("");
+    setRefinementMessage("");
     try {
       const next = await api<Rubric>("/api/rubrics/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rubric, instruction })
+        body: JSON.stringify({
+          rubric,
+          instruction,
+          allowStructureAdjustment: true,
+          pageQuestionLabel: pageQuestionLabel || undefined
+        }),
+        signal: controller.signal
       });
-      setRubric(next); setRubricJson(JSON.stringify(next, null, 2)); setEditingJson(false);
-      setRefinementMessage("教师模型已更新草稿，请核对后保存");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "评分细节补充失败"); throw reason; }
-    finally { setBusy(null); }
+      syncDraftRubric(next);
+      setEditingJson(false);
+      setRefinementMessage("已按补充要求更新草稿，请核对后保存");
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setError(reason instanceof Error ? reason.message : "评分细节补充失败");
+      throw reason;
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(null);
+    }
   };
-  const saveTemplate = async () => {
+
+  const saveTemplate = async (bindAfterSave = false) => {
     if (!rubric) return;
-    setBusy("save"); setError("");
+    setBusy(bindAfterSave ? "save-bind" : "save");
+    setError("");
     try {
-      const savedRubric: Rubric = { ...rubric, questionType, status: "saved" };
+      const effectiveQuestionText = storedQuestionText.trim()
+        || (!isPlaceholderMaterialText(questionText) ? questionText.trim() : "");
+      const effectiveReferenceText = storedReferenceText.trim()
+        || (!isPlaceholderMaterialText(referenceText) ? referenceText.trim() : "");
+      const savedRubric: Rubric = {
+        ...rubric,
+        questionType,
+        status: "saved",
+        ...(effectiveQuestionText ? { recognizedQuestionText: effectiveQuestionText } : {}),
+        ...(effectiveReferenceText ? { recognizedReferenceText: effectiveReferenceText } : {})
+      };
       const form = new FormData();
-      form.append("questionText", questionText);
-      form.append("referenceText", referenceText);
+      form.append("questionText", effectiveQuestionText);
+      form.append("referenceText", effectiveReferenceText);
       form.append("rubric", JSON.stringify(savedRubric));
-      questionImages.forEach((image) => form.append("questionImages", image.file, image.file.name));
-      referenceImages.forEach((image) => form.append("referenceImages", image.file, image.file.name));
+      figureImages.forEach((image) => form.append("figureImages", image.file, image.file.name));
       const saved = await api<GradingTemplateSummary>("/api/templates", { method: "POST", body: form });
+      if (bindAfterSave && onBindTemplate) {
+        try {
+          await onBindTemplate(saved.id);
+          pushRoute("/jobs/current?electron=1");
+          return;
+        } catch (bindErr) {
+          const msg = bindErr instanceof Error ? bindErr.message : "自动绑定当前阅卷页未通过";
+          window.alert(`评分标准已成功保存，但尚未绑定当前阅卷页：\n${msg}\n\n即将进入模板详情页。`);
+        }
+      }
       pushRoute(`/templates/${encodeURIComponent(saved.id)}?electron=1`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "评分标准保存失败"); setBusy(null); }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "评分标准保存失败");
+      setBusy(null);
+    }
   };
+
+  const titleIsCanonical = rubric ? isCanonicalRubricTitle(rubric.title) : false;
+  const extractedRubricNumber = rubric ? parseQuestionNumber(rubric.title) : undefined;
+
   return <div className="desktop-page-body desktop-template-create">
-    <nav className="desktop-template-create-progress" aria-label="新建评分标准进度"><span className="complete"><Check size={14} />导入材料</span><i /><span className={rubric ? "complete" : materialReady ? "active" : ""}>{rubric ? <Check size={14} /> : "2"}生成与核对</span><i /><span className={rubric ? "active" : ""}>3 保存</span></nav>
-    {error && <div className="desktop-error-state"><AlertTriangle size={17} />{error}{/模型配置|API Key|模型/.test(error) && <a href="/models?electron=1">检查教师模型</a>}</div>}
+    <nav className="desktop-template-create-progress" aria-label="新建评分标准进度"><span className="complete"><Check size={14} />1 导入材料</span><i /><span className={rubric ? "complete" : materialReady ? "active" : ""}>{rubric ? <Check size={14} /> : "2"} 生成与核对命名/细则</span><i /><span className={rubric ? "active" : ""}>3 保存{canBindCurrentPage ? "并用于阅卷" : ""}</span></nav>
+    {error && <div className="desktop-error-state"><AlertTriangle size={17} /><span>{error}</span>{/模型配置|API Key|模型/.test(error) && <a href="/models?electron=1">检查教师模型</a>}</div>}
+    {docWarnings.length > 0 && <div className="desktop-template-warning desktop-doc-warning"><AlertTriangle size={17} /><div><strong>文档导入提示</strong>{docWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div><button type="button" className="desktop-secondary-action" onClick={() => setDocWarnings([])}>知道了</button></div>}
     <section className="desktop-section desktop-template-import-section">
-      <div className="desktop-section-heading"><div><span>步骤 1</span><h2>导入题目与评分依据</h2></div><span className="desktop-status-label">TXT · MD · DOCX · 文本型 PDF · 图片</span></div>
-      <fieldset className="desktop-question-type-picker"><legend>评分标准题型</legend><div className="desktop-question-type-options"><label className={questionType === "large" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "large"} onChange={() => changeQuestionType("large")} /><span><strong>大题</strong><small>沿用现有教师模型批改链路</small></span></label><label className={questionType === "small" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "small"} onChange={() => changeQuestionType("small")} /><span><strong>小题</strong><small>分空高清切片 → 盲审/挑刺双路核验 → 深度复检（免 OCR）</small></span></label></div></fieldset>
-      <div className="desktop-template-material-grid">
-        <TemplateMaterialInput title="题目原文" icon={<FileText size={18} />} text={questionText} images={questionImages} placeholder="粘贴题目文字；有题图时可以添加图片或直接粘贴截图。" busy={busy === "question-document"} onText={updateQuestionText} onImages={updateQuestionImages} onDocument={(file) => void extractDocument(file, "question")} />
-        <TemplateMaterialInput title="参考答案与评分标准" icon={<FileCheck2 size={18} />} text={referenceText} images={referenceImages} placeholder="粘贴参考答案和逐点给分要求；公式可以使用 LaTeX。" busy={busy === "reference-document"} onText={updateReferenceText} onImages={updateReferenceImages} onDocument={(file) => void extractDocument(file, "reference")} />
+      <div className="desktop-section-heading"><div><span>步骤 1</span><h2>导入题目与评分依据</h2><p className="desktop-section-description">系统自动提取题号并生成规范名称（格式：<strong>题号.题目考察内容的简要总结</strong>，如 <code>11.悬绳摆动、传送带传动与平抛落圆弧综合问题</code>）。</p></div><span className="desktop-status-label">支持单张综合图 · 拖拽 · Ctrl+V 截图</span></div>
+      <div className="desktop-template-meta-bar">
+        <fieldset className="desktop-question-type-picker"><legend>评分标准题型</legend><div className="desktop-question-type-options"><label className={questionType === "large" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "large"} onChange={() => changeQuestionType("large")} /><span><strong>大题（计算 / 解答）</strong><small>保留完整过程公式点、代入点与等价解法</small></span></label><label className={questionType === "small" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "small"} onChange={() => changeQuestionType("small")} /><span><strong>小题（选择 / 填空 / 实验）</strong><small>一空一问拆分，精准核对有效数字与符号</small></span></label></div></fieldset>
+        <div className="desktop-template-context-hints">
+          <div className="desktop-template-hint-field">
+            <label htmlFor="rubric-qnum-hint">题号补充（选填）</label>
+            <div className="desktop-template-hint-input-row">
+              <input id="rubric-qnum-hint" value={questionNumberHint} maxLength={12} placeholder={detectedPageNumber ? `截图无题号时默认用 ${detectedPageNumber}` : "原图含题号会自动识别"} onChange={(event) => { setQuestionNumberHint(event.target.value); if (rubric) invalidateRubric(); }} />
+              {detectedPageNumber !== undefined && questionNumberHint.trim() !== String(detectedPageNumber) && (
+                <button type="button" className="desktop-hint-fill-btn" onClick={() => { setQuestionNumberHint(String(detectedPageNumber)); if (rubric) invalidateRubric(); }}>用网页第 {detectedPageNumber} 题</button>
+              )}
+            </div>
+            <small>{pageQuestionLabel ? `已识别当前阅卷页：${pageQuestionLabel}` : "若截图裁掉了题号，可在此直接指定（如 11）"}</small>
+          </div>
+          <div className="desktop-template-hint-field">
+            <label htmlFor="rubric-score-hint">总分约束（选填）</label>
+            <div className="desktop-template-hint-input-row">
+              <input id="rubric-score-hint" type="number" min={0.5} max={500} step={0.5} value={expectedScoreInput} placeholder={detectedPageMaxScore ? `可填 ${detectedPageMaxScore}` : "未标注分值时可指定总分"} onChange={(event) => { setExpectedScoreInput(event.target.value); if (rubric) invalidateRubric(); }} />
+              {detectedPageMaxScore !== undefined && expectedScoreInput.trim() !== String(detectedPageMaxScore) && (
+                <button type="button" className="desktop-hint-fill-btn" onClick={() => { setExpectedScoreInput(String(detectedPageMaxScore)); if (rubric) invalidateRubric(); }}>用网页满分 {detectedPageMaxScore} 分</button>
+              )}
+            </div>
+            <small>仅传无分值的纯答案截图时，填写总分可自动均分各空分值</small>
+          </div>
+        </div>
       </div>
-      <div className="desktop-template-generate-action"><div><strong>{rubric ? "材料发生修改后需要重新生成" : materialReady ? "材料已准备完成" : "题目和评分依据都需要提供文字或图片"}</strong><span>模型先生成评分标准草稿，保存后仍可继续修改。</span></div><button className="desktop-save-button" disabled={!materialReady || busy !== null} onClick={() => void structure()}>{busy === "structure" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}{busy === "structure" ? "正在生成评分标准" : rubric ? "重新生成评分标准" : "生成评分标准"}</button></div>
+      <div className="desktop-template-material-grid">
+        <TemplateMaterialInput title="题目原文" icon={<FileText size={18} />} text={questionText} images={questionImages} placeholder="粘贴题目文字或 Word/PDF 内容；若直接 Ctrl+V 粘贴整页题目截图或综合截图，生成标准时会自动转为统一文本并裁出纯题图，不保存整页截图。" busy={busy === "question-document"} onText={updateQuestionText} onImages={updateQuestionImages} onDocument={(file) => void extractDocument(file, "question")} onNotice={setError} />
+        <TemplateMaterialInput title="参考答案与评分标准" icon={<FileCheck2 size={18} />} text={referenceText} images={referenceImages} placeholder="粘贴参考答案与赋分细则文字；若直接 Ctrl+V 粘贴答案截图，生成标准时会自动转录为统一文本，不保存答案整图。" busy={busy === "reference-document"} onText={updateReferenceText} onImages={updateReferenceImages} onDocument={(file) => void extractDocument(file, "reference")} onNotice={setError} />
+      </div>
+      <QuestionFiguresStrip title="纯题图（可选，直接保存并供阅卷识图）" subtitle="可提前上传/粘贴已裁好的物理装置图、电路/光路或坐标图；若上方上传整页题目截图，生成标准时会自动裁出题图供下方核对。" images={figureImages} busy={busy !== null} onAddFiles={addFigureFiles} onRemoveImage={removeFigureImage} onNotice={setError} />
+      <div className="desktop-template-generate-action">
+        <div>
+          <strong>
+            {busy === "structure"
+              ? `正在识别材料并生成结构化评分标准 · 已用时 ${elapsedSeconds}s`
+              : rubric
+                ? "材料已就绪，如需重跑可点击重新生成"
+                : hasQuestionSide && hasReferenceSide
+                  ? "题目与参考答案材料均已就绪"
+                  : materialReady
+                    ? "单侧材料已就绪，可直接生成（补充完整题干与赋分细则更佳）"
+                    : "请至少上传一张题目/答案截图或输入文字"}
+          </strong>
+          <span>{busy === "structure" ? "正在转录统一文本、定位裁剪纯题图并校验各得分点分值合计…" : "截图将自动转录为统一文本并裁剪纯题图；生成后可在下方核对、调整分值与细则。"}</span>
+        </div>
+        <div className="desktop-template-generate-buttons">
+          {busy === "structure" && <button type="button" className="desktop-secondary-action" onClick={cancelActiveModelCall}><X size={14} />取消</button>}
+          <button type="button" className="desktop-save-button" disabled={!materialReady || busy !== null} onClick={() => void structure()}>{busy === "structure" ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}{busy === "structure" ? "正在生成评分标准…" : rubric ? "重新生成评分标准" : "生成评分标准"}</button>
+        </div>
+      </div>
     </section>
     {rubric && <section className="desktop-section desktop-template-review-section">
-      <div className="desktop-section-heading"><div><span>步骤 2</span><h2>核对评分标准草稿</h2></div><div className="desktop-template-review-actions"><button className="desktop-secondary-action" onClick={() => setEditingJson((value) => !value)}><Code2 size={14} />{editingJson ? "返回预览" : "高级编辑"}</button><button className="desktop-save-button" disabled={busy !== null || editingJson} onClick={() => void saveTemplate()}>{busy === "save" ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{busy === "save" ? "正在保存" : "保存评分标准"}</button></div></div>
-      <div className="desktop-template-name-field"><label><span>评分标准名称</span><input value={rubric.title} onChange={(event) => { const next = { ...rubric, title: event.target.value, status: "draft" as const }; setRubric(next); setRubricJson(JSON.stringify(next, null, 2)); }} /></label><div><span>总分</span><strong>{rubric.totalScore} 分</strong></div><div><span>小问</span><strong>{rubric.subquestions.length}</strong></div><div><span>评分点</span><strong>{rubric.subquestions.reduce((total, item) => total + item.scorePoints.length, 0)}</strong></div></div>
-      <RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} />
+      <div className="desktop-section-heading">
+        <div><span>步骤 2</span><h2>核对评分标准草稿</h2></div>
+        <div className="desktop-template-review-actions">
+          {!editingJson && <button type="button" className="desktop-secondary-action" disabled={busy !== null} onClick={() => setQuickScoreEdit((v) => !v)}><SlidersHorizontal size={14} />{quickScoreEdit ? "完成调分" : "快速调分"}</button>}
+          <button type="button" className="desktop-secondary-action" disabled={busy !== null} onClick={() => setEditingJson((value) => !value)}><Code2 size={14} />{editingJson ? "返回预览" : "高级 JSON"}</button>
+          <button type="button" className={canBindCurrentPage ? "desktop-secondary-action" : "desktop-save-button"} disabled={busy !== null || editingJson} onClick={() => void saveTemplate(false)}>{busy === "save" ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{busy === "save" ? "正在保存" : "保存评分标准"}</button>
+          {canBindCurrentPage && <button type="button" className="desktop-save-button" disabled={busy !== null || editingJson} onClick={() => void saveTemplate(true)}>{busy === "save-bind" ? <LoaderCircle className="spin" size={15} /> : <Link2 size={15} />}{busy === "save-bind" ? "正在保存并绑定" : "保存并用于当前阅卷"}</button>}
+        </div>
+      </div>
+      <div className="desktop-template-name-field">
+        <label>
+          <div className="desktop-template-name-label-row">
+            <span>评分标准名称（严格格式：题号.题目考察内容的简要总结）</span>
+            {titleIsCanonical ? (
+              <em className="desktop-title-badge ok"><ShieldCheck size={12} />标准命名 · 第 {extractedRubricNumber} 题</em>
+            ) : (
+              <span className="desktop-title-fix-wrap">
+                <em className="desktop-title-badge warn">建议格式：题号.简要总结</em>
+                <button type="button" className="desktop-hint-fill-btn" onClick={normalizeDraftTitle}>一键规范命名</button>
+              </span>
+            )}
+          </div>
+          <input value={rubric.title} placeholder="例如：11.悬绳摆动、传送带传动与平抛落圆弧综合问题" onChange={(event) => syncDraftRubric({ ...rubric, title: event.target.value })} />
+        </label>
+        <div><span>总分</span><strong>{rubric.totalScore} 分</strong></div>
+        <div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div>
+        <div><span>评分点</span><strong>{rubric.subquestions.reduce((total, item) => total + item.scorePoints.length, 0)}</strong></div>
+      </div>
+      <section className="desktop-stored-materials-card">
+        <header className="desktop-stored-materials-header">
+          <div>
+            <strong><FileText size={15} />统一存储文本与纯题图（实际输入阅卷模型）</strong>
+            <p>题目与评分标准已统一转为文字存储，后续批改与学情讲评不再发送整页题目/答案截图；仅下列纯题图会随文本传给模型。</p>
+          </div>
+          <button type="button" className="desktop-secondary-action" disabled={busy !== null} onClick={() => setPreviewStoredText((value) => !value)}>
+            {previewStoredText ? <SlidersHorizontal size={14} /> : <Eye size={14} />}
+            {previewStoredText ? "编辑统一文本" : "公式渲染预览"}
+          </button>
+        </header>
+        <div className="desktop-stored-text-grid">
+          <div className="desktop-stored-text-pane">
+            <span>统一题干文本</span>
+            {previewStoredText ? (
+              <MathText value={storedQuestionText || "（未识别到题干文本，可点击右上角切换编辑补充）"} formulaByDefault />
+            ) : (
+              <textarea value={storedQuestionText} placeholder="在此核对或修正统一存储的题干文字（公式用 $...$ 或 $$...$$）" onChange={(event) => setStoredQuestionText(event.target.value)} />
+            )}
+          </div>
+          <div className="desktop-stored-text-pane">
+            <span>统一参考答案与评分标准文本</span>
+            {previewStoredText ? (
+              <MathText value={storedReferenceText || "（未识别到参考答案文本，可点击右上角切换编辑补充）"} formulaByDefault />
+            ) : (
+              <textarea value={storedReferenceText} placeholder="在此核对或修正统一存储的参考答案与评分细则文字" onChange={(event) => setStoredReferenceText(event.target.value)} />
+            )}
+          </div>
+        </div>
+        <QuestionFiguresStrip
+          title="将随文本保存的纯题图"
+          subtitle="由截图自动裁出或手动补充；若误裁到文字区域可直接删除，也可继续粘贴/上传更清晰的纯题图。"
+          images={figureImages}
+          busy={busy !== null}
+          onAddFiles={addFigureFiles}
+          onRemoveImage={removeFigureImage}
+          onNotice={setError}
+        />
+      </section>
+      <details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求（支持自然语言改分值、拆空与增补解法）<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} allowStructureAdjustment message={busy === "refine" ? `正在按要求更新草稿 · 已用时 ${elapsedSeconds}s` : refinementMessage} onRefine={refine} /></details>
       {rubric.warnings.length > 0 && <div className="desktop-template-warning"><AlertTriangle size={17} /><div><strong>保存前请检查以下提示</strong>{rubric.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
-      {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question) => <div key={question.id}><header><div><strong>{question.id} · {question.title}</strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header>{question.finalAnswers.length > 0 && <div className="desktop-template-final-answers"><span>参考结果</span><div>{question.finalAnswers.map((answer, index) => <span key={`${answer.expression}-${index}`}><MathText value={formulaWithUnit(answer.expression, answer.unit)} formulaByDefault /></span>)}</div></div>}{question.scorePoints.map((point) => <article key={point.id}><span>{point.id}</span><div><strong>{point.title}</strong><MathText value={point.description} formulaByDefault /><div className="desktop-rubric-expected"><span>判分依据</span><MathText value={point.expected} formulaByDefault /></div><ScorePointGuidance point={point} defaultOpen /></div><b>{point.score} 分</b></article>)}</div>)}</div>}
+      {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>{point.description && <div className="rubric-point-desc"><MathText value={point.description} formulaByDefault /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault /></div></div>}<ScorePointGuidance point={point} defaultOpen /></div>{quickScoreEdit ? <label className="desktop-inline-score-edit"><input type="number" min={0.5} max={200} step={0.5} aria-label={`${point.title}分值`} value={point.score} onChange={(event) => updatePointScore(subIdx, ptIdx, event.target.value)} /><span>分</span></label> : <b>{point.score} 分</b>}</article>)}</div>)}</div>}
     </section>}
   </div>;
 }
@@ -1869,8 +2799,8 @@ function ManualTemplateGrade({ templateId }: { templateId: string }) {
       setError("请选择 JPG、PNG 或 WEBP 格式的试卷图片");
       return;
     }
-    if (next.size > 15 * 1024 * 1024) {
-      setError("试卷图片不能超过 15 MB");
+    if (next.size > MAX_IMAGE_BYTES) {
+      setError(`试卷图片不能超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB`);
       return;
     }
     if (preview) URL.revokeObjectURL(preview);
@@ -1896,43 +2826,163 @@ function ManualTemplateGrade({ templateId }: { templateId: string }) {
     }
   };
 
-  if (!open) return <div className="desktop-template-grade-launch"><button className="desktop-save-button" onClick={() => setOpen(true)}><Upload size={14} />上传试卷评分</button></div>;
+  if (!open) return <div className="desktop-template-grade-launch"><button type="button" className="desktop-save-button" onClick={() => setOpen(true)}><Upload size={14} />上传试卷评分</button></div>;
 
   return <div className="desktop-template-grade-panel">
-    <div className="desktop-template-grade-heading"><div><strong>手动上传试卷评分</strong><span>使用当前已保存版本评分，完成后自动保存到批改记录。</span></div><button title="收起上传区" onClick={() => setOpen(false)}><X size={15} /></button></div>
+    <div className="desktop-template-grade-heading"><div><strong>手动上传试卷评分</strong><span>使用当前已保存版本评分，完成后自动保存到批改记录。</span></div><button type="button" title="收起上传区" onClick={() => setOpen(false)}><X size={15} /></button></div>
     <div className="desktop-template-grade-content">
-      <button className={`desktop-template-grade-preview ${preview ? "selected" : ""}`} onClick={() => inputRef.current?.click()}>
-        {preview ? <img src={preview} alt="待评分试卷预览" /> : <><ImagePlus size={24} /><strong>选择试卷图片</strong><span>JPG、PNG、WEBP，最大 15 MB</span></>}
+      <button type="button" className={`desktop-template-grade-preview ${preview ? "selected" : ""}`} onClick={() => inputRef.current?.click()}>
+        {preview ? <img src={preview} alt="待评分试卷预览" /> : <><ImagePlus size={24} /><strong>选择试卷图片</strong><span>JPG、PNG、WEBP，最大 {Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB</span></>}
       </button>
       <div className="desktop-template-grade-fields">
         <label><span>本机测试备注（选填）</span><input value={studentId} maxLength={100} placeholder="例如：实验补测样卷 #01（非平台身份）" onChange={(event) => setStudentId(event.target.value)} /></label>
         <div className="desktop-template-grade-file"><span>答卷文件</span><strong>{file?.name || "尚未选择"}</strong>{file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}</div>
         {error && <div className="desktop-template-grade-error"><AlertTriangle size={14} />{error}</div>}
-        <div className="desktop-template-grade-actions"><button className="desktop-secondary-action" disabled={busy} onClick={() => inputRef.current?.click()}><ImagePlus size={14} />{file ? "更换图片" : "选择图片"}</button><button className="desktop-save-button" disabled={!file || busy} onClick={() => void grade()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{busy ? "正在调用模型评分" : "开始评分"}</button></div>
+        <div className="desktop-template-grade-actions"><button type="button" className="desktop-secondary-action" disabled={busy} onClick={() => inputRef.current?.click()}><ImagePlus size={14} />{file ? "更换图片" : "选择图片"}</button><button type="button" className="desktop-save-button" disabled={!file || busy} onClick={() => void grade()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{busy ? "正在调用模型评分" : "开始评分"}</button></div>
       </div>
     </div>
     <input ref={inputRef} className="desktop-visually-hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { selectFile(event.target.files?.[0]); event.currentTarget.value = ""; }} />
   </div>;
 }
 
-function TemplateDetailPage({ templateId }: { templateId?: string }) {
+function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTemplate }: {
+  templateId?: string;
+  activeTemplateId?: string;
+  browser?: EmbeddedBrowserState;
+  onBindTemplate?: (templateId: string) => Promise<TemplateContext>;
+}) {
   const [template, setTemplate] = useState<GradingTemplateDetail | null>(null);
   const [rubric, setRubric] = useState<Rubric | null>(null);
   const [rubricJson, setRubricJson] = useState("");
   const [editingJson, setEditingJson] = useState(false);
-  const [busy, setBusy] = useState<"refine" | "save" | null>(null);
+  const [busy, setBusy] = useState<"refine" | "save" | "bind" | null>(null);
   const [changed, setChanged] = useState(false);
   const [refinementMessage, setRefinementMessage] = useState("");
   const [error, setError] = useState("");
+  const [editingMaterials, setEditingMaterials] = useState(false);
+  const [materialsBusy, setMaterialsBusy] = useState(false);
+  const [editQuestionText, setEditQuestionText] = useState("");
+  const [editReferenceText, setEditReferenceText] = useState("");
+  const [keepFigureIds, setKeepFigureIds] = useState<string[]>([]);
+  const [editNewFigures, setEditNewFigures] = useState<TemplateMaterialImage[]>([]);
+  const editNewFiguresRef = useRef<TemplateMaterialImage[]>([]);
+  editNewFiguresRef.current = editNewFigures;
+
+  useEffect(() => () => {
+    editNewFiguresRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
+  }, []);
+
+  const syncMaterialDraft = (next: GradingTemplateDetail) => {
+    setEditNewFigures((prev) => {
+      prev.forEach((image) => URL.revokeObjectURL(image.preview));
+      return [];
+    });
+    setEditQuestionText(
+      !isPlaceholderMaterialText(next.questionText)
+        ? next.questionText.trim()
+        : (next.rubric.recognizedQuestionText?.trim() || "")
+    );
+    setEditReferenceText(
+      !isPlaceholderMaterialText(next.referenceText)
+        ? next.referenceText.trim()
+        : (next.rubric.recognizedReferenceText?.trim() || "")
+    );
+    setKeepFigureIds(next.imageStorageKind === "figures_only" ? next.questionImages.map((img) => img.id) : []);
+  };
+
+  const templateAbortRef = useRef<AbortController | null>(null);
+  const [templateReloadNonce, setTemplateReloadNonce] = useState(0);
+
   useEffect(() => {
     if (!templateId) return;
-    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`).then((next) => {
-      setTemplate(next); setRubric(next.rubric); setRubricJson(JSON.stringify(next.rubric, null, 2));
-    }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "模板读取失败"));
-  }, [templateId]);
+    templateAbortRef.current?.abort();
+    const controller = new AbortController();
+    templateAbortRef.current = controller;
+    setError("");
+    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`, { signal: controller.signal }).then((next) => {
+      if (controller.signal.aborted) return;
+      setTemplate(next);
+      setRubric(next.rubric);
+      setRubricJson(JSON.stringify(next.rubric, null, 2));
+      syncMaterialDraft(next);
+      setEditingMaterials(false);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "模板读取失败");
+      }
+    });
+    return () => {
+      controller.abort();
+      if (templateAbortRef.current === controller) templateAbortRef.current = null;
+    };
+  }, [templateId, templateReloadNonce]);
+
+  const addEditFigureFiles = (files: File[], source: "upload" | "paste") => {
+    const appended: TemplateMaterialImage[] = files.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+      preview: URL.createObjectURL(file),
+      source
+    }));
+    setEditNewFigures((prev) => [...prev, ...appended]);
+  };
+
+  const removeEditNewFigure = (id: string) => {
+    setEditNewFigures((prev) => {
+      const target = prev.find((image) => image.id === id);
+      if (target) URL.revokeObjectURL(target.preview);
+      return prev.filter((image) => image.id !== id);
+    });
+  };
+
+  const saveMaterials = async () => {
+    if (!template) return;
+    setMaterialsBusy(true);
+    setError("");
+    try {
+      const form = new FormData();
+      form.append("questionText", editQuestionText);
+      form.append("referenceText", editReferenceText);
+      form.append("keepFigureIds", JSON.stringify(keepFigureIds));
+      editNewFigures.forEach((image) => form.append("figureImages", image.file, image.file.name));
+      const updated = await api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(template.id)}/materials`, {
+        method: "PUT",
+        body: form
+      });
+      setTemplate(updated);
+      if (!changed) {
+        setRubric(updated.rubric);
+        setRubricJson(JSON.stringify(updated.rubric, null, 2));
+      }
+      syncMaterialDraft(updated);
+      setEditingMaterials(false);
+      setRefinementMessage("题目统一文本与纯题图已更新，后续批改与讲评将直接使用新素材");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "题目文本与纯题图保存失败");
+    } finally {
+      setMaterialsBusy(false);
+    }
+  };
   const applyRubric = (next: Rubric, message = "") => {
     const draft = { ...next, status: "draft" as const };
     setRubric(draft); setRubricJson(JSON.stringify(draft, null, 2)); setEditingJson(false); setChanged(true); setRefinementMessage(message);
+  };
+  const normalizeExistingTitle = () => {
+    if (!rubric || !template) return;
+    const normalized = composeCanonicalRubricTitle({
+      rawTitle: rubric.title,
+      recognizedQuestionText: rubric.recognizedQuestionText,
+      questionText: template.questionText,
+      referenceText: template.referenceText,
+      subquestionHints: rubric.subquestions.flatMap((sq) => [sq.id, sq.title]),
+      pageQuestionLabel: browser?.plugin.questionLabel,
+      questionType: rubric.questionType,
+      totalScore: rubric.totalScore,
+      subquestions: rubric.subquestions
+    });
+    if (normalized && normalized !== rubric.title) {
+      applyRubric({ ...rubric, title: normalized }, "已按「题号.考察内容简要总结」生成规范标题，点击右上角保存生效");
+    }
   };
   const applyJson = () => {
     try {
@@ -1949,9 +2999,13 @@ function TemplateDetailPage({ templateId }: { templateId?: string }) {
       const next = await api<Rubric>("/api/rubrics/refine", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rubric, instruction })
+        body: JSON.stringify({
+          rubric,
+          instruction,
+          pageQuestionLabel: browser?.plugin.questionLabel || undefined
+        })
       });
-      applyRubric(next, "教师模型已更新草稿，保存后将生成新版本");
+      applyRubric(next, "已按补充要求更新草稿，保存后将生成新版本");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "评分细节补充失败"); throw reason; }
     finally { setBusy(null); }
   };
@@ -1969,93 +3023,327 @@ function TemplateDetailPage({ templateId }: { templateId?: string }) {
     } catch (reason) { setError(reason instanceof Error ? reason.message : "评分标准保存失败"); }
     finally { setBusy(null); }
   };
-  if (error && !template) return <div className="desktop-page-body"><div className="desktop-error-state"><AlertTriangle size={18} />{error}</div></div>;
+  const bindCurrent = async () => {
+    if (!template || !onBindTemplate) return;
+    setBusy("bind"); setError("");
+    try {
+      if (changed && rubric) {
+        const saved = await api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(template.id)}/rubric`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rubric })
+        });
+        setTemplate(saved); setRubric(saved.rubric); setRubricJson(JSON.stringify(saved.rubric, null, 2));
+        setChanged(false);
+      }
+      await onBindTemplate(template.id);
+      pushRoute("/jobs/current?electron=1");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "绑定当前阅卷任务失败");
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (error && !template) {
+    return (
+      <div className="desktop-page-body">
+        <div className="desktop-error-state desktop-error-banner" role="alert">
+          <AlertTriangle size={18} />
+          <span>{error}</span>
+          <div className="desktop-error-banner-actions">
+            <button type="button" className="desktop-secondary-action" onClick={() => setTemplateReloadNonce((n) => n + 1)}>
+              <RefreshCw size={13} />重试
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!template || !rubric) return <DesktopLoading label="正在读取模板详情" />;
+  const isBound = activeTemplateId === template.id;
+  const detailTitleCanonical = isCanonicalRubricTitle(rubric.title);
   return <div className="desktop-page-body desktop-template-detail">
-    <div className="desktop-template-type-banner"><BookOpenCheck size={14} /><strong>{questionTypeLabel(rubric.questionType)}</strong><span>{rubric.questionType === "small" ? "采用原生分空切片、正交双路核验与深度复检链路，完全脱离外部 OCR" : "沿用现有教师模型批改链路"}</span></div>
-    {error && <div className="desktop-error-state"><AlertTriangle size={17} />{error}</div>}
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>{template.id}</span><h2 style={sharedElementStyle(sharedElementName("prism-template-title", template.id))}>{rubric.title}</h2></div><div className="desktop-template-review-actions"><span className="desktop-status-label locked"><BookOpenCheck size={13} />评分标准 v{template.rubric.version} · 可编辑</span><button className="desktop-secondary-action" disabled={busy !== null} onClick={() => setEditingJson((value) => !value)}><Code2 size={14} />{editingJson ? "返回预览" : "高级编辑"}</button><button className="desktop-save-button" disabled={!changed || busy !== null || editingJson} onClick={() => void save()}>{busy === "save" ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{busy === "save" ? "正在保存" : changed ? `保存为 v${template.rubric.version + 1}` : "已保存"}</button></div></div><div className="desktop-template-summary"><div><span>满分</span><strong style={sharedElementStyle(sharedElementName("prism-template-score", template.id))}>{rubric.totalScore} 分</strong></div><div><span>小问</span><strong>{rubric.subquestions.length}</strong></div><div><span>历史答卷</span><strong>{template.records.length}</strong></div><div><span>素材</span><strong>{template.questionImageCount + template.referenceImageCount} 张</strong></div></div>{changed && <div className="desktop-template-unsaved"><AlertTriangle size={14} />当前修改尚未保存；上传评分仍使用已保存的 v{template.rubric.version}。</div>}<ManualTemplateGrade templateId={template.id} /></section>
-    <div className="desktop-two-columns"><section className="desktop-section"><div className="desktop-section-heading"><div><span>题目</span><h2>识别原文</h2></div></div><div className="desktop-document-copy"><MathText value={template.questionText} formulaByDefault /></div></section><section className="desktop-section"><div className="desktop-section-heading"><div><span>参考答案</span><h2>标准解答</h2></div></div><div className="desktop-document-copy"><MathText value={template.referenceText} formulaByDefault /></div></section></div>
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>逐点给分</span><h2>评分标准</h2></div></div><RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} />{editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table">{rubric.subquestions.map((question) => <div key={question.id}><header><strong>{question.id} · {question.title}</strong><b>{question.maxScore} 分</b></header>{question.scorePoints.map((point) => <article key={point.id}><span>{point.id}</span><div><strong>{point.title}</strong>{point.description && <MathText value={point.description} formulaByDefault />}{point.expected && <div className="desktop-rubric-expected"><span>判分依据</span><MathText value={point.expected} formulaByDefault /></div>}<ScorePointGuidance point={point} /></div><b>{point.score} 分</b></article>)}</div>)}</div>}</section>
+
+    {error && (
+      <div className="desktop-error-state desktop-error-banner" role="alert">
+        <AlertTriangle size={17} />
+        <span>{error}</span>
+        <div className="desktop-error-banner-actions">
+          <button type="button" className="desktop-secondary-action" onClick={() => setTemplateReloadNonce((n) => n + 1)}>
+            <RefreshCw size={13} />重试
+          </button>
+          <button type="button" className="desktop-secondary-action" onClick={() => setError("")} aria-label="关闭错误提示">
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+    )}
+    <section className="desktop-section">
+      <div className="desktop-section-heading">
+        <div className="desktop-template-detail-title-wrap">
+          <div className="desktop-template-detail-eyebrow">
+            <span>{questionTypeLabel(rubric.questionType)} · 评分标准 v{template.rubric.version}</span>
+            {detailTitleCanonical ? (
+              <em className="desktop-title-badge ok"><ShieldCheck size={12} />标准命名</em>
+            ) : (
+              <button type="button" className="desktop-hint-fill-btn" onClick={normalizeExistingTitle}>一键规范为「题号.简要总结」</button>
+            )}
+          </div>
+          <input
+            className="desktop-template-detail-title-input"
+            aria-label="评分标准名称"
+            style={sharedElementStyle(sharedElementName("prism-template-title", template.id))}
+            value={rubric.title}
+            onChange={(event) => applyRubric({ ...rubric, title: event.target.value })}
+          />
+        </div>
+        <div className="desktop-template-review-actions">
+          {template.records.length > 0 && <a className="desktop-secondary-action" href={`/history?template=${encodeURIComponent(template.id)}&electron=1`}><History size={14} />批改记录（{template.records.length}）</a>}
+          {template.records.length > 0 && <a className="desktop-secondary-action" href={`/analytics/${encodeURIComponent(template.id)}?electron=1`}><BarChart3 size={14} />学情讲评（{template.gradingCount}）</a>}
+          <button type="button" className="desktop-secondary-action" disabled={busy !== null} onClick={() => setEditingJson((value) => !value)}><Code2 size={14} />{editingJson ? "返回预览" : "高级 JSON"}</button>
+          <button type="button" className={onBindTemplate && !isBound ? "desktop-secondary-action" : "desktop-save-button"} disabled={!changed || busy !== null || editingJson} onClick={() => void save()}>{busy === "save" ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{busy === "save" ? "正在保存" : changed ? `保存为 v${template.rubric.version + 1}` : "已保存"}</button>
+          {onBindTemplate && (isBound && !changed ? <span className="desktop-status-label locked"><Link2 size={13} />已绑定当前阅卷</span> : <button type="button" className="desktop-save-button" disabled={busy !== null || editingJson} onClick={() => void bindCurrent()}>{busy === "bind" ? <LoaderCircle className="spin" size={15} /> : <Link2 size={15} />}{busy === "bind" ? "正在匹配绑定" : changed ? "保存并用于当前阅卷" : "用于当前阅卷"}</button>)}
+        </div>
+      </div>
+      <div className="desktop-template-summary"><div><span>满分</span><strong style={sharedElementStyle(sharedElementName("prism-template-score", template.id))}>{rubric.totalScore} 分</strong></div><div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div><div><span>历史答卷</span><strong>{template.records.length}</strong></div><div><span>素材</span><strong>{template.imageStorageKind === "figures_only" || template.questionImageCount + template.referenceImageCount === 0 ? (template.questionImageCount > 0 ? `题图 ${template.questionImageCount} 张` : "纯文本") : `旧版图 ${template.questionImageCount + template.referenceImageCount} 张`}</strong></div></div>
+      {changed && <div className="desktop-template-unsaved"><AlertTriangle size={14} />当前修改尚未保存；上传评分仍使用已保存的 v{template.rubric.version}。</div>}
+      <ManualTemplateGrade templateId={template.id} />
+    </section>
+    {(() => {
+      const displayQuestionText = !isPlaceholderMaterialText(template.questionText)
+        ? template.questionText.trim()
+        : (template.rubric.recognizedQuestionText?.trim() || rubric.recognizedQuestionText?.trim() || "");
+      const displayReferenceText = !isPlaceholderMaterialText(template.referenceText)
+        ? template.referenceText.trim()
+        : (template.rubric.recognizedReferenceText?.trim() || rubric.recognizedReferenceText?.trim() || "");
+      const isFiguresOnly = template.imageStorageKind === "figures_only";
+      const isLegacyFullPages = !isFiguresOnly && (template.questionImages.length > 0 || template.referenceImages.length > 0);
+      const keptExistingFigures = isFiguresOnly ? template.questionImages.filter((img) => keepFigureIds.includes(img.id)) : [];
+      return (
+        <details className="teacher-template-materials" open={editingMaterials ? true : undefined}>
+          <summary><FileText size={15} />题目与参考材料<ChevronDown size={14} /></summary>
+          {isLegacyFullPages && (
+            <div className="teacher-template-legacy-notice">
+              当前为旧版完整截图档案：批改与学情讲评已自动拦截完整题目/答案截图，仅向模型传入下方整理后的文字；可点击「整理为纯文本与纯题图」补充纯题图并清理旧版大图。
+            </div>
+          )}
+          <div className="teacher-template-materials-toolbar">
+            <span>
+              {isFiguresOnly
+                ? (template.questionImages.length > 0 ? `统一文本 + 纯题图（${template.questionImages.length} 张）` : "统一纯文本（无题图）")
+                : isLegacyFullPages
+                  ? "旧版完整截图档案（已自动拦截整图传参）"
+                  : "统一纯文本（无题图）"}
+            </span>
+            <div>
+              {!editingMaterials && (
+                <button
+                  type="button"
+                  className="desktop-secondary-action"
+                  onClick={() => { syncMaterialDraft(template); setEditingMaterials(true); }}
+                >
+                  {isLegacyFullPages ? "整理为纯文本与纯题图" : "编辑文本与纯题图"}
+                </button>
+              )}
+            </div>
+          </div>
+          {editingMaterials ? (
+            <div className="teacher-template-materials-edit">
+              <div className="desktop-stored-text-grid">
+                <div className="desktop-stored-text-pane">
+                  <span>统一题干文本</span>
+                  <textarea
+                    value={editQuestionText}
+                    disabled={materialsBusy}
+                    placeholder="填写或修正统一存储的题干文字（公式用 $...$ 或 $$...$$）"
+                    onChange={(event) => setEditQuestionText(event.target.value)}
+                  />
+                </div>
+                <div className="desktop-stored-text-pane">
+                  <span>统一参考答案与评分标准文本</span>
+                  <textarea
+                    value={editReferenceText}
+                    disabled={materialsBusy}
+                    placeholder="填写或修正统一存储的参考答案与评分细则文字"
+                    onChange={(event) => setEditReferenceText(event.target.value)}
+                  />
+                </div>
+              </div>
+              <QuestionFiguresStrip
+                title="纯题图（供阅卷与讲评识图）"
+                subtitle={isLegacyFullPages ? "保存后将替换为下方保留/新增的纯题图，并自动清理旧版题目/答案整页截图。" : "仅保留题干插图/装置图/坐标图；点击右上角上传或聚焦后 Ctrl+V 粘贴。"}
+                existingAssets={keptExistingFigures}
+                images={editNewFigures}
+                busy={materialsBusy}
+                onRemoveExisting={(id) => setKeepFigureIds((prev) => prev.filter((item) => item !== id))}
+                onAddFiles={addEditFigureFiles}
+                onRemoveImage={removeEditNewFigure}
+                onNotice={setError}
+              />
+              <div className="teacher-template-materials-edit-actions">
+                <button
+                  type="button"
+                  className="desktop-secondary-action"
+                  disabled={materialsBusy}
+                  onClick={() => { syncMaterialDraft(template); setEditingMaterials(false); }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="desktop-save-button"
+                  disabled={materialsBusy}
+                  onClick={() => void saveMaterials()}
+                >
+                  {materialsBusy ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}
+                  {materialsBusy ? "正在保存素材" : "保存统一文本与纯题图"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="desktop-two-columns">
+              <section>
+                {displayQuestionText ? <MathText value={displayQuestionText} formulaByDefault /> : <p className="teacher-template-archive-note">暂无题干文字</p>}
+                {isFiguresOnly
+                  ? template.questionImages.map((image) => <img key={image.id} src={image.url} alt={`纯题图 ${image.fileName}`} />)
+                  : template.questionImages.map((image) => (
+                    <figure key={image.id}>
+                      <img src={image.url} alt="旧版题目存档图" />
+                      <figcaption className="teacher-template-archive-note">旧版存档图（不发送给批改模型）</figcaption>
+                    </figure>
+                  ))}
+              </section>
+              <section>
+                {displayReferenceText ? <MathText value={displayReferenceText} formulaByDefault /> : <p className="teacher-template-archive-note">暂无参考答案文字</p>}
+                {isLegacyFullPages && template.referenceImages.map((image) => (
+                  <figure key={image.id}>
+                    <img src={image.url} alt="旧版参考答案存档图" />
+                    <figcaption className="teacher-template-archive-note">旧版存档图（不发送给批改模型）</figcaption>
+                  </figure>
+                ))}
+              </section>
+            </div>
+          )}
+        </details>
+      );
+    })()}
+
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>逐点给分</span><h2>评分标准</h2></div></div><details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} /></details>{editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>{point.description && <div className="rubric-point-desc"><MathText value={point.description} formulaByDefault /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault /></div></div>}<ScorePointGuidance point={point} /></div><b>{point.score} 分</b></article>)}</div>)}</div>}</section>
   </div>;
 }
 
-type HistorySortOption = "time_desc" | "time_asc" | "score_desc" | "score_asc";
-type HistoryStatusOption = "all" | "high_risk" | "needs_review" | "completed" | "failed";
-type HistoryScorePreset = "all" | "full" | "zero" | "partial" | "custom";
-type HistoryTimeOption = "all" | "today" | "24h" | "3d" | "7d";
-
-function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
-  const [rows, setRows] = useState<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
-  const [query, setQuery] = useState("");
+function HistoryPage({
+  browser,
+  filters,
+  onFiltersChange
+}: {
+  browser?: EmbeddedBrowserState;
+  filters: HistoryFilterState;
+  onFiltersChange: (updater: HistoryFilterState | ((current: HistoryFilterState) => HistoryFilterState)) => void;
+}) {
+  const [rows, setRows] = useState<HistoryStatsInputRow[]>([]);
+  const [templates, setTemplates] = useState<GradingTemplateSummary[]>([]);
+  const [showAllTemplates, setShowAllTemplates] = useState(false);
   const [loading, setLoading] = useState(true);
   const [newlyAddedIds, setNewlyAddedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
 
-  // 高级定向筛选与排序状态
-  const [showFilters, setShowFilters] = useState(false);
-  const [templateFilter, setTemplateFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState<HistoryStatusOption>("all");
-  const [scorePreset, setScorePreset] = useState<HistoryScorePreset>("all");
-  const [customMinScore, setCustomMinScore] = useState("");
-  const [customMaxScore, setCustomMaxScore] = useState("");
-  const [timeFilter, setTimeFilter] = useState<HistoryTimeOption>("all");
-  const [sortOption, setSortOption] = useState<HistorySortOption>("time_desc");
+  const {
+    query,
+    showFilters,
+    templateFilter,
+    statusFilter,
+    scorePreset,
+    customMinScore,
+    customMaxScore,
+    timeFilter,
+    sortOption,
+    page,
+    pageSize
+  } = filters;
+
+  const updateFilters = useCallback((patch: Partial<HistoryFilterState>) => {
+    onFiltersChange((current) => patchHistoryFilters(current, patch));
+  }, [onFiltersChange]);
 
   // 分页状态与防抖节流
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
   const lastFocusReloadRef = useRef(0);
 
   const isMountedRef = useRef(true);
-  const clearingTimersRef = useRef<number[]>([]);
+  const clearingTimersRef = useRef<Set<number>>(new Set());
+  const reloadAbortRef = useRef<AbortController | null>(null);
+  const reloadSeqRef = useRef(0);
+  const prevRowIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      reloadAbortRef.current?.abort();
+      reloadAbortRef.current = null;
       clearingTimersRef.current.forEach((t) => window.clearTimeout(t));
+      clearingTimersRef.current.clear();
     };
   }, []);
 
   const reload = useCallback(async (quiet = false) => {
+    reloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    reloadAbortRef.current = controller;
+    const seq = ++reloadSeqRef.current;
     if (!quiet) setLoading(true);
     try {
-      // 传入 limit=0 解除后端默认截断，拉取全量批改记录
-      const { records } = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }> }>("/api/history-records?limit=0");
-      if (!isMountedRef.current) return;
-      const nextRows = records.map((row) => ({ record: row.record, templateId: row.templateId, templateTitle: row.templateTitle }));
-      setRows((currentRows) => {
-        if (quiet && currentRows.length > 0) {
-          const currentIdSet = new Set(currentRows.map((r) => r.record.id));
-          const freshIds = nextRows.map((r) => r.record.id).filter((id) => !currentIdSet.has(id));
-          if (freshIds.length > 0) {
-            setNewlyAddedIds((prev) => new Set([...prev, ...freshIds]));
-            const timer = window.setTimeout(() => {
-              if (isMountedRef.current) {
-                setNewlyAddedIds((prev) => {
-                  const next = new Set(prev);
-                  freshIds.forEach((id) => next.delete(id));
-                  return next;
-                });
-              }
-            }, 3500);
-            clearingTimersRef.current.push(timer);
+      // 传入 limit=0&summary=true 解除后端默认截断，同时避免 500+ 卷时传输冗余大字段
+      const [{ records }, templateSummaries] = await Promise.all([
+        api<{ records: HistoryStatsInputRow[] }>("/api/history-records?limit=0&summary=true", { signal: controller.signal }),
+        api<GradingTemplateSummary[]>("/api/templates", { signal: controller.signal }).catch(() => [] as GradingTemplateSummary[])
+      ]);
+      if (!isMountedRef.current || controller.signal.aborted || seq !== reloadSeqRef.current) return;
+      const nextRows: HistoryStatsInputRow[] = records.map((row) => ({
+        record: row.record,
+        templateId: row.templateId,
+        templateTitle: row.templateTitle,
+        templateBuiltIn: row.templateBuiltIn,
+        templateUpdatedAt: row.templateUpdatedAt,
+        rubric: row.rubric
+      }));
+      const prevIds = prevRowIdsRef.current;
+      const freshIds = quiet && prevIds.size > 0
+        ? nextRows.map((r) => r.record.id).filter((id) => !prevIds.has(id))
+        : [];
+      const nextIdSet = new Set(nextRows.map((row) => row.record.id));
+      prevRowIdsRef.current = nextIdSet;
+
+      setTemplates(templateSummaries);
+      setRows(nextRows);
+      if (freshIds.length > 0) {
+        setNewlyAddedIds((prev) => new Set([...prev, ...freshIds]));
+        const timer = window.setTimeout(() => {
+          clearingTimersRef.current.delete(timer);
+          if (isMountedRef.current) {
+            setNewlyAddedIds((prev) => {
+              const next = new Set(prev);
+              freshIds.forEach((id) => next.delete(id));
+              return next;
+            });
           }
-        }
-        return nextRows;
-      });
-      setSelectedIds((current) => new Set([...current].filter((id) => nextRows.some((row) => row.record.id === id))));
+        }, 3500);
+        clearingTimersRef.current.add(timer);
+      }
+      setSelectedIds((current) => new Set([...current].filter((id) => nextIdSet.has(id))));
       setError("");
     } catch (reason) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || controller.signal.aborted || seq !== reloadSeqRef.current) return;
       if (!quiet) {
         setError(reason instanceof Error ? reason.message : "批改记录读取失败");
       }
     } finally {
-      if (isMountedRef.current && !quiet) {
+      if (reloadAbortRef.current === controller) {
+        reloadAbortRef.current = null;
+      }
+      if (isMountedRef.current && seq === reloadSeqRef.current && !quiet) {
         setLoading(false);
       }
     }
@@ -2094,78 +3382,170 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
     return () => window.clearInterval(interval);
   }, [isPipelineActive, reload]);
 
-  // 动态收集历史数据中出现过的所有评分标准
-  const templateOptions = useMemo(() => {
-    const map = new Map<string, string>();
+  const templateCards = useMemo(
+    () => buildHistoryTemplateCards(rows, templates),
+    [rows, templates]
+  );
+
+  const { displayedCards, primaryCount, hiddenMinorCount } = useMemo(
+    () => selectDisplayedHistoryTemplateCards(templateCards, templateFilter, showAllTemplates),
+    [templateCards, templateFilter, showAllTemplates]
+  );
+
+  const selectedTemplateCard = useMemo(
+    () => (templateFilter === "all" ? null : templateCards.find((c) => c.templateId === templateFilter) ?? null),
+    [templateCards, templateFilter]
+  );
+
+  const allOverviewStats = useMemo(
+    () => computeHistoryCompactStats(rows, null),
+    [rows]
+  );
+
+  const supersededRecordIds = useMemo(
+    () => collectSupersededRecordIds(rows),
+    [rows]
+  );
+  const includeSuperseded = Boolean(filters.includeSuperseded);
+  const baseRows = useMemo(
+    () => (includeSuperseded ? rows : rows.filter((row) => !supersededRecordIds.has(row.record.id))),
+    [rows, includeSuperseded, supersededRecordIds]
+  );
+
+  const hasActiveFilters = useMemo(() => hasActiveHistoryFilters(filters), [filters]);
+  const hasSubFilters = useMemo(() => hasSubFiltersBeyondTemplate(filters), [filters]);
+  const hasDrawerFilters = useMemo(() => hasActiveDrawerHistoryFilters(filters), [filters]);
+
+  const resetFilters = useCallback((clearQuery = false) => {
+    onFiltersChange((current) => resetHistoryFilters(current, { clearQuery }));
+  }, [onFiltersChange]);
+
+  // 预计算每条记录的派生元数据（500+ 卷时避免筛选与分页渲染重复执行正则与风控计算）
+  const rowMetaMap = useMemo(() => {
+    const map = new Map<string, {
+      effectiveRubric: Rubric | undefined;
+      highRisk: ReturnType<typeof detectHighRiskDeductions>;
+      pendingReview: boolean;
+      taskLabel: ReturnType<typeof formatRecordTaskLabel>;
+      cleanTitle: string;
+      cleanClue: string;
+      isSimulated: boolean;
+      siteBadge: ReturnType<typeof siteSubmissionBadge>;
+      revBadge: ReturnType<typeof humanReviewBadge>;
+      effectiveReview: ReturnType<typeof getEffectiveHumanReview>;
+      searchText: string;
+      createdAtMs: number;
+    }>();
     for (const row of rows) {
-      if (row.templateId && !map.has(row.templateId)) {
-        map.set(row.templateId, row.templateTitle || row.templateId);
-      }
+      const { record } = row;
+      const effectiveRubric = record.rubricSnapshot ?? row.rubric;
+      const taskLabel = formatRecordTaskLabel(record);
+      const cleanClue = stripRawFingerprintClue(taskLabel.clue);
+      map.set(record.id, {
+        effectiveRubric,
+        highRisk: detectHighRiskDeductions(record.result, effectiveRubric, record.siteSubmission),
+        pendingReview: teacherRecordStatus(record) === "pending",
+        taskLabel,
+        cleanTitle: cleanRecordDisplayTitle(taskLabel.title),
+        cleanClue,
+        isSimulated: Boolean(inferSourceContextFromRecord(record).isSimulated),
+        siteBadge: siteSubmissionBadge(record),
+        revBadge: humanReviewBadge(record),
+        effectiveReview: getEffectiveHumanReview(record),
+        searchText: `${record.result.fileName} ${taskLabel.title} ${cleanClue} ${row.templateTitle}`.toLowerCase(),
+        createdAtMs: new Date(record.createdAt).getTime()
+      });
     }
-    return Array.from(map.entries());
+    return map;
   }, [rows]);
 
-  const hasActiveFilters = useMemo(() => {
-    return templateFilter !== "all"
-      || statusFilter !== "all"
-      || scorePreset !== "all"
-      || customMinScore.trim() !== ""
-      || customMaxScore.trim() !== ""
-      || timeFilter !== "all"
-      || sortOption !== "time_desc";
-  }, [templateFilter, statusFilter, scorePreset, customMinScore, customMaxScore, timeFilter, sortOption]);
+  // 统计面板基准行集：跟随关键词与时间范围子批次，但不随状态/得分区间快筛自我收缩，确保统计参考系稳定
+  const statsBaseRows = useMemo(() => {
+    const now = Date.now();
+    const todayStart = new Date().setHours(0, 0, 0, 0);
+    const q = query.trim().toLowerCase();
+    if (!q && timeFilter === "all") return rows;
+    return rows.filter((row) => {
+      const meta = rowMetaMap.get(row.record.id);
+      if (q) {
+        const text = meta?.searchText ?? `${row.record.result.fileName} ${row.templateTitle}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      if (timeFilter !== "all") {
+        const itemTime = meta?.createdAtMs ?? new Date(row.record.createdAt).getTime();
+        const diffMs = now - itemTime;
+        if (timeFilter === "today") {
+          const itemDay = new Date(itemTime).setHours(0, 0, 0, 0);
+          if (itemDay !== todayStart) return false;
+        } else if (timeFilter === "24h" && diffMs > 24 * 3600 * 1000) {
+          return false;
+        } else if (timeFilter === "3d" && diffMs > 3 * 24 * 3600 * 1000) {
+          return false;
+        } else if (timeFilter === "7d" && diffMs > 7 * 24 * 3600 * 1000) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [rows, rowMetaMap, query, timeFilter]);
 
-  const resetFilters = useCallback(() => {
-    setTemplateFilter("all");
-    setStatusFilter("all");
-    setScorePreset("all");
-    setCustomMinScore("");
-    setCustomMaxScore("");
-    setTimeFilter("all");
-    setSortOption("time_desc");
-  }, []);
+  const cohortStats = useMemo(
+    () => computeHistoryCompactStats(statsBaseRows, selectedTemplateCard),
+    [statsBaseRows, selectedTemplateCard]
+  );
 
-  // 复合定向筛选与排序
+  // 复合定向筛选与排序（默认在剔除重评作废旧版后的有效答卷集上筛选，保证快筛胶囊与列表条数 100% 一致）
   const filtered = useMemo(() => {
     const now = Date.now();
+    const todayStart = new Date().setHours(0, 0, 0, 0);
     const q = query.trim().toLowerCase();
     const minS = customMinScore.trim() !== "" ? Number(customMinScore) : null;
     const maxS = customMaxScore.trim() !== "" ? Number(customMaxScore) : null;
 
-    let result = rows.filter((row) => {
+    const result = baseRows.filter((row) => {
+      const meta = rowMetaMap.get(row.record.id);
       // 1. 关键字搜索
       if (q) {
-        const clue = formatRecordTaskLabel(row.record);
-        const text = `${row.record.result.fileName} ${clue.title} ${clue.clue} ${row.templateTitle}`.toLowerCase();
+        const text = meta?.searchText ?? `${row.record.result.fileName} ${row.templateTitle}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       // 2. 评分标准
       if (templateFilter !== "all" && row.templateId !== templateFilter) {
         return false;
       }
-      // 3. 状态
+      // 3. 状态（high_risk 严格与 historyStats.ts 统计口径保持一致：仅计入待复核且命中高风险信号的记录）
       if (statusFilter !== "all") {
-        if (statusFilter === "high_risk" && !detectHighRiskDeductions(row.record.result, row.record.rubricSnapshot).isHighRisk) return false;
-        if (statusFilter === "needs_review" && row.record.result.status !== "needs_review") return false;
-        if (statusFilter === "completed" && row.record.result.status !== "completed") return false;
+        const pending = meta ? meta.pendingReview : teacherRecordStatus(row.record) === "pending";
+        const highRisk = meta
+          ? meta.highRisk
+          : detectHighRiskDeductions(row.record.result, row.record.rubricSnapshot ?? row.rubric, row.record.siteSubmission);
+        if (
+          statusFilter === "high_risk"
+          && (row.record.result.status === "failed" || !pending || !highRisk.isHighRisk)
+        ) {
+          return false;
+        }
+        if (statusFilter === "needs_review" && !pending) return false;
+        if (statusFilter === "completed" && teacherRecordStatus(row.record) !== "completed") return false;
         if (statusFilter === "failed" && row.record.result.status !== "failed") return false;
       }
-      // 4. 得分区间
+      // 4. 得分区间与能力档位（排除批改失败记录，与有效样本统计口径对齐）
       const score = row.record.result.score;
       const maxScore = row.record.result.maxScore;
-      if (scorePreset === "full" && score !== maxScore) return false;
-      if (scorePreset === "zero" && score !== 0) return false;
-      if (scorePreset === "partial" && (score <= 0 || score >= maxScore)) return false;
-      if (minS !== null && !Number.isNaN(minS) && score < minS) return false;
-      if (maxS !== null && !Number.isNaN(maxS) && score > maxS) return false;
+      if (!matchesHistoryScorePreset(score, maxScore, scorePreset, row.record.result.status)) return false;
+      if (minS !== null && !Number.isNaN(minS)) {
+        if (row.record.result.status === "failed" || score < minS) return false;
+      }
+      if (maxS !== null && !Number.isNaN(maxS)) {
+        if (row.record.result.status === "failed" || score > maxS) return false;
+      }
       // 5. 时间范围
       if (timeFilter !== "all") {
-        const itemTime = new Date(row.record.createdAt).getTime();
+        const itemTime = meta?.createdAtMs ?? new Date(row.record.createdAt).getTime();
         const diffMs = now - itemTime;
         if (timeFilter === "today") {
-          const itemDay = new Date(row.record.createdAt).setHours(0, 0, 0, 0);
-          const today = new Date().setHours(0, 0, 0, 0);
-          if (itemDay !== today) return false;
+          const itemDay = new Date(itemTime).setHours(0, 0, 0, 0);
+          if (itemDay !== todayStart) return false;
         } else if (timeFilter === "24h" && diffMs > 24 * 3600 * 1000) {
           return false;
         } else if (timeFilter === "3d" && diffMs > 3 * 24 * 3600 * 1000) {
@@ -2182,23 +3562,61 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
       if (sortOption === "time_asc") return a.record.createdAt.localeCompare(b.record.createdAt);
       if (sortOption === "score_desc") return b.record.result.score - a.record.result.score;
       if (sortOption === "score_asc") return a.record.result.score - b.record.result.score;
+      if (sortOption === "duration_asc" || sortOption === "duration_desc") {
+        const durationOrder = compareHistoryDurations(
+          a.record.result.metrics?.durationMs,
+          b.record.result.metrics?.durationMs,
+          sortOption
+        );
+        if (durationOrder !== 0) return durationOrder;
+      }
       return b.record.createdAt.localeCompare(a.record.createdAt);
     });
-  }, [rows, query, templateFilter, statusFilter, scorePreset, customMinScore, customMaxScore, timeFilter, sortOption]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [query, templateFilter, statusFilter, scorePreset, customMinScore, customMaxScore, timeFilter, sortOption]);
+  }, [baseRows, rowMetaMap, query, templateFilter, statusFilter, scorePreset, customMinScore, customMaxScore, timeFilter, sortOption]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * pageSize;
   const paginatedRows = filtered.slice(startIndex, startIndex + pageSize);
 
-  const reviewCount = rows.filter((row) => row.record.result.status !== "completed").length;
-  const highRiskRows = useMemo(() => rows.filter((row) => detectHighRiskDeductions(row.record.result, row.record.rubricSnapshot).isHighRisk), [rows]);
-  const highRiskCount = highRiskRows.length;
-  const criticalMatchCount = useMemo(() => highRiskRows.filter((row) => detectHighRiskDeductions(row.record.result, row.record.rubricSnapshot).hasExtractedMatchRisk).length, [highRiskRows]);
+  const historySummary = useMemo(
+    () => summarizeTeacherRecords(baseRows.map((row) => row.record)),
+    [baseRows]
+  );
+  const scopedBaseRows = useMemo(
+    () => (templateFilter === "all" ? baseRows : baseRows.filter((row) => row.templateId === templateFilter)),
+    [baseRows, templateFilter]
+  );
+  const scopedHistorySummary = useMemo(
+    () => summarizeTeacherRecords(scopedBaseRows.map((row) => row.record)),
+    [scopedBaseRows]
+  );
+  const reviewCount = scopedHistorySummary.pending;
+
+  const toggleScorePresetQuick = useCallback((target: HistoryScorePreset) => {
+    updateFilters(
+      scorePreset === target
+        ? { scorePreset: "all", customMinScore: "", customMaxScore: "" }
+        : { scorePreset: target, customMinScore: "", customMaxScore: "" }
+    );
+  }, [scorePreset, updateFilters]);
+
+  const activeTemplateCount = useMemo(
+    () => templateCards.filter((c) => c.sampleCount > 0).length,
+    [templateCards]
+  );
+
+  const statsScopeHint = useMemo(() => {
+    const parts: string[] = [];
+    if (timeFilter !== "all") {
+      parts.push(timeFilter === "today" ? "今天" : timeFilter === "24h" ? "近24小时" : timeFilter === "3d" ? "近3天" : "近7天");
+    }
+    if (query.trim()) {
+      parts.push("搜索子集");
+    }
+    return parts.length > 0 ? ` · ${parts.join(" / ")}` : "";
+  }, [timeFilter, query]);
+
   const filteredIds = filtered.map((row) => row.record.id);
   const pageIds = paginatedRows.map((row) => row.record.id);
   const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIds.has(id));
@@ -2226,6 +3644,10 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
     if (!window.confirm(`确定永久删除选中的 ${selectedIds.size} 条批改记录吗？\n\n相关评分结果、模型原始返回和不再使用的答卷图片将一并删除，此操作无法恢复。`)) return;
     setDeleting(true);
     setError("");
+    // 先中止在途静默刷新并推进序号，防止旧列表响应回写覆盖已删除记录
+    reloadAbortRef.current?.abort();
+    reloadAbortRef.current = null;
+    reloadSeqRef.current += 1;
     try {
       await api("/api/history-records", {
         method: "DELETE",
@@ -2242,152 +3664,415 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
     }
   };
 
-  if (error) return <div className="desktop-page-body"><div className="desktop-error-state"><AlertTriangle size={18} />{error}</div></div>;
-
-  return <div className="desktop-page-body desktop-history-page">
-    {/* 概览卡片：支持点击快捷筛选联动 */}
-    <section className={`desktop-history-overview ${highRiskCount > 0 ? "has-high-risk" : ""}`}>
-      <div
-        className={`interactive ${!hasActiveFilters && !query ? "active" : ""}`}
-        title="点击查看全部答卷"
-        onClick={() => { resetFilters(); setQuery(""); }}
-      >
-        <span>全部答卷</span>
-        <strong>{rows.length}</strong>
-      </div>
-      <div
-        className={`interactive ${statusFilter === "completed" ? "active" : ""}`}
-        title="点击筛选已完成答卷"
-        onClick={() => setStatusFilter((current) => current === "completed" ? "all" : "completed")}
-      >
-        <span>已完成</span>
-        <strong>{rows.length - reviewCount}</strong>
-      </div>
-      <div
-        className={`interactive ${reviewCount ? "warning" : ""} ${statusFilter === "needs_review" ? "active" : ""}`}
-        title="点击筛选待复核答卷"
-        onClick={() => setStatusFilter((current) => current === "needs_review" ? "all" : "needs_review")}
-      >
-        <span>待复核</span>
-        <strong>{reviewCount}</strong>
-      </div>
-      {highRiskCount > 0 && (
-        <div
-          className={`interactive danger ${statusFilter === "high_risk" ? "active" : ""}`}
-          title="点击筛选因机器存疑已扣分的高风险已提交答卷（需优先核对是否误扣）"
-          onClick={() => setStatusFilter((current) => current === "high_risk" ? "all" : "high_risk")}
-        >
-          <span>⚠️ 存疑已扣分</span>
-          <strong>{highRiskCount}{criticalMatchCount > 0 ? <small style={{ fontSize: 11, marginLeft: 4, color: "#dc2626" }}>({criticalMatchCount}疑似误扣)</small> : ""}</strong>
-        </div>
-      )}
-      <div>
-        <span>评分标准</span>
-        <strong>{templateOptions.length}</strong>
-      </div>
-    </section>
-
-    <section className="desktop-section">
-      <div className="desktop-section-heading">
-        <div><span>任务证据与复核队列</span><h2>批改记录与人工复核</h2><p className="desktop-section-description">智学网不提供学生姓名或学号，列表以页面指纹、题目线索与图像哈希组织；人工复核仅在本机保存建议分，不会自动回写智学网。</p></div>
-        <div className="desktop-history-heading-status">
-          {isPipelineActive && (
-            <span className="desktop-status-label active" title="全自动流水线正在执行，答卷提交后将立即自动更新此列表">
-              <span className="desktop-live-dot online pulse" />
-              流水线批改中 · 实时监听
-            </span>
-          )}
-          <span className="desktop-status-label"><FileClock size={13} />自动保存</span>
-        </div>
-      </div>
-
-      {/* 工具栏 */}
-      <div className="desktop-history-toolbar">
-        <label className="desktop-history-search-input">
-          <Search size={15} />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索页面线索、图像哈希或评分标准"
-          />
-          {query && (
-            <button
-              type="button"
-              className="desktop-input-clear"
-              title="清空搜索词"
-              onClick={() => setQuery("")}
-            >
-              <X size={12} />
-            </button>
-          )}
-        </label>
-
-        {/* 存疑已扣分高风险胶囊 */}
-        {highRiskCount > 0 && (
-          <button
-            type="button"
-            className={`desktop-filter-quick-pill high-risk ${statusFilter === "high_risk" ? "active" : ""}`}
-            onClick={() => setStatusFilter((current) => current === "high_risk" ? "all" : "high_risk")}
-            title="一键筛选因机器存疑已扣分的高风险答卷（包含提取命中但判0分）"
-          >
-            <AlertOctagon size={13} />
-            <span>存疑已扣分</span>
-            <span className="desktop-filter-pill-count danger">{highRiskCount}</span>
+  return <div className="desktop-page-body desktop-history-page teacher-history-page">
+    {error && (
+      <div className="desktop-error-state desktop-error-banner" role="alert">
+        <AlertTriangle size={18} />
+        <span>{error}</span>
+        <div className="desktop-error-banner-actions">
+          <button type="button" className="desktop-secondary-action" onClick={() => void reload(false)}>
+            <RefreshCw size={13} />重试
           </button>
-        )}
-
-        {/* 仅看待复核快捷胶囊 */}
-        <button
-          type="button"
-          className={`desktop-filter-quick-pill ${statusFilter === "needs_review" ? "active" : ""}`}
-          onClick={() => setStatusFilter((current) => current === "needs_review" ? "all" : "needs_review")}
-          title="一键筛选待复核答卷"
-        >
-          <AlertTriangle size={13} />
-          <span>仅看待复核</span>
-          {reviewCount > 0 && <span className="desktop-filter-pill-count">{reviewCount}</span>}
-        </button>
-
-        {/* 高级筛选展开按钮 */}
-        <button
-          type="button"
-          className={`desktop-filter-toggle-btn ${showFilters || hasActiveFilters ? "active" : ""}`}
-          onClick={() => setShowFilters((value) => !value)}
-          title="展开或折叠高级筛选面板"
-        >
-          <SlidersHorizontal size={14} />
-          <span>高级筛选</span>
-          {hasActiveFilters && <span className="desktop-filter-active-dot" />}
-          <ChevronDown size={13} className={showFilters ? "rotate-180" : ""} />
-        </button>
-
-        <span className="desktop-history-count-meta">
-          {filtered.length === rows.length ? `共 ${rows.length} 条记录` : `已筛选 ${filtered.length} / ${rows.length} 条`}
+          <button type="button" className="desktop-secondary-action" onClick={() => setError("")} aria-label="关闭错误提示">
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+    )}
+    <header className="teacher-history-header">
+      <div>
+        <h1>批改记录</h1>
+        <span>
+          有效答卷 {historySummary.total} 份 · 已完成 {historySummary.completed} 份
+          {historySummary.pending > 0 ? ` · 待人工核对 ${historySummary.pending} 份` : ""}
+          {historySummary.failed > 0 ? ` · 批改失败 ${historySummary.failed} 份` : ""}
         </span>
       </div>
+      <a className="desktop-secondary-action" href="/?electron=1"><CirclePlay size={14} />返回阅卷</a>
+    </header>
 
-      {/* 高级筛选展开面板 */}
+    {/* 顶部评分标准导引卡片条（对齐学情分析导引交互与视觉层级） */}
+    {templateCards.length > 0 && (
+      <section className="desktop-section analytics-cohort-selector history-cohort-selector">
+        <div className="analytics-selector-header">
+          <div className="analytics-selector-title-inline">
+            <span>按题归档导引</span>
+            <strong>
+              点击评分标准一键筛选批改记录（{primaryCount} 个主力批次
+              {hiddenMinorCount > 0 ? ` · 已收起 ${hiddenMinorCount} 个小样本/未批模板` : ""}）
+            </strong>
+          </div>
+          <div className="analytics-selector-tools">
+            {selectedTemplateCard && (
+              <>
+                <a
+                  className="desktop-secondary-action history-jump-analytics"
+                  href={`/analytics/${encodeURIComponent(selectedTemplateCard.templateId)}?electron=1`}
+                >
+                  <BarChart3 size={13} />
+                  本题学情讲评
+                </a>
+                <a
+                  className="desktop-secondary-action"
+                  href={`/templates/${encodeURIComponent(selectedTemplateCard.templateId)}?electron=1`}
+                >
+                  <BookOpenCheck size={13} />
+                  评分细则
+                </a>
+              </>
+            )}
+            {hiddenMinorCount > 0 && (
+              <button
+                type="button"
+                className="desktop-secondary-action"
+                onClick={() => setShowAllTemplates((v) => !v)}
+              >
+                {showAllTemplates ? "仅正式批次" : `全部模板 (+${hiddenMinorCount})`}
+              </button>
+            )}
+            <button type="button" className="desktop-secondary-action" onClick={() => void reload(false)}>
+              <RefreshCw size={13} />
+              刷新
+            </button>
+          </div>
+        </div>
+
+        <div
+          className={`analytics-cohort-strip ${showAllTemplates ? "is-expanded-grid" : ""}`}
+          role="tablist"
+          aria-label="按评分标准筛选批改记录"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={templateFilter === "all"}
+            className={`analytics-cohort-pill ${templateFilter === "all" ? "active" : ""}`}
+            onClick={() => updateFilters({ templateFilter: "all" })}
+          >
+            <div className="top-row">
+              <span className="qtype all">全库汇总</span>
+              {allOverviewStats.pendingReviewCount > 0 && (
+                <em className="pending-ready">待核 {allOverviewStats.pendingReviewCount}</em>
+              )}
+              <b>{allOverviewStats.sampleCount} 份</b>
+            </div>
+            <strong>全部评分标准</strong>
+            <div className="bottom-row">
+              <span>
+                {allOverviewStats.sampleCount > 0
+                  ? `${activeTemplateCount} 题有答卷 · 平均得分率 ${formatHistoryPct(allOverviewStats.scoreRate)}`
+                  : "暂无有效批改答卷"}
+              </span>
+            </div>
+          </button>
+
+          {displayedCards.map((item) => {
+            const active = item.templateId === templateFilter;
+            return (
+              <button
+                key={item.templateId}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`analytics-cohort-pill ${active ? "active" : ""} ${item.sampleCount === 0 ? "empty" : ""}`}
+                onClick={() => updateFilters({ templateFilter: active ? "all" : item.templateId })}
+                title={active ? `再次点击返回全部评分标准（${item.title}）` : `点击筛选「${item.title}」的批改记录`}
+              >
+                <div className="top-row">
+                  <span className={`qtype ${item.questionType}`}>
+                    {item.questionType === "small" ? "小题" : "大题"}
+                  </span>
+                  {item.pendingReviewCount > 0 && (
+                    <em className="pending-ready">待核 {item.pendingReviewCount}</em>
+                  )}
+                  <b>{item.sampleCount > 0 ? `${item.sampleCount} 份` : "0 份"}</b>
+                </div>
+                <strong title={item.title}>{item.title}</strong>
+                <div className="bottom-row">
+                  <span>
+                    {item.meanScore !== null
+                      ? `均分 ${item.meanScore}/${item.totalScore} · 得分率 ${formatHistoryPct(item.scoreRate)}`
+                      : `满分 ${item.totalScore} 分 · 待批改`}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    )}
+
+    {/* 精简版批改数据统计学信息面板 */}
+    {!loading && cohortStats.sampleCount > 0 && (
+      <section className="desktop-section history-stats-strip" aria-label="批改数据统计概览">
+        <div className="history-stats-grid">
+          <article className="history-stat-cell">
+            <div className="stat-head">
+              <span className="stat-label">
+                {selectedTemplateCard ? "本题有效答卷" : "全库有效答卷"}{statsScopeHint}
+              </span>
+              {cohortStats.supersededCount > 0 && (
+                <small className="stat-muted-tag" title="重评更新前的历史旧记录已默认折叠，可在筛选与排序中开启查看">
+                  默认收起重评旧版 {cohortStats.supersededCount} 份
+                </small>
+              )}
+            </div>
+            <div className="stat-main-row">
+              <strong className="stat-primary-num">{cohortStats.sampleCount} 份</strong>
+              <span className="stat-inline-sub">已完成 {cohortStats.completedCount} 份</span>
+            </div>
+            <div className="stat-foot">
+              {cohortStats.pendingReviewCount > 0 ? (
+                <button
+                  type="button"
+                  className={`history-stat-chip warn ${statusFilter === "needs_review" ? "active" : ""}`}
+                  onClick={() => updateFilters({ statusFilter: statusFilter === "needs_review" ? "all" : "needs_review" })}
+                  title="点击一键筛选待人工核对的异常答卷"
+                >
+                  <AlertTriangle size={11} />
+                  待人工核对 {cohortStats.pendingReviewCount} 份
+                </button>
+              ) : (
+                <span className="stat-foot-ok">
+                  <Check size={11} />
+                  全批已定分 · 0 份待核
+                </span>
+              )}
+              {cohortStats.highRiskCount > 0 && (
+                <button
+                  type="button"
+                  className={`history-stat-chip danger ${statusFilter === "high_risk" ? "active" : ""}`}
+                  onClick={() => updateFilters({ statusFilter: statusFilter === "high_risk" ? "all" : "high_risk" })}
+                  title="点击筛选存疑已扣分答卷"
+                >
+                  存疑扣分 {cohortStats.highRiskCount}
+                </button>
+              )}
+            </div>
+          </article>
+
+          <article className="history-stat-cell">
+            <div className="stat-head">
+              <span className="stat-label">
+                {cohortStats.mode === "single_template"
+                  ? `均分 · 得分率 ${formatHistoryPct(cohortStats.scoreRate)}`
+                  : "跨题平均得分率 · 中位数"}
+              </span>
+              {cohortStats.difficultyLabel && (
+                <span className="stat-diff-badge">{cohortStats.difficultyLabel}</span>
+              )}
+            </div>
+            <div className="stat-main-row">
+              {cohortStats.mode === "single_template" ? (
+                <>
+                  <strong className="stat-primary-num">
+                    {cohortStats.meanScore} <small>/ {cohortStats.totalScore}</small>
+                  </strong>
+                  <span className="stat-inline-sub">中位 {cohortStats.medianScore} 分</span>
+                </>
+              ) : (
+                <>
+                  <strong className="stat-primary-num">{formatHistoryPct(cohortStats.scoreRate)}</strong>
+                  <span className="stat-inline-sub">中位 {formatHistoryPct(cohortStats.medianScoreRate)}</span>
+                </>
+              )}
+            </div>
+            <div className="stat-foot">
+              {cohortStats.mode === "single_template" ? (
+                <span className="stat-foot-text" title={cohortStats.discriminationLabel}>
+                  σ = {cohortStats.stdDev} · {cohortStats.minScore}~{cohortStats.maxScoreObserved}分 ·{" "}
+                  <em className={`stat-disc-inline disc-tone-${cohortStats.discriminationTone}`}>
+                    {cohortStats.discriminationIndex !== null
+                      ? `区分度 D=${cohortStats.discriminationIndex.toFixed(2)}`
+                      : "样本<10"}
+                  </em>
+                </span>
+              ) : (
+                <span className="stat-foot-text">
+                  覆盖 {cohortStats.templateCount} 套评分标准 · 离散度 σ = {formatHistoryPct(cohortStats.scoreRateStdDev)}
+                </span>
+              )}
+            </div>
+          </article>
+
+          <article className="history-stat-cell">
+            <div className="stat-head">
+              <span className="stat-label">得失分构成</span>
+              <span className="stat-muted-tag">点击胶囊快筛</span>
+            </div>
+            <div className="history-stat-pills" role="group" aria-label="按满分扣分零分快速筛选">
+              <button
+                type="button"
+                disabled={cohortStats.fullScoreCount === 0 && scorePreset !== "full"}
+                className={`history-stat-pill full ${scorePreset === "full" ? "active" : ""} ${cohortStats.fullScoreCount === 0 && scorePreset !== "full" ? "is-zero" : ""}`}
+                onClick={() => toggleScorePresetQuick("full")}
+                title={cohortStats.fullScoreCount > 0 ? "点击筛选满分答卷（再次点击恢复全部）" : "当前无满分答卷"}
+              >
+                <span>满分</span>
+                <strong>{cohortStats.fullScoreCount}</strong>
+                <em>{formatHistoryPct(cohortStats.fullScoreRate, 0)}</em>
+              </button>
+              <button
+                type="button"
+                disabled={cohortStats.partialScoreCount === 0 && scorePreset !== "partial"}
+                className={`history-stat-pill partial ${scorePreset === "partial" ? "active" : ""} ${cohortStats.partialScoreCount === 0 && scorePreset !== "partial" ? "is-zero" : ""}`}
+                onClick={() => toggleScorePresetQuick("partial")}
+                title={cohortStats.partialScoreCount > 0 ? "点击筛选有扣分的答卷（再次点击恢复全部）" : "当前无部分扣分答卷"}
+              >
+                <span>有扣分</span>
+                <strong>{cohortStats.partialScoreCount}</strong>
+                <em>{formatHistoryPct(cohortStats.partialScoreRate, 0)}</em>
+              </button>
+              <button
+                type="button"
+                disabled={cohortStats.zeroScoreCount === 0 && scorePreset !== "zero"}
+                className={`history-stat-pill zero ${scorePreset === "zero" ? "active" : ""} ${cohortStats.zeroScoreCount === 0 && scorePreset !== "zero" ? "is-zero" : ""}`}
+                onClick={() => toggleScorePresetQuick("zero")}
+                title={cohortStats.zeroScoreCount > 0 ? "点击筛选零分答卷（再次点击恢复全部）" : "当前无零分答卷"}
+              >
+                <span>零分</span>
+                <strong>{cohortStats.zeroScoreCount}</strong>
+                <em>{formatHistoryPct(cohortStats.zeroScoreRate, 0)}</em>
+              </button>
+            </div>
+          </article>
+
+          <article className="history-stat-cell">
+            <div className="stat-head">
+              <span className="stat-label">能力四档分布</span>
+              <span className="stat-muted-tag">点击档位快筛</span>
+            </div>
+            <div className="history-band-bar" aria-hidden="true">
+              {cohortStats.proficiencyBands.map((band) => (
+                band.count > 0 ? (
+                  <i
+                    key={band.band}
+                    className={band.band}
+                    style={{ width: `${Math.max(4, band.rate * 100)}%` }}
+                    title={`${band.label}（${band.rangeText}${band.scoreRangeHint ? ` · ${band.scoreRangeHint}` : ""}）：${band.count} 份（${formatHistoryPct(band.rate)}）`}
+                  />
+                ) : null
+              ))}
+            </div>
+            <div className="history-band-chips" role="group" aria-label="按得分率能力档位筛选">
+              {cohortStats.proficiencyBands.map((band) => {
+                const isZero = band.count === 0 && scorePreset !== band.preset;
+                return (
+                  <button
+                    key={band.band}
+                    type="button"
+                    disabled={isZero}
+                    className={`history-band-btn ${band.band} ${scorePreset === band.preset ? "active" : ""} ${isZero ? "is-zero" : ""}`}
+                    onClick={() => toggleScorePresetQuick(band.preset)}
+                    title={
+                      isZero
+                        ? `${band.label}（得分率 ${band.rangeText}${band.scoreRangeHint ? ` · ${band.scoreRangeHint}` : ""}）：当前 0 份`
+                        : `${band.label}（得分率 ${band.rangeText}${band.scoreRangeHint ? ` · ${band.scoreRangeHint}` : ""}）：${band.count} 份（${formatHistoryPct(band.rate)}），点击筛选该档答卷`
+                    }
+                  >
+                    <span>{band.shortLabel}</span>
+                    <strong>{band.count}</strong>
+                  </button>
+                );
+              })}
+            </div>
+          </article>
+        </div>
+      </section>
+    )}
+
+    {!loading && selectedTemplateCard && cohortStats.sampleCount === 0 && (
+      <section className="desktop-section history-empty-cohort-bar">
+        <span>
+          当前选定评分标准「<strong>{selectedTemplateCard.title}</strong>」（满分 {selectedTemplateCard.totalScore} 分）暂无有效批改答卷
+          {statsScopeHint ? `（受限于${statsScopeHint.replace(/^ · /, "")}条件）` : ""}。
+        </span>
+        <div>
+          {(query.trim() || timeFilter !== "all") && (
+            <button type="button" className="desktop-secondary-action" onClick={() => updateFilters({ query: "", timeFilter: "all" })}>
+              清除时间/搜索限制
+            </button>
+          )}
+          <a className="desktop-secondary-action" href={`/templates/${encodeURIComponent(selectedTemplateCard.templateId)}?electron=1`}>
+            打开评分标准试评
+          </a>
+        </div>
+      </section>
+    )}
+
+    <section className="desktop-section teacher-history-table-panel">
+      {/* 单行紧凑统一工具栏：状态页签 + 搜索 + 筛选与排序 + 计数（保障 1180×720 首屏密度） */}
+      <div className="teacher-history-unified-bar">
+        <div className="teacher-history-tabs" role="tablist" aria-label="批改记录状态">
+          <button type="button" role="tab" aria-selected={statusFilter === "all"} onClick={() => updateFilters({ statusFilter: "all" })}>
+            全部答卷 <span>{scopedHistorySummary.total}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={statusFilter === "completed"} onClick={() => updateFilters({ statusFilter: "completed" })}>
+            已完成 <span>{scopedHistorySummary.completed}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={statusFilter === "needs_review"} onClick={() => updateFilters({ statusFilter: "needs_review" })}>
+            待处理异常 <span>{reviewCount}</span>
+          </button>
+        </div>
+
+        <div className="teacher-history-toolbar-right">
+          {isPipelineActive && (
+            <small className="history-live-pill">
+              <span className="desktop-live-dot online pulse" />
+              实时批改中
+            </small>
+          )}
+          <label className="desktop-history-search-input">
+            <Search size={14} />
+            <input
+              value={query}
+              onChange={(event) => updateFilters({ query: event.target.value })}
+              placeholder={selectedTemplateCard ? "查找本题答卷尾号或线索" : "查找答卷或评分标准"}
+            />
+            {query && (
+              <button
+                type="button"
+                className="desktop-input-clear"
+                title="清空搜索词"
+                onClick={() => updateFilters({ query: "" })}
+              >
+                <X size={12} />
+              </button>
+            )}
+          </label>
+
+          <button
+            type="button"
+            className={`desktop-filter-toggle-btn ${showFilters || hasDrawerFilters ? "active" : ""}`}
+            onClick={() => updateFilters({ showFilters: !showFilters })}
+            title="展开或折叠筛选与排序面板"
+          >
+            <SlidersHorizontal size={14} />
+            <span>筛选与排序</span>
+            {hasDrawerFilters && <span className="desktop-filter-active-dot" />}
+            <ChevronDown size={13} className={showFilters ? "rotate-180" : ""} />
+          </button>
+
+          <span className="desktop-history-count-meta">
+            {filtered.length === scopedBaseRows.length
+              ? `共 ${scopedBaseRows.length} 份`
+              : `已筛 ${filtered.length} / ${scopedBaseRows.length} 份`}
+          </span>
+        </div>
+      </div>
+
+      {/* 筛选与排序展开面板 */}
       {showFilters && (
         <div className="desktop-filter-panel">
           <div className="desktop-filter-grid">
             <div className="desktop-filter-item">
-              <label>评分标准</label>
-              <select value={templateFilter} onChange={(e) => setTemplateFilter(e.target.value)}>
-                <option value="all">全部评分标准 ({templateOptions.length})</option>
-                {templateOptions.map(([id, title]) => (
-                  <option key={id} value={id}>{title}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="desktop-filter-item">
               <label>批改状态</label>
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as HistoryStatusOption)}>
+              <select value={statusFilter} onChange={(e) => updateFilters({ statusFilter: e.target.value as HistoryStatusOption })}>
                 <option value="all">全部状态</option>
-                <option value="high_risk">⚠️ 存疑已扣分 (高风险)</option>
-                <option value="needs_review">待复核 (needs_review)</option>
-                <option value="completed">已完成 (completed)</option>
-                <option value="failed">批改失败 (failed)</option>
+                <option value="high_risk">存疑已扣分（高风险）</option>
+                <option value="needs_review">待人工核对</option>
+                <option value="completed">已完成</option>
+                <option value="failed">批改失败</option>
               </select>
             </div>
 
@@ -2398,17 +4083,17 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                   value={scorePreset}
                   onChange={(e) => {
                     const next = e.target.value as HistoryScorePreset;
-                    setScorePreset(next);
-                    if (next !== "custom") {
-                      setCustomMinScore("");
-                      setCustomMaxScore("");
-                    }
+                    updateFilters(next === "custom" ? { scorePreset: next } : { scorePreset: next, customMinScore: "", customMaxScore: "" });
                   }}
                 >
                   <option value="all">全部得分</option>
                   <option value="full">满分答卷</option>
                   <option value="zero">零分答卷</option>
                   <option value="partial">扣分答卷</option>
+                  <option value="band_excellent">优秀档（≥85%）</option>
+                  <option value="band_good">良好档（70%–84.9%）</option>
+                  <option value="band_pass">及格档（60%–69.9%）</option>
+                  <option value="band_weak">待强化档（&lt;60%）</option>
                   <option value="custom">自定义区间</option>
                 </select>
                 {(scorePreset === "custom" || customMinScore || customMaxScore) && (
@@ -2419,7 +4104,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                       step="0.5"
                       placeholder="最低"
                       value={customMinScore}
-                      onChange={(e) => { setCustomMinScore(e.target.value); setScorePreset("custom"); }}
+                      onChange={(e) => updateFilters({ customMinScore: e.target.value, scorePreset: "custom" })}
                     />
                     <span>~</span>
                     <input
@@ -2428,7 +4113,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                       step="0.5"
                       placeholder="最高"
                       value={customMaxScore}
-                      onChange={(e) => { setCustomMaxScore(e.target.value); setScorePreset("custom"); }}
+                      onChange={(e) => updateFilters({ customMaxScore: e.target.value, scorePreset: "custom" })}
                     />
                     <span>分</span>
                   </div>
@@ -2438,7 +4123,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
 
             <div className="desktop-filter-item">
               <label>批改时间</label>
-              <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value as HistoryTimeOption)}>
+              <select value={timeFilter} onChange={(e) => updateFilters({ timeFilter: e.target.value as HistoryTimeOption })}>
                 <option value="all">全部时间</option>
                 <option value="today">今天</option>
                 <option value="24h">过去 24 小时</option>
@@ -2449,69 +4134,87 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
 
             <div className="desktop-filter-item">
               <label>排序方式</label>
-              <select value={sortOption} onChange={(e) => setSortOption(e.target.value as HistorySortOption)}>
-                <option value="time_desc">批改时间（最新优先）</option>
-                <option value="time_asc">批改时间（最早优先）</option>
-                <option value="score_desc">得分（从高到低）</option>
-                <option value="score_asc">得分（从低到高）</option>
+              <select value={sortOption} onChange={(e) => updateFilters({ sortOption: e.target.value as HistorySortOption })}>
+                {Object.entries(HISTORY_SORT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
               </select>
             </div>
           </div>
 
-          {hasActiveFilters && (
-            <div className="desktop-filter-panel-footer">
-              <span className="desktop-filter-summary">
-                已匹配 {filtered.length} 条记录（总共 {rows.length} 条）
-              </span>
-              <button type="button" className="desktop-filter-reset-btn" onClick={resetFilters}>
+          <div className="desktop-filter-panel-footer">
+            <label className="history-superseded-toggle">
+              <input
+                type="checkbox"
+                checked={includeSuperseded}
+                onChange={(e) => updateFilters({ includeSuperseded: e.target.checked })}
+              />
+              <span>显示已被重评替换的历史旧版记录（全库共 {supersededRecordIds.size} 条）</span>
+            </label>
+            {hasActiveFilters && (
+              <button type="button" className="desktop-filter-reset-btn" onClick={() => resetFilters()}>
                 <RotateCcw size={13} />
-                重置全部筛选
+                重置筛选与排序
               </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
-      {/* 已生效筛选标签栏 */}
-      {hasActiveFilters && (
+      {/* 已生效细分筛选标签栏（仅在除顶部评分标准卡片之外有细分过滤时显示，避免重复占高） */}
+      {hasSubFilters && (
         <div className="desktop-active-filter-tags">
-          <span className="desktop-tags-title">生效筛选：</span>
-          {templateFilter !== "all" && (
-            <span className="desktop-filter-tag">
-              评分标准: {templateOptions.find(([id]) => id === templateFilter)?.[1] || templateFilter}
-              <button type="button" title="移除该筛选" onClick={() => setTemplateFilter("all")}><X size={12} /></button>
-            </span>
-          )}
+          <span className="desktop-tags-title">细分筛选：</span>
           {statusFilter !== "all" && (
             <span className="desktop-filter-tag">
-              状态: {statusFilter === "high_risk" ? "存疑已扣分(高风险)" : statusFilter === "needs_review" ? "待复核" : statusFilter === "completed" ? "已完成" : "失败"}
-              <button type="button" title="移除该筛选" onClick={() => setStatusFilter("all")}><X size={12} /></button>
+              状态: {statusFilter === "high_risk" ? "存疑已扣分" : statusFilter === "needs_review" ? "待人工核对" : statusFilter === "completed" ? "已完成" : "批改失败"}
+              <button type="button" title="移除该筛选" onClick={() => updateFilters({ statusFilter: "all" })}><X size={12} /></button>
             </span>
           )}
           {scorePreset !== "all" && (
             <span className="desktop-filter-tag">
-              得分: {scorePreset === "full" ? "满分" : scorePreset === "zero" ? "零分" : scorePreset === "partial" ? "有扣分" : `${customMinScore || 0}~${customMaxScore || "不限"}分`}
-              <button type="button" title="移除该筛选" onClick={() => { setScorePreset("all"); setCustomMinScore(""); setCustomMaxScore(""); }}><X size={12} /></button>
+              得分: {formatHistoryScorePresetLabel(scorePreset, customMinScore, customMaxScore)}
+              <button type="button" title="移除该筛选" onClick={() => updateFilters({ scorePreset: "all", customMinScore: "", customMaxScore: "" })}><X size={12} /></button>
             </span>
           )}
           {timeFilter !== "all" && (
             <span className="desktop-filter-tag">
               时间: {timeFilter === "today" ? "今天" : timeFilter === "24h" ? "24小时内" : timeFilter === "3d" ? "3天内" : "7天内"}
-              <button type="button" title="移除该筛选" onClick={() => setTimeFilter("all")}><X size={12} /></button>
+              <button type="button" title="移除该筛选" onClick={() => updateFilters({ timeFilter: "all" })}><X size={12} /></button>
             </span>
           )}
           {sortOption !== "time_desc" && (
             <span className="desktop-filter-tag">
-              排序: {sortOption === "time_asc" ? "最早优先" : sortOption === "score_desc" ? "分高优先" : "分低优先"}
-              <button type="button" title="恢复默认排序" onClick={() => setSortOption("time_desc")}><X size={12} /></button>
+              {HISTORY_SORT_LABELS[sortOption]}
+              <button type="button" title="恢复默认排序" onClick={() => updateFilters({ sortOption: "time_desc" })}><X size={12} /></button>
             </span>
           )}
-          <button type="button" className="desktop-filter-clear-all" onClick={resetFilters}>清空全部条件</button>
+          {includeSuperseded && (
+            <span className="desktop-filter-tag">
+              含重评历史旧版
+              <button type="button" title="隐藏重评旧版" onClick={() => updateFilters({ includeSuperseded: false })}><X size={12} /></button>
+            </span>
+          )}
+          <button
+            type="button"
+            className="desktop-filter-clear-all"
+            onClick={() => updateFilters({
+              statusFilter: "all",
+              scorePreset: "all",
+              customMinScore: "",
+              customMaxScore: "",
+              timeFilter: "all",
+              sortOption: "time_desc",
+              includeSuperseded: false
+            })}
+          >
+            清空细分条件
+          </button>
         </div>
       )}
 
       {/* 批量操作工具栏 */}
-      <div className="desktop-bulk-toolbar">
+      {selectedIds.size > 0 && <div className="desktop-bulk-toolbar">
         <label>
           <input
             type="checkbox"
@@ -2542,32 +4245,45 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
         </button>
       </div>
 
+      }
       <div className="desktop-table-wrap">
         <table className="desktop-table desktop-history-table">
           <thead>
             <tr>
-              <th className="desktop-selection-cell"><span className="desktop-visually-hidden">选择</span></th>
+              <th className="desktop-selection-cell"><input type="checkbox" aria-label="全选本页答卷" checked={allPageSelected} disabled={!pageIds.length || deleting} onChange={togglePageSelection} /></th>
               <th>答卷</th>
-              <th>评分标准</th>
-              <th>得分</th>
+              <th>{selectedTemplateCard ? "逐问得分明细" : "评分标准"}</th>
+              <th>自动得分</th>
               <th>状态</th>
-              <th>模型</th>
               <th>批改时间</th>
+              <th className="desktop-history-duration" aria-sort={sortOption === "duration_asc" ? "ascending" : sortOption === "duration_desc" ? "descending" : undefined}>批改耗时</th>
               <th />
             </tr>
           </thead>
           <tbody>
-            {paginatedRows.map(({ record, templateTitle }) => {
-              const reviewSignals = summarizeReviewSignals(record.result);
-              const highRisk = detectHighRiskDeductions(record.result, record.rubricSnapshot);
+            {paginatedRows.map(({ record, templateTitle, rubric }) => {
+              const meta = rowMetaMap.get(record.id);
+              const effectiveRubric = meta?.effectiveRubric ?? (record.rubricSnapshot ?? rubric);
+              const highRisk = meta?.highRisk ?? detectHighRiskDeductions(record.result, effectiveRubric, record.siteSubmission);
+              const pendingReview = meta?.pendingReview ?? (teacherRecordStatus(record) === "pending");
               const isNewlyAdded = newlyAddedIds.has(record.id);
+              const isSupersededRow = supersededRecordIds.has(record.id);
+              const cleanTitle = meta?.cleanTitle ?? cleanRecordDisplayTitle(formatRecordTaskLabel(record).title);
+              const cleanClue = meta?.cleanClue ?? stripRawFingerprintClue(formatRecordTaskLabel(record).clue);
+              const isSimulated = meta?.isSimulated ?? inferSourceContextFromRecord(record).isSimulated;
+              const siteBadge = meta?.siteBadge ?? siteSubmissionBadge(record);
+              const revBadge = meta?.revBadge ?? humanReviewBadge(record);
+              const effectiveReview = meta?.effectiveReview ?? getEffectiveHumanReview(record);
+              const showSitePill = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
+              const showRevPill = revBadge.tone !== "auto" && revBadge.tone !== "pending";
               const rowClasses = [
                 selectedIds.has(record.id) ? "selected" : "",
                 isNewlyAdded ? "desktop-history-row-new" : "",
-                highRisk.isHighRisk ? "desktop-history-row-high-risk" : "",
-                highRisk.hasExtractedMatchRisk ? "critical" : ""
+                isSupersededRow ? "desktop-history-row-superseded" : "",
+                pendingReview && highRisk.isHighRisk ? "desktop-history-row-high-risk" : "",
+                pendingReview && highRisk.hasExtractedMatchRisk ? "critical" : ""
               ].filter(Boolean).join(" ");
-              return <tr className={rowClasses} key={record.id}>
+              return <tr className={rowClasses} key={record.id} onClick={(event) => { if (!(event.target as Element).closest("a,button,input,label")) pushRoute(`/history/${encodeURIComponent(record.id)}?electron=1`); }}>
                 <td className="desktop-selection-cell">
                   <input
                     type="checkbox"
@@ -2578,88 +4294,106 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                   />
                 </td>
                 <td>
-                  <strong className="desktop-history-filename" title={record.result.fileName}>
-                    {formatRecordTaskLabel(record).title}
-                    {inferSourceContextFromRecord(record).isSimulated && (
+                  <a className="desktop-history-filename teacher-record-title" href={`/history/${encodeURIComponent(record.id)}?electron=1`} title="查看本份答卷原图切图与判分依据">
+                    {cleanTitle}
+                    {isSimulated && (
                       <span className="optical-sim-pill">模拟</span>
+                    )}
+                    {isSupersededRow && (
+                      <span className="optical-sim-pill is-superseded-pill" title="该记录已被后续重评的新版本替代">已重评旧版</span>
                     )}
                     {isNewlyAdded && (
                       <span className="desktop-history-badge-new" title="刚刚完成批改">
                         <Sparkles size={11} />NEW
                       </span>
                     )}
-                  </strong>
-                  <small className="desktop-history-submeta" title={formatRecordTaskLabel(record).clue}>
-                    {formatRecordTaskLabel(record).clue}
-                    {record.artifacts ? ` · ${record.artifacts.length} 产物` : ""}
-                  </small>
-                </td>
-                <td>
-                  <span>
-                    {templateTitle}
-                  </span>
-                </td>
-                <td>
-                  <b className="desktop-history-score">
-                    AI {record.result.score} / {record.result.maxScore}
-                  </b>
-                  {getEffectiveHumanReview(record).suggestedScore !== undefined && (
-                    <span className="desktop-score-lost-tag" title="本机人工建议修正分数（不会自动回写智学网）">
-                      建议改 {getEffectiveHumanReview(record).suggestedScore} 分
-                    </span>
+                  </a>
+                  {(cleanClue || (record.artifacts && record.artifacts.length > 0)) && (
+                    <small className="desktop-history-submeta">
+                      {[
+                        cleanClue,
+                        record.artifacts && record.artifacts.length > 0 ? `${record.artifacts.length} 份切图证据` : ""
+                      ].filter(Boolean).join(" · ")}
+                    </small>
                   )}
-                  {highRisk.totalLostScore > 0 && (
-                    <span className="desktop-score-lost-tag" title="因机器无法确认作答而暂扣、待人工核实的分值">
-                      待核 -{highRisk.totalLostScore}分
+                </td>
+                <td>
+                  {selectedTemplateCard && record.result.subquestions && record.result.subquestions.length > 0 ? (
+                    <div className="history-subq-mini-strip">
+                      {record.result.subquestions.map((sq, sqIdx) => {
+                        const isFull = sq.maxScore > 0 && Math.abs(sq.score - sq.maxScore) < 1e-6;
+                        const isZero = sq.score <= 0;
+                        const qType = effectiveRubric?.questionType ?? selectedTemplateCard.questionType;
+                        const shortTitle = formatSubquestionShortLabel(sq.title, sq.id, qType) || `(${sqIdx + 1})`;
+                        return (
+                          <span
+                            key={sq.id || sqIdx}
+                            className={`history-subq-mini-chip ${isFull ? "full" : isZero ? "zero" : "partial"}`}
+                            title={`${sq.title || `第(${sqIdx + 1})问`}：${sq.score} / ${sq.maxScore} 分`}
+                          >
+                            <em>{shortTitle.length > 6 ? `(${sqIdx + 1})` : shortTitle}</em>
+                            <b>{sq.score}/{sq.maxScore}</b>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span>{templateTitle}</span>
+                  )}
+                </td>
+                <td>
+                  <b className="desktop-history-score" aria-label={`自动判分 ${record.result.score} 分，满分 ${record.result.maxScore}`}>
+                    <span className="teacher-score-value">{record.result.score}</span><span className="teacher-score-max"> / {record.result.maxScore}</span>
+                  </b>
+                  {effectiveReview.suggestedScore !== undefined && (
+                    <span className="desktop-score-lost-tag" title="本机人工建议修正分数（不会自动回写智学网）">
+                      建议改 {effectiveReview.suggestedScore} 分
                     </span>
                   )}
                 </td>
                 <td>
                   <div className="desktop-history-status">
-                    {highRisk.isHighRisk ? (
+                    {pendingReview && highRisk.isHighRisk ? (
                       <span className={`desktop-status-label ${highRisk.hasExtractedMatchRisk ? "critical" : "danger"}`}>
                         {highRisk.hasExtractedMatchRisk ? <AlertOctagon size={12} /> : <AlertTriangle size={12} />}
-                        {highRisk.hasExtractedMatchRisk ? "🚨 提取命中但存疑 0分" : `⚠️ 存疑已扣分 -${highRisk.totalLostScore}分`}
+                        {highRisk.hasExtractedMatchRisk ? "提取命中但存疑 0分" : `存疑已扣分 -${highRisk.totalLostScore}分`}
                       </span>
                     ) : (
-                      <span className={`desktop-status-label ${record.result.status === "completed" ? "locked" : "warning"}`}>
-                        {record.result.status === "completed" ? <Check size={12} /> : <AlertTriangle size={12} />}
-                        {record.result.status === "completed" ? "AI 已完成" : record.result.status === "needs_review" ? "AI 建议复核" : "失败"}
+                      <span className={`desktop-status-label ${!pendingReview && record.result.status !== "failed" ? "locked" : "warning"}`}>
+                        {!pendingReview && record.result.status !== "failed" ? <Check size={12} /> : <AlertTriangle size={12} />}
+                        {record.result.status === "failed" ? "批改失败" : pendingReview ? "待人工核对" : "已完成"}
                       </span>
                     )}
-                    {(siteSubmissionBadge(record).tone === "uncertain" || siteSubmissionBadge(record).tone === "unsubmitted" || humanReviewBadge(record).tone !== "auto") && (
+                    {(showSitePill || showRevPill) && (
                       <div className="optical-history-dual-pills">
-                        {(siteSubmissionBadge(record).tone === "uncertain" || siteSubmissionBadge(record).tone === "unsubmitted") && (
-                          <span className={`optical-mini-pill site-${siteSubmissionBadge(record).tone}`}>
-                            {siteSubmissionBadge(record).label}
+                        {showSitePill && (
+                          <span className={`optical-mini-pill site-${siteBadge.tone}`}>
+                            {siteBadge.label}
                           </span>
                         )}
-                        {humanReviewBadge(record).tone !== "auto" && (
-                          <span className={`optical-mini-pill rev-${humanReviewBadge(record).tone}`}>
-                            {humanReviewBadge(record).label}
+                        {showRevPill && (
+                          <span className={`optical-mini-pill rev-${revBadge.tone}`}>
+                            {revBadge.label}
                           </span>
                         )}
                       </div>
                     )}
-                    {highRisk.isHighRisk ? (
+                    {pendingReview && highRisk.isHighRisk ? (
                       <small className="desktop-history-high-risk-summary" title={highRisk.items.map((i: { reason: string }) => i.reason).join("\n")}>
                         {highRisk.shortSummary}
                       </small>
-                    ) : record.result.status === "needs_review" ? (
-                      <small>低置信 {reviewSignals.totalLowConfidence} 项 · {reviewSignals.reviewReasons} 个原因</small>
+                    ) : pendingReview ? (
+                      <small>{humanizeTeacherPendingReason(record.result.reviewReasons)}</small>
                     ) : null}
                   </div>
                 </td>
-                <td>
-                  {record.result.modelName}
-                  <small>{record.modelCallCount} 次调用</small>
-                </td>
                 <td>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
+                <td className="desktop-history-duration">{formatHistoryDuration(record.result.metrics?.durationMs)}</td>
                 <td>
                   <div className="desktop-history-actions">
                     <a
                       className="desktop-history-open"
-                      title="打开批改记录，在详情中进行重新批改或 OCR 回放"
+                      title="查看自动判分与答卷证据"
                       aria-label={`打开批改记录 ${record.result.fileName}`}
                       href={`/history/${encodeURIComponent(record.id)}?electron=1`}
                     >
@@ -2679,7 +4413,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
                         type="button"
                         className="desktop-filter-clear-all"
                         style={{ marginLeft: 8 }}
-                        onClick={() => { resetFilters(); setQuery(""); }}
+                        onClick={() => resetFilters(true)}
                       >
                         清空筛选条件
                       </button>
@@ -2702,10 +4436,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
               <span>每页</span>
               <select
                 value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
+                onChange={(e) => updateFilters({ pageSize: Number(e.target.value) })}
               >
                 <option value={25}>25 条</option>
                 <option value={50}>50 条</option>
@@ -2718,7 +4449,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
               type="button"
               className="desktop-pagination-btn"
               disabled={currentPage <= 1}
-              onClick={() => setPage(1)}
+              onClick={() => updateFilters({ page: 1 })}
               title="第一页"
             >
               首页
@@ -2727,7 +4458,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
               type="button"
               className="desktop-pagination-btn"
               disabled={currentPage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => updateFilters({ page: Math.max(1, currentPage - 1) })}
               title="上一页"
             >
               <ChevronLeft size={14} />
@@ -2740,7 +4471,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
               type="button"
               className="desktop-pagination-btn"
               disabled={currentPage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => updateFilters({ page: Math.min(totalPages, currentPage + 1) })}
               title="下一页"
             >
               下一页
@@ -2750,7 +4481,7 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
               type="button"
               className="desktop-pagination-btn"
               disabled={currentPage >= totalPages}
-              onClick={() => setPage(totalPages)}
+              onClick={() => updateFilters({ page: totalPages })}
               title="末页"
             >
               末页
@@ -2763,6 +4494,27 @@ function HistoryPage({ browser }: { browser?: EmbeddedBrowserState }) {
 }
 
 function RecordPage({ recordId }: { recordId?: string }) {
+  const [recordOrder, setRecordOrder] = useState<GradingHistoryRecord[]>([]);
+  const orderAbortRef = useRef<AbortController | null>(null);
+  const reloadRecordOrder = useCallback(() => {
+    orderAbortRef.current?.abort();
+    const controller = new AbortController();
+    orderAbortRef.current = controller;
+    void api<{ records: Array<{ record: GradingHistoryRecord }> }>("/api/history-records?limit=0&summary=true", { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setRecordOrder(data.records.map((row) => row.record));
+      })
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    reloadRecordOrder();
+    window.addEventListener("hengzhun:history-updated", reloadRecordOrder);
+    return () => {
+      orderAbortRef.current?.abort();
+      orderAbortRef.current = null;
+      window.removeEventListener("hengzhun:history-updated", reloadRecordOrder);
+    };
+  }, [reloadRecordOrder]);
   const [record, setRecord] = useState<GradingHistoryRecord | null>(null);
   const [templateId, setTemplateId] = useState("");
   const [templateTitle, setTemplateTitle] = useState("");
@@ -2772,24 +4524,30 @@ function RecordPage({ recordId }: { recordId?: string }) {
   const [regrading, setRegrading] = useState(false);
   const [cachedReplaying, setCachedReplaying] = useState(false);
   const [error, setError] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
   useEffect(() => {
     if (!recordId) return;
+    const controller = new AbortController();
+    setRecord(null); setError(""); setModelCalls(null);
     void (async () => {
       try {
         const { records } = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string; rubric: Rubric }> }>(
-          `/api/history-records?recordId=${encodeURIComponent(recordId)}`
+          `/api/history-records?recordId=${encodeURIComponent(recordId)}`, { signal: controller.signal }
         );
+        if (controller.signal.aborted) return;
         const found = records[0];
         if (!found) throw new Error("找不到该批改记录");
         setRecord(found.record); setTemplateId(found.templateId); setTemplateTitle(found.templateTitle); setRubric(found.rubric);
         try {
-          setModelCalls(await api<ModelCallHistoryEntry[]>(`/api/history-records/${encodeURIComponent(found.record.id)}/model-calls`));
+          const calls = await api<ModelCallHistoryEntry[]>(`/api/history-records/${encodeURIComponent(found.record.id)}/model-calls`, { signal: controller.signal });
+          if (!controller.signal.aborted) setModelCalls(calls);
         } catch {
-          setModelCalls([]);
+          if (!controller.signal.aborted) setModelCalls([]);
         }
-      } catch (reason) { setError(reason instanceof Error ? reason.message : "记录读取失败"); }
+      } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "记录读取失败"); }
     })();
-  }, [recordId]);
+    return () => controller.abort();
+  }, [recordId, reloadNonce]);
   const regrade = async (resultId: string) => {
     if (!templateId || regrading || cachedReplaying) return;
     setRegrading(true);
@@ -2800,6 +4558,7 @@ function RecordPage({ recordId }: { recordId?: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resultId, reason: "从批改记录发起重新批改" })
       });
+      reloadRecordOrder();
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: next.id } }));
       pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`);
     } catch (reason) {
@@ -2818,6 +4577,7 @@ function RecordPage({ recordId }: { recordId?: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resultId, reason: "从批改记录详情发起缓存 OCR 完整链路回放" })
       });
+      reloadRecordOrder();
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: next.id } }));
       pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`);
     } catch (reason) {
@@ -2826,26 +4586,76 @@ function RecordPage({ recordId }: { recordId?: string }) {
       setCachedReplaying(false);
     }
   };
-  if (error) return <div className="desktop-page-body"><div className="desktop-error-state"><AlertTriangle size={18} />{error}</div></div>;
+  const recordIndex = record ? recordOrder.findIndex((item) => item.id === record.id) : -1;
+  const previous = recordIndex > 0 ? recordOrder[recordIndex - 1] : undefined;
+  const next = recordIndex >= 0 ? recordOrder[recordIndex + 1] : undefined;
+  useEffect(() => {
+    if (!record) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+        return;
+      }
+      const targetRecord = event.key === "ArrowLeft" ? previous : next;
+      if (!targetRecord) return;
+      event.preventDefault();
+      pushRoute(`/history/${encodeURIComponent(targetRecord.id)}?electron=1`);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [record, previous, next]);
+
+  if (error && !record) {
+    return (
+      <div className="desktop-page-body">
+        <div className="desktop-error-state desktop-error-banner" role="alert">
+          <AlertTriangle size={18} />
+          <span>{error}</span>
+          <div className="desktop-error-banner-actions">
+            <button type="button" className="desktop-secondary-action" onClick={() => setReloadNonce((n) => n + 1)}>
+              <RefreshCw size={13} />重试
+            </button>
+            <a className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={13} />返回批改记录</a>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!record) return <DesktopLoading label="正在检索批改记录" />;
   const cachedReplayAvailable = record.result.gradingPipeline === "large_question" && Boolean(record.result.ocrAudit?.rawJsonl?.trim());
-  return <div className="desktop-page-body desktop-record-detail-page">
-    <section className="desktop-record-overview">
-      <div><span>评分标准</span><strong style={sharedElementStyle(sharedElementName("prism-record-template", record.id))}>{templateTitle}</strong></div>
-      <div><span>页面与来源线索</span><strong>{formatRecordTaskLabel(record).clue}</strong></div>
-      <div><span>批改时间</span><strong>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })}</strong></div>
-      <div><span>规则覆盖率</span><strong>{Math.round(record.result.metrics.ruleCoverage * 100)}%</strong></div>
-      <div><span>证据可追溯</span><strong>{Math.round(record.result.metrics.evidenceTraceability * 100)}%</strong></div>
-      <div><span>批改耗时</span><strong>{(record.result.metrics.durationMs / 1000).toFixed(1)} 秒</strong></div>
-    </section>
-    <HumanReviewPanel
-      record={record}
-      onUpdated={(updated) => {
-        setRecord(updated.record);
-        setRubric(updated.rubric);
-      }}
-      onJumpToBrowser={() => pushRoute("/jobs/current?electron=1")}
-    />
+  const nextException = nextPendingReview(recordOrder, record.id);
+  return <div className="desktop-page-body desktop-record-detail-page teacher-record-page" data-record-id={record.id}>
+    {error && (
+      <div className="desktop-error-state desktop-error-banner" role="alert">
+        <AlertTriangle size={17} />
+        <span>{error}</span>
+        <div className="desktop-error-banner-actions">
+          <button type="button" className="desktop-secondary-action" onClick={() => setReloadNonce((n) => n + 1)}>
+            <RefreshCw size={13} />重试
+          </button>
+          <button type="button" className="desktop-secondary-action" onClick={() => setError("")} aria-label="关闭错误提示">
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+    )}
+    <nav className="teacher-record-navigation" aria-label="答卷浏览">
+      <a className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={15} />返回批改记录</a>
+      <span>{recordIndex >= 0 ? `第 ${recordIndex + 1} / ${recordOrder.length} 份` : "自动批改结果"}</span>
+      <div>
+        <button className="desktop-secondary-action" disabled={!previous} onClick={() => previous && pushRoute(`/history/${encodeURIComponent(previous.id)}?electron=1`)}><ChevronLeft size={15} />上一份</button>
+        <button className="desktop-secondary-action" disabled={!next} onClick={() => next && pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`)}>下一份<ChevronRight size={15} /></button>
+        {nextException && <button className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(`/history/${encodeURIComponent(nextException)}?electron=1`)}>下一份待复核</button>}
+      </div>
+    </nav>
+    <div className="teacher-record-context"><strong>{templateTitle}</strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
+    <div className="teacher-record-grid">
+      <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
+      <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && <AiDecisionProcessPanel key={record.id} row={{ record, templateId, templateTitle, rubric }} onUpdated={(updated) => { setRecord(updated.record); setRubric(updated.rubric); setRecordOrder((items) => items.map((item) => item.id === updated.record.id ? updated.record : item)); }} onJumpToBrowser={() => pushRoute("/jobs/current?electron=1")} />}</section>
+    </div>
+    <details className="teacher-technical-audit"><summary><FileText size={15} /><div><strong>完整报告与调用记录</strong><span>重新批改、逐点评分、模型调用与历史证据文件</span></div><ChevronDown size={15} /></summary>
     <section className="desktop-section desktop-record-audit">
       <ResultDetail
         result={record.result}
@@ -2865,33 +4675,31 @@ function RecordPage({ recordId }: { recordId?: string }) {
     {modelCalls ? <ModelCallHistory calls={modelCalls} /> : <section className="model-call-history"><div className="model-call-history-empty">正在读取本题模型原始调用...</div></section>}
     {record.artifacts && <GradingArtifactList resultId={record.result.id} artifacts={record.artifacts} onPreview={(artifact) => setArtifactPreview(artifact)} />}
     {artifactPreview && <GradingArtifactPreview artifact={artifactPreview} onClose={() => setArtifactPreview(null)} />}
+
+    </details>
   </div>;
 }
 
-function LogsPage() {
+function useRealtimeSystemLogs() {
   const [snapshot, setSnapshot] = useState<SystemLogSnapshot | null>(null);
-  const [query, setQuery] = useState("");
-  const [mode, setMode] = useState<"concise" | "detailed">(() => {
-    try {
-      return (localStorage.getItem("hengzhun.logViewMode") as "concise" | "detailed") || "concise";
-    } catch {
-      return "concise";
-    }
-  });
+  const [liveModelStreams, setLiveModelStreams] = useState<LiveModelStreamTelemetry[]>([]);
+  const [liveStreamConnected, setLiveStreamConnected] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [stopError, setStopError] = useState("");
   const [loadError, setLoadError] = useState("");
   const reloadSequence = useRef(0);
+  const pipelineEntriesRef = useRef<SystemLogEntry[]>([]);
+  const pipelineIndexRef = useRef(0);
 
-  const toggleMode = (next: "concise" | "detailed") => {
-    setMode(next);
-    try {
-      localStorage.setItem("hengzhun.logViewMode", next);
-    } catch {
-      // ignore
-    }
-  };
+  const mergeEntries = useCallback((serverEntries: SystemLogEntry[], pipelineEntries: SystemLogEntry[]) => {
+    const byId = new Map<string, SystemLogEntry>();
+    for (const entry of serverEntries) byId.set(entry.id, entry);
+    for (const entry of pipelineEntries) byId.set(entry.id, entry);
+    return [...byId.values()]
+      .sort((left, right) => left.timestamp.localeCompare(right.timestamp))
+      .slice(-500);
+  }, []);
 
   const reload = useCallback(() => {
     const sequence = reloadSequence.current + 1;
@@ -2901,20 +4709,134 @@ function LogsPage() {
       api<SystemLogSnapshot>("/api/logs?limit=400"),
       host?.getPipelineEvents().catch(() => [] as PipelineEvent[]) ?? Promise.resolve([] as PipelineEvent[])
     ]).then(([next, pipelineEvents]) => {
+      if (sequence !== reloadSequence.current) return;
       const pipelineEntries = pipelineEvents.map(pipelineEventLogEntry);
+      pipelineEntriesRef.current = pipelineEntries;
+      pipelineIndexRef.current = pipelineEntries.length;
       setSnapshot({
         ...next,
-        entries: [...next.entries, ...pipelineEntries]
-          .sort((left, right) => left.timestamp.localeCompare(right.timestamp))
-          .slice(-500)
+        entries: mergeEntries(next.entries, pipelineEntries)
       });
-      if (sequence === reloadSequence.current) setLoadError("");
+      setLoadError("");
     }).catch((error) => {
       if (sequence === reloadSequence.current) setLoadError(error instanceof Error ? error.message : "日志读取失败");
     });
-  }, []);
-  useEffect(() => { reload(); if (!autoRefresh) return; const timer = window.setInterval(reload, 2000); return () => window.clearInterval(timer); }, [autoRefresh, reload]);
-  const forceStop = async (operationId: string, label: string, scope: SystemLogEntry["scope"]) => {
+  }, [mergeEntries]);
+
+  useEffect(() => {
+    const host = getHost();
+    if (!host?.onPipelineEvent) return;
+    return host.onPipelineEvent((event) => {
+      const entry = pipelineEventLogEntry(event, pipelineIndexRef.current);
+      pipelineIndexRef.current += 1;
+      pipelineEntriesRef.current = [...pipelineEntriesRef.current, entry].slice(-200);
+      setSnapshot((prev) => {
+        if (!prev) {
+          return {
+            activeOperations: [],
+            entries: [entry],
+            serverTime: new Date().toISOString()
+          };
+        }
+        return {
+          ...prev,
+          entries: mergeEntries(prev.entries, [entry])
+        };
+      });
+    });
+  }, [mergeEntries]);
+
+  useEffect(() => {
+    reload();
+    if (!autoRefresh) {
+      setLiveStreamConnected(false);
+      return;
+    }
+
+    let disposed = false;
+    let unsubscribeSse: (() => void) | null = null;
+    let reconnectTimer: number | null = null;
+    let fallbackPollTimer: number | null = null;
+
+    const startFallbackPoll = () => {
+      if (fallbackPollTimer !== null) return;
+      fallbackPollTimer = window.setInterval(reload, 2500);
+    };
+
+    const stopFallbackPoll = () => {
+      if (fallbackPollTimer !== null) {
+        window.clearInterval(fallbackPollTimer);
+        fallbackPollTimer = null;
+      }
+    };
+
+    const connectSse = () => {
+      if (disposed) return;
+      unsubscribeSse?.();
+      unsubscribeSse = subscribeAuthorizedSse<SystemLogStreamEvent>("/api/logs/stream?limit=400", {
+        onOpen: () => {
+          if (disposed) return;
+          setLiveStreamConnected(true);
+          setLoadError("");
+          stopFallbackPoll();
+        },
+        onMessage: (event) => {
+          if (disposed) return;
+          if (event.kind === "snapshot") {
+            setSnapshot({
+              ...event.snapshot,
+              entries: mergeEntries(event.snapshot.entries, pipelineEntriesRef.current)
+            });
+            setLiveModelStreams(event.liveModelStreams);
+            return;
+          }
+          if (event.kind === "entry") {
+            setSnapshot((prev) => ({
+              activeOperations: event.activeOperations,
+              serverTime: event.serverTime,
+              entries: mergeEntries(prev ? [...prev.entries, event.entry] : [event.entry], [])
+            }));
+            return;
+          }
+          if (event.kind === "model_stream") {
+            const telemetry = event.telemetry;
+            setLiveModelStreams((prev) => {
+              const filtered = prev.filter((item) => item.callId !== telemetry.callId);
+              if (telemetry.phase === "completed" || telemetry.phase === "failed") {
+                return filtered;
+              }
+              return [telemetry, ...filtered];
+            });
+            return;
+          }
+          if (event.kind === "cleared") {
+            setSnapshot((prev) => ({
+              activeOperations: prev?.activeOperations ?? [],
+              entries: [...pipelineEntriesRef.current],
+              serverTime: event.serverTime
+            }));
+          }
+        },
+        onError: () => {
+          if (disposed) return;
+          setLiveStreamConnected(false);
+          startFallbackPoll();
+          reconnectTimer = window.setTimeout(connectSse, 3000);
+        }
+      });
+    };
+
+    connectSse();
+
+    return () => {
+      disposed = true;
+      unsubscribeSse?.();
+      stopFallbackPoll();
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+    };
+  }, [autoRefresh, reload, mergeEntries]);
+
+  const forceStop = useCallback(async (operationId: string, label: string, scope: SystemLogEntry["scope"]) => {
     if (!window.confirm(`确定强制停止“${label}”吗？\n\n当前模型请求会立即中断，当前答卷不会写分、提交或跳到下一份。`)) return;
     setStoppingId(operationId);
     setStopError("");
@@ -2927,46 +4849,104 @@ function LogsPage() {
     } finally {
       setStoppingId(null);
     }
+  }, [reload]);
+
+  return {
+    snapshot,
+    liveModelStreams,
+    liveStreamConnected,
+    autoRefresh,
+    toggleAutoRefresh: () => setAutoRefresh((v) => !v),
+    reload,
+    forceStop,
+    stoppingId,
+    loadError,
+    stopError
   };
-  const entries = useMemo(() => {
-    const raw = snapshot?.entries || [];
-    return raw
-      .filter((entry) => {
-        if (mode === "concise" && !isConciseLogEntry(entry)) return false;
-        if (!query.trim()) return true;
-        return `${entry.scope} ${entry.step} ${entry.message}`.toLowerCase().includes(query.toLowerCase());
-      })
-      .slice()
-      .reverse();
-  }, [query, snapshot, mode]);
-  return <div className="desktop-page-body desktop-logs-page">
-    <section className="desktop-log-toolbar">
-      <div className="desktop-log-mode-tabs" role="tablist">
-        <button
-          type="button"
-          className={mode === "concise" ? "active" : ""}
-          onClick={() => toggleMode("concise")}
-          title="简洁版（默认推荐）：只展示题目批改关键里程碑与报错，单题周期控制在4条以内"
-        >
-          简洁版（推荐）
-        </button>
-        <button
-          type="button"
-          className={mode === "detailed" ? "active" : ""}
-          onClick={() => toggleMode("detailed")}
-          title="详细版：展示微观阶段变换、探针与底层模型调用"
-        >
-          详细版
-        </button>
-      </div>
-      <label><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="筛选消息、步骤或范围" /></label>
-      <button className={autoRefresh ? "active" : ""} onClick={() => setAutoRefresh((value) => !value)}><RefreshCw className={autoRefresh ? "spin-slow" : ""} size={14} />自动刷新</button>
-      <button title="立即刷新" onClick={reload}><RefreshCw size={15} /></button>
-    </section>
-    {loadError && <div className="desktop-log-load-error"><AlertTriangle size={13} /><span>日志刷新失败：{loadError}</span><button type="button" onClick={reload}>重试</button></div>}
-    {stopError && <div className="desktop-log-stop-error"><AlertTriangle size={13} />{stopError}</div>}
-    <section className="desktop-log-layout"><aside><span>活动操作</span>{snapshot?.activeOperations.length ? snapshot.activeOperations.map((operation) => <div key={operation.id}><LoaderCircle className="spin" size={14} /><strong>{operation.label}</strong><small>{operation.step}</small>{operation.cancellable && <button className="desktop-force-stop" title="强制停止任务" disabled={stoppingId !== null} onClick={() => void forceStop(operation.id, operation.label, operation.scope)}>{stoppingId === operation.id ? <LoaderCircle className="spin" size={12} /> : <Square size={11} />}<span>{stoppingId === operation.id ? "正在停止" : "强制停止"}</span></button>}</div>) : <p>当前没有运行中的模型调用</p>}</aside><div className="desktop-log-stream">{entries.map((entry) => <LogEntry key={entry.id} entry={entry} />)}{!entries.length && <div className="desktop-empty-state"><TerminalSquare size={22} /><strong>暂无匹配日志</strong><span>运行任务后，模型调用和流水线步骤会显示在这里。</span></div>}</div></section>
-  </div>;
+}
+
+function LogsPage({ browser }: { browser?: EmbeddedBrowserState }) {
+  const logs = useRealtimeSystemLogs();
+  const [mode, setMode] = useState<"concise" | "detailed" | "ambient">(() => {
+    try {
+      const pendingTrace = sessionStorage.getItem("hengzhun.inspectTraceId");
+      if (pendingTrace) return "detailed";
+      const saved = localStorage.getItem("hengzhun.logViewMode");
+      if (saved === "concise" || saved === "detailed") return saved;
+      return "concise";
+    } catch {
+      return "concise";
+    }
+  });
+
+  const toggleMode = (next: "concise" | "detailed" | "ambient") => {
+    if (next === "ambient") {
+      pushRoute("/ambient?electron=1");
+      return;
+    }
+    setMode(next);
+    try {
+      localStorage.setItem("hengzhun.logViewMode", next);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <LogsObservatory
+      snapshot={logs.snapshot}
+      mode={mode}
+      onModeChange={toggleMode}
+      autoRefresh={logs.autoRefresh}
+      onToggleAutoRefresh={logs.toggleAutoRefresh}
+      onReload={logs.reload}
+      onForceStop={(operationId, label, scope) => void logs.forceStop(operationId, label, scope)}
+      stoppingId={logs.stoppingId}
+      loadError={logs.loadError}
+      stopError={logs.stopError}
+      browserConnected={Boolean(browser?.url && !browser?.crashed)}
+      browserUrl={browser?.url}
+      pluginStatus={browser?.plugin}
+      liveModelStreams={logs.liveModelStreams}
+      liveStreamConnected={logs.liveStreamConnected}
+      onOpenAmbientFullscreen={() => pushRoute("/ambient?electron=1")}
+    />
+  );
+}
+
+function AmbientWorkshopPage({ browser }: { browser?: EmbeddedBrowserState }) {
+  const logs = useRealtimeSystemLogs();
+  const model = useMemo(() => buildLogsObservatoryModel(logs.snapshot), [logs.snapshot]);
+  const activeOps = logs.snapshot?.activeOperations ?? [];
+
+  const handleInspectTrace = useCallback((operationId: string) => {
+    try {
+      sessionStorage.setItem("hengzhun.inspectTraceId", operationId);
+    } catch {
+      // ignore
+    }
+    pushRoute("/logs?electron=1");
+  }, []);
+
+  return (
+    <AmbientMonitorView
+      traces={model.traces}
+      foldedStream={model.foldedStream}
+      metrics={model.metrics}
+      activeOperations={activeOps}
+      liveModelStreams={logs.liveModelStreams}
+      pluginStatus={browser?.plugin}
+      browserConnected={Boolean(browser?.url && !browser?.crashed)}
+      liveStreamConnected={logs.liveStreamConnected}
+      autoRefresh={logs.autoRefresh}
+      onToggleAutoRefresh={logs.toggleAutoRefresh}
+      onReload={logs.reload}
+      fullViewport
+      stoppingId={logs.stoppingId}
+      onForceStop={(operationId, label, scope) => void logs.forceStop(operationId, label, scope)}
+      onInspectTrace={handleInspectTrace}
+    />
+  );
 }
 
 function pipelineEventLogEntry(event: PipelineEvent, index: number): SystemLogEntry {
@@ -2985,123 +4965,375 @@ function pipelineEventLogEntry(event: PipelineEvent, index: number): SystemLogEn
   };
 }
 
-function LogEntry({ entry }: { entry: SystemLogEntry }) {
-  const [open, setOpen] = useState(false);
-  const modelCall = entry.scope === "model" && entry.details?.kind === "model_call";
-  return <article className={`desktop-log-entry ${entry.level}`}><button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span>{formatTime(entry.timestamp)}</span><i>{logScopeLabel(entry.scope)}</i><strong>{entry.message}</strong><em>{logStatusLabel(entry.status)}</em><ChevronDown className={open ? "open" : ""} size={15} /></button>{open && (modelCall ? <div className="desktop-model-call-detail"><ModelCallDetails details={entry.details as unknown as ModelCallLogDetails} compact /></div> : <LogDetailsSummary details={entry.details} />)}</article>;
-}
-
-type ModelConfigUpdater = <K extends keyof ModelConfigInput>(key: K, value: ModelConfigInput[K]) => void;
-
-function CurrentGradingFlow({ workflow, stagedLayoutEngine }: { workflow?: ModelConfigInput["largeQuestionWorkflow"]; stagedLayoutEngine?: ModelConfigInput["stagedLayoutEngine"] }) {
-  const isAgent = workflow === "responses_agent";
-  const isModelNative = stagedLayoutEngine === "model_native";
-  return <div className={`desktop-grading-flow-card ${isAgent ? "responses-agent-flow" : "stable-staged-flow"}`}>
-    <div className="desktop-grading-flow-heading">
-      <div><span>当前应用批改流程</span><strong>纯多模态原生视觉批改（全链路免外部 OCR · 免 Agent）</strong></div>
-      <span className="desktop-status-label locked"><Activity size={12} />原生视觉链路</span>
-    </div>
-    <small className="desktop-grading-flow-caption">大题使用视觉大模型原生版面分析与作答区域定位，首轮核验后按需提取局部高清切图复核；小题使用整卷全景初检结合靶向高清切片进行双路核验，全链路彻底免除 PaddleOCR 与 Agent 依赖，总分由后端权威重算。</small>
-    <div className="desktop-grading-flow">
-      <div className="desktop-grading-flow-standards"><BookOpenCheck size={14} /><div><span>评分标准</span><strong>结构化 / 完善 → 锁定当前版本</strong></div></div>
-      <div className="desktop-grading-flow-connector"><ChevronDown size={13} /></div>
-      {isAgent ? <div className="desktop-grading-flow-node"><ImageDown size={14} /><div><span>按题型准备输入</span><strong>大题：灰度增强 → WebP q90</strong><small>全链路完全禁用 PaddleOCR；小题走原生分空高清大图切片</small></div></div> : (isModelNative ? <div className="desktop-grading-flow-node"><ImageDown size={14} /><div><span>答卷输入与定位</span><strong>大题/小题：模型原生视觉定位 · 免 PaddleOCR</strong><small>视觉大模型定位作答区域与 bbox；大题提取答案切图，小题分空独立切片</small></div></div> : <div className="desktop-grading-flow-node"><ImageDown size={14} /><div><span>共同前置</span><strong>答卷图像预处理 → 整页视觉分析与定位</strong><small>保留原图与高清切片，小题直接分空裁切进入双路核验</small></div></div>)}
-      <div className="desktop-grading-flow-connector labeled"><span>按题型分流</span><ChevronDown size={13} /></div>
-      <div className="desktop-grading-flow-branches">
-        <article className={`desktop-grading-flow-branch large ${isAgent ? "agent" : ""}`}>
-          <header><span>大题</span><strong>{isAgent ? "整页视觉 → 自主局部工具" : (isModelNative ? "模型原生分块 → 教师首轮答案判定与切图" : "教师模型首轮判定与逐小问切图")}</strong></header>
-          <p>{isAgent ? "无 OCR 的视觉转录和最终答案判定" : "首轮转录、作答存在性归一化并提取小问答案切图；全对直接快速满分提交"}</p>
-          <div><b>{isAgent ? "之后" : "按需"}</b><span>{isAgent ? "可选独立审验（全新上下文）" : "含手写过程或真实错误的小问并行进入小分审验与复核；纯空白无作答小问跳过审验"}</span></div>
-        </article>
-        <article className="desktop-grading-flow-branch small">
-          <header><span>小题</span><strong>整卷初检定位 · 满分/空卷极速放行</strong></header>
-          <p>全景初检结合本地硬规则防御，全对/空卷秒级直接放行；争议/错误小空靶向高清切片进入盲审/挑刺/终审</p>
-          <div><b>结构化门禁</b><span>结构化风险点（标“无”不复核）· 初审与挑刺冲突时终审仲裁 · 本地权威重算</span></div>
-        </article>
-      </div>
-      <div className="desktop-grading-flow-connector"><ChevronDown size={13} /></div>
-      <div className="desktop-grading-flow-node final"><ShieldCheck size={14} /><div><span>后端计分与提交</span><strong>重算总分 → 标记复核 → 写分、提交、回读</strong><small>模型不能改分或提交；复核标记不替代分数权威，提交状态不明时停止翻页</small></div></div>
-    </div>
-  </div>;
-}
-
-function ReviewServiceSettings({ form, current, update }: { form: ModelConfigInput; current: PublicModelConfig | null; update: ModelConfigUpdater }) {
-  return <details className="desktop-model-settings-details desktop-model-review-settings-details">
-    <summary><div><strong>独立审验 API</strong><span>{current?.hasReviewApiKey ? "已配置独立密钥 · 仅在复核步骤触发" : "未配置独立密钥 · 复核失败时保留人工复核"}</span></div><span className="desktop-model-review-settings-label">低频设置<ChevronDown size={14} /></span></summary>
-    <div className="desktop-model-settings-content desktop-model-review-settings-content">
-      <div className="desktop-form-grid"><label><span>默认审验模型</span><input value={form.reviewModel || ""} onChange={(event) => update("reviewModel", event.target.value)} placeholder="留空则保留人工复核标记" /></label><label className="wide"><span>API Base URL</span><input value={form.reviewBaseUrl || ""} onChange={(event) => update("reviewBaseUrl", event.target.value)} placeholder="留空则复用教师 API Base URL" /></label><label className="wide"><span>API Key</span><div className="desktop-input-with-icon"><ShieldCheck size={14} /><input type="password" value={form.reviewApiKey || ""} onChange={(event) => update("reviewApiKey", event.target.value)} placeholder={current?.hasReviewApiKey ? `保留现有审验密钥 ${current.reviewApiKeyMasked}` : "输入独立审验服务密钥"} /></div></label></div>
-      <small className="desktop-model-service-note">审验 API 只用于大题局部视觉复核和评分点审验，不会复用教师 API Key。</small>
-    </div>
-  </details>;
+function CurrentGradingFlow({
+  workflow,
+  stagedLayoutEngine,
+  gradingWorkflowVersion,
+  nextgenBlindPerceptionEnabled
+}: {
+  workflow?: ModelConfigInput["largeQuestionWorkflow"];
+  stagedLayoutEngine?: ModelConfigInput["stagedLayoutEngine"];
+  gradingWorkflowVersion?: ModelConfigInput["gradingWorkflowVersion"];
+  nextgenBlindPerceptionEnabled?: ModelConfigInput["nextgenBlindPerceptionEnabled"];
+}) {
+  return (
+    <GradingFlowDemo
+      workflow={workflow}
+      stagedLayoutEngine={stagedLayoutEngine}
+      gradingWorkflowVersion={gradingWorkflowVersion}
+      nextgenBlindPerceptionEnabled={nextgenBlindPerceptionEnabled}
+    />
+  );
 }
 
 function ModelsPage() {
   const [form, setForm] = useState<ModelConfigInput>(defaultModelConfig);
   const [current, setCurrent] = useState<PublicModelConfig | null>(null);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState<"text" | "vision" | "review" | "agent" | null>(null);
-  const [message, setMessage] = useState("");
-  const [testResult, setTestResult] = useState<{ type: "ok" | "error"; text: string } | null>(null);
-  useEffect(() => { void api<PublicModelConfig | null>("/api/model-config").then((value) => { setCurrent(value); if (value) setForm({ ...value, apiKey: "", reviewApiKey: "", responsesAgent: value.responsesAgent ? normalizeResponsesAgentFormConfig(value.responsesAgent) : undefined }); }); }, []);
-  const update = <K extends keyof ModelConfigInput>(key: K, value: ModelConfigInput[K]) => setForm((previous) => ({ ...previous, [key]: value }));
-  const applyCurrentConfig = async () => {
-    const saved = await api<PublicModelConfig>("/api/model-config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, supportsJsonSchema: true, supportsJsonObject: false }) });
-    setCurrent(saved);
-    setForm((value) => ({ ...value, apiKey: "", reviewApiKey: "", responsesAgent: value.responsesAgent ? { ...value.responsesAgent, apiKey: "", verifierApiKey: "" } : undefined }));
-  };
-  const save = async () => {
-    setSaving(true); setMessage(""); setTestResult(null);
-    try {
-      await applyCurrentConfig();
-      setMessage("配置已应用到全局模型调用");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "配置保存失败"); }
-    finally { setSaving(false); }
-  };
-  const test = async (mode: "text" | "vision" | "review" | "agent") => {
-    setTesting(mode); setMessage(""); setTestResult(null);
-    let applied = false;
-    try {
-      await applyCurrentConfig();
-      applied = true;
-      const result = await api<ModelConnectionTestResult>("/api/model-config/test", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode })
+  const [dirty, setDirty] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<AutoSaveStatus>("idle");
+  const [autoSaveMessage, setAutoSaveMessage] = useState("");
+  const [lastSavedSeq, setLastSavedSeq] = useState(0);
+  const [savedPlainKeys, setSavedPlainKeys] = useState<{ primary?: string; endpoints: Record<string, string> }>({
+    endpoints: {}
+  });
+
+  const loadedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const latestFormRef = useRef<ModelConfigInput>(defaultModelConfig);
+  const dirtyRef = useRef(false);
+  const editVersionRef = useRef(0);
+  const inFlightRef = useRef<Promise<PublicModelConfig | null> | null>(null);
+  const queuedRef = useRef(false);
+  const pendingOverrideFormRef = useRef<ModelConfigInput | undefined>(undefined);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const activeKeyFieldRef = useRef<string | null>(null);
+  const savedPlainKeysRef = useRef<{ primary?: string; endpoints: Record<string, string> }>({ endpoints: {} });
+  const lastSaveErrorRef = useRef("");
+
+  const syncFromSaved = useCallback((value: PublicModelConfig | null) => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    queuedRef.current = false;
+    pendingOverrideFormRef.current = undefined;
+    setCurrent(value);
+    setDirty(false);
+    dirtyRef.current = false;
+    savedPlainKeysRef.current = { endpoints: {} };
+    setSavedPlainKeys({ endpoints: {} });
+    if (value) {
+      const hydrated: ModelConfigInput = {
+        ...value,
+        largeQuestionWorkflow: "staged",
+        stagedLayoutEngine: "model_native",
+        apiKey: "",
+        reviewApiKey: "",
+        customEndpoints: (value.customEndpoints ?? []).map((ep) => ({
+          id: ep.id,
+          name: ep.name,
+          baseUrl: ep.baseUrl,
+          defaultModel: ep.defaultModel ?? "",
+          apiKey: "",
+          apiKeyMasked: ep.apiKeyMasked,
+          hasApiKey: ep.hasApiKey
+        })),
+        responsesAgent: value.responsesAgent ? normalizeResponsesAgentFormConfig(value.responsesAgent) : undefined
+      };
+      latestFormRef.current = hydrated;
+      setForm(hydrated);
+      setAutoSaveStatus("saved");
+      setAutoSaveMessage("");
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api<PublicModelConfig | null>("/api/model-config")
+      .then((value) => {
+        if (!active) return;
+        loadedRef.current = true;
+        syncFromSaved(value);
+      })
+      .catch(() => {
+        if (active) loadedRef.current = true;
       });
-      const duration = result.durationMs === undefined ? "" : `，${result.durationMs} ms`;
-      setTestResult({ type: result.ok ? "ok" : "error", text: `${result.model || "模型"}：${result.message}${duration}` });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "连接失败";
-      setTestResult({ type: "error", text: applied ? `配置已全局应用，但连接测试失败：${reason}` : `配置保存失败：${reason}` });
-    } finally { setTesting(null); }
-  };
-  const canTest = Boolean(form.baseUrl.trim() && form.visionModel.trim() && form.textModel.trim() && (form.apiKey?.trim() || current?.hasApiKey));
-  const canTestReview = Boolean(form.reviewModel?.trim() && (form.reviewApiKey?.trim() || current?.hasReviewApiKey));
-  const teacherDefaultReasoning = form.teacherReasoningEffort ?? DEFAULT_TEACHER_REASONING_EFFORT;
-  const reviewDefaultReasoning = form.reviewReasoningEffort ?? DEFAULT_REVIEW_REASONING_EFFORT;
-  const reasoningSummary = (value: ModelConfigInput["teacherReasoningEffort"]) => value === "disabled" ? "不发送" : value || "未设置";
-  return <div className="desktop-page-body desktop-model-page">
-    <section className="desktop-section desktop-model-connection-section"><div className="desktop-section-heading"><div><span>服务连接与流程</span><h2>教师模型 API 与批改流程</h2><p className="desktop-section-description">教师模型名称是高频配置；右侧展示当前应用实际链路，审验服务在下方低频设置中调整。</p></div><span className={current?.enabled && current.hasApiKey ? "desktop-status-label locked" : "desktop-status-label warning"}>{current?.enabled && current.hasApiKey ? <Wifi size={13} /> : <WifiOff size={13} />}{current?.enabled && current.hasApiKey ? "教师 API 已配置" : "教师 API 待配置"}</span></div>
-      <div className="desktop-model-connection-grid">
-        <div className="desktop-model-service-panel desktop-model-teacher-service">
-          <div className="desktop-model-service-heading"><div><span>主服务</span><h3>教师模型 API</h3><p>用于评分标准、答案判定、作答还原和小题评分。</p></div><KeyRound size={16} /></div>
-          <div className="desktop-form-grid"><label><span>配置名称</span><input value={form.name} onChange={(event) => update("name", event.target.value)} /></label><label className="wide"><span>API Base URL</span><input value={form.baseUrl} onChange={(event) => update("baseUrl", event.target.value)} placeholder="https://api.example.com/v1" /></label><label className="wide"><span>API Key</span><div className="desktop-input-with-icon"><KeyRound size={14} /><input type="password" value={form.apiKey || ""} onChange={(event) => update("apiKey", event.target.value)} placeholder={current?.hasApiKey ? `保留现有密钥 ${current.apiKeyMasked}` : "输入教师服务密钥"} /></div></label><label><span>默认视觉模型</span><input value={form.visionModel} onChange={(event) => update("visionModel", event.target.value)} placeholder="用于视觉路由的默认模型" /></label><label><span>默认文本模型</span><input value={form.textModel} onChange={(event) => update("textModel", event.target.value)} placeholder="用于文字路由的默认模型" /></label></div>
-          <div className="desktop-model-inline-actions">
-            <div className="desktop-model-inline-buttons">
-              <button type="button" className="desktop-secondary-action" disabled={!canTest || saving || Boolean(testing)} onClick={() => void test("text")}>{testing === "text" ? <LoaderCircle className="spin" size={14} /> : <Code2 size={14} />}测试文本</button>
-              <button type="button" className="desktop-secondary-action" disabled={!canTest || saving || Boolean(testing)} onClick={() => void test("vision")}>{testing === "vision" ? <LoaderCircle className="spin" size={14} /> : <Wifi size={14} />}测试连接（多模态）</button>
-              <button type="button" className="desktop-save-button" disabled={saving || Boolean(testing)} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}保存并全局应用</button>
-            </div>
-            <small className="desktop-model-inline-hint">快捷保存或验证主服务连通性；测试前会自动应用当前填写的配置。</small>
-          </div>
-        </div>
-        <CurrentGradingFlow workflow={form.largeQuestionWorkflow} stagedLayoutEngine={form.stagedLayoutEngine} />
-      </div>
-    </section>
-    <ModelRoutingSettings form={form} update={update} variant="desktop" />
-    <section className="desktop-section desktop-model-strategy-section"><div className="desktop-section-heading"><div><span>低频策略</span><h2>全局兜底与运行参数</h2><p className="desktop-section-description">只有路由没有单独覆盖时，这里的默认值才会生效。</p></div></div><details className="desktop-model-settings-details"><summary><div><strong>展开全局兜底、运行限制和接口能力</strong><span>教师默认：{reasoningSummary(teacherDefaultReasoning)} · 审验默认：{reasoningSummary(reviewDefaultReasoning)} · 超时：{form.timeoutMs} ms · 并发：{form.maxConcurrency}</span></div><ChevronDown size={15} /></summary><div className="desktop-model-settings-content"><div className="desktop-model-parameter-groups"><div className="desktop-model-parameter-group"><div className="desktop-model-parameter-heading"><strong>未单独配置路由时的默认推理</strong><small>只作为教师 API / 审验 API 路由的兜底值。</small></div><div className="desktop-form-grid"><label><span>教师 API 路由默认推理强度</span><select value={form.teacherReasoningEffort ?? DEFAULT_TEACHER_REASONING_EFFORT} onChange={(event) => update("teacherReasoningEffort", event.target.value as ModelConfigInput["teacherReasoningEffort"])}><option value="disabled">不发送 reasoning_effort</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option><option value="ultra">ultra</option></select></label><label><span>审验 API 路由默认推理强度</span><select value={form.reviewReasoningEffort ?? DEFAULT_REVIEW_REASONING_EFFORT} onChange={(event) => update("reviewReasoningEffort", event.target.value as ModelConfigInput["reviewReasoningEffort"])}><option value="disabled">不发送 reasoning_effort</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option><option value="ultra">ultra</option></select></label><label><span>全局最大输出 Token</span><input type="number" min={256} max={65536} value={form.maxOutputTokens} onChange={(event) => update("maxOutputTokens", Number(event.target.value))} /></label></div></div><div className="desktop-model-parameter-group"><div className="desktop-model-parameter-heading"><strong>模型调用与复核限制</strong><small>路由级限制不能超过这里的全局上限。</small></div><div className="desktop-form-grid"><label><span>全局超时（毫秒）</span><input type="number" min={1000} max={300000} value={form.timeoutMs} onChange={(event) => update("timeoutMs", Number(event.target.value))} /></label><label><span>全局失败重试</span><input type="number" min={0} max={5} value={form.maxRetries} onChange={(event) => update("maxRetries", Number(event.target.value))} /></label><label><span>模型调用最大并发</span><input type="number" min={1} max={20} value={form.maxConcurrency} onChange={(event) => update("maxConcurrency", Number(event.target.value))} /></label><label><span>人工复核分值阈值</span><input type="number" step={0.5} min={0.5} value={form.unreadableReviewThreshold} onChange={(event) => update("unreadableReviewThreshold", Number(event.target.value))} /></label></div></div></div><div className="desktop-model-capabilities"><div className="desktop-model-parameter-heading"><strong>接口能力</strong><small>JSON 输出格式为系统固定约束。</small></div><div className="desktop-toggle-row"><label><input type="checkbox" checked={true} disabled /><span>JSON Schema（强制）</span></label><label><input type="checkbox" checked={false} disabled /><span>JSON Object（已禁用）</span></label><label><input type="checkbox" checked={form.supportsBase64Images} onChange={(event) => update("supportsBase64Images", event.target.checked)} /><span>Base64 图像</span></label><label><input type="checkbox" checked={form.enabled} onChange={(event) => update("enabled", event.target.checked)} /><span>启用此配置</span></label></div></div></div></details></section>
-    <ReviewServiceSettings form={form} current={current} update={update} />
-    {testResult && <div className={`desktop-model-test-result ${testResult.type}`} role="status">{testResult.type === "ok" ? <Check size={15} /> : <AlertTriangle size={15} />}<span>{testResult.text}</span></div>}
-    <div className="desktop-form-actions desktop-model-actions desktop-model-action-bar"><div className="desktop-model-test-copy"><strong>连接测试</strong><span>测试前请先保存配置；可分别测试基础文本调用、多模态视觉连接与独立审验服务。</span></div><button className="desktop-secondary-action" disabled={!canTest || saving || Boolean(testing)} onClick={() => void test("text")}>{testing === "text" ? <LoaderCircle className="spin" size={14} /> : <Code2 size={14} />}测试文本</button><button className="desktop-secondary-action" disabled={!canTest || saving || Boolean(testing)} onClick={() => void test("vision")}>{testing === "vision" ? <LoaderCircle className="spin" size={14} /> : <Wifi size={14} />}测试连接（多模态）</button><button className="desktop-secondary-action" disabled={!canTestReview || saving || Boolean(testing)} onClick={() => void test("review")}>{testing === "review" ? <LoaderCircle className="spin" size={14} /> : <ShieldCheck size={14} />}测试审验模型</button><button className="desktop-save-button" disabled={saving || Boolean(testing)} onClick={() => void save()}>{saving ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}保存并全局应用</button>{message && <span className="desktop-model-action-message">{message}</span>}</div>
-  </div>;
+    return () => {
+      active = false;
+    };
+  }, [syncFromSaved]);
+
+  const executeAutoSave = useCallback(async (overrideForm?: ModelConfigInput): Promise<PublicModelConfig | null> => {
+    if (!loadedRef.current && !overrideForm) return null;
+    if (overrideForm) {
+      pendingOverrideFormRef.current = overrideForm;
+    }
+    if (inFlightRef.current) {
+      queuedRef.current = true;
+      const result = await inFlightRef.current;
+      if (pendingOverrideFormRef.current || (dirtyRef.current && mountedRef.current && !inFlightRef.current)) {
+        return executeAutoSave();
+      }
+      return result;
+    }
+
+    const run = (async (): Promise<PublicModelConfig | null> => {
+      let lastSaved: PublicModelConfig | null = null;
+      if (mountedRef.current) {
+        setSaving(true);
+      }
+      try {
+        while (true) {
+          queuedRef.current = false;
+          const nextOverride = pendingOverrideFormRef.current;
+          pendingOverrideFormRef.current = undefined;
+          const snapshot = nextOverride ?? latestFormRef.current;
+          const versionAtSend = editVersionRef.current;
+          const prepared = prepareModelConfigSavePayload(snapshot);
+          if (!prepared.ok) {
+            lastSaveErrorRef.current = prepared.reason;
+            if (mountedRef.current) {
+              setAutoSaveStatus("pending");
+              setAutoSaveMessage(prepared.reason);
+            }
+            return null;
+          }
+
+          const sentPrimaryKey = snapshot.apiKey?.trim() || undefined;
+          const sentEndpointKeys: Record<string, string> = {};
+          for (const ep of prepared.payload.customEndpoints ?? []) {
+            const k = ep.apiKey?.trim();
+            if (k) sentEndpointKeys[ep.id] = k;
+          }
+
+          if (mountedRef.current) {
+            setAutoSaveStatus("saving");
+            setAutoSaveMessage("");
+          }
+
+          try {
+            const saved = await api<PublicModelConfig>("/api/model-config", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(prepared.payload)
+            });
+            lastSaved = saved;
+
+            const nextPlainKeys = {
+              primary: sentPrimaryKey ?? savedPlainKeysRef.current.primary,
+              endpoints: { ...savedPlainKeysRef.current.endpoints, ...sentEndpointKeys }
+            };
+            savedPlainKeysRef.current = nextPlainKeys;
+
+            const savedEndpointsById = new Map((saved.customEndpoints ?? []).map((ep) => [ep.id, ep] as const));
+            const activeKeyField = activeKeyFieldRef.current;
+            const mergeSavedMetadata = (prev: ModelConfigInput): ModelConfigInput => {
+              const shouldClearPrimary = activeKeyField !== "primary" && (prev.apiKey?.trim() || undefined) === sentPrimaryKey;
+              return {
+                ...prev,
+                ...(shouldClearPrimary ? { apiKey: "" } : {}),
+                customEndpoints: (prev.customEndpoints ?? []).map((ep) => {
+                  const savedEp = savedEndpointsById.get(ep.id);
+                  const sentKey = sentEndpointKeys[ep.id];
+                  const shouldClearEpKey = activeKeyField !== ep.id && sentKey !== undefined && (ep.apiKey?.trim() || undefined) === sentKey;
+                  return {
+                    ...ep,
+                    ...(shouldClearEpKey ? { apiKey: "" } : {}),
+                    ...(savedEp ? { apiKeyMasked: savedEp.apiKeyMasked, hasApiKey: savedEp.hasApiKey } : {})
+                  };
+                })
+              };
+            };
+
+            const merged = mergeSavedMetadata(latestFormRef.current);
+            latestFormRef.current = merged;
+
+            if (editVersionRef.current === versionAtSend) {
+              dirtyRef.current = false;
+              lastSaveErrorRef.current = "";
+            }
+
+            if (mountedRef.current) {
+              setCurrent(saved);
+              setSavedPlainKeys(nextPlainKeys);
+              setForm(mergeSavedMetadata);
+              if (editVersionRef.current === versionAtSend) {
+                setDirty(false);
+                setAutoSaveStatus("saved");
+                setAutoSaveMessage("");
+              }
+              setLastSavedSeq((seq) => seq + 1);
+            }
+          } catch (reason) {
+            const msg = reason instanceof Error ? reason.message : "自动保存失败";
+            lastSaveErrorRef.current = msg;
+            if (mountedRef.current) {
+              setAutoSaveStatus("error");
+              setAutoSaveMessage(msg);
+            }
+            return null;
+          }
+
+          const hasMore = Boolean(pendingOverrideFormRef.current) || queuedRef.current || editVersionRef.current !== versionAtSend;
+          if (!hasMore || !mountedRef.current) {
+            break;
+          }
+        }
+        return lastSaved;
+      } finally {
+        inFlightRef.current = null;
+        if (mountedRef.current) {
+          setSaving(false);
+        }
+      }
+    })();
+
+    inFlightRef.current = run;
+    return run;
+  }, []);
+
+  const scheduleAutoSave = useCallback((delayMs: number) => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (mountedRef.current) {
+        void executeAutoSave();
+      }
+    }, delayMs);
+  }, [executeAutoSave]);
+
+  const flushAutoSave = useCallback(async (): Promise<PublicModelConfig | null> => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (!dirtyRef.current && !inFlightRef.current) {
+      return current;
+    }
+    return executeAutoSave();
+  }, [current, executeAutoSave]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      const flushLatestOnUnmount = () => {
+        if (!dirtyRef.current || !loadedRef.current) return;
+        const prepared = prepareModelConfigSavePayload(latestFormRef.current);
+        if (!prepared.ok) return;
+        dirtyRef.current = false;
+        void api<PublicModelConfig>("/api/model-config", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(prepared.payload)
+        }).catch(() => undefined);
+      };
+      if (inFlightRef.current) {
+        void inFlightRef.current.finally(flushLatestOnUnmount);
+      } else {
+        flushLatestOnUnmount();
+      }
+    };
+  }, []);
+
+  const update = useCallback(<K extends keyof ModelConfigInput>(
+    key: K,
+    value: ModelConfigInput[K],
+    options?: { immediate?: boolean }
+  ) => {
+    const next = { ...latestFormRef.current, [key]: value };
+    latestFormRef.current = next;
+    editVersionRef.current += 1;
+    dirtyRef.current = true;
+    setDirty(true);
+    setForm((previous) => ({ ...previous, [key]: value }));
+    if (options?.immediate) {
+      scheduleAutoSave(0);
+    } else {
+      setAutoSaveStatus((prev) => (prev === "pending" || prev === "error" ? "idle" : prev));
+      setAutoSaveMessage("");
+      scheduleAutoSave(800);
+    }
+  }, [scheduleAutoSave]);
+
+  const handleKeyFieldFocus = useCallback((keyId: string) => {
+    activeKeyFieldRef.current = keyId;
+  }, []);
+
+  const handleKeyFieldBlur = useCallback((keyId: string) => {
+    if (activeKeyFieldRef.current === keyId) {
+      activeKeyFieldRef.current = null;
+    }
+    if (dirtyRef.current) {
+      void flushAutoSave();
+      return;
+    }
+    if (keyId === "primary") {
+      const currentKey = latestFormRef.current.apiKey?.trim();
+      if (currentKey && currentKey === savedPlainKeysRef.current.primary) {
+        const cleared = { ...latestFormRef.current, apiKey: "" };
+        latestFormRef.current = cleared;
+        setForm((prev) => ({ ...prev, apiKey: "" }));
+      }
+      return;
+    }
+    const ep = (latestFormRef.current.customEndpoints ?? []).find((item) => item.id === keyId);
+    const savedKey = savedPlainKeysRef.current.endpoints[keyId];
+    if (ep?.apiKey?.trim() && savedKey && ep.apiKey.trim() === savedKey) {
+      const nextEndpoints = (latestFormRef.current.customEndpoints ?? []).map((item) =>
+        item.id === keyId ? { ...item, apiKey: "" } : item
+      );
+      latestFormRef.current = { ...latestFormRef.current, customEndpoints: nextEndpoints };
+      setForm((prev) => ({
+        ...prev,
+        customEndpoints: (prev.customEndpoints ?? []).map((item) =>
+          item.id === keyId ? { ...item, apiKey: "" } : item
+        )
+      }));
+    }
+  }, [flushAutoSave]);
+
+  const saveConfig = useCallback(async (overrideForm?: ModelConfigInput): Promise<PublicModelConfig> => {
+    const saved = await executeAutoSave(overrideForm);
+    if (!saved) {
+      throw new Error(lastSaveErrorRef.current || "模型配置校验未通过或保存失败");
+    }
+    return saved;
+  }, [executeAutoSave]);
+
+  return (
+    <ModelCredentialsHub
+      form={form}
+      current={current}
+      dirty={dirty}
+      saving={saving}
+      autoSaveStatus={autoSaveStatus}
+      autoSaveMessage={autoSaveMessage}
+      lastSavedSeq={lastSavedSeq}
+      savedPlainKeys={savedPlainKeys}
+      update={update}
+      onFlushSave={flushAutoSave}
+      onKeyFieldFocus={handleKeyFieldFocus}
+      onKeyFieldBlur={handleKeyFieldBlur}
+      onSaveConfig={saveConfig}
+      onConfigReplaced={syncFromSaved}
+      renderFlowDiagram={() => (
+        <CurrentGradingFlow
+          workflow={form.largeQuestionWorkflow}
+          stagedLayoutEngine={form.stagedLayoutEngine}
+          gradingWorkflowVersion={form.gradingWorkflowVersion}
+          nextgenBlindPerceptionEnabled={form.nextgenBlindPerceptionEnabled}
+        />
+      )}
+    />
+  );
 }
 
 function BrowserDebugPage({ browser }: { browser: EmbeddedBrowserState }) {
@@ -3210,7 +5442,25 @@ function PluginsDebugPage({ browser }: { browser: EmbeddedBrowserState }) {
   const skipSelector = specialized ? "不支持（批完当前份前无法进入下一份）" : "未批完可翻页即支持";
   const nextLabel = isRuiya ? "提交后续接（实验）" : "下一份按钮";
   const [pending, setPending] = useState(false);
-  const preflight = async () => { setPending(true); try { await getHost()?.controlPipeline("preflight"); } finally { window.setTimeout(() => setPending(false), 300); } };
+  const pendingTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+  }, []);
+  const preflight = async () => {
+    setPending(true);
+    try {
+      await getHost()?.controlPipeline("preflight");
+    } finally {
+      if (pendingTimerRef.current !== null) window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = window.setTimeout(() => {
+        pendingTimerRef.current = null;
+        setPending(false);
+      }, 300);
+    }
+  };
   const allRegistryAdapters = [...OFFICIAL_SOURCE_ADAPTERS, ...EXPERIMENTAL_AND_TEST_ADAPTERS, ...PLANNED_FUTURE_SOURCES];
   return <div className="desktop-page-body desktop-plugin-debug">
     <section className="desktop-section"><div className="desktop-section-heading"><div><span>当前适配器</span><h2>{browser.plugin.adapterName}（{descriptor.badgeLabel}）</h2></div><span className={browser.plugin.connected ? "desktop-status-label locked" : "desktop-status-label warning"}>{browser.plugin.connected ? <Plug size={13} /> : <Unplug size={13} />}{phaseLabel(browser.plugin.phase)}</span></div><div className="desktop-plugin-meta"><div><span>ID</span><strong>{browser.plugin.adapterId}</strong></div><div><span>版本</span><strong>{browser.plugin.adapterVersion}</strong></div><div><span>页面线索</span><strong title="非学生 ID，仅用于判断阅卷页面是否切换">{browser.plugin.pageKey || "未识别"}</strong></div><div><span>更新时间</span><strong>{formatTime(browser.plugin.updatedAt)}</strong></div></div><div className="desktop-form-actions"><button className="desktop-save-button" disabled={pending} onClick={() => void preflight()}>{pending ? <LoaderCircle className="spin" size={15} /> : <ListChecks size={15} />}重新执行页面检查</button><button className="desktop-secondary-action" onClick={() => void getHost()?.runBrowserAction("reload_plugin")}><RotateCcw size={14} />重载插件</button></div></section>
@@ -3224,34 +5474,102 @@ function Capability({ label, value, selector }: { label: string; value: boolean;
 }
 
 function SettingsPage({ preferences, onPreferencesChange }: { preferences: DesktopPreferences; onPreferencesChange: (patch: Partial<DesktopPreferences>) => void }) {
-  const [settingsTab, setSettingsTab] = useState<"all" | "workspace" | "appearance" | "notifications">("all");
+  const [settingsTab, setSettingsTab] = useState<"workspace" | "appearance" | "notifications">("workspace");
   const [startUrl, setStartUrl] = useState(() => readStartUrl(localStorage));
-  const [saved, setSaved] = useState(false);
+  const [urlSaveState, setUrlSaveState] = useState<"idle" | "saved">("idle");
+  const [prefSavedNotice, setPrefSavedNotice] = useState(false);
   const [opening, setOpening] = useState(false);
   const [openMessage, setOpenMessage] = useState("");
   const [testNoticeMessage, setTestNoticeMessage] = useState("");
-  const save = () => {
-    saveStartUrl(localStorage, startUrl);
-    setSaved(true);
-    setOpenMessage("已保存启动地址");
-    window.setTimeout(() => setSaved(false), 1800);
+  const latestStartUrlRef = useRef(startUrl);
+  const lastSavedStartUrlRef = useRef(startUrl.trim());
+  const urlFeedbackTimerRef = useRef<number | null>(null);
+  const prefFeedbackTimerRef = useRef<number | null>(null);
+  const testNoticeTimerRef = useRef<number | null>(null);
+  const showTestNotice = useCallback((message: string, durationMs: number) => {
+    setTestNoticeMessage(message);
+    if (testNoticeTimerRef.current !== null) {
+      window.clearTimeout(testNoticeTimerRef.current);
+    }
+    testNoticeTimerRef.current = window.setTimeout(() => {
+      testNoticeTimerRef.current = null;
+      setTestNoticeMessage("");
+    }, durationMs);
+  }, []);
+
+  const notifyPrefSaved = useCallback(() => {
+    setPrefSavedNotice(true);
+    if (prefFeedbackTimerRef.current !== null) {
+      window.clearTimeout(prefFeedbackTimerRef.current);
+    }
+    prefFeedbackTimerRef.current = window.setTimeout(() => {
+      prefFeedbackTimerRef.current = null;
+      setPrefSavedNotice(false);
+    }, 2400);
+  }, []);
+
+  const updatePreferences = useCallback((patch: Partial<DesktopPreferences>, options?: { silent?: boolean }) => {
+    onPreferencesChange(patch);
+    if (!options?.silent) {
+      notifyPrefSaved();
+    }
+  }, [notifyPrefSaved, onPreferencesChange]);
+
+  const commitStartUrl = useCallback((raw: string, feedbackText?: string) => {
+    const savedValue = saveStartUrl(localStorage, raw);
+    lastSavedStartUrlRef.current = savedValue;
+    setUrlSaveState("saved");
+    if (feedbackText !== undefined) {
+      setOpenMessage(feedbackText);
+    }
+    if (urlFeedbackTimerRef.current !== null) {
+      window.clearTimeout(urlFeedbackTimerRef.current);
+    }
+    urlFeedbackTimerRef.current = window.setTimeout(() => {
+      urlFeedbackTimerRef.current = null;
+      setUrlSaveState("idle");
+    }, 2400);
+  }, []);
+
+  const handleStartUrlChange = (next: string) => {
+    latestStartUrlRef.current = next;
+    setStartUrl(next);
   };
+
+  useEffect(() => {
+    return () => {
+      if (latestStartUrlRef.current.trim() !== lastSavedStartUrlRef.current) {
+        saveStartUrl(localStorage, latestStartUrlRef.current);
+      }
+      if (urlFeedbackTimerRef.current !== null) {
+        window.clearTimeout(urlFeedbackTimerRef.current);
+      }
+      if (prefFeedbackTimerRef.current !== null) {
+        window.clearTimeout(prefFeedbackTimerRef.current);
+      }
+      if (testNoticeTimerRef.current !== null) {
+        window.clearTimeout(testNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSelectPreset = (presetId: StartUrlPresetId) => {
     const preset = OFFICIAL_START_URL_PRESETS.find((item) => item.id === presetId);
     if (!preset) return;
+    latestStartUrlRef.current = preset.url;
     setStartUrl(preset.url);
-    saveStartUrl(localStorage, preset.url);
-    setSaved(true);
-    setOpenMessage(`已切换为${preset.name}正式平台地址并保存`);
-    window.setTimeout(() => setSaved(false), 1800);
+    commitStartUrl(preset.url, `已切换为${preset.name}正式平台地址并自动保存`);
   };
   const activePreset = detectStartUrlPreset(startUrl);
   const openNow = async () => {
     const host = getHost();
     if (!host) { setOpenMessage("当前环境不支持打开网页（仅桌面工作台可用）"); return; }
+    if (latestStartUrlRef.current.trim() !== lastSavedStartUrlRef.current) {
+      commitStartUrl(latestStartUrlRef.current);
+    }
     setOpening(true); setOpenMessage("");
     try {
-      await host.navigateBrowser(startUrl);
+      await host.navigateBrowser(latestStartUrlRef.current);
       // 打开阅卷网站后自动进入“当前批改”页。
       pushRoute("/jobs/current?electron=1");
     } catch (error) {
@@ -3299,40 +5617,21 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
     { value: "comfortable", label: "舒适", description: "适合长时间阅卷" },
     { value: "lively", label: "绚丽", description: "加强关键状态反馈" }
   ];
-  const showWorkspace = settingsTab === "all" || settingsTab === "workspace";
-  const showAppearance = settingsTab === "all" || settingsTab === "appearance";
-  const showNotifications = settingsTab === "all" || settingsTab === "notifications";
+  const showWorkspace = settingsTab === "workspace";
+  const showAppearance = settingsTab === "appearance";
+  const showNotifications = settingsTab === "notifications";
   return <div className="desktop-page-body desktop-settings-page">
     <div className="desktop-settings-toolbar">
       <div className="desktop-settings-tabs" role="tablist" aria-label="应用设置分类">
-        <button type="button" role="tab" aria-selected={settingsTab === "all"} className={settingsTab === "all" ? "active" : ""} onClick={() => setSettingsTab("all")}>全部设置</button>
-        <button type="button" role="tab" aria-selected={settingsTab === "workspace"} className={settingsTab === "workspace" ? "active" : ""} onClick={() => setSettingsTab("workspace")}>工作区与安全</button>
-        <button type="button" role="tab" aria-selected={settingsTab === "appearance"} className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}>轻奢外观与字体</button>
+        <button type="button" role="tab" aria-selected={settingsTab === "workspace"} className={settingsTab === "workspace" ? "active" : ""} onClick={() => setSettingsTab("workspace")}>阅卷运行</button>
+        <button type="button" role="tab" aria-selected={settingsTab === "appearance"} className={settingsTab === "appearance" ? "active" : ""} onClick={() => setSettingsTab("appearance")}>显示与字体</button>
         <button type="button" role="tab" aria-selected={settingsTab === "notifications"} className={settingsTab === "notifications" ? "active" : ""} onClick={() => setSettingsTab("notifications")}>通知与声音</button>
       </div>
     </div>
     {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>工作区</span><h2>启动与任务信息</h2></div><span className="desktop-status-label locked">核心运行</span></div>
-      <label className="desktop-setting-switch"><div><strong>显示实时任务消息</strong><span>在当前批改页面顶部展示最近四条流水线状态。</span></div><input type="checkbox" checked={preferences.showLiveMessages} onChange={(event) => onPreferencesChange({ showLiveMessages: event.target.checked })} /><i /></label>
-      <label className="desktop-setting-switch"><div><strong>启动时打开默认阅卷网站</strong><span>关闭后保留嵌入式浏览器当前状态，只有手动操作才会导航。</span></div><input type="checkbox" checked={preferences.autoOpenStartUrl} onChange={(event) => onPreferencesChange({ autoOpenStartUrl: event.target.checked })} /><i /></label>
-      <div className="desktop-setting-block">
-        <div className="desktop-setting-copy">
-          <strong>正式支持平台预设</strong>
-          <span>当前仅正式支持「智学网」阅卷流程；恢复默认预设后点击「立即打开」即可载入。</span>
-        </div>
-        <div className="desktop-segment-control" role="group" aria-label="正式支持平台预设">
-          {OFFICIAL_START_URL_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={activePreset === preset.id ? "active" : ""}
-              aria-pressed={activePreset === preset.id}
-              onClick={() => handleSelectPreset(preset.id)}
-            >
-              {preset.name}（唯一正式支持）
-            </button>
-          ))}
-        </div>
-      </div>
+      <label className="desktop-setting-switch"><div><strong>显示实时任务消息</strong><span>在当前批改页面顶部展示最近四条流水线状态。</span></div><input type="checkbox" checked={preferences.showLiveMessages} onChange={(event) => updatePreferences({ showLiveMessages: event.target.checked })} /><i /></label>
+      <label className="desktop-setting-switch"><div><strong>启动时打开默认阅卷网站</strong><span>关闭后保留嵌入式浏览器当前状态，只有手动操作才会导航。</span></div><input type="checkbox" checked={preferences.autoOpenStartUrl} onChange={(event) => updatePreferences({ autoOpenStartUrl: event.target.checked })} /><i /></label>
+      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>阅卷平台：智学网</strong><span>修改下方网址后会自动保存。</span></div><button className="desktop-secondary-action" onClick={() => handleSelectPreset("zhixue")}>恢复默认地址</button></div>
       <div className="desktop-setting-block vertical">
         <div className="desktop-setting-copy">
           <strong>默认阅卷网站</strong>
@@ -3341,15 +5640,19 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
         <div className="desktop-form-grid">
           <label className="wide">
             <span>启动地址</span>
-            <input value={startUrl} onChange={(event) => setStartUrl(event.target.value)} />
+            <input
+              value={startUrl}
+              onChange={(event) => handleStartUrlChange(event.target.value)}
+              onBlur={() => {
+                if (latestStartUrlRef.current.trim() !== lastSavedStartUrlRef.current) {
+                  commitStartUrl(latestStartUrlRef.current);
+                }
+              }}
+            />
           </label>
         </div>
         <div className="desktop-form-actions">
-          <button className="desktop-save-button" onClick={save}>
-            {saved ? <Check size={15} /> : <Save size={15} />}
-            {saved ? "已保存" : "保存地址"}
-          </button>
-          <button className="desktop-secondary-action" disabled={opening} onClick={() => void openNow()}>
+          <button className="desktop-save-button" disabled={opening} onClick={() => void openNow()}>
             {opening ? <LoaderCircle className="spin" size={14} /> : <Globe2 size={14} />}
             {opening ? "正在打开" : "立即打开"}
           </button>
@@ -3362,59 +5665,58 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
       </div>
     </section>}
     {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>网页插件</span><h2>浮动控制器</h2></div><span className="desktop-status-label locked">跟随全局配色</span></div>
-      <label className="desktop-setting-switch"><div><strong>在阅卷网页中显示插件</strong><span>隐藏后仍可从工作台控制批改流程。</span></div><input type="checkbox" checked={preferences.visible} onChange={(event) => onPreferencesChange({ visible: event.target.checked })} /><i /></label>
-      <label className="desktop-setting-switch"><div><strong>插件默认折叠</strong><span>只保留标题栏，减少对答卷和评分区的遮挡。</span></div><input type="checkbox" checked={preferences.defaultCollapsed} onChange={(event) => onPreferencesChange({ defaultCollapsed: event.target.checked })} /><i /></label>
-      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => onPreferencesChange({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => onPreferencesChange({ position: "bottom-right" })}>右下角</button></div></div>
-      <label className="desktop-setting-switch"><div><strong>开始批改前再次确认</strong><span>同时作用于工作台和网页插件，防止误触后提交真实分数。</span></div><input type="checkbox" checked={preferences.confirmBeforeStart} onChange={(event) => onPreferencesChange({ confirmBeforeStart: event.target.checked })} /><i /></label>
+      <label className="desktop-setting-switch"><div><strong>在阅卷网页中显示插件</strong><span>隐藏后仍可从工作台控制批改流程。</span></div><input type="checkbox" checked={preferences.visible} onChange={(event) => updatePreferences({ visible: event.target.checked })} /><i /></label>
+      <label className="desktop-setting-switch"><div><strong>插件默认折叠</strong><span>只保留标题栏，减少对答卷和评分区的遮挡。</span></div><input type="checkbox" checked={preferences.defaultCollapsed} onChange={(event) => updatePreferences({ defaultCollapsed: event.target.checked })} /><i /></label>
+      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => updatePreferences({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => updatePreferences({ position: "bottom-right" })}>右下角</button></div></div>
     </section>}
     {showAppearance && <section className="desktop-section"><div className="desktop-section-heading"><div><span>外观</span><h2>界面显示</h2></div><span className="desktop-status-label active">即时生效</span></div>
-      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>强调色</strong><span>同步应用到工作台和目标阅卷页面内的阅卷插件。</span></div><div className="desktop-accent-picker" role="group" aria-label="界面强调色">{accentOptions.map((option) => <button key={option.value} className={preferences.accent === option.value ? "active" : ""} aria-pressed={preferences.accent === option.value} onClick={() => onPreferencesChange({ accent: option.value })}><i style={{ background: option.color }} /><span>{option.label}</span>{preferences.accent === option.value && <Check size={13} />}</button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>Windows 11 优先使用原生 Mica；不支持时自动保持不透明浅灰回退。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => onPreferencesChange({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>动效强度</strong><span>动效集中在页面切换、状态变化和关键操作反馈，不改变控件尺寸。</span></div><div className="desktop-font-size-picker prism-motion-picker" role="group" aria-label="动效强度">{motionOptions.map((option) => <button key={option.value} className={preferences.motionIntensity === option.value ? "active" : ""} aria-pressed={preferences.motionIntensity === option.value} onClick={() => onPreferencesChange({ motionIntensity: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block prism-range-grid"><label><span>透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => onPreferencesChange({ surfaceOpacity: Number(event.target.value) })} /><output>{preferences.surfaceOpacity}%</output></label><label><span>模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => onPreferencesChange({ blurStrength: Number(event.target.value) })} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色模式，透明与模糊不生效；切换为 Mica 或 Acrylic 后启用。</p> : <p className="desktop-setting-hint">透明度与模糊作用于整个页面（侧栏、页头、内容卡片与表格），向下拖动可透出背景光斑。</p>}</div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体大小</strong><span>按屏幕尺寸和阅读习惯选择，不会缩放网页答卷。</span></div><div className="desktop-font-size-picker" role="group" aria-label="界面字体大小">{fontOptions.map((option) => <button key={option.value} className={preferences.fontSize === option.value ? "active" : ""} aria-pressed={preferences.fontSize === option.value} onClick={() => onPreferencesChange({ fontSize: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体族</strong><span>只使用本机已经安装的字体；未安装时会自动按字体栈回退，不会影响程序启动。</span></div><div className="desktop-font-family-picker" role="group" aria-label="界面字体族">{fontFamilyOptions.map((option) => <button key={option.value} className={preferences.fontFamily === option.value ? "active" : ""} aria-pressed={preferences.fontFamily === option.value} onClick={() => onPreferencesChange({ fontFamily: option.value })} style={{ fontFamily: fontFamilyStacks[option.value] }}><strong>{option.preview}</strong><span>{option.label} · {option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>强调色</strong><span>同步应用到工作台和目标阅卷页面内的阅卷插件。</span></div><div className="desktop-accent-picker" role="group" aria-label="界面强调色">{accentOptions.map((option) => <button key={option.value} className={preferences.accent === option.value ? "active" : ""} aria-pressed={preferences.accent === option.value} onClick={() => updatePreferences({ accent: option.value })}><i style={{ background: option.color }} /><span>{option.label}</span>{preferences.accent === option.value && <Check size={13} />}</button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>Windows 11 优先使用原生 Mica；不支持时自动保持不透明浅灰回退。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => updatePreferences({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>动效强度</strong><span>动效集中在页面切换、状态变化和关键操作反馈，不改变控件尺寸。</span></div><div className="desktop-font-size-picker prism-motion-picker" role="group" aria-label="动效强度">{motionOptions.map((option) => <button key={option.value} className={preferences.motionIntensity === option.value ? "active" : ""} aria-pressed={preferences.motionIntensity === option.value} onClick={() => updatePreferences({ motionIntensity: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block prism-range-grid"><label><span>透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ surfaceOpacity: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.surfaceOpacity}%</output></label><label><span>模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ blurStrength: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色模式，透明与模糊不生效；切换为 Mica 或 Acrylic 后启用。</p> : <p className="desktop-setting-hint">透明度与模糊作用于整个页面（侧栏、页头、内容卡片与表格），向下拖动可透出背景光斑。</p>}</div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体大小</strong><span>按屏幕尺寸和阅读习惯选择，不会缩放网页答卷。</span></div><div className="desktop-font-size-picker" role="group" aria-label="界面字体大小">{fontOptions.map((option) => <button key={option.value} className={preferences.fontSize === option.value ? "active" : ""} aria-pressed={preferences.fontSize === option.value} onClick={() => updatePreferences({ fontSize: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体族</strong><span>只使用本机已经安装的字体；未安装时会自动按字体栈回退，不会影响程序启动。</span></div><div className="desktop-font-family-picker" role="group" aria-label="界面字体族">{fontFamilyOptions.map((option) => <button key={option.value} className={preferences.fontFamily === option.value ? "active" : ""} aria-pressed={preferences.fontFamily === option.value} onClick={() => updatePreferences({ fontFamily: option.value })} style={{ fontFamily: fontFamilyStacks[option.value] }}><strong>{option.preview}</strong><span>{option.label} · {option.description}</span></button>)}</div></div>
       <div className="desktop-typography-grid">
-        <label><span>正文粗细</span><select value={preferences.fontWeight} onChange={(event) => onPreferencesChange({ fontWeight: Number(event.target.value) as DesktopFontWeight })}>{fontWeightOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-        <label><span>等宽字体</span><select value={preferences.monoFontFamily} onChange={(event) => onPreferencesChange({ monoFontFamily: event.target.value as UiMonoFontFamily })}>{monoFontOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.description}</option>)}</select></label>
-        <label><span>细节缩放</span><input type="range" min="0.9" max="1.2" step="0.05" value={preferences.fontScale} onChange={(event) => onPreferencesChange({ fontScale: Number(event.target.value) })} /><output>{Math.round(preferences.fontScale * 100)}%</output></label>
-        <label><span>正文行高</span><input type="range" min="1.3" max="1.9" step="0.05" value={preferences.lineHeight} onChange={(event) => onPreferencesChange({ lineHeight: Number(event.target.value) })} /><output>{preferences.lineHeight.toFixed(2)}</output></label>
-        <label><span>字间距</span><input type="range" min="-0.02" max="0.06" step="0.01" value={preferences.letterSpacing} onChange={(event) => onPreferencesChange({ letterSpacing: Number(event.target.value) })} /><output>{preferences.letterSpacing > 0 ? "+" : ""}{preferences.letterSpacing.toFixed(2)}em</output></label>
+        <label><span>正文粗细</span><select value={preferences.fontWeight} onChange={(event) => updatePreferences({ fontWeight: Number(event.target.value) as DesktopFontWeight })}>{fontWeightOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+        <label><span>等宽字体</span><select value={preferences.monoFontFamily} onChange={(event) => updatePreferences({ monoFontFamily: event.target.value as UiMonoFontFamily })}>{monoFontOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.description}</option>)}</select></label>
+        <label><span>细节缩放</span><input type="range" min="0.9" max="1.2" step="0.05" value={preferences.fontScale} onChange={(event) => updatePreferences({ fontScale: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{Math.round(preferences.fontScale * 100)}%</output></label>
+        <label><span>正文行高</span><input type="range" min="1.3" max="1.9" step="0.05" value={preferences.lineHeight} onChange={(event) => updatePreferences({ lineHeight: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.lineHeight.toFixed(2)}</output></label>
+        <label><span>字间距</span><input type="range" min="-0.02" max="0.06" step="0.01" value={preferences.letterSpacing} onChange={(event) => updatePreferences({ letterSpacing: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.letterSpacing > 0 ? "+" : ""}{preferences.letterSpacing.toFixed(2)}em</output></label>
       </div>
       <div className="desktop-font-preview" style={{ fontFamily: fontFamilyStacks[preferences.fontFamily], fontWeight: preferences.fontWeight, lineHeight: preferences.lineHeight, letterSpacing: `${preferences.letterSpacing}em` }}><div><span>字体实时预览</span><strong>衡准自动改卷工作台</strong><p>高中物理 · 评分标准 · Newton's second law: F = ma</p></div><code style={{ fontFamily: monoFontStacks[preferences.monoFontFamily] }}>score = 8 / 10</code></div>
-      <div className="desktop-form-actions desktop-typography-actions"><button className="desktop-secondary-action" onClick={() => onPreferencesChange({ fontFamily: "noto-sans-sc", monoFontFamily: "cascadia", fontWeight: 400, fontScale: 1, lineHeight: 1.5, letterSpacing: 0 })}><RotateCcw size={14} />恢复字体默认</button><span className="desktop-setting-hint">字体设置会同时作用于工作台和网页中的衡准控制插件；答卷网页自身的字体不被修改。</span></div>
-      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>界面密度</strong><span>控制页面留白和列表行高，字体大小保持不变。</span></div><div className="desktop-segment-control" role="group" aria-label="界面密度"><button className={preferences.density === "comfortable" ? "active" : ""} aria-pressed={preferences.density === "comfortable"} onClick={() => onPreferencesChange({ density: "comfortable" })}>舒适</button><button className={preferences.density === "compact" ? "active" : ""} aria-pressed={preferences.density === "compact"} onClick={() => onPreferencesChange({ density: "compact" })}>紧凑</button></div></div>
-      <label className="desktop-setting-switch"><div><strong>减少界面动效</strong><span>关闭状态脉冲和非必要过渡，适合长时间阅卷；也会自动跟随 Windows 的减少动态效果设置。</span></div><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => onPreferencesChange({ reduceMotion: event.target.checked })} /><i /></label>
+      <div className="desktop-form-actions desktop-typography-actions"><button className="desktop-secondary-action" onClick={() => updatePreferences({ fontFamily: "noto-sans-sc", monoFontFamily: "cascadia", fontWeight: 400, fontScale: 1, lineHeight: 1.5, letterSpacing: 0 })}><RotateCcw size={14} />恢复字体默认</button><span className="desktop-setting-hint">字体设置会同时作用于工作台和网页中的衡准控制插件；答卷网页自身的字体不被修改。</span></div>
+      <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>界面密度</strong><span>控制页面留白和列表行高，字体大小保持不变。</span></div><div className="desktop-segment-control" role="group" aria-label="界面密度"><button className={preferences.density === "comfortable" ? "active" : ""} aria-pressed={preferences.density === "comfortable"} onClick={() => updatePreferences({ density: "comfortable" })}>舒适</button><button className={preferences.density === "compact" ? "active" : ""} aria-pressed={preferences.density === "compact"} onClick={() => updatePreferences({ density: "compact" })}>紧凑</button></div></div>
+      <label className="desktop-setting-switch"><div><strong>减少界面动效</strong><span>关闭状态脉冲和非必要过渡，适合长时间阅卷；也会自动跟随 Windows 的减少动态效果设置。</span></div><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => updatePreferences({ reduceMotion: event.target.checked })} /><i /></label>
       <div className="prism-preview-card" data-material={preferences.materialMode} data-motion={preferences.motionIntensity}><div className="prism-preview-sheen" /><div><span>实时预览</span><strong>铂金光学检视台 · Prism Mica</strong><p>页面内容保持近乎不透明，导航与浮层保留适度材质层次。</p></div><div className="prism-preview-actions"><i /><i /><i /></div></div>
     </section>}
     {showNotifications && <section className="desktop-section"><div className="desktop-section-heading"><div><span>系统通知</span><h2>Windows 关键信息提示</h2></div><span className="desktop-status-label active">即时生效</span></div>
-      <label className="desktop-setting-switch"><div><strong>启用 Windows 关键信息桌面通知</strong><span>在流水线需要人工复核、出现阻断暂停或整批完成等关键时刻，向 Windows 操作中心发送桌面通知横幅。</span></div><input type="checkbox" checked={preferences.windowsNotificationEnabled} onChange={(event) => onPreferencesChange({ windowsNotificationEnabled: event.target.checked })} /><i /></label>
-      <label className="desktop-setting-switch"><div><strong>播放专属独特提示音</strong><span>使用晶透双重奏专属音频（而非 Windows 默认通用提示音），在后台静音或窗口最小化时清晰辨识。</span></div><input type="checkbox" checked={preferences.notificationSoundEnabled} onChange={(event) => onPreferencesChange({ notificationSoundEnabled: event.target.checked })} /><i /></label>
+      <label className="desktop-setting-switch"><div><strong>启用 Windows 关键信息桌面通知</strong><span>在流水线需要人工复核、出现阻断暂停或整批完成等关键时刻，向 Windows 操作中心发送桌面通知横幅。</span></div><input type="checkbox" checked={preferences.windowsNotificationEnabled} onChange={(event) => updatePreferences({ windowsNotificationEnabled: event.target.checked })} /><i /></label>
+      <label className="desktop-setting-switch"><div><strong>播放专属独特提示音</strong><span>使用晶透双重奏专属音频（而非 Windows 默认通用提示音），在后台静音或窗口最小化时清晰辨识。</span></div><input type="checkbox" checked={preferences.notificationSoundEnabled} onChange={(event) => updatePreferences({ notificationSoundEnabled: event.target.checked })} /><i /></label>
       <div className="desktop-setting-block vertical">
         <div className="desktop-setting-copy"><strong>提示音试听与通知测试</strong><span>测试当前音频设备输出是否正常，并在 Windows 屏幕右下角预览通知横幅。</span></div>
         <div className="desktop-form-actions">
           <button type="button" className="desktop-secondary-action" onClick={() => {
             playUniqueNotificationSound(true);
-            setTestNoticeMessage("正在播放「晶透双重奏」专属提示音...");
-            window.setTimeout(() => setTestNoticeMessage(""), 2500);
+            showTestNotice("正在播放「晶透双重奏」专属提示音...", 2500);
           }}><Volume2 size={14} />试听专属提示音</button>
           <button type="button" className="desktop-secondary-action" onClick={async () => {
             playUniqueNotificationSound(true);
             const host = getHost();
+            let feedback = "";
             if (host?.showNotification) {
               await host.showNotification({
                 title: "衡准 · 通知与声音测试",
                 body: "Windows 系统通知已成功就绪，当前专属提示音正常播放。",
                 silent: true
               });
-              setTestNoticeMessage("已发送测试通知，请查看 Windows 屏幕右下角通知横幅");
+              feedback = "已发送测试通知，请查看 Windows 屏幕右下角通知横幅";
             } else if (typeof Notification !== "undefined") {
               if (Notification.permission === "granted") {
                 new Notification("衡准 · 通知与声音测试", {
                   body: "Windows 系统通知已成功就绪，当前专属提示音正常播放。",
                   silent: true
                 });
-                setTestNoticeMessage("已发送系统测试通知");
+                feedback = "已发送系统测试通知";
               } else {
                 const perm = await Notification.requestPermission();
                 if (perm === "granted") {
@@ -3422,15 +5724,15 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
                     body: "Windows 系统通知已成功就绪，当前专属提示音正常播放。",
                     silent: true
                   });
-                  setTestNoticeMessage("已授权并发送系统测试通知");
+                  feedback = "已授权并发送系统测试通知";
                 } else {
-                  setTestNoticeMessage("通知权限未被系统授予");
+                  feedback = "通知权限未被系统授予";
                 }
               }
             } else {
-              setTestNoticeMessage("当前系统环境未支持桌面通知 API");
+              feedback = "当前系统环境未支持桌面通知 API";
             }
-            window.setTimeout(() => setTestNoticeMessage(""), 3500);
+            showTestNotice(feedback, 3500);
           }}><Bell size={14} />发送测试通知</button>
           {testNoticeMessage && <span className="desktop-setting-hint">{testNoticeMessage}</span>}
         </div>
@@ -3438,7 +5740,15 @@ function SettingsPage({ preferences, onPreferencesChange }: { preferences: Deskt
       </div>
     </section>}
     {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>异常策略</span><h2>流水线保护</h2></div></div><div className="desktop-policy-list"><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div><div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听回环地址，并在启动时分配受保护端口</strong></div></div></section>}
-    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>安全边界</span><h2>进程隔离</h2></div></div><div className="desktop-callout"><ShieldCheck size={17} /><div><strong>目标网页仅运行站点插件</strong><p>模型 URL、API Key、评分模板和历史数据均由本地主进程与 API 服务持有，不注入真实阅卷网站的 JavaScript 上下文。</p></div></div></section>}
+    {(prefSavedNotice || urlSaveState === "saved") && (
+      <div className="cred-autosave-toast-slot">
+        <div className="cred-banner-notice cred-autosave-toast ok" role="status">
+          <Check size={15} />
+          <span>修改成功，已自动保存</span>
+        </div>
+      </div>
+    )}
+
   </div>;
 }
 
@@ -3446,25 +5756,30 @@ function DesktopLoading({ label }: { label: string }) {
   return <div className="desktop-page-body"><div className="desktop-loading"><LoaderCircle className="spin" size={20} /><span>{label}</span></div></div>;
 }
 
-function DesktopPage({ route, browser, summary, template, preferences, diagOpen, onPreferencesChange, onBindTemplate }: {
+function DesktopPage({ route, browser, summary, template, preferences, diagOpen, startRequestSeq, historyFilters, onHistoryFiltersChange, onPreferencesChange, onBindTemplate }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
   template: TemplateContext | null;
   preferences: DesktopPreferences;
   diagOpen: boolean;
+  startRequestSeq: number;
+  historyFilters: HistoryFilterState;
+  onHistoryFiltersChange: (updater: HistoryFilterState | ((current: HistoryFilterState) => HistoryFilterState)) => void;
   onPreferencesChange: (patch: Partial<DesktopPreferences>) => void;
   onBindTemplate: (templateId: string) => Promise<TemplateContext>;
 }) {
   switch (route.id) {
-    case "dashboard": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} />;
-    case "jobs": return <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} />;
-    case "job": return route.parameter === "new" ? <GuidedSetupPage browser={browser} /> : <ActiveJobPage browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} />;
+    case "dashboard": return <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
+    case "jobs": return <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
+    case "job": return route.parameter === "new" ? <GuidedSetupPage browser={browser} /> : <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
     case "templates": return <TemplatesPage template={template} onBindTemplate={onBindTemplate} />;
-    case "template": return route.parameter === "new" ? <TemplateCreatePage /> : <TemplateDetailPage templateId={route.parameter} />;
-    case "history": return <HistoryPage browser={browser} />;
+    case "template": return route.parameter === "new" ? <TemplateCreatePage browser={browser} onBindTemplate={onBindTemplate} /> : <TemplateDetailPage templateId={route.parameter} activeTemplateId={template?.templateId} browser={browser} onBindTemplate={onBindTemplate} />;
+    case "analytics": return <LearningAnalyticsPage templateId={route.parameter} activeTemplateId={template?.templateId} />;
+    case "history": return <HistoryPage browser={browser} filters={historyFilters} onFiltersChange={onHistoryFiltersChange} />;
     case "record": return <RecordPage recordId={route.parameter} />;
-    case "logs": return <LogsPage />;
+    case "logs": return <LogsPage browser={browser} />;
+    case "ambient": return <AmbientWorkshopPage browser={browser} />;
     case "models": return <ModelsPage />;
     case "browser-debug": return <BrowserDebugPage browser={browser} />;
     case "plugins-debug": return <PluginsDebugPage browser={browser} />;
@@ -3474,12 +5789,40 @@ function DesktopPage({ route, browser, summary, template, preferences, diagOpen,
 
 export default function DesktopApp() {
   const [route, setRoute] = useState(() => parseDesktopRoute(window.location.pathname));
+  const [historyFilters, setHistoryFilters] = useState<HistoryFilterState>(() => {
+    const initialRoute = parseDesktopRoute(window.location.pathname);
+    return readHistoryFilterState(
+      typeof window !== "undefined" ? window.sessionStorage : undefined,
+      initialRoute.id === "history" ? window.location.search : ""
+    );
+  });
   const [preferences, setPreferences] = useState<DesktopPreferences>(readDesktopPreferences);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [startRequestSeq, setStartRequestSeq] = useState(0);
   const startupNavigationStarted = useRef(false);
   const systemReducedMotion = useSystemReducedMotion();
   const { browser, summary } = useElectronState();
   const { template, error: templateError, bind: bindTemplate } = useTemplateContext();
+  useEffect(() => {
+    const host = getHost();
+    if (!host?.onPipelineStartRequest) return;
+    return host.onPipelineStartRequest(() => {
+      const current = parseDesktopRoute(window.location.pathname);
+      const onWorkbench = current.id === "dashboard" || current.id === "jobs" || (current.id === "job" && current.parameter !== "new");
+      if (!onWorkbench) {
+        pushRoute("/jobs/current?electron=1");
+      }
+      setStartRequestSeq((prev) => prev + 1);
+    });
+  }, []);
+  useEffect(() => {
+    writeHistoryFilterState(typeof window !== "undefined" ? window.sessionStorage : undefined, historyFilters);
+  }, [historyFilters]);
+  useEffect(() => {
+    if (route.id !== "history") return;
+    const cleaned = stripReviewPendingFromSearch(window.location.pathname, window.location.search, window.location.hash);
+    if (cleaned) replaceRoute(cleaned);
+  }, [route.id]);
   useEffect(() => {
     if (startupNavigationStarted.current) return;
     startupNavigationStarted.current = true;
@@ -3550,7 +5893,20 @@ export default function DesktopApp() {
   }, [preferences.windowsNotificationEnabled, preferences.notificationSoundEnabled]);
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
-      runRouteTransition(() => setRoute(parseDesktopRoute(window.location.pathname)), directionFromPopState(event));
+      const nextRoute = parseDesktopRoute(window.location.pathname);
+      if (nextRoute.id === "history") {
+        const reviewPending = hasReviewPendingParam(window.location.search);
+        const tplParam = getTemplateParam(window.location.search);
+        if (reviewPending || tplParam) {
+          setHistoryFilters((current) => patchHistoryFilters(current, {
+            ...(tplParam ? { templateFilter: tplParam } : {}),
+            ...(reviewPending ? { statusFilter: "needs_review" as const } : {})
+          }));
+          const cleaned = stripReviewPendingFromSearch(window.location.pathname, window.location.search, window.location.hash);
+          if (cleaned) replaceRoute(cleaned);
+        }
+      }
+      runRouteTransition(() => setRoute(nextRoute), directionFromPopState(event));
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -3570,7 +5926,7 @@ export default function DesktopApp() {
       }
       if (target.origin !== window.location.origin || target.searchParams.get("electron") !== "1") return;
       event.preventDefault();
-      pushRoute(`${target.pathname}?electron=1`);
+      pushRoute(`${target.pathname}${target.search}${target.hash}`);
     };
     document.addEventListener("click", handler);
     return () => document.removeEventListener("click", handler);
@@ -3587,6 +5943,7 @@ export default function DesktopApp() {
   const browserPage = workbenchPage || route.id === "browser-debug";
   const motionFactor = preferences.motionIntensity === "off" ? 0 : preferences.motionIntensity === "lively" ? 0.85 : 1;
   const prismStyle = {
+    ...teacherUiTokens,
     "--prism-surface-opacity": String(preferences.surfaceOpacity / 100),
     "--prism-blur": `${preferences.blurStrength}px`,
     "--prism-motion-factor": String(motionFactor),
@@ -3600,11 +5957,19 @@ export default function DesktopApp() {
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
   useEffect(() => {
     let active = true;
+    let currentController: AbortController | null = null;
     const refreshPending = async () => {
+      currentController?.abort();
+      const controller = new AbortController();
+      currentController = controller;
       try {
-        const data = await api<{ records: Array<{ record: GradingHistoryRecord }> }>("/api/history-records?limit=200&summary=true");
-        if (!active) return;
-        setPendingReviewCount((data.records ?? []).filter((row) => isRecordPendingHumanReview(row.record)).length);
+        const data = await api<{ records: HistoryStatsInputRow[] }>("/api/history-records?limit=0&summary=true", { signal: controller.signal });
+        if (!active || controller.signal.aborted) return;
+        const rows = data.records ?? [];
+        const superseded = collectSupersededRecordIds(rows);
+        setPendingReviewCount(
+          rows.filter((row) => !superseded.has(row.record.id) && isRecordPendingHumanReview(row.record)).length
+        );
       } catch {
         // Ignore transient fetch failure for badge counter.
       }
@@ -3614,18 +5979,27 @@ export default function DesktopApp() {
     window.addEventListener("hengzhun:history-updated", onUpdated);
     return () => {
       active = false;
+      currentController?.abort();
       window.removeEventListener("hengzhun:history-updated", onUpdated);
     };
   }, [summary.processed]);
 
   const reduceMotion = preferences.reduceMotion || systemReducedMotion || preferences.motionIntensity === "off";
-  return <div className={browserPage ? "desktop-shell browser-active" : "desktop-shell"} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
+  const isAmbientFullscreen = route.id === "ambient";
+  const shellClass = [
+    "desktop-shell",
+    browserPage ? "browser-active" : "",
+    isAmbientFullscreen ? "ambient-fullscreen" : ""
+  ].filter(Boolean).join(" ");
+  return <div className={shellClass} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
     <DesktopTopChrome route={route} browser={browser} pendingReviewCount={pendingReviewCount} diagOpen={diagOpen} onDiagOpenChange={setDiagOpen} />
     <main className="desktop-main">
-      {!workbenchPage && <PageHeader route={route} browser={browser} />}
-      {templateError && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
+      {!workbenchPage && route.id !== "history" && !isAmbientFullscreen && <PageHeader route={route} browser={browser} />}
+      {templateError && !isAmbientFullscreen && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
       <div className="desktop-route-stage">
-        <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} />
+        <WorkbenchPageBoundary pageKey={routePath(route)}>
+          <DesktopPage route={route} browser={browser} summary={summary} template={template} preferences={preferences} diagOpen={diagOpen} startRequestSeq={startRequestSeq} historyFilters={historyFilters} onHistoryFiltersChange={setHistoryFilters} onPreferencesChange={changePreferences} onBindTemplate={bindTemplate} />
+        </WorkbenchPageBoundary>
       </div>
     </main>
     <DesktopTelemetryBar browser={browser} summary={summary} />

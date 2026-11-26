@@ -10,6 +10,7 @@ import {
   FileWarning,
   Globe2,
   LoaderCircle,
+  Maximize2,
   MessageSquarePlus,
   ShieldCheck,
   Sparkles,
@@ -19,7 +20,9 @@ import {
 import type {
   GradingArtifact,
   GradingHistoryRecord,
+  GradingResult,
   HumanReviewStatus,
+  QuestionType,
   Rubric,
   SubquestionResult
 } from "../shared/types";
@@ -31,6 +34,8 @@ import {
 } from "../shared/gradingPlatform";
 import { api } from "./api";
 import { MathText } from "./Formula";
+import { prettifyInlinePhysicsLabel } from "./math";
+import { subquestionDeductionOverview } from "./teacherWorkspace";
 
 export type HistoryRecordDetailRow = {
   record: GradingHistoryRecord;
@@ -38,6 +43,375 @@ export type HistoryRecordDetailRow = {
   templateTitle: string;
   rubric: Rubric;
 };
+
+export const SELECT_OPTICAL_ARTIFACT_EVENT = "hengzhun:select-optical-artifact";
+
+export type SelectOpticalArtifactDetail = {
+  recordId: string;
+  artifactId: string;
+  artifactFileName: string;
+};
+
+function toSafeArtifactId(subquestionId: string): string {
+  return String(subquestionId || "").replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+function unwrapAuditVerdictPrefix(input: string): string {
+  let text = input;
+  const marker = /终审裁决\s*([（(])/;
+  for (let guard = 0; guard < 3; guard += 1) {
+    const match = marker.exec(text);
+    if (!match || match.index === undefined) break;
+    const openChar = match[1];
+    const openIdx = match.index + match[0].length - 1;
+    let depth = 0;
+    let closeIdx = -1;
+    for (let i = openIdx; i < text.length; i += 1) {
+      const ch = text[i];
+      if (ch === "(" || ch === "（") depth += 1;
+      else if (ch === ")" || ch === "）") {
+        depth -= 1;
+        if (depth === 0) {
+          closeIdx = i;
+          break;
+        }
+      }
+    }
+    if (closeIdx > openIdx && (openChar === "(" || openChar === "（")) {
+      const inner = text.slice(openIdx + 1, closeIdx).trim();
+      const tail = text.slice(closeIdx + 1).replace(/^[。；;\s]+/, "");
+      text = `${text.slice(0, match.index)}${inner}${tail ? ` ${tail}` : ""}`.trim();
+    } else {
+      break;
+    }
+  }
+  return text;
+}
+
+/**
+ * 将小问标题或 ID 规范化为适合胶囊与标题栏展示的简短中文标识，避免暴露内部键名或重复包裹“第…空”。
+ */
+export function formatSubquestionShortLabel(
+  rawTitle?: string,
+  rawId?: string,
+  questionType?: QuestionType
+): string {
+  const cleanMachineId = (val: string) =>
+    val
+      .replace(/^(?:sub|sq|blank|q)[_-]+/i, "")
+      .replace(/^(\d+)_(\d+)$/, "($1)第$2空")
+      .trim();
+  const title = (rawTitle || "")
+    .replace(/^(?:sub_\w+|\d+_\d+)\s*[·•]\s*/i, "")
+    .trim();
+  const id = cleanMachineId((rawId || "").trim());
+  const primary = title || id;
+  if (!primary) return "当前小问";
+  if (/[问空题]/.test(primary)) return primary;
+  if (/^\(\d+\)$|^（\d+）$/.test(primary)) {
+    const normalized = primary.replace(/^（(\d+)）$/, "($1)");
+    return questionType === "small" ? `第${normalized}空` : `第${normalized}问`;
+  }
+  if (/^\d+$/.test(primary)) {
+    return questionType === "small" ? `第(${primary})空` : `第(${primary})问`;
+  }
+  return primary;
+}
+
+/**
+ * 将机器生成的评分点键名（如 `sp_1_1`、`2_1`）转换为教师可读的 `1-1` 编号。
+ */
+export function formatTeacherPointCode(rawPointId: string, subIndex: number, pointIndex: number): string {
+  const trimmed = (rawPointId || "").trim();
+  if (!trimmed) return `${subIndex + 1}-${pointIndex + 1}`;
+  if (/^(?:sp|point|pt|sub|score|item|p)[_-]/i.test(trimmed) || /^\d+_\d+$/.test(trimmed) || /^q\d+[-_]p\d+$/i.test(trimmed)) {
+    return `${subIndex + 1}-${pointIndex + 1}`;
+  }
+  return trimmed;
+}
+
+/**
+ * 隐藏主标题与卡片副标题中的十六进制页面指纹（如 `zhixue:9123bc8b`），保留在悬浮提示中供排障核查。
+ */
+export function cleanRecordDisplayTitle(rawTitle: string): string {
+  return (rawTitle || "")
+    .replace(/\s*·\s*zhixue:([0-9a-f]{4,})/gi, (_, hex: string) => `（尾号 ${hex.slice(-4)}）`)
+    .replace(/\s*（zhixue:([0-9a-f]{4,})）/gi, (_, hex: string) => `（尾号 ${hex.slice(-4)}）`)
+    .trim();
+}
+
+export function stripRawFingerprintClue(rawClue: string): string {
+  return (rawClue || "")
+    .split(/\s*·\s*/)
+    .filter((part) => part && !/^(?:页面指纹|图像\s*#|记录\s*[0-9a-f])/i.test(part))
+    .join(" · ")
+    .trim();
+}
+
+/**
+ * 清洗后端或大模型判分说明中可能残留的内部阶段名、审计外壳、英文字段名与判决书套话，
+ * 确保教师端界面严格遵守「零机器黑话」与「反同义反复」红线。
+ */
+export function sanitizeTeacherCopy(raw?: string): string {
+  if (!raw) return "";
+  let text = unwrapAuditVerdictPrefix(raw.trim());
+  text = text
+    .replace(/NextGen\s*阶段\s*1\s*零先验盲读确认/gi, "卷面扫描确认")
+    .replace(/零先验盲读确认/g, "卷面扫描确认")
+    .replace(/Stage\s*1\s*(?:零先验)?(?:盲读)?/gi, "初轮卷面识别")
+    .replace(/Stage\s*2\s*(?:判分)?/gi, "评分细则核对")
+    .replace(/Stage\s*3\s*(?:仲裁)?/gi, "扩视野复查")
+    .replace(/阶段\s*1\s*(?:零先验)?(?:盲读)?/g, "初轮卷面识别")
+    .replace(/阶段\s*2/g, "评分细则核对")
+    .replace(/阶段\s*3/g, "扩视野复查")
+    .replace(/^初检确认正确并通过本地硬校验\s*[:：]\s*/g, "")
+    .replace(/通过本地硬校验\s*[:：]?\s*/g, "")
+    .replace(/首轮已确认该小问最终答案正确[，,]\s*按规则直接满分[；;，,]\s*本次未执行小分审验。?/g, "最终结论与标准一致，按规则直接赋满分。")
+    .replace(/[；;，,\s]*本次未执行小分审验。?/g, "")
+    .replace(/首轮识别为[^；;。]*[；;]\s*局部视觉复核确认最终答案为[“"]?未写出最终答案[”"]?。?/g, "卷面未写出最终结果。")
+    .replace(/首轮识别为[^；;。]*[；;]\s*局部视觉复核确认最终答案为/g, "核对卷面作答为")
+    .replace(/局部视觉复核确认最终答案为[“"]?未写出最终答案[”"]?。?/g, "卷面未写出最终结果。")
+    .replace(/局部视觉复核确认最终答案为/g, "卷面作答为")
+    .replace(/经比对高清局部切片与整页全景图[，,]\s*该空视野完整无截断[，,]\s*/g, "")
+    .replace(/全景图视野完整[^，。]*[，。]\s*/g, "")
+    .replace(/盲审将[^。]*?(?:挑刺审查|整卷初检)[^。]*?终审判定为正确。?/g, "经复查确认该空作答正确。")
+    .replace(/盲审[^。]*?挑刺审查[^。]*?[，,]\s*/g, "")
+    .replace(/[，,；;\s]*前期存疑已消解[，,]\s*打分可靠性无风险。?/g, "")
+    .replace(/[（(]\s*(?:incorrect|correct|missing|partial|uncertain|satisfied|not_satisfied|not_present)\s*[）)]/gi, "")
+    .replace(
+      /考生(?:确切手写)?作答为[“"]([^”"]+)[”"][，,]\s*([^。]+?)。\s*参考答案为[“"]([^”"]+)[”"][，,]\s*故判定为(?:错误|不正确)。?/g,
+      "作答为“$1”（标准答案 $3），$2。"
+    )
+    .replace(
+      /参考答案为[“"]([^”"]+)[”"][，,]\s*考生(?:确切手写)?(?:选|填|作答为?)[“"]?([^”"，。]+)[”"]?[，,]\s*([^。]+?)[，,]\s*故判定为(?:错误|不正确)。?/g,
+      "作答为“$2”（标准答案 $1），$3。"
+    )
+    .replace(
+      /考生(?:确切手写)?作答为[“"]([^”"]+)[”"][，,]\s*与参考答案[“"]?([^”"，。]*)[”"]?一致[，,]\s*故判定为正确。?/g,
+      "作答为“$1”，与标准答案一致。"
+    )
+    .replace(/\banti_washout\b/gi, "划改笔迹复查")
+    .replace(/\bstroke_alteration_audit\b/gi, "疑似划改笔迹复查")
+    .replace(/\bprior_anchor_flip\b/gi, "初判与复核不一致")
+    .replace(/\bscore_sensitive_ambiguity\b/gi, "关键符号字形相近")
+    .replace(/\blow_confidence_review\b/gi, "字迹存疑扩视野复核")
+    .replace(/\bcrop_truncation\b|\bcrop_truncated\b/gi, "边缘笔迹贴近框线")
+    .replace(/\bjudge_uncertain_or_risk\b/gi, "字迹存在疑问")
+    .replace(/\bambiguous_glyph\b/gi, "字符近似难辨")
+    .replace(/\balteration_conflict\b/gi, "多处涂改重叠")
+    .replace(/\billegible_handwriting\b/gi, "字迹潦草难辨")
+    .replace(/\bstruck_out\b/gi, "已划除笔迹")
+    .replace(/\boverwritten\b/gi, "重描覆盖笔迹")
+    .replace(/\bmarginal_draft\b/gi, "边缘草稿")
+    .replace(/\bprinted_artifact\b/gi, "印刷底纹")
+    .replace(/\bactive\b/gi, "有效作答")
+    .replace(/[，,；;\s]*置信度\s*(?:[01](?:\.\d+)?|\d{1,3}(?:\.\d+)?%)/g, "")
+    .replace(/（\s*）/g, "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/。。+/g, "。")
+    .trim();
+  return text;
+}
+
+/**
+ * 将缓存图像产物映射为一线物理教师 1 秒可读的中文语义标签，杜绝暴露英文缓存文件名。
+ */
+export function formatArtifactTeacherLabel(artifact: GradingArtifact, result: GradingResult): string {
+  const fileName = (artifact.fileName || "").trim();
+  const id = (artifact.id || "").trim();
+  const qType = result.nextgenAudit?.questionType;
+
+  if (
+    artifact.category === "preprocessed_answer" ||
+    /^(preprocessed-answer|student-answer-preprocessed|学生答卷-预处理后)/i.test(fileName) ||
+    /^(preprocessed-answer|student-answer-preprocessed)/i.test(id)
+  ) {
+    return "预处理整卷";
+  }
+
+  if (
+    (result.nextgenAudit?.anchorMapArtifactFileName && fileName === result.nextgenAudit.anchorMapArtifactFileName) ||
+    /^nextgen-anchor-map\./i.test(fileName)
+  ) {
+    return "全卷题号定位图";
+  }
+
+  const exactCrop = result.nextgenAudit?.crops.find((c) => c.artifactFileName === fileName);
+  if (exactCrop) {
+    const matchedSub = result.subquestions.find((s) => s.id === exactCrop.subquestionId);
+    const label = formatSubquestionShortLabel(exactCrop.title || matchedSub?.title, exactCrop.subquestionId, qType);
+    return `${label} 超清特写`;
+  }
+
+  const exactExpanded = result.nextgenAudit?.crops.find((c) => c.expandedArtifactFileName === fileName);
+  if (exactExpanded) {
+    const matchedSub = result.subquestions.find((s) => s.id === exactExpanded.subquestionId);
+    const label = formatSubquestionShortLabel(exactExpanded.title || matchedSub?.title, exactExpanded.subquestionId, qType);
+    return `${label} 涂改扩视野图`;
+  }
+
+  const resolveSubLabelBySlug = (slug: string, fallbackType?: QuestionType): string => {
+    const cleanSlug = slug.trim();
+    const fromNextgenCrop = result.nextgenAudit?.crops.find(
+      (c) => c.subquestionId === cleanSlug || toSafeArtifactId(c.subquestionId) === cleanSlug
+    );
+    const fromSub = result.subquestions.find(
+      (s) => s.id === cleanSlug || toSafeArtifactId(s.id) === cleanSlug
+    );
+    return formatSubquestionShortLabel(
+      fromNextgenCrop?.title || fromSub?.title,
+      fromNextgenCrop?.subquestionId || fromSub?.id || cleanSlug.replace(/^_+|_+$/g, ""),
+      fallbackType ?? qType
+    );
+  };
+
+  const nextgenCropMatch = /^nextgen-subquestion-(.+)-crop\.[^.]+$/i.exec(fileName);
+  if (nextgenCropMatch) {
+    return `${resolveSubLabelBySlug(nextgenCropMatch[1])} 超清特写`;
+  }
+
+  const nextgenExpandedMatch = /^nextgen-arbiter-(.+)-expanded\.[^.]+$/i.exec(fileName);
+  if (nextgenExpandedMatch) {
+    return `${resolveSubLabelBySlug(nextgenExpandedMatch[1])} 涂改扩视野图`;
+  }
+
+  const smallAuditCrop = result.smallQuestionAudit?.crops.find((c) => c.artifactFileName === fileName);
+  if (smallAuditCrop) {
+    const label = formatSubquestionShortLabel(smallAuditCrop.title, smallAuditCrop.subquestionId, "small");
+    return `${label} 超清特写`;
+  }
+
+  const smallBlankMatch = /^small-blank-(.+)-crop\.[^.]+$/i.exec(fileName);
+  if (smallBlankMatch) {
+    return `${resolveSubLabelBySlug(smallBlankMatch[1], "small")} 超清特写`;
+  }
+
+  const stagedSubMatch = /^subquestion-(.+)-crop\.[^.]+$/i.exec(fileName);
+  if (stagedSubMatch) {
+    return `${resolveSubLabelBySlug(stagedSubMatch[1])} 作答特写`;
+  }
+
+  const localReviewMatch = /^responses-agent-local-review-(.+)\.[^.]+$/i.exec(fileName);
+  if (localReviewMatch) {
+    return `${resolveSubLabelBySlug(localReviewMatch[1])} 局部复查图`;
+  }
+
+  if (/grid/i.test(fileName)) return "全卷定位网格图";
+  if (/^responses-agent-/i.test(fileName)) return "局部放大检视图";
+
+  const questionImgMatch = /^题目图片[-_]?(\d+)/.exec(fileName);
+  if (questionImgMatch) return `题目配图 ${Number(questionImgMatch[1])}`;
+
+  const refImgMatch = /^参考答案图片[-_]?(\d+)/.exec(fileName);
+  if (refImgMatch) return `参考答案图 ${Number(refImgMatch[1])}`;
+
+  const stripped = fileName.replace(/\.(webp|png|jpe?g|gif|bmp)$/i, "");
+  if (/[\u4e00-\u9fa5]/.test(stripped) && !/(nextgen|arbiter|preprocessed|stage)/i.test(stripped)) {
+    return stripped;
+  }
+  if (artifact.category === "material") return "题目参考配图";
+  if (artifact.category === "agent_region") return "局部细节切图";
+  return "卷面辅助视图";
+}
+
+export interface NextGenSubquestionEvidenceView {
+  cropArtifact?: GradingArtifact;
+  expandedArtifact?: GradingArtifact;
+  effectiveAnswer: string;
+  ignoredAlterations: string[];
+  deepReviewLabel?: string;
+  forensicNote?: string;
+}
+
+/**
+ * 提取单个小问在 NextGen 双视野与墨迹分层下的可视证据与涂改对照摘要。
+ */
+export function extractNextGenSubquestionEvidence(
+  result: GradingResult,
+  artifacts: GradingArtifact[] | undefined,
+  sub: SubquestionResult
+): NextGenSubquestionEvidenceView | null {
+  const audit = result.nextgenAudit;
+  if (!audit) return null;
+
+  const imageArtifacts = (artifacts ?? []).filter(
+    (item) => item.mimeType.toLowerCase().startsWith("image/") && !/\.json(l)?$/i.test(item.fileName) && Boolean(item.url)
+  );
+  const byFileName = new Map(imageArtifacts.map((item) => [item.fileName, item]));
+  const safeId = toSafeArtifactId(sub.id);
+
+  const cropMeta =
+    audit.crops.find((c) => c.subquestionId === sub.id) ??
+    audit.crops.find((c) => toSafeArtifactId(c.subquestionId) === safeId);
+
+  const cropArtifact =
+    (cropMeta ? byFileName.get(cropMeta.artifactFileName) : undefined) ??
+    imageArtifacts.find((item) => item.fileName === `nextgen-subquestion-${safeId}-crop.webp`);
+
+  const expandedArtifact =
+    (cropMeta?.expandedArtifactFileName ? byFileName.get(cropMeta.expandedArtifactFileName) : undefined) ??
+    imageArtifacts.find((item) => item.fileName === `nextgen-arbiter-${safeId}-expanded.webp`);
+
+  const subAudit =
+    audit.subquestions.find((s) => s.subquestionId === sub.id) ??
+    audit.subquestions.find((s) => toSafeArtifactId(s.subquestionId) === safeId);
+
+  const inkSegments = subAudit?.stage1Blind.inkSegments ?? [];
+  const rawAlterations = inkSegments
+    .filter((seg) => seg.layer === "struck_out" || seg.layer === "overwritten")
+    .map((seg) => sanitizeTeacherCopy(seg.text || seg.latex || seg.visualNote))
+    .filter(Boolean);
+  const ignoredAlterations = [...new Set(rawAlterations)];
+
+  const activeSnippets = inkSegments
+    .filter((seg) => seg.layer === "active")
+    .map((seg) => (seg.latex || seg.text || "").trim())
+    .filter(Boolean);
+
+  const effectiveAnswer = (
+    sub.studentFinalAnswer ||
+    subAudit?.stage3Arbiter?.resolvedExpression ||
+    subAudit?.stage2Judge?.cropObservedAnswer ||
+    subAudit?.stage1Blind.effectiveTranscription ||
+    activeSnippets.join("；") ||
+    ""
+  ).trim();
+
+  let deepReviewLabel: string | undefined;
+  const triggeredDeepReview =
+    Boolean(subAudit?.stage3Arbiter) ||
+    subAudit?.resolutionStage === "stage3_arbiter" ||
+    audit.arbiterSubquestionIds.includes(sub.id);
+
+  if (triggeredDeepReview) {
+    if (ignoredAlterations.length > 1) {
+      deepReviewLabel = "发现多处涂改已剥离作废项";
+    } else if (subAudit?.conflictTriggers.includes("stroke_alteration_audit")) {
+      deepReviewLabel = "经微距与同卷笔迹对照复查涂改";
+    } else if (ignoredAlterations.length === 1 || subAudit?.conflictTriggers.includes("anti_washout")) {
+      deepReviewLabel = "经扩视野复查涂改笔迹";
+    } else if (subAudit?.conflictTriggers.includes("low_confidence_review")) {
+      deepReviewLabel = "字迹存疑扩视野复核";
+    } else if (subAudit?.conflictTriggers.includes("crop_truncation")) {
+      deepReviewLabel = "经扩视野复查边缘完整笔迹";
+    } else {
+      deepReviewLabel = "经扩视野复查字迹细节";
+    }
+  }
+
+  const forensicNote = subAudit?.stage3Arbiter?.visualForensicSummary
+    ? sanitizeTeacherCopy(subAudit.stage3Arbiter.visualForensicSummary)
+    : undefined;
+
+  return {
+    cropArtifact,
+    expandedArtifact,
+    effectiveAnswer,
+    ignoredAlterations,
+    deepReviewLabel,
+    forensicNote
+  };
+}
 
 export function siteSubmissionBadge(
   record: Pick<GradingHistoryRecord, "siteSubmission" | "sourceContext" | "result" | "answerImage">
@@ -110,7 +484,7 @@ export function humanReviewBadge(record: Pick<GradingHistoryRecord, "result" | "
   if (record.result.status === "needs_review" || (record.result.reviewReasons?.length ?? 0) > 0) {
     return { tone: "pending", label: "需人工复核", needsAttention: true };
   }
-  return { tone: "auto", label: "AI 自动决断", needsAttention: false };
+  return { tone: "auto", label: "自动批改完成", needsAttention: false };
 }
 
 function isUnattemptedBlankSubquestion(sub: SubquestionResult): boolean {
@@ -207,12 +581,15 @@ export function HumanReviewPanel({
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const activeRecordIdRef = useRef(record.id);
+  activeRecordIdRef.current = record.id;
 
   useEffect(() => {
     const next = getEffectiveHumanReview(record);
     setSuggestedScoreInput(next.suggestedScore !== undefined ? String(next.suggestedScore) : "");
     setFlaggedIds(new Set(next.flaggedSubquestionIds ?? []));
     setReviewNote(next.reviewNote ?? "");
+    setSaving(null);
     setError("");
     setNotice("");
   }, [record.id, record.humanReview?.reviewedAt, record.humanReview?.status]);
@@ -228,6 +605,7 @@ export function HumanReviewPanel({
 
   const saveReview = async (mode: HumanReviewStatus, confirmManualSiteEdit = false) => {
     if (saving) return;
+    const targetRecordId = record.id;
     setError("");
     setNotice("");
     const parsedScore = suggestedScoreInput.trim() === "" ? undefined : Number(suggestedScoreInput);
@@ -243,7 +621,7 @@ export function HumanReviewPanel({
     setSaving(confirmManualSiteEdit ? "manual" : mode);
     try {
       const updated = await api<HistoryRecordDetailRow>(
-        `/api/history-records/${encodeURIComponent(record.id)}/review`,
+        `/api/history-records/${encodeURIComponent(targetRecordId)}/review`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -256,8 +634,9 @@ export function HumanReviewPanel({
           })
         }
       );
-      onUpdated(updated);
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: updated.record.id } }));
+      if (activeRecordIdRef.current !== targetRecordId) return;
+      onUpdated(updated);
       setNotice(
         confirmManualSiteEdit
           ? "已记录“教师已在智学网原生页手动完成改分”（本系统未向网页自动写分）"
@@ -266,9 +645,12 @@ export function HumanReviewPanel({
             : "已保存本机复核建议（如需改分请在智学网原生页手动修改）"
       );
     } catch (reason) {
+      if (activeRecordIdRef.current !== targetRecordId) return;
       setError(reason instanceof Error ? reason.message : "复核记录保存失败");
     } finally {
-      setSaving(null);
+      if (activeRecordIdRef.current === targetRecordId) {
+        setSaving(null);
+      }
     }
   };
 
@@ -314,7 +696,7 @@ export function HumanReviewPanel({
                     className={flaggedIds.has(sub.id) ? "active" : ""}
                     onClick={() => toggleSubquestionFlag(sub.id)}
                   >
-                    {sub.title || sub.id} ({sub.score}/{sub.maxScore})
+                    <MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(sub.title, sub.id, record.result.nextgenAudit?.questionType))} /> ({sub.score}/{sub.maxScore})
                   </button>
                 ))}
               </div>
@@ -383,30 +765,39 @@ export function HumanReviewPanel({
 
 /**
  * 工作台右侧「判分与复核」主视图：
- * 优先高亮展示 AI 的逐小问判分过程、公式推导依据与扣分点，使教师 1 秒扫读即可确认过程是否正确；
- * 本机人工复核表单默认收纳在底部抽屉中按需展开。
+ * 优先高亮展示 AI 的逐小问判分过程、局部超清笔迹特写、涂改双态对照与扣分点，
+ * 使教师 3 秒内即可确认判分是否可靠；本机人工复核表单默认收纳在底部抽屉中按需展开。
  */
 export function AiDecisionProcessPanel({
   row,
   onUpdated,
-  onJumpToBrowser
+  onJumpToBrowser,
+  onSelectArtifact
 }: {
   row: HistoryRecordDetailRow;
   onUpdated: (row: HistoryRecordDetailRow) => void;
   onJumpToBrowser?: () => void;
+  onSelectArtifact?: (artifact: GradingArtifact) => void;
 }) {
   const { record, rubric } = row;
   const revBadge = humanReviewBadge(record);
   const siteBadge = siteSubmissionBadge(record);
   const review = getEffectiveHumanReview(record);
   const hasCustomReview = review.status === "suggested_change" || review.status === "manual_site_edit_confirmed";
-  const [drawerOpen, setDrawerOpen] = useState(hasCustomReview);
+  const allBlank = record.result.subquestions.length > 0 && record.result.subquestions.every(isUnattemptedBlankSubquestion);
+  const partialQuestionCount = record.result.subquestions.filter((sub) => sub.score < sub.maxScore && !isUnattemptedBlankSubquestion(sub)).length;
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [wideViewSubqIds, setWideViewSubqIds] = useState<Set<string>>(() => new Set());
+  const [confirming, setConfirming] = useState(false);
+  const activeRecordIdRef = useRef(record.id);
+  activeRecordIdRef.current = record.id;
+  const confirmingRef = useRef(false);
 
   useEffect(() => {
-    setDrawerOpen(
-      record.humanReview?.status === "suggested_change" ||
-      record.humanReview?.status === "manual_site_edit_confirmed"
-    );
+    setDrawerOpen(false);
+    setWideViewSubqIds(new Set());
+    confirmingRef.current = false;
+    setConfirming(false);
   }, [record.id, record.humanReview?.status]);
 
   const rubricSubqMap = useMemo(() => {
@@ -421,29 +812,73 @@ export function AiDecisionProcessPanel({
     return map;
   }, [rubric]);
 
+  const syncOpticalStageToArtifact = (artifact: GradingArtifact) => {
+    onSelectArtifact?.(artifact);
+    window.dispatchEvent(
+      new CustomEvent<SelectOpticalArtifactDetail>(SELECT_OPTICAL_ARTIFACT_EVENT, {
+        detail: {
+          recordId: record.id,
+          artifactId: artifact.id,
+          artifactFileName: artifact.fileName
+        }
+      })
+    );
+  };
+
+  const toggleWideView = (subquestionId: string, nextWide: boolean, targetArtifact?: GradingArtifact) => {
+    setWideViewSubqIds((prev) => {
+      const next = new Set(prev);
+      if (nextWide) next.add(subquestionId);
+      else next.delete(subquestionId);
+      return next;
+    });
+    if (targetArtifact) {
+      syncOpticalStageToArtifact(targetArtifact);
+    }
+  };
+
   const quickConfirmAi = async () => {
+    if (confirmingRef.current) return;
+    const targetRecordId = record.id;
+    confirmingRef.current = true;
+    setConfirming(true);
     try {
       const updated = await api<HistoryRecordDetailRow>(
-        `/api/history-records/${encodeURIComponent(record.id)}/review`,
+        `/api/history-records/${encodeURIComponent(targetRecordId)}/review`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: "confirmed_ai" })
         }
       );
-      onUpdated(updated);
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: updated.record.id } }));
+      if (activeRecordIdRef.current !== targetRecordId) return;
+      onUpdated(updated);
     } catch {
-      setDrawerOpen(true);
+      if (activeRecordIdRef.current === targetRecordId) {
+        setDrawerOpen(true);
+      }
+    } finally {
+      if (activeRecordIdRef.current === targetRecordId) {
+        confirmingRef.current = false;
+        setConfirming(false);
+      }
     }
   };
 
+  const cleanedReviewReasons = useMemo(
+    () => (record.result.reviewReasons ?? []).map((item) => sanitizeTeacherCopy(item)).filter(Boolean),
+    [record.result.reviewReasons]
+  );
+
+  const effectiveQuestionType = record.result.nextgenAudit?.questionType ?? rubric?.questionType;
+
   return (
-    <div className="ai-process-inspector">
+    <div className="ai-process-inspector" data-point-overview={partialQuestionCount === 1 ? "true" : "false"}>
       {/* 1. 一眼总览头 */}
       <header className={`ai-verdict-hero ${revBadge.needsAttention ? "attention" : "clean"}`}>
         <div className="ai-verdict-top">
-          <div className="ai-verdict-score">
+          <div className="ai-verdict-score" aria-label={`自动判分 ${record.result.score} 分，满分 ${record.result.maxScore}`}>
             <strong>{record.result.score}</strong>
             <span>/ {record.result.maxScore} 分</span>
           </div>
@@ -452,44 +887,21 @@ export function AiDecisionProcessPanel({
               {revBadge.tone === "pending" ? <AlertTriangle size={12} /> : <Sparkles size={12} />}
               {revBadge.label}
             </span>
-            {siteBadge.tone === "uncertain" && (
-              <span className="ai-verdict-pill site-uncertain">
+            {(siteBadge.tone === "verified" || siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted") && (
+              <span className={`ai-verdict-pill site-${siteBadge.tone}`}>
                 {siteBadge.compactLabel}
               </span>
             )}
           </div>
         </div>
 
-        {/* 逐小问一秒扫读条 */}
-        {record.result.subquestions.length > 0 && (
-          <div className="ai-subq-jumpstrip" role="navigation" aria-label="小问得分分布">
-            {record.result.subquestions.map((sub) => {
-              const deducted = Math.max(0, Number((sub.maxScore - sub.score).toFixed(2)));
-              const stateClass = sub.score >= sub.maxScore
-                ? "full"
-                : isUnattemptedBlankSubquestion(sub)
-                  ? "blank"
-                  : "partial";
-              return (
-                <a key={sub.id} href={`#ai-subq-${sub.id}`} className={`ai-subq-chip ${stateClass}`}>
-                  <span>{sub.title || sub.id}</span>
-                  <b>{sub.score}/{sub.maxScore}</b>
-                  {stateClass === "full" && <em>✓</em>}
-                  {stateClass === "partial" && <em>−{deducted}</em>}
-                  {stateClass === "blank" && <em>未答</em>}
-                </a>
-              );
-            })}
-          </div>
-        )}
-
         {/* 极少数需人工复核时高亮原因 */}
-        {(record.result.reviewReasons?.length ?? 0) > 0 && (
+        {revBadge.needsAttention && cleanedReviewReasons.length > 0 && (
           <div className="ai-review-reason-banner" role="alert">
             <AlertTriangle size={15} />
             <div>
               <strong>AI 标记需人工复核原因</strong>
-              <p>{record.result.reviewReasons.join("；")}</p>
+              <p>{cleanedReviewReasons.join("；")}</p>
             </div>
           </div>
         )}
@@ -504,21 +916,38 @@ export function AiDecisionProcessPanel({
           </div>
         )}
 
-        {record.result.teacherCommentary?.overallComment && (
-          <div className="ai-verdict-commentary">
-            <MathText value={record.result.teacherCommentary.overallComment} />
-          </div>
-        )}
+        {allBlank && <p className="ai-compact-summary">{record.result.subquestions.length} 个小问均未作答，自动判为 0 分。</p>}
       </header>
 
-      {/* 2. 核心区：逐小问 AI 判分过程与依据（大字体、高对比、公式完整渲染） */}
+      {/* 2. 核心区：逐小问 AI 判分过程、原位超清特写与涂改双态对照 */}
       <div className="ai-subq-process-list">
-        {record.result.subquestions.map((sub) => {
+        {record.result.subquestions.map((sub, subIndex) => {
           const rubricSub = rubricSubqMap.get(sub.id);
           const isFull = sub.score >= sub.maxScore;
           const isBlank = !isFull && isUnattemptedBlankSubquestion(sub);
           const deducted = Math.max(0, Number((sub.maxScore - sub.score).toFixed(2)));
           const answerText = (sub.studentFinalAnswer || "").trim();
+          const deductionOverview = subquestionDeductionOverview(sub, rubricSub?.points);
+          const nextgenEvidence = extractNextGenSubquestionEvidence(record.result, record.artifacts, sub);
+          const hasDualInkStrip = Boolean(nextgenEvidence && nextgenEvidence.ignoredAlterations.length > 0);
+          const showingWide = wideViewSubqIds.has(sub.id) && Boolean(nextgenEvidence?.expandedArtifact);
+          const activeInlineCrop = showingWide
+            ? nextgenEvidence?.expandedArtifact
+            : nextgenEvidence?.cropArtifact;
+          const displayHeading = formatSubquestionShortLabel(sub.title, sub.id, effectiveQuestionType);
+          const cleanedFinalReason = sanitizeTeacherCopy(sub.finalAnswerReason);
+          const singlePointNormalizedReason = sub.decisions.length === 1
+            ? sanitizeTeacherCopy(sub.decisions[0]?.reason)
+            : "";
+          const hideDuplicateFinalReason = Boolean(
+            cleanedFinalReason &&
+            singlePointNormalizedReason &&
+            cleanedFinalReason.replace(/[。.\s]/g, "") === singlePointNormalizedReason.replace(/[。.\s]/g, "")
+          );
+          const allDirectFullCreditPass =
+            isFull &&
+            sub.decisions.length > 1 &&
+            sub.decisions.every((d) => /直接赋?满分/.test(sanitizeTeacherCopy(d.reason)));
 
           return (
             <section
@@ -528,20 +957,63 @@ export function AiDecisionProcessPanel({
             >
               <header className="ai-subq-card-head">
                 <div className="ai-subq-title-wrap">
-                  <strong>第 {sub.title || sub.id} 问</strong>
+                  <strong><MathText value={prettifyInlinePhysicsLabel(displayHeading)} /></strong>
                   {isFull ? (
-                    <span className="ai-subq-tag full">✓ 满分直通</span>
+                    <span className="ai-subq-tag full">✓ 满分</span>
                   ) : isBlank ? (
                     <span className="ai-subq-tag blank">未作答</span>
                   ) : (
                     <span className="ai-subq-tag partial">扣 {deducted} 分</span>
                   )}
+                  {nextgenEvidence?.deepReviewLabel && (
+                    <span className="ai-subq-recheck-tag">{nextgenEvidence.deepReviewLabel}</span>
+                  )}
                 </div>
-                <b className="ai-subq-card-score">{sub.score} / {sub.maxScore} 分</b>
+                <b className="ai-subq-card-score"><span className="teacher-score-value">{sub.score}</span><span className="teacher-score-max"> / {sub.maxScore} 分</span></b>
               </header>
 
-              <div className="ai-subq-answer-box">
-                <span>卷面最终答案</span>
+              {activeInlineCrop && (
+                <div className="ai-nextgen-crop-box">
+                  <div className="ai-nextgen-crop-bar">
+                    <span>{showingWide ? "涂改扩视野图" : "原卷笔迹超清特写"}</span>
+                    <div className="ai-nextgen-crop-actions">
+                      {nextgenEvidence?.expandedArtifact && nextgenEvidence.cropArtifact && (
+                        <button
+                          type="button"
+                          className={`ai-wide-view-btn ${showingWide ? "active" : ""}`}
+                          onClick={() =>
+                            toggleWideView(
+                              sub.id,
+                              !showingWide,
+                              !showingWide ? nextgenEvidence.expandedArtifact : nextgenEvidence.cropArtifact
+                            )
+                          }
+                        >
+                          {showingWide ? "返回超清特写" : "查看宽视野图"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="ai-nextgen-crop-stage"
+                    title="点击联动左侧画布放大检视该处笔迹"
+                    onClick={() => syncOpticalStageToArtifact(activeInlineCrop)}
+                  >
+                    <img
+                      src={activeInlineCrop.url}
+                      alt={`${displayHeading} 原卷笔迹特写`}
+                      loading="lazy"
+                    />
+                    <span className="ai-nextgen-crop-hint">
+                      <Maximize2 size={11} />联动左栏放大
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {!isBlank && !hasDualInkStrip && <div className="ai-subq-answer-box">
+                <span>卷面答案</span>
                 <div>
                   {answerText ? (
                     <MathText value={answerText} formulaByDefault />
@@ -549,103 +1021,58 @@ export function AiDecisionProcessPanel({
                     <em className="muted-answer">{isBlank ? "卷面无作答" : "未写出最终答案（按过程评分点给分）"}</em>
                   )}
                 </div>
-                {!isFull && !isBlank && sub.finalAnswerReason && (
-                  <p className="ai-subq-final-reason">
-                    <MathText value={sub.finalAnswerReason} formulaByDefault />
-                  </p>
-                )}
-              </div>
+              </div>}
 
-              {isFull ? (
-                <details className="ai-subq-fold">
-                  <summary>
-                    <span><CheckCircle2 size={14} /> 首轮确认最终答案正确，按规则全部给满分（{sub.decisions.length} 个得分点）</span>
-                    <ChevronDown size={15} />
-                  </summary>
-                  <ul className="ai-decision-points">
-                    {sub.decisions.map((decision) => {
-                      const rubricPoint = rubricSub?.points.get(decision.pointId);
-                      return (
-                        <li key={decision.pointId} className="awarded">
-                          <div className="ai-decision-point-head">
-                            <div>
-                              <code>{decision.pointId}</code>
-                              <strong>{rubricPoint?.title || "评分点"}</strong>
-                            </div>
-                            <span className="point-score awarded">+{decision.awardedScore}/{decision.maxScore}</span>
-                          </div>
-                          {decision.reason && (
-                            <div className="ai-decision-reason">
-                              <MathText value={decision.reason} formulaByDefault />
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
-              ) : isBlank ? (
-                <details className="ai-subq-fold">
-                  <summary>
-                    <span>卷面未见本题有效书写，{sub.decisions.length} 个评分点均不得分（0/{sub.maxScore}）</span>
-                    <ChevronDown size={15} />
-                  </summary>
-                  <ul className="ai-decision-points">
-                    {sub.decisions.map((decision) => {
-                      const rubricPoint = rubricSub?.points.get(decision.pointId);
-                      return (
-                        <li key={decision.pointId} className="zero">
-                          <div className="ai-decision-point-head">
-                            <div>
-                              <code>{decision.pointId}</code>
-                              <strong>{rubricPoint?.title || "评分点"}</strong>
-                            </div>
-                            <span className="point-score zero">0/{decision.maxScore}</span>
-                          </div>
-                          {decision.reason && (
-                            <div className="ai-decision-reason">
-                              <MathText value={decision.reason} formulaByDefault />
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </details>
-              ) : (
+              {nextgenEvidence && hasDualInkStrip && (
+                <div className="ai-ink-dual-strip" aria-label="有效作答与划改笔迹对照">
+                  <span className="ai-ink-pill accepted">
+                    <b>采信有效作答：</b>
+                    {nextgenEvidence.effectiveAnswer ? (
+                      <MathText value={nextgenEvidence.effectiveAnswer} formulaByDefault />
+                    ) : (
+                      <em>未保留有效结果</em>
+                    )}
+                  </span>
+                  <span className="ai-ink-pill ignored">
+                    <b>已忽略划改笔迹：</b>
+                    <del className="ai-ink-struck-value">
+                      <MathText value={nextgenEvidence.ignoredAlterations.join(" ； ")} />
+                    </del>
+                  </span>
+                </div>
+              )}
+
+              {!isFull && !isBlank && sub.decisions.length > 0 && <div className="ai-point-scan" aria-label="评分点得失分概览">{sub.decisions.slice(0, 5).map((decision, ptIdx) => <div key={decision.pointId}><span><MathText value={prettifyInlinePhysicsLabel(rubricSub?.points.get(decision.pointId)?.title || `要点 ${formatTeacherPointCode(decision.pointId, subIndex, ptIdx)}`)} /></span><b className={decision.awardedScore >= decision.maxScore ? "awarded" : "deducted"}>{decision.awardedScore} / {decision.maxScore}</b></div>)}</div>}
+              <details className="ai-subq-fold">
+                <summary title="点击展开全部评分点、扣分原因和最终答案判定">{!isFull && !isBlank && sub.decisions.length > 0 && <span className="ai-fold-detail-label">展开全部 {sub.decisions.length} 个评分点的详细依据</span>}<span className="ai-fold-compact-label">{!isFull && !isBlank && deductionOverview.count > 0 ? <>扣分项：{deductionOverview.labels.map((label, idx) => <span key={`${label}-${idx}`}>{idx > 0 ? "、" : ""}<MathText value={prettifyInlinePhysicsLabel(label)} /></span>)}{deductionOverview.remaining > 0 ? ` 等 ${deductionOverview.count} 项` : ""}</> : <>查看 {sub.decisions.length} 个评分点与判分依据</>}</span><ChevronDown size={15} /></summary>
+                {cleanedFinalReason && !hideDuplicateFinalReason && (
+                  <div className="ai-subq-final-reason">
+                    <strong>判分说明</strong>
+                    <MathText value={cleanedFinalReason} formulaByDefault />
+                  </div>
+                )}
+                {allDirectFullCreditPass && !cleanedFinalReason && (
+                  <div className="ai-subq-final-reason">
+                    <strong>判分说明</strong>
+                    <span>最终结论与标准一致，本问各得分点直接赋满分。</span>
+                  </div>
+                )}
                 <ul className="ai-decision-points">
-                  {sub.decisions.map((decision) => {
+                  {sub.decisions.map((decision, ptIdx) => {
                     const rubricPoint = rubricSub?.points.get(decision.pointId);
                     const fullPoint = decision.awardedScore >= decision.maxScore;
                     const zeroPoint = decision.awardedScore === 0;
                     const tone = fullPoint ? "awarded" : zeroPoint ? "zero" : "partial";
-                    return (
-                      <li key={decision.pointId} className={tone}>
-                        <div className="ai-decision-point-head">
-                          <div>
-                            <code>{decision.pointId}</code>
-                            <strong>{rubricPoint?.title || "过程评分点"}</strong>
-                          </div>
-                          <span className={`point-score ${tone}`}>
-                            {fullPoint ? `+${decision.awardedScore}/${decision.maxScore}` : `${decision.awardedScore}/${decision.maxScore}`}
-                          </span>
-                        </div>
-                        {decision.reason && (
-                          <div className="ai-decision-reason">
-                            <MathText value={decision.reason} formulaByDefault />
-                          </div>
-                        )}
-                        {!fullPoint && rubricPoint?.expected && (
-                          <div className="ai-decision-expected">
-                            <span>评分依据：</span>
-                            <MathText value={rubricPoint.expected} formulaByDefault />
-                          </div>
-                        )}
-                      </li>
-                    );
+                    const cleanedDecisionReason = allDirectFullCreditPass ? "" : sanitizeTeacherCopy(decision.reason);
+                    const displayPointCode = formatTeacherPointCode(decision.pointId, subIndex, ptIdx);
+                    return <li key={decision.pointId} className={tone}>
+                      <div className="ai-decision-point-head"><div><code>{displayPointCode}</code><strong><MathText value={prettifyInlinePhysicsLabel(rubricPoint?.title || "评分要点")} /></strong></div><span className={"point-score " + tone}>{(fullPoint ? "+" : "") + decision.awardedScore + "/" + decision.maxScore}</span></div>
+                      {cleanedDecisionReason && <div className="ai-decision-reason"><MathText value={cleanedDecisionReason} formulaByDefault /></div>}
+                      {!fullPoint && rubricPoint?.expected && <div className="ai-decision-expected"><span>评分依据：</span><MathText value={rubricPoint.expected} formulaByDefault /></div>}
+                    </li>;
                   })}
                 </ul>
-              )}
+              </details>
             </section>
           );
         })}
@@ -661,15 +1088,16 @@ export function AiDecisionProcessPanel({
             aria-expanded={drawerOpen}
           >
             <MessageSquarePlus size={14} />
-            <span>{drawerOpen ? "收起人工复核 / 改分登记" : "人工复核 / 建议调分"}</span>
+            <span>{drawerOpen ? "收起异常处理" : "需要人工处理？"}</span>
             {drawerOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {revBadge.tone === "pending" && (
-            <button type="button" className="ai-quick-confirm-btn" onClick={() => void quickConfirmAi()}>
-              <Check size={13} />确认 AI 无误
+            <button type="button" className="ai-quick-confirm-btn" disabled={confirming} onClick={() => void quickConfirmAi()}>
+              {confirming ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />}
+              {confirming ? "确认中" : "确认 AI 无误"}
             </button>
           )}
-          {onJumpToBrowser && (
+          {onJumpToBrowser && (revBadge.needsAttention || hasCustomReview) && (
             <button type="button" className="ai-quick-browser-btn" onClick={onJumpToBrowser} title="切回智学网网页">
               <Globe2 size={13} />去智学网
             </button>
@@ -706,30 +1134,95 @@ export function OpticalEvidenceStage({
   onOpenFullRecord?: (recordId: string) => void;
 }) {
   const [viewer, setViewer] = useState<{ recordId: string; zoom: number; artifact: GradingArtifact | null }>(
-    { recordId: record.id, zoom: 1, artifact: null });
+    { recordId: record.id, zoom: 1, artifact: null }
+  );
   const currentViewer = viewer.recordId === record.id ? viewer : { recordId: record.id, zoom: 1, artifact: null };
-  // Reset during render so returning to a record cannot restore another view's state.
-  if (viewer.recordId !== record.id) setViewer(currentViewer);
   const canvas = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (canvas.current) { canvas.current.scrollTop = 0; canvas.current.scrollLeft = 0; }
+  const stripScrollRef = useRef<HTMLDivElement>(null);
+  const scrollRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setViewer((prev) => (prev.recordId === record.id ? prev : { recordId: record.id, zoom: 1, artifact: null }));
   }, [record.id]);
+
+  useLayoutEffect(() => {
+    if (canvas.current) {
+      canvas.current.scrollTop = 0;
+      canvas.current.scrollLeft = 0;
+    }
+  }, [record.id]);
+
+  const previewArtifacts = useMemo(
+    () =>
+      (record.artifacts ?? []).filter(
+        (item) =>
+          item.mimeType.toLowerCase().startsWith("image/") &&
+          !/\.json(l)?$/i.test(item.fileName) &&
+          Boolean(item.url)
+      ),
+    [record.artifacts]
+  );
+
+  useEffect(() => {
+    const onSelect = (event: Event) => {
+      const detail = (event as CustomEvent<SelectOpticalArtifactDetail>).detail;
+      if (!detail || detail.recordId !== record.id) return;
+      const matched = previewArtifacts.find(
+        (item) => item.id === detail.artifactId || item.fileName === detail.artifactFileName
+      );
+      if (!matched) return;
+      setViewer({ recordId: record.id, zoom: 1, artifact: matched });
+      if (canvas.current) {
+        canvas.current.scrollTop = 0;
+        canvas.current.scrollLeft = 0;
+      }
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+      }
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const activeBtn = stripScrollRef.current?.querySelector<HTMLButtonElement>(
+          `button[data-artifact-id="${CSS.escape(matched.id)}"]`
+        );
+        activeBtn?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+      });
+    };
+    window.addEventListener(SELECT_OPTICAL_ARTIFACT_EVENT, onSelect);
+    return () => {
+      window.removeEventListener(SELECT_OPTICAL_ARTIFACT_EVENT, onSelect);
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [record.id, previewArtifacts]);
+
   const { zoom, artifact: activeArtifact } = currentViewer;
   const setZoom = (update: (zoom: number) => number) => setViewer({ ...currentViewer, zoom: update(zoom) });
-  const setActiveArtifact = (artifact: GradingArtifact | null) => setViewer({ ...currentViewer, artifact });
+  const setActiveArtifact = (artifact: GradingArtifact | null) => {
+    setViewer({ ...currentViewer, zoom: 1, artifact });
+    if (canvas.current) {
+      canvas.current.scrollTop = 0;
+      canvas.current.scrollLeft = 0;
+    }
+  };
   const label = formatRecordTaskLabel(record, sequenceIndex);
-  const previewArtifacts = (record.artifacts ?? []).filter((item) => item.mimeType.startsWith("image/") && item.url);
+  const cleanTitle = cleanRecordDisplayTitle(label.title);
+  const cleanClue = stripRawFingerprintClue(label.clue);
   const displayUrl = activeArtifact?.url || record.answerImage.url;
+  const activeViewLabel = activeArtifact
+    ? formatArtifactTeacherLabel(activeArtifact, record.result)
+    : "原图";
 
   return (
     <div className="optical-evidence-well">
       <header className="optical-evidence-bar">
-        <div className="optical-evidence-meta">
+        <div className="optical-evidence-meta" title={label.clue}>
           {label.isSimulated && (
             <span className="optical-clue-pill sim">模拟测试</span>
           )}
-          <strong>{label.title}</strong>
-          <small>{label.clue}</small>
+          <strong>{cleanTitle}</strong>
+          <small>{activeArtifact ? `当前视图：${activeViewLabel}` : (cleanClue || `原始答卷 · 满分 ${record.result.maxScore} 分`)}</small>
         </div>
         <div className="optical-evidence-controls">
           <button type="button" title="缩小" onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(1))))}>
@@ -755,37 +1248,44 @@ export function OpticalEvidenceStage({
       <div className="optical-evidence-canvas" ref={canvas}>
         <img
           src={displayUrl}
-          alt={label.title}
+          alt={`${label.title} · ${activeViewLabel}`}
           style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
         />
       </div>
 
       <footer className="optical-evidence-strip">
-        <button
-          type="button"
-          className={!activeArtifact ? "active" : ""}
-          onClick={() => setActiveArtifact(null)}
-        >
-          原图
-        </button>
-        {previewArtifacts.slice(0, 8).map((artifact) => (
+        <div className="optical-evidence-capsules" ref={stripScrollRef} role="tablist" aria-label="答卷与局部切片切换">
           <button
-            key={artifact.id}
             type="button"
-            className={activeArtifact?.id === artifact.id ? "active" : ""}
-            onClick={() => setActiveArtifact(artifact)}
-            title={artifact.fileName}
+            className={!activeArtifact ? "active" : ""}
+            onClick={() => setActiveArtifact(null)}
+            title="查看学生原始答卷整图"
           >
-            {artifact.fileName.replace(/\.webp$|\.png$/i, "")}
+            原图
           </button>
-        ))}
+          {previewArtifacts.map((artifact) => {
+            const semanticLabel = formatArtifactTeacherLabel(artifact, record.result);
+            return (
+              <button
+                key={artifact.id}
+                type="button"
+                data-artifact-id={artifact.id}
+                className={activeArtifact?.id === artifact.id ? "active" : ""}
+                onClick={() => setActiveArtifact(artifact)}
+                title={`切换查看：${semanticLabel}`}
+              >
+                {semanticLabel}
+              </button>
+            );
+          })}
+        </div>
         {record.result.subquestions.length > 0 && (
           <span className="optical-evidence-answers">
             识别作答：
             {record.result.subquestions.map((sub, idx) => (
               <b key={sub.id}>
                 {idx > 0 ? " · " : ""}
-                {sub.title}: <MathText value={sub.studentFinalAnswer || "未写出"} formulaByDefault />
+                <MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(sub.title, sub.id, record.result.nextgenAudit?.questionType))} />: <MathText value={sub.studentFinalAnswer || "未写出"} formulaByDefault />
               </b>
             ))}
           </span>
