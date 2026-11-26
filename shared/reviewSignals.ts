@@ -1,4 +1,4 @@
-import type { GradingResult, Rubric } from "./types.js";
+import type { GradingResult, Rubric, SiteSubmissionRecord } from "./types.js";
 
 /** 与前端置信度颜色约定一致：低于此值的证据需要优先查看。 */
 export const LOW_CONFIDENCE_THRESHOLD = 0.6;
@@ -73,6 +73,13 @@ function hasTraceableFinalEvidence(result: GradingResult, subquestion: GradingRe
       return true;
     }
   }
+  if ((result.gradingPipeline === "nextgen_small" || result.gradingPipeline === "nextgen_large") && result.nextgenAudit) {
+    const subAudit = result.nextgenAudit.subquestions.find((s) => s.subquestionId === subquestion.id);
+    const crop = result.nextgenAudit.crops.find((c) => c.subquestionId === subquestion.id);
+    if (crop || subAudit?.stage1Blind.presence === "no_effective_answer") {
+      return true;
+    }
+  }
   const uniqueLineIds = [...new Set(subquestion.finalAnswerEvidenceLineIds ?? [])];
   if (uniqueLineIds.length === 0) return false;
   const linesById = new Map(result.evidence.lines.map((line) => [line.id, line]));
@@ -90,6 +97,10 @@ function hasTraceableDecisionEvidence(result: GradingResult, decision: GradingRe
   if (result.gradingPipeline === "small_question_staged" && result.smallQuestionAudit) {
     const crop = result.smallQuestionAudit.crops.find((c) => c.subquestionId === decision.subquestionId);
     if (crop) return true;
+  }
+  if ((result.gradingPipeline === "nextgen_small" || result.gradingPipeline === "nextgen_large") && result.nextgenAudit) {
+    const crop = result.nextgenAudit.crops.find((c) => c.subquestionId === decision.subquestionId);
+    if (crop && result.gradingPipeline === "nextgen_small") return true;
   }
   const uniqueLineIds = [...new Set(decision.evidenceLineIds)];
   if (uniqueLineIds.length === 0 || (decision.status !== "not_present" && !decision.evidenceQuote.trim())) return false;
@@ -160,9 +171,11 @@ export function summarizeGradingReliability(result: GradingResult): GradingRelia
     ? result.subquestions.filter((subquestion) => subquestion.finalAnswerStatus !== "correct" && subquestion.decisions.length > 0).length
     : result.gradingPipeline === "small_question_staged"
       ? (result.smallQuestionAudit?.recognitions.filter((r) => r.decisionSource === "escalated_review_c").length ?? 0)
-      : new Set(allDecisions
-        .filter((decision) => decision.decisionSource === "large_question_point_review")
-        .map((decision) => decision.subquestionId)).size;
+      : (result.gradingPipeline === "nextgen_small" || result.gradingPipeline === "nextgen_large")
+        ? (result.nextgenAudit?.arbiterSubquestionIds.length ?? 0)
+        : new Set(allDecisions
+          .filter((decision) => decision.decisionSource === "large_question_point_review")
+          .map((decision) => decision.subquestionId)).size;
   const directFullCreditSubquestions = result.subquestions.filter((subquestion) => (
     subquestion.finalAnswerStatus === "correct"
     && subquestion.decisions.length > 0
@@ -325,6 +338,7 @@ export interface HighRiskDeductionItem {
   referenceAnswer: string;
   reason: string;
   isExtractedMatch: boolean;
+  score: number;
   lostScore: number;
 }
 
@@ -347,10 +361,15 @@ function normalizeAnswerForMatch(ans: string | undefined): string {
 }
 
 /**
- * 重点检测“机器在存疑/未确证学生写错的前提下扣分并已自动提交”的高风险答卷。
- * 尤其是：学生提取作答与参考答案一致（如都为 A），但因涂改或字迹存疑被判 0 分的小问。
+ * 重点检测“机器在存疑/未确证学生写错的前提下扣分”的高风险答卷。
+ * 尤其是：学生提取作答与参考答案一致（如都为 A），但因涂改或字迹存疑被判 0 分或扣分的小问。
+ * 根据可选的 `siteSubmission` 准确区分「已提交 / 提交状态待核 / 待人工核实」与全扣/部分分文案。
  */
-export function detectHighRiskDeductions(result: GradingResult, rubric?: Rubric): HighRiskAuditSummary {
+export function detectHighRiskDeductions(
+  result: GradingResult,
+  rubric?: Rubric,
+  siteSubmission?: SiteSubmissionRecord
+): HighRiskAuditSummary {
   const items: HighRiskDeductionItem[] = [];
   let totalLostScore = 0;
   let hasExtractedMatchRisk = false;
@@ -386,6 +405,7 @@ export function detectHighRiskDeductions(result: GradingResult, rubric?: Rubric)
         referenceAnswer: sq.referenceFinalAnswer || rubricSq?.finalAnswers?.map((a) => a.expression).join("/") || "",
         reason: sq.finalAnswerReason || sq.decisions?.find((d) => d.requiresReview)?.reason || "存疑待核",
         isExtractedMatch: isMatch,
+        score: sq.score,
         lostScore: lost
       });
     }
@@ -395,15 +415,31 @@ export function detectHighRiskDeductions(result: GradingResult, rubric?: Rubric)
   let badgeLabel = "";
   let shortSummary = "";
 
+  const submissionSuffix = siteSubmission?.status === "submitted_verified"
+    ? "已提交 · 待人工核实"
+    : siteSubmission?.status === "submit_uncertain"
+      ? "提交状态待核 · 待人工核实"
+      : " · 待人工核实";
+
   if (hasExtractedMatchRisk) {
     const matchItems = items.filter((i) => i.isExtractedMatch);
     const titles = matchItems.map((i) => i.subquestionTitle).join("、");
-    badgeLabel = "🚨 提取命中但存疑 0分";
-    shortSummary = `第${titles}问认出 ${matchItems[0]?.studentAnswer || "正确答案"} 但因存疑判 0 分已提交 · 待核实 ${matchItems.reduce((s, i) => s + i.lostScore, 0)} 分`;
+    const matchLost = matchItems.reduce((s, i) => s + i.lostScore, 0);
+    const allZero = matchItems.every((i) => i.score <= 0);
+    if (allZero) {
+      badgeLabel = "🚨 提取命中但存疑 0分";
+      shortSummary = `第${titles}问认出 ${matchItems[0]?.studentAnswer || "正确答案"} 但因存疑判 0 分${submissionSuffix} ${matchLost} 分`;
+    } else {
+      badgeLabel = `🚨 提取命中但存疑扣 ${matchLost}分`;
+      shortSummary = `第${titles}问认出 ${matchItems[0]?.studentAnswer || "正确答案"} 但因存疑仅给部分分（扣 ${matchLost} 分）${submissionSuffix} ${matchLost} 分`;
+    }
   } else if (isHighRisk) {
     const titles = items.map((i) => i.subquestionTitle).join("、");
+    const hasPartial = items.some((i) => i.score > 0);
     badgeLabel = `⚠️ 存疑已扣分 -${totalLostScore}分`;
-    shortSummary = `第${titles}问因机器存疑扣除 ${totalLostScore} 分已提交 · 待人工核实`;
+    shortSummary = hasPartial
+      ? `第${titles}问因机器存疑仅给部分分（扣 ${totalLostScore} 分）${submissionSuffix}`
+      : `第${titles}问因机器存疑扣除 ${totalLostScore} 分${submissionSuffix}`;
   }
 
   return {

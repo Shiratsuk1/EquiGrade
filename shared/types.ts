@@ -7,9 +7,24 @@ export type DecisionSource = "model" | "normalized_uncertain" | "synthetic_missi
 
 export const DEFAULT_UNREADABLE_REVIEW_THRESHOLD = 2;
 export const DEFAULT_MODEL_TIMEOUT_MS = 300_000;
-export const TEACHER_REASONING_EFFORTS = ["disabled", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const TEACHER_REASONING_EFFORTS = ["low", "medium", "high"] as const;
 export type TeacherReasoningEffort = typeof TEACHER_REASONING_EFFORTS[number];
-export const DEFAULT_TEACHER_REASONING_EFFORT: TeacherReasoningEffort = "disabled";
+export const DEFAULT_TEACHER_REASONING_EFFORT: TeacherReasoningEffort = "low";
+
+export function normalizeTeacherReasoningEffort(value: unknown): TeacherReasoningEffort | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "low" || normalized === "disabled" || normalized === "off" || normalized === "minimal" || normalized === "none") {
+    return "low";
+  }
+  if (normalized === "medium") {
+    return "medium";
+  }
+  if (normalized === "high" || normalized === "xhigh" || normalized === "max" || normalized === "ultra") {
+    return "high";
+  }
+  return undefined;
+}
 /** Responses Agent 的多模态长上下文请求默认使用低推理，避免兼容网关采用过重的隐式默认预算。 */
 export const DEFAULT_RESPONSES_AGENT_REASONING_EFFORT: TeacherReasoningEffort = "low";
 export const DEFAULT_REVIEW_REASONING_EFFORT: TeacherReasoningEffort = "low";
@@ -21,6 +36,9 @@ export const DEFAULT_GRADING_MODE: GradingMode = "vision_direct";
 export const LARGE_QUESTION_WORKFLOWS = ["staged", "responses_agent"] as const;
 export type LargeQuestionWorkflow = typeof LARGE_QUESTION_WORKFLOWS[number];
 export const DEFAULT_LARGE_QUESTION_WORKFLOW: LargeQuestionWorkflow = "staged";
+export const GRADING_WORKFLOW_VERSIONS = ["stable", "nextgen"] as const;
+export type GradingWorkflowVersion = typeof GRADING_WORKFLOW_VERSIONS[number];
+export const DEFAULT_GRADING_WORKFLOW_VERSION: GradingWorkflowVersion = "stable";
 export const STAGED_LAYOUT_ENGINES = ["paddleocr", "model_native"] as const;
 export type StagedLayoutEngine = typeof STAGED_LAYOUT_ENGINES[number];
 export const DEFAULT_STAGED_LAYOUT_ENGINE: StagedLayoutEngine = "model_native";
@@ -41,6 +59,12 @@ export const MODEL_ROUTE_KEYS = [
   "rubric_structure_vision",
   "rubric_structure_text",
   "rubric_refinement",
+  "cohort_learning_analytics",
+  "history_answer_annotation",
+  "history_annotation_synthesis",
+  "nextgen_blind_perception",
+  "nextgen_rubric_judge",
+  "nextgen_conflict_arbiter",
   "large_question_answer_triage",
   "large_question_layout_detection",
   "large_question_responses_agent",
@@ -65,8 +89,46 @@ export type ModelRouteEndpoint = "teacher" | "review";
 export const MODEL_SYSTEM_PROMPT_MODES = ["append", "replace"] as const;
 export type ModelSystemPromptMode = typeof MODEL_SYSTEM_PROMPT_MODES[number];
 
+export const AGY_CLI_BASE_URL = "agy-cli://local";
+
+export function isAgyCliBaseUrl(value: string | undefined | null): boolean {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "agy-cli:"
+      && !parsed.username
+      && !parsed.password
+      && (host === "local" || host === "acp")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface NamedModelEndpointInput {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  defaultModel?: string;
+}
+
+export interface PublicNamedModelEndpoint {
+  id: string;
+  name: string;
+  baseUrl: string;
+  defaultModel?: string;
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+}
+
 export interface ModelRouteConfig {
   endpoint: ModelRouteEndpoint;
+  /** Optional ID referencing an entry in `ModelConfigInput.customEndpoints`. Overrides `endpoint` when matched. */
+  customEndpointId?: string;
   model: string;
   reasoningEffort?: TeacherReasoningEffort;
   timeoutMs?: number;
@@ -125,12 +187,22 @@ export const FINAL_ANSWER_SIGN_POLICIES = [
 ] as const;
 export type FinalAnswerSignPolicy = typeof FINAL_ANSWER_SIGN_POLICIES[number];
 
+export const FINAL_ANSWER_PRECISION_POLICIES = [
+  "auto_from_context",
+  "value_only",
+  "strict_sigfigs",
+  "strict_decimals"
+] as const;
+export type FinalAnswerPrecisionPolicy = typeof FINAL_ANSWER_PRECISION_POLICIES[number];
+
 export interface FinalAnswerRule {
   expression: string;
   unit?: string;
   label?: string;
   /** How signs in this answer should be interpreted; absent for legacy rules. */
   signPolicy?: FinalAnswerSignPolicy;
+  /** How trailing zeros / decimal places / significant figures are enforced; absent or auto_from_context for legacy rules. */
+  precisionPolicy?: FinalAnswerPrecisionPolicy;
   /** The declared positive direction, e.g. "向右为正" or "x轴正方向向右". */
   positiveDirection?: string;
   /** The physical quantity/agent described by the answer, e.g. "外力对系统做功". */
@@ -168,9 +240,12 @@ export interface SubquestionRubric {
   deductions: DeductionRule[];
 }
 
+export type TemplateImageStorageKind = "figures_only" | "legacy_full_pages";
+
 export interface Rubric {
   title: string;
   recognizedQuestionText: string;
+  recognizedReferenceText?: string;
   version: number;
   /** `locked` is accepted only for templates created by older releases. */
   status: "draft" | "saved" | "locked";
@@ -178,6 +253,20 @@ export interface Rubric {
   totalScore: number;
   subquestions: SubquestionRubric[];
   warnings: string[];
+}
+
+export interface ExtractedQuestionFigure {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  label: string;
+  base64: string;
+  sourceImageIndex: number;
+  box: [number, number, number, number];
+}
+
+export interface StructuredRubricResult extends Rubric {
+  extractedFigures?: ExtractedQuestionFigure[];
 }
 
 export interface AnswerLine {
@@ -572,6 +661,18 @@ export interface ProcessAuditSummary {
   reviewRequired: number;
 }
 
+export type FinalAnswerDecisionSource =
+  | "teacher_model"
+  | "missing_teacher_judgement"
+  | "unreadable_local_review"
+  | "local_numeric_review"
+  | "visual_local_review"
+  | "consensus_ab"
+  | "escalated_review_c"
+  | "local_rule_override"
+  | "blank_missing"
+  | "skeptic_direct";
+
 export interface SubquestionResult {
   id: string;
   title: string;
@@ -583,7 +684,7 @@ export interface SubquestionResult {
   answerPresence?: AnswerPresence;
   finalAnswerReason?: string;
   finalAnswerConfidence?: number;
-  finalAnswerDecisionSource?: "teacher_model" | "missing_teacher_judgement" | "unreadable_local_review" | "local_numeric_review" | "visual_local_review";
+  finalAnswerDecisionSource?: FinalAnswerDecisionSource;
   finalAnswerEvidenceLineIds?: string[];
   studentFinalAnswer?: string;
   referenceFinalAnswer?: string;
@@ -591,6 +692,115 @@ export interface SubquestionResult {
   decisions: Array<RubricDecision & { awardedScore: number; maxScore: number }>;
   deductions: Array<AppliedDeduction & { deductedScore: number; scoringDisposition?: ScoringDisposition }>;
   auditDeductions?: Array<AppliedDeduction & { deductedScore: number; scoringDisposition: ScoringDisposition }>;
+}
+
+export type NextGenInkLayer = "active" | "struck_out" | "overwritten" | "marginal_draft" | "printed_artifact";
+export type NextGenVisualClarity = "crystal_clear" | "legible_cursive" | "heavy_alteration" | "severely_degraded";
+export type NextGenRiskFlag = "none" | "crop_truncated" | "ambiguous_glyph" | "alteration_conflict" | "illegible_handwriting";
+export type NextGenConflictTrigger = "anti_washout" | "prior_anchor_flip" | "score_sensitive_ambiguity" | "crop_truncation" | "judge_uncertain_or_risk" | "stroke_alteration_audit" | "low_confidence_review";
+
+export interface NextGenInkSegmentAudit {
+  segmentId: string;
+  layer: NextGenInkLayer;
+  text: string;
+  latex: string;
+  normalizedBox: [number, number, number, number];
+  pixelRegion: [number, number, number, number];
+  visualNote: string;
+}
+
+export interface NextGenStructureSlots {
+  kind: "plain" | "radical" | "fraction" | "scientific_notation" | "equation_derivation" | "choice_set" | "diagram";
+  signOrDirection: string;
+  primaryValueOrMantissa: string;
+  radicandOrNumerator: string;
+  exponentOrDenominator: string;
+  unit: string;
+  diagramObservation: string;
+}
+
+export interface NextGenCropAudit {
+  subquestionId: string;
+  title: string;
+  sourceBox: [number, number, number, number];
+  printedSlotBox?: [number, number, number, number];
+  inkBoundingBox?: [number, number, number, number];
+  pixelBox: { left: number; top: number; width: number; height: number };
+  upscaleFactor: number;
+  outputWidth: number;
+  outputHeight: number;
+  usedBatchPriorFallback: boolean;
+  artifactFileName: string;
+  expandedArtifactFileName?: string;
+  foregroundInkPixels?: number;
+  cropEmptyOrMisaligned?: boolean;
+  autoRecoveredFromMisalignment?: boolean;
+  suspectedStrikeThrough?: boolean;
+  strikeThroughMetrics?: {
+    componentCount: number;
+    maxDiagonalCoverageY: number;
+    maxDiagonalCoverageX: number;
+    maxCrossRatio: number;
+    dominantDirection?: "diagonal_tl_br" | "diagonal_tr_bl" | "scribble";
+  };
+  calibrationArtifactFileName?: string;
+}
+
+export interface NextGenSubquestionAudit {
+  subquestionId: string;
+  stage1Blind: {
+    presence: AnswerPresence;
+    effectiveTranscription: string;
+    ambiguousCandidates: string[];
+    visualClarity: NextGenVisualClarity;
+    confidence: number;
+    structureSlots: NextGenStructureSlots;
+    inkSegments: NextGenInkSegmentAudit[];
+  };
+  symbolicPrecheck?: {
+    effectiveMatchStatus: "equivalent" | "contradictory" | "convention_unclear" | "no_match";
+    effectiveReason: string;
+    matchingCandidates: string[];
+    nonMatchingCandidates: string[];
+  };
+  stage2Judge?: {
+    cropObservedAnswer: string;
+    agreesWithStage1Blind: boolean;
+    stage1OverrideEvidence: string;
+    referencedActiveSegmentIds: string[];
+    finalAnswerStatus: FinalAnswerStatus;
+    riskFlags: NextGenRiskFlag[];
+    confidence: number;
+    reason: string;
+  };
+  conflictTriggers: NextGenConflictTrigger[];
+  stage3Arbiter?: {
+    resolvedExpression: string;
+    finalAnswerStatus: FinalAnswerStatus;
+    confidence: number;
+    requiresHumanReview: boolean;
+    visualForensicSummary: string;
+  };
+  resolutionStage: "stage1_blank_fast_exit" | "stage1_exact_match_fast_exit" | "stage1_direct_judge" | "stage2_consensus" | "stage3_arbiter";
+}
+
+export interface NextGenGradingAudit {
+  engineVersion: "nextgen_v1" | "nextgen_v2";
+  questionType: QuestionType;
+  blindPerceptionBypassed?: boolean;
+  anchorMapArtifactFileName?: string;
+  stage1DurationMs: number;
+  visualComposeDurationMs: number;
+  stage2DurationMs: number;
+  stage3DurationMs: number;
+  stage1Model: string;
+  stage2Model?: string;
+  stage3Model?: string;
+  fastBlankExit: boolean;
+  fastFullCreditExit?: boolean;
+  arbiterSubquestionIds: string[];
+  crops: NextGenCropAudit[];
+  subquestions: NextGenSubquestionAudit[];
 }
 
 export interface GradingResult {
@@ -616,7 +826,7 @@ export interface GradingResult {
   };
   modelName: string;
   gradingMode?: GradingMode;
-  gradingPipeline?: "large_question" | "small_question_ocr" | "large_question_responses_agent" | "small_question_staged";
+  gradingPipeline?: "large_question" | "small_question_ocr" | "large_question_responses_agent" | "small_question_staged" | "nextgen_small" | "nextgen_large";
   ocrAudit?: PaddleOcrAudit;
   /** Full OCR-block transcription after one teacher-model verification pass. */
   ocrTranscription?: OcrTranscription;
@@ -625,6 +835,7 @@ export interface GradingResult {
   answerPresenceAudit?: AnswerPresenceAudit;
   responsesAgentAudit?: ResponsesAgentAudit;
   smallQuestionAudit?: SmallQuestionAudit;
+  nextgenAudit?: NextGenGradingAudit;
   rubricVersion: number;
   gradingEngineVersion?: string;
   teacherJudgementVersion?: string;
@@ -655,31 +866,38 @@ export interface ModelConfigInput {
   maxOutputTokens: number;
   unreadableReviewThreshold: number;
   gradingMode?: GradingMode;
+  /** Unified grading workflow generation selector ("stable" default vs "nextgen" SOTA). */
+  gradingWorkflowVersion?: GradingWorkflowVersion;
   /** New large-question selector; legacy gradingMode remains for compatibility. */
   largeQuestionWorkflow?: LargeQuestionWorkflow;
-  /** Layout detection engine for the staged large-question workflow. Defaults to "paddleocr". */
+  /** Layout detection engine for the staged large-question workflow. Defaults to "model_native". */
   stagedLayoutEngine?: StagedLayoutEngine;
   teacherReasoningEffort?: TeacherReasoningEffort;
   reviewReasoningEffort?: TeacherReasoningEffort;
   /** Per-call API/model and parameter overrides. Omitted values inherit globals. */
   modelRoutes?: Partial<Record<ModelRouteKey, ModelRouteConfig>>;
+  /** Additional user-defined OpenAI-compatible API endpoints for multi-provider routing. */
+  customEndpoints?: NamedModelEndpointInput[];
   /** PaddleOCR transport settings; the access token remains server-side. */
   paddleOcr?: PaddleOcrConfigInput;
   responsesAgent?: ResponsesAgentConfigInput;
   /** 小题复核是否启用盲审 A 与终审 C（默认 true；若关闭则直接采信挑刺 B 结论，绕过 A 与 C） */
   smallQuestionBlindReviewEnabled?: boolean;
+  /** NextGen 引擎是否启用第一阶段独立零先验盲审（默认 true；关闭后走一轮直评：直接给评分标准+原卷一轮完成，仅低置信度/存疑空位拉起 Stage 3 复审） */
+  nextgenBlindPerceptionEnabled?: boolean;
   supportsJsonSchema: boolean;
   supportsJsonObject: boolean;
   supportsBase64Images: boolean;
   enabled: boolean;
 }
 
-export interface PublicModelConfig extends Omit<ModelConfigInput, "apiKey" | "reviewApiKey" | "responsesAgent"> {
+export interface PublicModelConfig extends Omit<ModelConfigInput, "apiKey" | "reviewApiKey" | "responsesAgent" | "customEndpoints"> {
   id: string;
   apiKeyMasked: string;
   hasApiKey: boolean;
   reviewApiKeyMasked: string;
   hasReviewApiKey: boolean;
+  customEndpoints?: PublicNamedModelEndpoint[];
   responsesAgent?: Omit<ResponsesAgentConfigInput, "apiKey" | "verifierApiKey"> & {
     apiKeyMasked: string;
     hasApiKey: boolean;
@@ -706,6 +924,7 @@ export interface ModelCallLogDetails extends Record<string, unknown> {
   attempt: number;
   maxAttempts: number;
   durationMs?: number;
+  retryDelayMs?: number;
   errorClass?: "transport_failure" | "timeout" | "terminated" | "http_error" | "invalid_json" | "schema_mismatch" | "latex_protocol_error" | "missing_evidence" | "unknown";
   responseHeadersMs?: number;
   firstContentMs?: number;
@@ -717,6 +936,7 @@ export interface ModelCallLogDetails extends Record<string, unknown> {
     promptTokens?: number;
     completionTokens?: number;
     reasoningTokens?: number;
+    cachedPromptTokens?: number;
   };
   request: {
     systemPrompt: string;
@@ -728,12 +948,13 @@ export interface ModelCallLogDetails extends Record<string, unknown> {
       sha256: string;
     }>;
     responseFormat?: Record<string, unknown>;
-    reasoningEffort?: Exclude<TeacherReasoningEffort, "disabled">;
+    reasoningEffort?: TeacherReasoningEffort;
   };
   response?: {
     status: number;
     raw: string;
     content?: string;
+    reasoningContent?: string;
   };
   error?: string;
 }
@@ -773,6 +994,51 @@ export interface SystemLogSnapshot {
   serverTime: string;
 }
 
+export type LiveModelStreamPhase = "connecting" | "headers" | "thinking" | "streaming" | "completed" | "failed";
+
+/** Ephemeral in-memory telemetry for an in-flight model call (never persisted to disk). */
+export interface LiveModelStreamTelemetry {
+  callId: string;
+  operationId: string;
+  model: string;
+  routeKey?: ModelRouteKey;
+  schemaName: string;
+  attempt: number;
+  maxAttempts: number;
+  phase: LiveModelStreamPhase;
+  startedAt: string;
+  updatedAt: string;
+  elapsedMs: number;
+  headersMs?: number;
+  firstContentMs?: number;
+  reasoningChars: number;
+  outputChars: number;
+  charsPerSec: number;
+  imagesCount: number;
+}
+
+export type SystemLogStreamEvent =
+  | {
+      kind: "snapshot";
+      snapshot: SystemLogSnapshot;
+      liveModelStreams: LiveModelStreamTelemetry[];
+    }
+  | {
+      kind: "entry";
+      entry: SystemLogEntry;
+      activeOperations: ActiveOperation[];
+      serverTime: string;
+    }
+  | {
+      kind: "model_stream";
+      telemetry: LiveModelStreamTelemetry;
+      serverTime: string;
+    }
+  | {
+      kind: "cleared";
+      serverTime: string;
+    };
+
 export interface SavedAsset {
   id: string;
   fileName: string;
@@ -803,6 +1069,7 @@ export interface GradingTemplateSummary {
   gradingCount: number;
   questionImageCount: number;
   referenceImageCount: number;
+  imageStorageKind?: TemplateImageStorageKind;
 }
 
 export interface GradingTemplateDetail extends GradingTemplateSummary {
@@ -895,3 +1162,34 @@ export interface LocalPipelineTask {
   createdAt: string;
   answers: LocalPipelineAnswer[];
 }
+
+export interface RubricCalibrationProposal {
+  summary: string;
+  sampleCount: number;
+  proposedRubric: Rubric;
+  discoveredAlternatives: Array<{
+    subquestionId: string;
+    subquestionTitle: string;
+    pointId?: string;
+    studentSampleExpression: string;
+    recommendedAddition: string;
+  }>;
+  precisionLocks: Array<{
+    subquestionId: string;
+    subquestionTitle: string;
+    recommendedPolicy: FinalAnswerPrecisionPolicy;
+    rationale: string;
+  }>;
+}
+
+export * from "./learningAnalyticsTypes.js";
+
+declare module "./learningAnalyticsTypes.js" {
+  interface CohortAnalyticsL1Report {
+    /** 独立批改失败记录数（与被新版取代的 `supersededCount` 严格分离） */
+    failedCount?: number;
+    /** 有效参评卷中采用人工已确认原生改分覆盖总分的份数 */
+    manualScoreOverrideCount?: number;
+  }
+}
+

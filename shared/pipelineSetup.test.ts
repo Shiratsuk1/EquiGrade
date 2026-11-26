@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pipelineFixtureRubric } from "../server/pipelineFixtureData.js";
-import { buildPipelineScoreAlignment, parseQuestionNumber, verifyQuestionAlignment } from "./pipelineSetup.js";
+import { buildPipelineScoreAlignment, parseQuestionNumber, parseSubquestionNumber, verifyQuestionAlignment } from "./pipelineSetup.js";
 
 describe("buildPipelineScoreAlignment", () => {
   it("matches a single total field", () => {
@@ -65,6 +65,40 @@ describe("buildPipelineScoreAlignment", () => {
       maxScore: 2
     })))).toMatchObject({ ok: false });
   });
+
+  it("prioritizes semantic label alignment over positional order and rejects semantic maxScore conflicts", () => {
+    const swappedRubric = {
+      ...pipelineFixtureRubric,
+      totalScore: 10,
+      subquestions: [
+        { ...pipelineFixtureRubric.subquestions[0]!, id: "1", title: "(1) 加速度", maxScore: 5 },
+        { ...pipelineFixtureRubric.subquestions[1]!, id: "2", title: "(2) 位移", maxScore: 5 }
+      ]
+    };
+    const aligned = buildPipelineScoreAlignment(swappedRubric, [
+      { id: "box-a", label: "(2)", maxScore: 5 },
+      { id: "box-b", label: "(1)", maxScore: 5 }
+    ]);
+    expect(aligned.ok).toBe(true);
+    expect(aligned.source).toBe("subquestions");
+    expect(aligned.rows[0]?.sourceId).toBe("2");
+    expect(aligned.rows[1]?.sourceId).toBe("1");
+
+    // Semantic labels match swapped subquestions whose maxScores disagree -> MUST block instead of positional swap!
+    const mismatchRubric = {
+      ...pipelineFixtureRubric,
+      totalScore: 8,
+      subquestions: [
+        { ...pipelineFixtureRubric.subquestions[0]!, id: "1", title: "(1)", maxScore: 5 },
+        { ...pipelineFixtureRubric.subquestions[1]!, id: "2", title: "(2)", maxScore: 3 }
+      ]
+    };
+    const blocked = buildPipelineScoreAlignment(mismatchRubric, [
+      { id: "box-a", label: "(2)", maxScore: 5 },
+      { id: "box-b", label: "(1)", maxScore: 3 }
+    ]);
+    expect(blocked.ok).toBe(false);
+  });
 });
 
 describe("parseQuestionNumber and verifyQuestionAlignment", () => {
@@ -77,6 +111,10 @@ describe("parseQuestionNumber and verifyQuestionAlignment", () => {
     expect(parseQuestionNumber("第 16 题 · 竖直圆轨道综合题")).toBe(16);
     expect(parseQuestionNumber("12. (1) 3.80")).toBe(12);
     expect(parseQuestionNumber("12. 实验题")).toBe(12);
+    expect(parseQuestionNumber("11.悬绳摆动、传送带传动与平抛落圆弧综合问题")).toBe(11);
+    expect(parseQuestionNumber("16．（16分）光滑圆弧槽与滑块碰撞")).toBe(16);
+    expect(parseQuestionNumber("15(1)")).toBe(15);
+    expect(parseQuestionNumber("学科：物理 · 15(1)")).toBe(15);
     expect(parseQuestionNumber("12、动力学")).toBe(12);
     expect(parseQuestionNumber("题号: 12")).toBe(12);
     expect(parseQuestionNumber("题号：12")).toBe(12);
@@ -97,8 +135,20 @@ describe("parseQuestionNumber and verifyQuestionAlignment", () => {
     expect(parseQuestionNumber("满分6分")).toBeUndefined();
     expect(parseQuestionNumber("（20分）")).toBeUndefined();
     expect(parseQuestionNumber("高一物理电线杆运输减速与加速相对滑动问题")).toBeUndefined();
+    expect(parseQuestionNumber("2025. 甘肃武威钍基熔盐堆")).toBeUndefined();
     expect(parseQuestionNumber("")).toBeUndefined();
     expect(parseQuestionNumber(undefined)).toBeUndefined();
+  });
+
+  it("falls back to recognizedQuestionText when a legacy rubric title omitted the question number", () => {
+    const mismatch = verifyQuestionAlignment({
+      pageQuestionLabel: "第12题",
+      rubricTitle: "光电效应实验观测与规律分析",
+      recognizedQuestionText: "11.（5分）用金属铷为阴极的光电管观测光电效应现象..."
+    });
+    expect(mismatch.ok).toBe(false);
+    expect(mismatch.extractedPageNumber).toBe(12);
+    expect(mismatch.extractedRubricNumber).toBe(11);
   });
 
   it("blocks fatal cross-question mismatch when question numbers differ", () => {
@@ -146,6 +196,42 @@ describe("parseQuestionNumber and verifyQuestionAlignment", () => {
     expect(result.extractedPageNumber).toBeUndefined();
     expect(result.extractedRubricNumber).toBe(13);
     expect(result.issues).toHaveLength(0);
+  });
+
+  it("rejects decimals, physical units, and calendar/class quantifiers in parseQuestionNumber and enforces explicit subquestion alignment", () => {
+    expect(parseQuestionNumber("3.14 rad/s")).toBeUndefined();
+    expect(parseQuestionNumber("10 m/s 滑块")).toBeUndefined();
+    expect(parseQuestionNumber("5 kg 物体")).toBeUndefined();
+    expect(parseQuestionNumber("10 月 15 日联考")).toBeUndefined();
+    expect(parseQuestionNumber("2026 届高三物理")).toBeUndefined();
+    expect(parseQuestionNumber("3 班期中考试")).toBeUndefined();
+    expect(parseQuestionNumber("学科：物理 · 10 m/s")).toBeUndefined();
+
+    expect(parseSubquestionNumber("第15题(1)")).toBe(1);
+    expect(parseSubquestionNumber("15(2).滑块受力分析")).toBe(2);
+    expect(parseSubquestionNumber("第12题 (共3题)")).toBeUndefined();
+    expect(parseSubquestionNumber("16．（16分）综合题")).toBeUndefined();
+
+    const subMismatch = verifyQuestionAlignment({
+      pageQuestionLabel: "第15题(1)",
+      rubricTitle: "15(2).滑块受力分析"
+    });
+    expect(subMismatch.ok).toBe(false);
+    expect(subMismatch.issues[0]).toContain("小问号不一致");
+
+    const subMatch = verifyQuestionAlignment({
+      pageQuestionLabel: "第15题(1)",
+      rubricTitle: "15(1).滑块速度计算"
+    });
+    expect(subMatch.ok).toBe(true);
+
+    // Whole-question rubric title without explicit subquestion number stays allowed
+    const wholeRubric = verifyQuestionAlignment({
+      pageQuestionLabel: "第15题(1)",
+      rubricTitle: "15.滑块综合解答题",
+      recognizedQuestionText: "15. 如图，(1) 求速度；(2) 求支持力"
+    });
+    expect(wholeRubric.ok).toBe(true);
   });
 });
 

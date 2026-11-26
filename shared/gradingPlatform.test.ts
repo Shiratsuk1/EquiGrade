@@ -102,5 +102,37 @@ describe("gradingPlatform capabilities & boundaries", () => {
     expect(isRecordPendingHumanReview({ ...needsReview, humanReview: { status: "suggested_change", suggestedScore: 16 } })).toBe(true);
     expect(isRecordPendingHumanReview({ ...needsReview, humanReview: { status: "manual_site_edit_confirmed", suggestedScore: 16 } })).toBe(false);
     expect(getSourceAdapterDescriptor("zhixue-grading").capabilities.supportsPostReviewWriteBack).toBe(false);
+
+    // Failed records must NEVER be counted as pending human review even with reviewReasons or suggested_change
+    const failedRec = makeRecord({
+      result: { ...makeRecord().result, status: "failed", reviewReasons: ["模型超时"] },
+      humanReview: { status: "suggested_change", suggestedScore: 10 }
+    });
+    expect(isRecordPendingHumanReview(failedRec)).toBe(false);
+  });
+
+  it("does not misclassify real exam filenames like '高三一模模拟考' as simulated and aligns local-images supportTier", () => {
+    const realMockExam = makeRecord({
+      result: {
+        ...makeRecord().result,
+        studentId: "高三一模模拟考_01",
+        fileName: "高三物理模拟考_答卷1.png"
+      }
+    });
+    const ctx = inferSourceContextFromRecord(realMockExam);
+    expect(ctx.isSimulated).toBe(false);
+    expect(ctx.adapterId).toBe("local-images");
+    expect(ctx.supportTier).toBe(getSourceAdapterDescriptor("local-images").supportTier);
+
+    const actualSimulated = makeRecord({
+      result: {
+        ...makeRecord().result,
+        studentId: "模拟测试卷 #1",
+        fileName: "mock_sheet_1.png"
+      }
+    });
+    const simCtx = inferSourceContextFromRecord(actualSimulated);
+    expect(simCtx.isSimulated).toBe(true);
+    expect(simCtx.adapterId).toBe("mock-grading");
   });
 });

@@ -49,6 +49,60 @@ export const MODEL_ROUTE_DEFINITIONS: readonly ModelRouteDefinition[] = [
     active: true
   },
   {
+    key: "cohort_learning_analytics",
+    label: "讲评教案与靶向微练生成",
+    description: "综合锁定全班统计与错因聚类，生成卷面证据讲评、板书对照与当堂 5 分钟变式微练",
+    endpoint: "teacher",
+    modelField: "textModel",
+    modality: "text",
+    active: true
+  },
+  {
+    key: "history_answer_annotation",
+    label: "逐卷作答标注",
+    description: "逐份读取已批答卷有效笔迹，定位成立步骤、首次偏离与卷面行号；空白卷自动本地跳过",
+    endpoint: "teacher",
+    modelField: "textModel",
+    modality: "text",
+    active: true
+  },
+  {
+    key: "history_annotation_synthesis",
+    label: "全题典型错因聚类",
+    description: "通读全班逐卷标注，按物理机理归组典型错误、识别跨问传导并挑选代表原卷切片",
+    endpoint: "teacher",
+    modelField: "textModel",
+    modality: "text",
+    active: true
+  },
+  {
+    key: "nextgen_blind_perception",
+    label: "NextGen 阶段1 · 零先验空间墨迹分层盲读",
+    description: "物理隔离参考答案与题干数值，逐区域清点有效/划除墨迹并执行 Tree-CoT 公式结构拆槽",
+    endpoint: "teacher",
+    modelField: "visionModel",
+    modality: "vision",
+    active: true
+  },
+  {
+    key: "nextgen_rubric_judge",
+    label: "NextGen 阶段2 · 双视野准则判分与符号审验",
+    description: "结合全局带框锚点图、Lanczos3 高清切片、盲读清单与本地符号等价预检完成准则判分",
+    endpoint: "teacher",
+    modelField: "visionModel",
+    modality: "vision",
+    active: true
+  },
+  {
+    key: "nextgen_conflict_arbiter",
+    label: "NextGen 阶段3 · 反洗白与深度冲突仲裁",
+    description: "仅在盲读与判分发生先验冲突、涂改复活争议或关键候选分歧时按需启动高思考预算裁决",
+    endpoint: "teacher",
+    modelField: "visionModel",
+    modality: "vision",
+    active: true
+  },
+  {
     key: "large_question_answer_triage",
     label: "大题首轮最终答案判定",
     description: "结合预处理答卷图和 OCR bbox，只确认每个小问最终答案",
@@ -226,7 +280,9 @@ export function applyModelRouteSystemPrompt(
   const customPrompt = route?.systemPrompt?.trim();
   if (!customPrompt) return defaultPrompt;
   if (route?.systemPromptMode === "replace") return customPrompt;
-  return `${defaultPrompt}\n\n【教师模型设置·本步骤追加指令】\n${customPrompt}`;
+  const suffix = `\n\n【教师模型设置·本步骤追加指令】\n${customPrompt}`;
+  if (defaultPrompt.endsWith(suffix)) return defaultPrompt;
+  return `${defaultPrompt}${suffix}`;
 }
 
 export function createDefaultModelRoutes(input: Pick<ModelConfigInput, "visionModel" | "textModel" | "reviewModel" | "teacherReasoningEffort" | "reviewReasoningEffort">): Record<ModelRouteKey, ModelRouteConfig> {

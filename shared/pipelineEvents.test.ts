@@ -25,6 +25,8 @@ describe("pipelineEvents", () => {
       expect(pipelineEventTone({ type: "plugin_preflight_failed" })).toBe("error");
       expect(pipelineEventTone({ type: "page_failed" })).toBe("error");
       expect(pipelineEventTone({ type: "pipeline_question_mismatch_rejected" })).toBe("error");
+      expect(pipelineEventTone({ type: "pipeline_paused_commit_uncertain" })).toBe("error");
+      expect(pipelineEventTone({ type: "host_window_load_failed" })).toBe("error");
     });
 
     it("classifies warning and retry events as warning", () => {
@@ -32,11 +34,13 @@ describe("pipelineEvents", () => {
       expect(pipelineEventTone({ type: "page_marked_excellent" })).toBe("warning");
       expect(pipelineEventTone({ type: "page_retry" })).toBe("warning");
       expect(pipelineEventTone({ type: "pipeline_paused" })).toBe("warning");
+      expect(pipelineEventTone({ type: "pipeline_stopped" })).toBe("warning");
     });
 
-    it("classifies completion events as success", () => {
+    it("classifies completion events and calibration pause as success", () => {
       expect(pipelineEventTone({ type: "page_completed" })).toBe("success");
       expect(pipelineEventTone({ type: "pipeline_completed" })).toBe("success");
+      expect(pipelineEventTone({ type: "pipeline_calibration_paused" })).toBe("success");
     });
 
     it("classifies ongoing process events as active", () => {
@@ -85,6 +89,26 @@ describe("pipelineEvents", () => {
       };
       expect(pipelineEventLabel(event)).toBe("已提交 3 / 4 分 ((1) 2/2分，(2) 1/2分) · 回读核验一致（已标记复核）");
     });
+
+    it("formats pipeline_calibration_paused with completed sample count and clear teacher guidance", () => {
+      expect(pipelineEventLabel({
+        type: "pipeline_calibration_paused",
+        completedCount: 5,
+        pauseAfterCount: 5
+      })).toBe("试评定标已完成：已完成前 5 份试评样本批改并自动暂停，可核对校准评分标准后点击继续完成剩余全部答卷");
+    });
+
+    it("formats commit-uncertain, pipeline_stopped, and host_window_load_failed labels", () => {
+      expect(pipelineEventLabel({
+        type: "pipeline_paused_commit_uncertain",
+        reason: "提交超时"
+      })).toBe("已暂停（提交状态待核对）：提交超时");
+      expect(pipelineEventLabel({ type: "pipeline_stopped" })).toBe("流水线已停止");
+      expect(pipelineEventLabel({
+        type: "host_window_load_failed",
+        reason: "ERR_CONNECTION_REFUSED"
+      })).toBe("工作台窗口加载失败：ERR_CONNECTION_REFUSED");
+    });
   });
 
   describe("isConcisePipelineEvent - concise lifecycle & noise filtering", () => {
@@ -119,6 +143,10 @@ describe("pipelineEvents", () => {
       expect(isConcisePipelineEvent({ type: "page_review_flagged", score: 2, maxScore: 4 })).toBe(true);
       expect(isConcisePipelineEvent({ type: "page_marked_excellent" })).toBe(true);
       expect(isConcisePipelineEvent({ type: "pipeline_paused" })).toBe(true);
+      expect(isConcisePipelineEvent({ type: "pipeline_paused_commit_uncertain", reason: "状态不明" })).toBe(true);
+      expect(isConcisePipelineEvent({ type: "pipeline_stopped" })).toBe(true);
+      expect(isConcisePipelineEvent({ type: "host_window_load_failed", reason: "加载失败" })).toBe(true);
+      expect(isConcisePipelineEvent({ type: "pipeline_calibration_paused", completedCount: 5 })).toBe(true);
       expect(isConcisePipelineEvent({ type: "pipeline_started" })).toBe(true);
       expect(isConcisePipelineEvent({ type: "pipeline_completed" })).toBe(true);
     });
@@ -272,6 +300,15 @@ describe("pipelineEvents", () => {
       });
       expect(stalePaused).not.toBeNull();
       expect(stalePaused?.title).toContain("流水线已安全暂停");
+
+      const commitUncertain = getCriticalNotificationDetails({
+        type: "pipeline_paused_commit_uncertain",
+        reason: "已点击提交但未收到回读确认"
+      });
+      expect(commitUncertain).not.toBeNull();
+      expect(commitUncertain?.title).toContain("提交状态待人工核对");
+      expect(commitUncertain?.body).toContain("已点击提交但未收到回读确认");
+      expect(commitUncertain?.eventType).toBe("pipeline_paused_commit_uncertain");
     });
 
     it("extracts details for pipeline failure and rejection events", () => {
@@ -282,14 +319,32 @@ describe("pipelineEvents", () => {
       expect(failed).not.toBeNull();
       expect(failed?.title).toContain("异常阻断");
       expect(failed?.body).toContain("网络超时");
+
+      const hostLoadFailed = getCriticalNotificationDetails({
+        type: "host_window_load_failed",
+        reason: "本地端口不可达"
+      });
+      expect(hostLoadFailed).not.toBeNull();
+      expect(hostLoadFailed?.title).toContain("异常阻断");
+      expect(hostLoadFailed?.body).toContain("本地端口不可达");
     });
 
-    it("extracts details for batch completion", () => {
+    it("extracts details for batch completion and calibration sample completion", () => {
       const completed = getCriticalNotificationDetails({
         type: "pipeline_completed"
       });
       expect(completed).not.toBeNull();
       expect(completed?.title).toContain("批次阅卷完成");
+
+      const calibrated = getCriticalNotificationDetails({
+        type: "pipeline_calibration_paused",
+        completedCount: 5,
+        pauseAfterCount: 5
+      });
+      expect(calibrated).not.toBeNull();
+      expect(calibrated?.title).toContain("试评样本批改完成");
+      expect(calibrated?.body).toContain("前 5 份试评样本");
+      expect(calibrated?.body).toContain("点击继续完成剩余全部答卷");
     });
 
     it("returns null for normal automated progression events to prevent spam", () => {

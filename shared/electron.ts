@@ -92,6 +92,11 @@ export type BrowserAction =
 
 export type PipelineControl = "preflight" | "start" | "pause" | "stop" | "skip";
 
+export interface PipelineStartOptions {
+  /** 试评定标模式：连续自动批改满前 N 份后平稳暂停，供教师确认补充细则后再全量继续。 */
+  pauseAfterCount?: number;
+}
+
 export type PluginAccent = "teal" | "blue" | "green" | "graphite";
 export type PluginPosition = "bottom-right" | "bottom-left";
 export type WindowMaterial = "solid" | "mica" | "acrylic";
@@ -336,9 +341,29 @@ export interface BrowserActionResult {
   message?: string;
 }
 
+export type AnalyticsPdfExportMode = "full_report" | "student_worksheet";
+
+export interface AnalyticsPdfExportRequest {
+  templateId: string;
+  briefingVersion?: string;
+  mode: AnalyticsPdfExportMode;
+  suggestedFileName?: string;
+  /** 仅在 HENGZHUN_UI_INSPECTION=1 后台界面检查模式下允许写入巡检会话目录以供自动化版式核验。 */
+  inspectionOutputName?: string;
+}
+
+export interface AnalyticsPdfExportResult {
+  ok: boolean;
+  canceled?: boolean;
+  filePath?: string;
+  bytes?: number;
+  message?: string;
+}
+
 export interface ElectronHostBridge {
   isElectron: true;
   version: string;
+  apiToken?: string;
   getModelSetupStatus(): Promise<ModelSetupStatus>;
   testModelConnection(): Promise<ModelConnectionTestResult>;
   inspectTargetPage(): Promise<TargetPageInspection>;
@@ -358,8 +383,11 @@ export interface ElectronHostBridge {
   setBrowserVisible(visible: boolean): void;
   setPluginPreferences(preferences: PluginUiPreferences): Promise<void>;
   setWindowMaterial(material: WindowMaterial): Promise<void>;
-  controlPipeline(control: PipelineControl): Promise<BrowserActionResult>;
+  controlPipeline(control: PipelineControl, options?: PipelineStartOptions): Promise<BrowserActionResult>;
+  onPipelineStartRequest?(callback: () => void): () => void;
   showNotification?(options: { title: string; body: string; silent?: boolean }): Promise<BrowserActionResult>;
+  exportAnalyticsPdf?(request: AnalyticsPdfExportRequest): Promise<AnalyticsPdfExportResult>;
+  revealExportedPdf?(filePath: string): Promise<BrowserActionResult>;
 }
 
 export const EMPTY_PLUGIN_STATUS: PluginStatus = {

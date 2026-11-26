@@ -261,7 +261,12 @@ export function inferSourceContextFromRecord(record: Pick<GradingHistoryRecord, 
       pageKey
     };
   }
-  if (/模拟|mock/i.test(studentId) || /mock/i.test(record.result.fileName || "")) {
+  const isSimulatedStudentId =
+    /^(?:sim[-_:]|mock[-_:]|模拟测试|模拟阅卷|本地模拟)/i.test(studentId.trim())
+    || /(?:^|[\s:/_-])mock(?:[\s:/_-]|$)|模拟测试卷|模拟阅卷页|模拟考场测试/i.test(studentId);
+  const isSimulatedFileName =
+    /(?:^|[\\/\s._-])mock(?:[\\/\s._-]|$)|mock-grading/i.test(record.result.fileName || "");
+  if (isSimulatedStudentId || isSimulatedFileName) {
     return {
       sourceType: "web_adapter",
       adapterId: "mock-grading",
@@ -271,11 +276,12 @@ export function inferSourceContextFromRecord(record: Pick<GradingHistoryRecord, 
       pageKey: studentId
     };
   }
+  const localDescriptor = getSourceAdapterDescriptor("local-images");
   return {
     sourceType: "local_images",
     adapterId: "local-images",
     adapterName: "本机导入答卷",
-    supportTier: "official",
+    supportTier: localDescriptor.supportTier,
     isSimulated: false,
     pageKey: studentId || record.answerImage?.fileName
   };
@@ -290,6 +296,9 @@ export function getEffectiveHumanReview(record: Pick<GradingHistoryRecord, "huma
 }
 
 export function isRecordPendingHumanReview(record: Pick<GradingHistoryRecord, "result" | "humanReview">): boolean {
+  if (record.result.status === "failed") {
+    return false;
+  }
   const review = getEffectiveHumanReview(record);
   if (review.status === "confirmed_ai" || review.status === "manual_site_edit_confirmed") {
     return false;

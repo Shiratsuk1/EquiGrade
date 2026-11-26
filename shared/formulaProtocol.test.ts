@@ -53,4 +53,18 @@ describe("safe formula protocol", () => {
     const source = String.raw`公式 $\frac{1}{2}mv^2 未闭合，后面保持原样`;
     expect(splitFormulaTextBlocks(source)).toEqual([{ type: "text", value: source }]);
   });
+
+  it("repairs physics LaTeX commands via JSON string state machine without breaking valid \\nnot escapes", () => {
+    const raw = String.raw`{"latex":"\to \tfrac{1}{2} \tilde{x} \bot \bm{F} \rm{m} \mu \omega \cdot \left( \sin\theta + \cos\theta \right) \vec{v} \dfrac{a}{b}","note":"line1\nnot matching"}`;
+    const repaired = repairLatexJsonEscapes(raw);
+    expect(repaired.repaired).toBe(true);
+    const parsed = JSON.parse(repaired.json) as { latex: string; note: string };
+    expect(parsed.latex).toBe(String.raw`\to \tfrac{1}{2} \tilde{x} \bot \bm{F} \rm{m} \mu \omega \cdot \left( \sin\theta + \cos\theta \right) \vec{v} \dfrac{a}{b}`);
+    expect(parsed.note).toBe("line1\nnot matching");
+  });
+
+  it("skips $$ when searching for a closing inline $ delimiter", () => {
+    const source = String.raw`未闭合 $a + b 接着独立公式 $$c = d$$`;
+    expect(splitFormulaTextBlocks(source)).toEqual([{ type: "text", value: source }]);
+  });
 });

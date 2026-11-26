@@ -21,9 +21,11 @@ export function cleanPipelineError(value: unknown): string {
 const errorEvents = new Set([
   "pipeline_start_rejected",
   "pipeline_question_mismatch_rejected",
+  "pipeline_paused_commit_uncertain",
   "page_failed",
   "plugin_preflight_failed",
-  "browser_load_failed"
+  "browser_load_failed",
+  "host_window_load_failed"
 ]);
 
 const warningEvents = new Set([
@@ -34,6 +36,7 @@ const warningEvents = new Set([
   "pipeline_paused",
   "pipeline_paused_stale_answer",
   "pipeline_question_mismatch_stopped",
+  "pipeline_stopped",
   "pipeline_force_stopped",
   "pipeline_skip_rejected"
 ]);
@@ -41,7 +44,8 @@ const warningEvents = new Set([
 const successEvents = new Set([
   "page_completed",
   "pipeline_completed",
-  "pipeline_completed_after_skip"
+  "pipeline_completed_after_skip",
+  "pipeline_calibration_paused"
 ]);
 
 /** 流水线事件的风险色调：错误 / 警告 / 成功 / 进行中。 */
@@ -86,11 +90,24 @@ export function pipelineEventLabel(event: PipelineEvent): string {
     case "page_retry": return `自动重试 ${event.attempt ?? "?"}/${event.maxAttempts ?? "?"}：${reason || "正在重试当前答卷"}`;
     case "page_skipped": return `已跳过：${reason || "当前答卷"}`;
     case "pipeline_paused": return `已暂停：${reason || "等待人工处理"}`;
+    case "pipeline_calibration_paused": {
+      const completedCount = typeof event.completedCount === "number" && event.completedCount > 0
+        ? event.completedCount
+        : typeof event.pauseAfterCount === "number" && event.pauseAfterCount > 0
+          ? event.pauseAfterCount
+          : undefined;
+      return completedCount !== undefined
+        ? `试评定标已完成：已完成前 ${completedCount} 份试评样本批改并自动暂停，可核对校准评分标准后点击继续完成剩余全部答卷`
+        : (reason || "试评定标已完成：已完成试评样本批改并自动暂停，可核对校准评分标准后点击继续完成剩余全部答卷");
+    }
     case "pipeline_paused_stale_answer": return "已暂停：检测到答卷在模型批改期间发生切换";
+    case "pipeline_paused_commit_uncertain": return `已暂停（提交状态待核对）：${reason || "网页写分或提交确认未完成，请立即人工核对当前答卷"}`;
+    case "pipeline_stopped": return "流水线已停止";
     case "pipeline_force_stopped": return "流水线已被用户强制停止";
     case "pipeline_completed": return "当前批次已完成";
     case "pipeline_completed_after_skip": return "跳过异常答卷后批次完成";
     case "browser_load_failed": return `网页加载失败：${reason || "未知异常"}`;
+    case "host_window_load_failed": return `工作台窗口加载失败：${reason || "未知异常"}`;
     case "pipeline_skip_rejected": return `跳过被拒绝：${reason || "当前页面不支持跳过"}`;
     default: return String(event.message || event.type || "流水线事件");
   }
@@ -112,9 +129,8 @@ export function pipelineEventLabel(event: PipelineEvent): string {
  */
 export function isConcisePipelineEvent(event: PipelineEvent): boolean {
   const type = event.type ?? "";
-  if (errorEvents.has(type) || warningEvents.has(type)) return true;
-  if (type === "image_extracted" || type === "grading_completed" || type === "page_completed") return true;
-  if (type === "pipeline_started" || type === "pipeline_completed" || type === "pipeline_completed_after_skip") return true;
+  if (errorEvents.has(type) || warningEvents.has(type) || successEvents.has(type)) return true;
+  if (type === "image_extracted" || type === "grading_completed" || type === "pipeline_started") return true;
   return false;
 }
 
@@ -141,6 +157,14 @@ export function getCriticalNotificationDetails(event: PipelineEvent): CriticalNo
         eventType: event.type
       };
     }
+    case "pipeline_paused_commit_uncertain":
+      return {
+        title: "衡准 · 提交状态待人工核对",
+        body: reason
+          ? `流水线已立即暂停，请立即人工核对当前答卷分数是否已正确提交：${reason}`
+          : "网页写分或提交确认状态不明确，流水线已立即暂停，请立即人工核对当前答卷。",
+        eventType: event.type
+      };
     case "pipeline_paused":
     case "pipeline_paused_stale_answer":
     case "pipeline_question_mismatch_stopped":
@@ -155,6 +179,7 @@ export function getCriticalNotificationDetails(event: PipelineEvent): CriticalNo
     case "pipeline_start_rejected":
     case "pipeline_question_mismatch_rejected":
     case "browser_load_failed":
+    case "host_window_load_failed":
       return {
         title: "衡准 · 异常阻断提醒",
         body: reason ? `发生异常：${reason}` : "批改流水线遇到阻断异常，已停止自动处理。",
@@ -167,6 +192,20 @@ export function getCriticalNotificationDetails(event: PipelineEvent): CriticalNo
         body: "目标任务批次答卷已全部处理完毕，已提交保存。",
         eventType: event.type
       };
+    case "pipeline_calibration_paused": {
+      const completedCount = typeof event.completedCount === "number" && event.completedCount > 0
+        ? event.completedCount
+        : typeof event.pauseAfterCount === "number" && event.pauseAfterCount > 0
+          ? event.pauseAfterCount
+          : undefined;
+      return {
+        title: "衡准 · 试评样本批改完成",
+        body: completedCount !== undefined
+          ? `已完成前 ${completedCount} 份试评样本批改并自动暂停，可核对校准评分标准后点击继续完成剩余全部答卷。`
+          : (reason || "已完成试评样本批改并自动暂停，可核对校准评分标准后点击继续完成剩余全部答卷。"),
+        eventType: event.type
+      };
+    }
     default:
       return null;
   }

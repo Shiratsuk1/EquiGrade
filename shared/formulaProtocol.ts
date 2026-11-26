@@ -1,12 +1,10 @@
 export const SAFE_LATEX_BACKSLASH_TOKEN = "[[LATEX_BS]]";
 
 export const SAFE_LATEX_PROTOCOL_INSTRUCTION = [
-  "【公式 JSON 安全协议】",
-  "公式字段请直接使用标准 LaTeX，例如 \\frac{1}{2}、\\sqrt{2gh}、\\mathrm{m/s}。不要自行改写反斜杠或添加传输占位符。",
-  "JSON 的反斜杠转义由本地程序负责；只输出严格 JSON，不要输出 Markdown 代码围栏。",
-  "正文与公式混合时，行内公式使用 $...$，独立公式使用 $$...$$；公式块内部不得因换行、逗号或中文标点拆分。",
-  "expression、expected、latex 等本身就是纯公式的字段不需要额外添加 $ 定界符。",
-  "本地程序只修复反斜杠的 JSON 传输写法，不得改变数字、变量、运算符、单位、中文内容或公式结构。"
+  "【公式 JSON 编码规范】",
+  "公式内容请使用标准 LaTeX 命令（例如 \\frac{1}{2}、\\sqrt{2gh}、\\mathrm{m/s}），不要使用自定义传输占位符。",
+  "必须直接输出合法的严格 JSON 对象（禁止输出 Markdown 代码围栏）：在 JSON 字符串内直接按标准 JSON 语法写作 \"\\\\frac{1}{2}\" 即可（偶发单反斜杠时 JSON 的反斜杠转义由本地程序负责兜底修复，切勿在思考过程中反复纠结转义形式）。",
+  "正文与公式混合的说明字段中，行内公式用 $...$，独立公式用 $$...$$，公式块内部不得因换行或中文标点拆断；expression、expected、latex、effectiveTranscription、resolvedExpression 等纯公式字段无需外包 $ 定界符。"
 ].join("\n");
 
 export type FormulaTextBlock =
@@ -24,6 +22,10 @@ function isEscaped(value: string, index: number): boolean {
 function findClosingDelimiter(value: string, start: number, close: string, inline: boolean): number {
   for (let cursor = start; cursor < value.length; cursor += 1) {
     if (inline && value[cursor] === "\n") return -1;
+    if (close === "$" && value.startsWith("$$", cursor) && !isEscaped(value, cursor)) {
+      cursor += 1;
+      continue;
+    }
     if (value.startsWith(close, cursor) && !isEscaped(value, cursor)) return cursor;
   }
   return -1;
@@ -90,29 +92,97 @@ export function decodeSafeLatexTokens<T>(value: T): T {
   return value;
 }
 
-const unsafeLatexJsonEscapePattern = /(^|[^\\])\\(?=(?:bar|beta|begin|big|boldsymbol|binom|bullet|boxed|bmod|frac|nabla|neq|not|nu|right|rho|rangle|rbrace|rceil|rfloor|mathrm|sqrt|text|times|theta|tau|tan|triangle))/;
-const unsafeLatexJsonEscapeGlobalPattern = /(^|[^\\])\\(?=(?:bar|beta|begin|big|boldsymbol|binom|bullet|boxed|bmod|frac|nabla|neq|not|nu|right|rho|rangle|rbrace|rceil|rfloor|mathrm|sqrt|text|times|theta|tau|tan|triangle))/g;
+const AMBIGUOUS_JSON_ESCAPE_LATEX_COMMAND = /^(?:bar|beta|begin|big|bigl|bigr|boldsymbol|binom|bullet|boxed|bmod|bot|bm|frac|nabla|neq|nu|right|rho|rangle|rbrace|rceil|rfloor|rm|text|textrm|textbf|times|theta|tau|tan|triangle|to|tfrac|tilde)(?![A-Za-z])|^not(?=[=\s\\{]|$)/;
+const NON_JSON_ESCAPE_LATEX_COMMAND = /^[A-Za-z]+|^[,;:!]/;
+
+function repairLatexEscapesInJsonStringStateMachine(rawJson: string): { json: string; repaired: boolean } {
+  let out = "";
+  let inString = false;
+  let repaired = false;
+
+  for (let i = 0; i < rawJson.length; i += 1) {
+    const ch = rawJson[i]!;
+    if (!inString) {
+      out += ch;
+      if (ch === "\"") {
+        inString = true;
+      }
+      continue;
+    }
+
+    if (ch === "\"") {
+      inString = false;
+      out += ch;
+      continue;
+    }
+
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+
+    const next = rawJson[i + 1];
+    if (next === undefined) {
+      out += ch;
+      continue;
+    }
+
+    // Already escaped backslash, quote, or slash -> consume pair verbatim
+    if (next === "\\" || next === "\"" || next === "/") {
+      out += ch + next;
+      i += 1;
+      continue;
+    }
+
+    // Valid \uXXXX unicode escape -> consume verbatim
+    if (next === "u" && /^[0-9a-fA-F]{4}/.test(rawJson.slice(i + 2, i + 6))) {
+      out += rawJson.slice(i, i + 6);
+      i += 5;
+      continue;
+    }
+
+    const restAfterBackslash = rawJson.slice(i + 1);
+    if (next === "b" || next === "f" || next === "n" || next === "r" || next === "t") {
+      // Only double-escape when matching an explicit LaTeX command (preserving valid escapes like `\nnot` or `\n第二行`)
+      if (AMBIGUOUS_JSON_ESCAPE_LATEX_COMMAND.test(restAfterBackslash)) {
+        out += "\\\\";
+        repaired = true;
+      } else {
+        out += ch + next;
+        i += 1;
+      }
+      continue;
+    }
+
+    // Non-JSON escape characters (e.g. \mu, \omega, \cdot, \left, \sin, \cos, \vec, \dfrac, \sqrt, \mathrm, \,):
+    // In JSON, `\` followed by these is always a syntax error; repair into `\\`.
+    if (NON_JSON_ESCAPE_LATEX_COMMAND.test(restAfterBackslash)) {
+      out += "\\\\";
+      repaired = true;
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return { json: out, repaired };
+}
 
 export function hasUnsafeLatexJsonEscape(rawJson: string): boolean {
-  return unsafeLatexJsonEscapePattern.test(rawJson);
+  return repairLatexEscapesInJsonStringStateMachine(rawJson).repaired;
 }
 
 /**
  * Repairs the common model mistake of placing a LaTeX command backslash in a
- * JSON string without JSON escaping it. Valid JSON escapes and already
- * escaped LaTeX (`\\\\frac`) are left unchanged. Historical safe tokens are
- * decoded after JSON.parse and are intentionally supported for old records.
+ * JSON string without JSON escaping it using a JSON string-literal state machine.
+ * Valid JSON escapes (including `\nnot`) and already-escaped LaTeX (`\\\\frac`)
+ * are left unchanged. Historical safe tokens are decoded after JSON.parse.
  */
 export function repairLatexJsonEscapes(rawJson: string): { json: string; repaired: boolean } {
-  let repaired = false;
-  const json = rawJson.replace(unsafeLatexJsonEscapeGlobalPattern, (_match, prefix: string) => {
-    repaired = true;
-    return `${prefix}\\\\`;
-  });
-  return { json, repaired };
+  return repairLatexEscapesInJsonStringStateMachine(rawJson);
 }
 
-const damagedLatexControlPattern = /(?:\u0008(?=ar|eta|egin|ig|oldsymbol|inom|ullet|oxed|mod)|\f(?=rac)|\n(?=abla|eq|ot|u)|\r(?=ight|ho|angle|brace|ceil|floor|m)|\t(?=ext|imes|heta|au|an|riangle))/;
+const damagedLatexControlPattern = /(?:\u0008(?=ar|eta|egin|ig|oldsymbol|inom|ullet|oxed|mod|ot\b|m\b)|\f(?=rac)|\n(?=abla|eq|u\b|ot(?=[=\s\\{]))|\r(?=ight|ho|angle|brace|ceil|floor|m\b)|\t(?=ext|imes|heta|au|an|riangle|frac|ilde|o(?![A-Za-z])))/;
 
 export function findDamagedLatexControlPath(value: unknown, path = "$model"): string | null {
   if (typeof value === "string") return damagedLatexControlPattern.test(value) ? path : null;

@@ -309,20 +309,50 @@ describe("detectHighRiskDeductions", () => {
       ]
     } as unknown as GradingResult;
 
-    const audit = detectHighRiskDeductions(result);
-    expect(audit.isHighRisk).toBe(true);
-    expect(audit.hasExtractedMatchRisk).toBe(true);
-    expect(audit.totalLostScore).toBe(2);
-    expect(audit.badgeLabel).toBe("🚨 提取命中但存疑 0分");
-    expect(audit.shortSummary).toContain("第(2)问认出 A 但因存疑判 0 分已提交 · 待核实 2 分");
-    expect(audit.items).toHaveLength(1);
-    expect(audit.items[0]).toMatchObject({
+    const auditSubmitted = detectHighRiskDeductions(result, undefined, { status: "submitted_verified" });
+    expect(auditSubmitted.isHighRisk).toBe(true);
+    expect(auditSubmitted.hasExtractedMatchRisk).toBe(true);
+    expect(auditSubmitted.totalLostScore).toBe(2);
+    expect(auditSubmitted.badgeLabel).toBe("🚨 提取命中但存疑 0分");
+    expect(auditSubmitted.shortSummary).toContain("第(2)问认出 A 但因存疑判 0 分已提交 · 待人工核实 2 分");
+    expect(auditSubmitted.items).toHaveLength(1);
+    expect(auditSubmitted.items[0]).toMatchObject({
       subquestionId: "2",
       studentAnswer: "A",
       referenceAnswer: "A",
       isExtractedMatch: true,
+      score: 0,
       lostScore: 2
     });
+
+    // Without siteSubmission or when not_submitted, MUST NOT fabricate "已提交"
+    const auditUnsubmitted = detectHighRiskDeductions(result, undefined, { status: "not_submitted" });
+    expect(auditUnsubmitted.shortSummary).not.toContain("已提交");
+    expect(auditUnsubmitted.shortSummary).toContain("待人工核实 2 分");
+
+    // Partial-score extracted match must NOT claim "判 0 分"
+    const partialResult = {
+      ...result,
+      score: 6,
+      maxScore: 8,
+      subquestions: [
+        {
+          id: "2",
+          title: "(2)",
+          score: 2,
+          maxScore: 4,
+          finalAnswerStatus: "uncertain",
+          studentFinalAnswer: "14N",
+          referenceFinalAnswer: "14N",
+          finalAnswerReason: "过程步骤模糊存疑"
+        }
+      ]
+    } as unknown as GradingResult;
+    const partialAudit = detectHighRiskDeductions(partialResult);
+    expect(partialAudit.badgeLabel).toBe("🚨 提取命中但存疑扣 2分");
+    expect(partialAudit.shortSummary).toContain("仅给部分分");
+    expect(partialAudit.shortSummary).not.toContain("判 0 分");
+    expect(partialAudit.shortSummary).not.toContain("已提交");
   });
 
   it("returns not high risk for normal completed answer sheets", () => {

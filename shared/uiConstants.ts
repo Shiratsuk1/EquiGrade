@@ -1,4 +1,5 @@
 import type { PluginAccent, PluginPhase, PluginPosition, UiFontFamily, UiMonoFontFamily, WindowMaterial, MotionIntensity } from "./electron.js";
+import type { SystemLogEntry } from "./types.js";
 
 /**
  * 跨端共享的 UI/策略常量。
@@ -8,6 +9,23 @@ import type { PluginAccent, PluginPhase, PluginPosition, UiFontFamily, UiMonoFon
 
 /** 答卷图片安全上限（字节）。主进程、渲染进程与流水线读图路径共用。 */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+/** Teacher workspace hierarchy; semantic colors remain independent of the chosen accent. */
+export const teacherUiTokens = {
+  "--teacher-text": "#17233b",
+  "--teacher-muted": "#59697e",
+  "--teacher-success-text": "#087b58",
+  "--teacher-warning-text": "#87520d",
+  "--teacher-error-text": "#b33643",
+  "--teacher-neutral-surface": "#f3f5f8",
+  "--teacher-disabled-text": "#8993a2",
+  "--teacher-warning-surface": "#fff5dd",
+  "--teacher-score-xl": "36px",
+  "--teacher-score-md": "18px",
+  "--teacher-score-list": "16px",
+  "--teacher-task-title": "16px",
+  "--teacher-control-height": "36px"
+} as const;
 
 export const pluginAccents: PluginAccent[] = ["teal", "blue", "green", "graphite"];
 export const pluginPositions: PluginPosition[] = ["bottom-right", "bottom-left"];
@@ -58,7 +76,7 @@ export const pluginPhaseLabels: Record<PluginPhase, string> = {
 };
 
 /** 系统日志作用域的中文标签。 */
-export const systemLogScopeLabels: Record<string, string> = {
+export const systemLogScopeLabels: Record<SystemLogEntry["scope"], string> = {
   rubric: "评分标准",
   grading: "答卷批改",
   equivalence: "答案判定审计",
