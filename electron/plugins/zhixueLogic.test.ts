@@ -156,6 +156,41 @@ describe("isZhixuePromptOrLoading", () => {
     };
     expect(isZhixuePromptOrLoading(doc, () => true)).toBeUndefined();
   });
+
+  it("detects visible blocking element-ui modals and ignores hidden or completion dialogs", () => {
+    const blockingModal = {
+      className: "el-message-box__wrapper",
+      textContent: "登录态即将过期，请重新确认",
+      getAttribute: () => null
+    } as unknown as Element;
+    const docWithModal = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel.includes(".el-message-box__wrapper") ? [blockingModal] : [])
+    };
+    expect(isZhixuePromptOrLoading(docWithModal, () => true)).toContain("可见阻塞弹窗");
+
+    const hiddenModal = {
+      className: "el-dialog__wrapper",
+      textContent: "提示",
+      getAttribute: (name: string) => (name === "aria-hidden" ? "true" : null)
+    } as unknown as Element;
+    const docWithHiddenModal = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel.includes(".el-dialog__wrapper") ? [hiddenModal] : [])
+    };
+    expect(isZhixuePromptOrLoading(docWithHiddenModal, () => true)).toBeUndefined();
+
+    const completeModal = {
+      className: "el-message-box__wrapper",
+      textContent: "本题的当前任务量已完成",
+      getAttribute: () => null
+    } as unknown as Element;
+    const docWithCompleteModal = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel.includes(".el-message-box__wrapper") ? [completeModal] : [])
+    };
+    expect(isZhixuePromptOrLoading(docWithCompleteModal, () => true)).toBeUndefined();
+  });
 });
 
 describe("findZhixueExcellentControl and isZhixueExcellentControlActive", () => {
@@ -185,6 +220,29 @@ describe("findZhixueExcellentControl and isZhixueExcellentControlActive", () => 
       querySelectorAll: (sel: string) => (sel.includes("button") ? [span] : [])
     };
     expect(findZhixueExcellentControl(doc, () => true)).toBe(button);
+  });
+
+  it("does not match unrelated controls containing substring '优' or bare toolbar svg icons", () => {
+    const unrelatedBtn = {
+      textContent: "优化设置",
+      getAttribute: (attr: string) => (attr === "title" ? "优化显示设置" : null),
+      children: []
+    } as unknown as Element;
+    const bareSvg = { tagName: "SVG" } as unknown as Element;
+    const toolbar = {
+      children: [],
+      querySelector: (sel: string) => (sel.includes("svg") ? bareSvg : null)
+    } as unknown as Element;
+    const clearBtn = {
+      textContent: "清空",
+      getAttribute: () => null,
+      closest: () => toolbar
+    } as unknown as Element;
+    const doc = {
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => (sel.includes("button") ? [unrelatedBtn, clearBtn] : [])
+    };
+    expect(findZhixueExcellentControl(doc, () => true)).toBeNull();
   });
 
   it("correctly determines whether excellent control is active/checked", () => {

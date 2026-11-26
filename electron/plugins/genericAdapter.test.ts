@@ -7,10 +7,18 @@ import { extractAnswerImage } from "./imageExtractor.js";
 vi.mock("./imageExtractor.js", () => ({ extractAnswerImage: vi.fn() }));
 
 type FakeNode = {
+  id?: string;
+  max?: string;
+  placeholder?: string;
   dataset: Record<string, string>;
   querySelector: ReturnType<typeof vi.fn>;
   addEventListener: ReturnType<typeof vi.fn>;
+  dispatchEvent: ReturnType<typeof vi.fn>;
+  focus: ReturnType<typeof vi.fn>;
+  matches: ReturnType<typeof vi.fn>;
+  click: ReturnType<typeof vi.fn>;
   emitClick: () => void;
+  isConnected: boolean;
   value?: string;
 };
 
@@ -20,7 +28,12 @@ function node(children: Record<string, FakeNode | null> = {}, dataset: Record<st
     dataset,
     querySelector: vi.fn((selector: string) => children[selector] ?? null),
     addEventListener: vi.fn((_type: string, listener: () => void) => listeners.push(listener)),
+    dispatchEvent: vi.fn(() => true),
+    focus: vi.fn(),
+    matches: vi.fn(() => false),
+    click: vi.fn(),
     emitClick: () => listeners.forEach((listener) => listener()),
+    isConnected: true,
     value: ""
   };
 }
@@ -47,6 +60,16 @@ function installPage({
     return null;
   });
   vi.stubGlobal("document", { querySelector: documentQuerySelector, title: "测试页" });
+  const inputProto: Record<string, unknown> = {};
+  Object.defineProperty(inputProto, "value", {
+    configurable: true,
+    set(this: FakeNode, val: string) {
+      this.value = val;
+    }
+  });
+  vi.stubGlobal("HTMLInputElement", { prototype: inputProto });
+  vi.stubGlobal("Event", class { constructor(readonly type: string, readonly init?: unknown) {} });
+  vi.stubGlobal("window", { setTimeout, clearTimeout });
   return { documentQuerySelector };
 }
 
@@ -156,5 +179,53 @@ describe("generic commit target safety", () => {
       expectedPageToken: answer.pageToken,
       expectedImageHash: answer.imageHash
     })).rejects.toThrow("当前答卷实例已经变化");
+  });
+
+  it("rejects verifySubmission when no positive submission signal occurs (fixes shadowed currentPageToken)", async () => {
+    const image = node();
+    const card = node({ [DEFAULT_GRADING_SELECTORS.answerImage]: image }, { pageKey: "student-001" });
+    const submit = node();
+    const scoreInput = node();
+    installPage({ card, image, submit, scoreInput });
+
+    const target = adapter();
+    await target.submitScore({ score: 5, maxScore: 10, segments: [] });
+
+    await expect(target.verifySubmission({ score: 5, maxScore: 10, segments: [] }))
+      .rejects.toThrow("网页未确认分数已提交");
+  });
+
+  it("confirms verifySubmission when gradingState transitions to submitted", async () => {
+    const image = node();
+    const card = node({ [DEFAULT_GRADING_SELECTORS.answerImage]: image }, { pageKey: "student-001" });
+    const submit = node();
+    submit.click.mockImplementation(() => {
+      card.dataset.gradingState = "submitted";
+    });
+    installPage({ card, image, submit });
+
+    const target = adapter();
+    await target.submitScore({ score: 5, maxScore: 10, segments: [] });
+    await expect(target.verifySubmission({ score: 5, maxScore: 10, segments: [] })).resolves.toBeUndefined();
+  });
+
+  it("rejects 0-score write when input is cleared to empty string or detaches after write", async () => {
+    const image = node();
+    const card = node({ [DEFAULT_GRADING_SELECTORS.answerImage]: image }, { pageKey: "student-001" });
+    const scoreInput = node();
+    scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") scoreInput.value = "";
+      return true;
+    });
+    installPage({ card, image, scoreInput });
+
+    const target = adapter();
+    await expect(target.writeScore({ score: 0, maxScore: 10, segments: [] })).rejects.toThrow("网页分数写入校验失败");
+
+    scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") scoreInput.isConnected = false;
+      return true;
+    });
+    await expect(target.writeScore({ score: 5, maxScore: 10, segments: [] })).rejects.toThrow("已从页面卸载");
   });
 });

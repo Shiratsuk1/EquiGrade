@@ -71,12 +71,27 @@ export function isZhixueStaticUiImageUrl(value: string | undefined): boolean {
 
 export type ZhixueDomQueryScope = {
   querySelector: (selector: string) => Element | null;
+  querySelectorAll?: (selector: string) => NodeListOf<Element> | Element[];
 };
+
+const ZHIXUE_COMPLETION_TEXT_PATTERN = /(任务量已全部完成|本题的当前任务量已完成)/;
 
 export function isZhixuePromptOrLoading(
   doc: ZhixueDomQueryScope,
   isElementRendered: (el: Element) => boolean
 ): string | undefined {
+  const blockingModals = typeof doc.querySelectorAll === "function"
+    ? Array.from(doc.querySelectorAll(".el-message-box__wrapper, .el-dialog__wrapper"))
+    : [doc.querySelector(".el-message-box__wrapper, .el-dialog__wrapper")].filter((el): el is Element => Boolean(el));
+  const visibleBlockingModal = blockingModals.find((modal) => (
+    isElementRendered(modal)
+    && modal.getAttribute?.("aria-hidden") !== "true"
+    && !ZHIXUE_COMPLETION_TEXT_PATTERN.test(modal.textContent?.replace(/\s+/g, " ").trim() ?? "")
+  ));
+  if (visibleBlockingModal) {
+    return "智学网当前存在可见阻塞弹窗，请先在网页中确认处理后再继续";
+  }
+
   const tipContainer = doc.querySelector("#img_Tip, #imgBoxTip");
   const continueBtn = doc.querySelector("#continueMark");
   const waitBtn = doc.querySelector("#waitMark");
@@ -104,6 +119,16 @@ export function isZhixuePromptOrLoading(
   return undefined;
 }
 
+const ZHIXUE_EXCELLENT_EXACT_LABELS = new Set([
+  "优",
+  "优秀",
+  "优秀试卷",
+  "优秀卷",
+  "标记优秀",
+  "典型试卷",
+  "典型卷"
+]);
+
 const ZHIXUE_EXCELLENT_SELECTORS = [
   "[data-tool='you']",
   "[data-tool='excellent']",
@@ -120,9 +145,13 @@ const ZHIXUE_EXCELLENT_SELECTORS = [
   "[title='标记优秀']",
   "[title='典型试卷']",
   "[title='典型卷']",
-  "[title*='优']",
   "[aria-label='优']",
-  "[aria-label*='优']",
+  "[aria-label='优秀']",
+  "[aria-label='优秀试卷']",
+  "[aria-label='优秀卷']",
+  "[aria-label='标记优秀']",
+  "[aria-label='典型试卷']",
+  "[aria-label='典型卷']",
   ".tool-you",
   ".tool_you",
   ".mark-you",
@@ -143,7 +172,7 @@ export function findZhixueExcellentControl(
 ): HTMLElement | null {
   const rendered = (el: Element) => (isElementRendered ? isElementRendered(el) : true);
 
-  // 1. 优先使用已知的属性与类名选择器
+  // 1. 优先使用已知的精确属性与类名选择器
   for (const selector of ZHIXUE_EXCELLENT_SELECTORS) {
     const el = doc.querySelector(selector);
     if (el && rendered(el)) return el as HTMLElement;
@@ -151,13 +180,18 @@ export function findZhixueExcellentControl(
 
   if (typeof doc.querySelectorAll !== "function") return null;
 
-  // 2. 文本内容精确匹配（“优”或“优秀”）
+  // 2. 文本与标题精确词表匹配（绝不做模糊子串匹配，防止误点“优化设置”等无关控件）
   const candidates = Array.from(doc.querySelectorAll("button, a, [role='button'], li, .tool, .tool-item, [class*='tool'], span, div, i"));
   for (const el of candidates) {
     if (!rendered(el)) continue;
-    const text = el.textContent?.trim();
-    const title = el.getAttribute("title")?.trim();
-    if (text === "优" || text === "优秀" || title === "优" || title === "优秀") {
+    const text = el.textContent?.trim() ?? "";
+    const title = el.getAttribute("title")?.trim() ?? "";
+    const ariaLabel = el.getAttribute("aria-label")?.trim() ?? "";
+    if (
+      ZHIXUE_EXCELLENT_EXACT_LABELS.has(text)
+      || ZHIXUE_EXCELLENT_EXACT_LABELS.has(title)
+      || ZHIXUE_EXCELLENT_EXACT_LABELS.has(ariaLabel)
+    ) {
       const clickable = (el as HTMLElement).closest?.("button, a, li, [role='button'], [class*='tool'], .tool-item") ?? el;
       return clickable as HTMLElement;
     }
@@ -168,7 +202,7 @@ export function findZhixueExcellentControl(
   if (clearEl) {
     const toolbar = (clearEl as HTMLElement).closest?.(".marking_tools, .tool_content, .tools, .toolbar, [class*='tool'], ul, div");
     if (toolbar) {
-      const star = toolbar.querySelector("[class*='star'], [class*='xing'], svg, .icon-star");
+      const star = toolbar.querySelector("[class*='star'], [class*='xing'], .icon-star");
       if (star && rendered(star)) {
         return ((star as HTMLElement).closest?.("button, a, li, [role='button']") ?? star) as HTMLElement;
       }

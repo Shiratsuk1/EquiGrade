@@ -1,11 +1,12 @@
 import type { App } from "electron";
-import { constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const STABLE_USER_DATA_DIRECTORY = "HengzhunGradingWorkbench";
 const TARGET_PARTITION_PATH = path.join("Partitions", "hengzhun-target");
 const AUTH_COOKIE_NAME = "SSO_R_SESSION_ID";
 const SESSION_RECOVERY_MARKER = "session-recovery-v2.json";
+const SQLITE_SIDECAR_SUFFIXES = ["-journal", "-wal", "-shm"] as const;
 
 export type UserDataConfiguration = {
   path: string;
@@ -14,8 +15,11 @@ export type UserDataConfiguration = {
 };
 
 function cookieDatabaseHasName(cookiePath: string, name: string) {
-  if (!existsSync(cookiePath)) return false;
-  return readFileSync(cookiePath).includes(Buffer.from(name, "utf8"));
+  const needle = Buffer.from(name, "utf8");
+  for (const candidate of [cookiePath, `${cookiePath}-wal`, `${cookiePath}-journal`]) {
+    if (existsSync(candidate) && readFileSync(candidate).includes(needle)) return true;
+  }
+  return false;
 }
 
 export function recoverAffectedLegacyCookies(stablePath: string, legacyPath: string) {
@@ -32,8 +36,15 @@ export function recoverAffectedLegacyCookies(stablePath: string, legacyPath: str
     const backupPath = `${stableCookiePath}.pre-session-recovery-v2.bak`;
     if (existsSync(stableCookiePath) && !existsSync(backupPath)) copyFileSync(stableCookiePath, backupPath, constants.COPYFILE_EXCL);
     copyFileSync(legacyCookiePath, stableCookiePath);
-    const legacyJournal = `${legacyCookiePath}-journal`;
-    if (existsSync(legacyJournal)) copyFileSync(legacyJournal, `${stableCookiePath}-journal`);
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const legacySidecar = `${legacyCookiePath}${suffix}`;
+      const stableSidecar = `${stableCookiePath}${suffix}`;
+      if (existsSync(legacySidecar)) {
+        copyFileSync(legacySidecar, stableSidecar);
+      } else if (existsSync(stableSidecar)) {
+        rmSync(stableSidecar, { force: true });
+      }
+    }
     recovered = true;
   }
 

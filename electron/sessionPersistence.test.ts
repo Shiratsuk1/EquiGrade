@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -114,5 +114,34 @@ describe("target session persistence", () => {
     expect(await store.load()).toEqual({ mode: "test", targetUrl: "http://127.0.0.1:8788/zhixue-mock?embedded=1" });
     await expect(store.save({ mode: "production", targetUrl: "https://ruiya.onlyets.com/mark/v6/view/task-token" })).rejects.toThrow("缺少评分模板");
     await expect(store.save({ mode: "test", targetUrl: "javascript:alert(1)" })).rejects.toThrow("不可持久化");
+  });
+
+  it("recovers cleanly from corrupt JSON files and leaves no temporary files after concurrent atomic saves", async () => {
+    const directory = await temporaryDirectory();
+    const navPath = path.join(directory, "last-target.json");
+    const taskPath = path.join(directory, "pipeline-task.json");
+    const vaultPath = path.join(directory, "cookies.bin");
+
+    await writeFile(navPath, "{ broken json", "utf8");
+    await writeFile(taskPath, "{ broken json", "utf8");
+    await writeFile(vaultPath, "encrypted:!!!not-json!!!", "utf8");
+
+    const navStore = new TargetNavigationStore(navPath);
+    const taskStore = new PipelineTaskStore(taskPath);
+    const vault = new EncryptedCookieVault(vaultPath, crypto);
+
+    await expect(navStore.load()).resolves.toBeUndefined();
+    await expect(taskStore.load()).resolves.toBeUndefined();
+    await expect(vault.load()).resolves.toEqual([]);
+
+    await Promise.all([
+      navStore.save("https://www.zhixue.com/htm-container-web/index.html#/marking/a"),
+      navStore.save("https://www.zhixue.com/htm-container-web/index.html#/marking/b"),
+      taskStore.save({ mode: "test", targetUrl: "http://127.0.0.1:8788/zhixue-mock?embedded=1" }),
+      taskStore.save({ mode: "test", targetUrl: "http://127.0.0.1:8788/zhixue-mock?embedded=1" })
+    ]);
+
+    const entries = await readdir(directory);
+    expect(entries.filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });

@@ -172,6 +172,7 @@ export class EmbeddedBrowserSession {
   private homeUrl: string;
   private attached = false;
   private visible = false;
+  private disposed = false;
   private surface: BrowserSurfaceBounds = { x: 0, y: 0, width: 1, height: 1 };
   private crashed = false;
   private plugin: PluginStatus = { ...EMPTY_PLUGIN_STATUS, capabilities: { ...EMPTY_PLUGIN_STATUS.capabilities } };
@@ -180,10 +181,16 @@ export class EmbeddedBrowserSession {
   private storageFlushQueue: Promise<void> = Promise.resolve();
   private storageFlushTimer: ReturnType<typeof setTimeout> | undefined;
   private authenticationSnapshotTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly transientTimers = new Set<ReturnType<typeof setTimeout>>();
   private authenticationSnapshotQueue: Promise<void> = Promise.resolve();
   private navigationSaveQueue: Promise<void> = Promise.resolve();
   private readonly cookieVault: EncryptedCookieVault;
   private readonly navigationStore: TargetNavigationStore;
+  private readonly onCookiesChanged = () => {
+    if (this.disposed) return;
+    this.scheduleStorageFlush();
+    this.scheduleAuthenticationSnapshot();
+  };
   private restoredCookieCount = 0;
   private vaultCookieCount = 0;
   private persistenceError: string | undefined;
@@ -217,20 +224,25 @@ export class EmbeddedBrowserSession {
       decrypt: (cipherText) => safeStorage.decryptString(cipherText)
     });
     this.navigationStore = new TargetNavigationStore(path.join(persistenceDirectory, "last-target.json"));
-    this.targetSession.cookies.on("changed", () => {
-      this.scheduleStorageFlush();
-      this.scheduleAuthenticationSnapshot();
-    });
+    this.targetSession.cookies.on("changed", this.onCookiesChanged);
 
     const contents = this.view.webContents;
     const publish = () => this.publishState();
     const resetPluginForNavigation = () => {
+      if (this.disposed) return;
       this.updatePlugin({
         phase: "preflight",
         message: "正在重新检查阅卷页面",
         pageKey: undefined,
         capabilities: { ...EMPTY_PLUGIN_STATUS.capabilities }
       });
+    };
+    const scheduleTransientSend = (channel: string, delayMs: number) => {
+      const timer = setTimeout(() => {
+        this.transientTimers.delete(timer);
+        if (!this.disposed && !contents.isDestroyed()) contents.send(channel);
+      }, delayMs);
+      this.transientTimers.add(timer);
     };
     contents.on("did-start-loading", resetPluginForNavigation);
     contents.on("did-stop-loading", publish);
@@ -243,10 +255,10 @@ export class EmbeddedBrowserSession {
       resetPluginForNavigation();
       this.rememberTargetUrl(url);
       publish();
-      contents.send("pipeline:page-invalidated");
-      setTimeout(() => {
-        if (!contents.isDestroyed()) contents.send("pipeline:page-ready");
-      }, 120);
+      if (!this.disposed && !contents.isDestroyed()) {
+        contents.send("pipeline:page-invalidated");
+        scheduleTransientSend("pipeline:page-ready", 120);
+      }
     });
     contents.on("did-stop-loading", () => this.scheduleStorageFlush(700));
     contents.on("did-navigate", () => this.scheduleStorageFlush(700));
@@ -261,18 +273,64 @@ export class EmbeddedBrowserSession {
       });
     });
     contents.on("did-finish-load", () => {
+      if (this.disposed || contents.isDestroyed()) return;
       this.crashed = false;
       contents.send("pipeline:page-ready");
       contents.send("plugin:preferences", this.pluginPreferences);
       publish();
     });
     contents.on("did-frame-finish-load", (_event, isMainFrame) => {
-      if (!isMainFrame) setTimeout(() => contents.send("pipeline:page-ready"), 120);
+      if (!isMainFrame && !this.disposed && !contents.isDestroyed()) {
+        scheduleTransientSend("pipeline:page-ready", 120);
+      }
     });
     contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:/i.test(url)) void contents.loadURL(url);
+      if (!this.disposed && !contents.isDestroyed() && /^https?:/i.test(url)) void contents.loadURL(url);
       return { action: "deny" };
     });
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.storageFlushTimer) {
+      clearTimeout(this.storageFlushTimer);
+      this.storageFlushTimer = undefined;
+    }
+    if (this.authenticationSnapshotTimer) {
+      clearTimeout(this.authenticationSnapshotTimer);
+      this.authenticationSnapshotTimer = undefined;
+    }
+    for (const timer of this.transientTimers) {
+      clearTimeout(timer);
+    }
+    this.transientTimers.clear();
+    this.rejectPluginRequests("目标网页会话已关闭");
+    try {
+      this.targetSession.cookies.removeListener("changed", this.onCookiesChanged);
+    } catch {
+      // Session may already be torn down.
+    }
+    if (this.attached) {
+      try {
+        if (!this.window.isDestroyed()) {
+          this.window.contentView.removeChildView(this.view);
+        }
+      } catch {
+        // Host window may already be destroyed.
+      }
+      this.attached = false;
+    }
+    this.visible = false;
+    try {
+      const contents = this.view.webContents;
+      if (!contents.isDestroyed()) {
+        if (contents.debugger.isAttached()) contents.debugger.detach();
+        contents.close({ waitForBeforeUnload: false });
+      }
+    } catch {
+      // Ignore teardown errors during shutdown.
+    }
   }
 
   initialize() {
@@ -302,13 +360,29 @@ export class EmbeddedBrowserSession {
   }
 
   async setHomeUrl(value: string, navigate = false) {
+    await this.initialize();
     this.homeUrl = normalizeNavigationUrl(value);
-    if (navigate) await this.loadTargetUrl(this.homeUrl);
+    if (navigate && !this.disposed && !this.view.webContents.isDestroyed()) {
+      await this.loadTargetUrl(this.homeUrl);
+    }
     return this.getState();
   }
 
   getState(): EmbeddedBrowserState {
     const contents = this.view.webContents;
+    if (this.disposed || contents.isDestroyed()) {
+      return {
+        url: this.homeUrl,
+        title: "目标阅卷网站",
+        isLoading: false,
+        canGoBack: false,
+        canGoForward: false,
+        security: securityForUrl(this.homeUrl),
+        visible: false,
+        crashed: this.crashed,
+        plugin: this.plugin
+      };
+    }
     const history = contents.navigationHistory;
     return {
       url: contents.getURL() || this.homeUrl,
@@ -324,7 +398,20 @@ export class EmbeddedBrowserSession {
   }
 
   setSurface(bounds: BrowserSurfaceBounds) {
+    if (this.disposed || this.window.isDestroyed() || this.view.webContents.isDestroyed()) return;
+    if (
+      !bounds
+      || !Number.isFinite(bounds.x)
+      || !Number.isFinite(bounds.y)
+      || !Number.isFinite(bounds.width)
+      || !Number.isFinite(bounds.height)
+    ) {
+      return;
+    }
     const content = this.window.getContentBounds();
+    if (!Number.isFinite(content.width) || !Number.isFinite(content.height) || content.width < 1 || content.height < 1) {
+      return;
+    }
     const x = Math.max(0, Math.min(content.width - 1, Math.round(bounds.x)));
     const y = Math.max(0, Math.min(content.height - 1, Math.round(bounds.y)));
     const width = Math.max(1, Math.min(content.width - x, Math.round(bounds.width)));
@@ -334,6 +421,7 @@ export class EmbeddedBrowserSession {
   }
 
   setVisible(visible: boolean) {
+    if (this.disposed || this.window.isDestroyed() || this.view.webContents.isDestroyed()) return;
     this.visible = visible;
     if (visible && !this.attached) {
       this.window.contentView.addChildView(this.view);
@@ -348,13 +436,14 @@ export class EmbeddedBrowserSession {
 
   setPluginPreferences(preferences: PluginUiPreferences) {
     this.pluginPreferences = { ...preferences };
-    if (!this.view.webContents.isDestroyed()) {
+    if (!this.disposed && !this.view.webContents.isDestroyed()) {
       this.view.webContents.send("plugin:preferences", this.pluginPreferences);
     }
   }
 
   async navigate(value: string) {
     await this.initialize();
+    if (this.disposed || this.view.webContents.isDestroyed()) throw new Error("目标网页已关闭");
     const url = normalizeNavigationUrl(value, this.view.webContents.getURL() || this.homeUrl);
     if (this.view.webContents.getURL() === url) return this.getState();
     if (this.pendingNavigation?.url === url) return this.pendingNavigation.promise;
@@ -367,6 +456,7 @@ export class EmbeddedBrowserSession {
 
   private async loadTargetUrl(url: string, isCurrentNavigation = () => true) {
     const contents = this.view.webContents;
+    if (this.disposed || contents.isDestroyed()) throw new Error("目标网页已关闭");
     const previousUrl = contents.getURL();
     try {
       await contents.loadURL(url);
@@ -374,7 +464,7 @@ export class EmbeddedBrowserSession {
       if (!isAbortedNavigationError(error) || !isCurrentNavigation()) throw error;
       const deadline = Date.now() + 8_000;
       while (Date.now() < deadline) {
-        if (contents.isDestroyed()) throw new Error("目标网页已关闭");
+        if (this.disposed || contents.isDestroyed()) throw new Error("目标网页已关闭");
         const currentUrl = contents.getURL();
         const redirected = currentUrl
           && currentUrl !== "about:blank"
@@ -408,7 +498,8 @@ export class EmbeddedBrowserSession {
         const treeResult = await client.sendCommand("Page.getFrameTree") as { frameTree: CdpFrameTree };
         const frames = flattenFrameTree(treeResult.frameTree);
         const comparableDocumentUrl = comparableFrameUrl(documentUrl.href);
-        const frame = frames.find((candidate) => comparableFrameUrl(candidate.url) === comparableDocumentUrl);
+        const frame = frames.find((candidate) => candidate.url === documentUrl.href)
+          ?? frames.find((candidate) => comparableFrameUrl(candidate.url) === comparableDocumentUrl);
         if (!frame) throw new Error("答卷图片所属页面不在当前阅卷窗口中");
         const image = await readTargetImageBytes(
           this.targetSession,
@@ -433,6 +524,7 @@ export class EmbeddedBrowserSession {
 
   async action(action: BrowserAction): Promise<BrowserActionResult> {
     const contents = this.view.webContents;
+    if (this.disposed || contents.isDestroyed()) return { ok: false, message: "目标网页已关闭" };
     const history = contents.navigationHistory;
     switch (action) {
       case "back":
@@ -461,8 +553,10 @@ export class EmbeddedBrowserSession {
         contents.reloadIgnoringCache();
         break;
       case "capture_screenshot": {
+        if (this.window.isDestroyed()) return { ok: false, message: "工作台主窗口已关闭" };
         const image = await contents.capturePage();
         const suggested = `grading-page-${new Date().toISOString().replaceAll(":", "-")}.png`;
+        if (this.window.isDestroyed()) return { ok: false, message: "工作台主窗口已关闭" };
         const result = await dialog.showSaveDialog(this.window, {
           title: "保存目标网页截图",
           defaultPath: path.join(app.getPath("pictures"), suggested),
@@ -477,7 +571,7 @@ export class EmbeddedBrowserSession {
   }
 
   controlPipeline(control: PipelineControl): BrowserActionResult {
-    if (this.view.webContents.isDestroyed()) return { ok: false, message: "目标网页已关闭" };
+    if (this.disposed || this.view.webContents.isDestroyed()) return { ok: false, message: "目标网页已关闭" };
     this.view.webContents.send("plugin:command", { control });
     return { ok: true };
   }
@@ -526,7 +620,7 @@ export class EmbeddedBrowserSession {
   }
 
   async runPluginDiagnostic(request: PluginDiagnosticRequest): Promise<PluginDiagnosticResult> {
-    const actions = new Set(["extract-image", "previous-page", "next-page", "write-score", "clear-score"]);
+    const actions = new Set(["extract-image", "previous-page", "next-page", "write-score", "clear-score", "mark-excellent"]);
     if (!request || !actions.has(request.action)) throw new Error("插件测试动作无效");
     if (request.action === "write-score" && (!Number.isFinite(request.score) || Number(request.score) < 0)) {
       throw new Error("请输入大于等于 0 的有效测试分数");
@@ -580,23 +674,26 @@ export class EmbeddedBrowserSession {
   }
 
   private publishState() {
-    if (!this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
+    if (!this.disposed && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
       this.window.webContents.send("browser:state", this.getState());
     }
   }
 
   private scheduleStorageFlush(delayMs = 350) {
+    if (this.disposed) return;
     if (this.storageFlushTimer) clearTimeout(this.storageFlushTimer);
     this.storageFlushTimer = setTimeout(() => {
       this.storageFlushTimer = undefined;
-      void this.flushStorage().catch(() => undefined);
+      if (!this.disposed) void this.flushStorage().catch(() => undefined);
     }, delayMs);
   }
 
   private scheduleAuthenticationSnapshot(delayMs = 300) {
+    if (this.disposed) return;
     if (this.authenticationSnapshotTimer) clearTimeout(this.authenticationSnapshotTimer);
     this.authenticationSnapshotTimer = setTimeout(() => {
       this.authenticationSnapshotTimer = undefined;
+      if (this.disposed) return;
       void this.snapshotAuthenticationCookies().catch((error: unknown) => {
         this.persistenceError = error instanceof Error ? error.message : "认证 Cookie 保险库写入失败";
       });
@@ -648,7 +745,7 @@ export class EmbeddedBrowserSession {
   }
 
   private requestPlugin<T>(request: PluginRequest, timeoutMs: number) {
-    if (this.view.webContents.isDestroyed()) return Promise.reject(new Error("目标网页已关闭"));
+    if (this.disposed || this.view.webContents.isDestroyed()) return Promise.reject(new Error("目标网页已关闭"));
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pluginRequests.delete(request.requestId);

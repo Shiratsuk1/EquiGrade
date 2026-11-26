@@ -1,5 +1,24 @@
+import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+async function atomicWriteFile(filePath: string, data: string | Buffer) {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const temporaryPath = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(temporaryPath, data);
+  try {
+    await rename(temporaryPath, filePath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "EPERM" || code === "EACCES" || code === "EEXIST") {
+      await writeFile(filePath, data);
+      await unlink(temporaryPath).catch(() => undefined);
+      return;
+    }
+    await unlink(temporaryPath).catch(() => undefined);
+    throw error;
+  }
+}
 
 export type PersistedTargetCookie = {
   name: string;
@@ -100,13 +119,8 @@ export class EncryptedCookieVault {
       savedAt: new Date().toISOString(),
       cookies: selected
     };
-    await mkdir(path.dirname(this.filePath), { recursive: true });
-    const temporaryPath = `${this.filePath}.tmp`;
-    await writeFile(temporaryPath, this.crypto.encrypt(JSON.stringify(envelope)));
-    await rename(temporaryPath, this.filePath).catch(async () => {
-      await writeFile(this.filePath, this.crypto.encrypt(JSON.stringify(envelope)));
-      await unlink(temporaryPath).catch(() => undefined);
-    });
+    const encrypted = this.crypto.encrypt(JSON.stringify(envelope));
+    await atomicWriteFile(this.filePath, encrypted);
     return selected.length;
   }
 
@@ -119,9 +133,13 @@ export class EncryptedCookieVault {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
-    const envelope = JSON.parse(this.crypto.decrypt(cipherText)) as Partial<CookieVaultEnvelope>;
-    if (envelope.version !== 1 || !Array.isArray(envelope.cookies)) throw new Error("认证 Cookie 保险库格式无效");
-    return selectTargetCookies(envelope.cookies.filter(isPersistedCookie));
+    try {
+      const envelope = JSON.parse(this.crypto.decrypt(cipherText)) as Partial<CookieVaultEnvelope>;
+      if (envelope.version !== 1 || !Array.isArray(envelope.cookies)) return [];
+      return selectTargetCookies(envelope.cookies.filter(isPersistedCookie));
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -152,18 +170,26 @@ export class TargetNavigationStore {
 
   async save(url: string) {
     if (!isRestorableTargetUrl(url)) return false;
-    await mkdir(path.dirname(this.filePath), { recursive: true });
-    await writeFile(this.filePath, JSON.stringify({ version: 1, savedAt: new Date().toISOString(), url }, null, 2), "utf8");
+    await atomicWriteFile(
+      this.filePath,
+      JSON.stringify({ version: 1, savedAt: new Date().toISOString(), url }, null, 2)
+    );
     return true;
   }
 
   async load() {
+    let raw: string;
     try {
-      const value = JSON.parse(await readFile(this.filePath, "utf8")) as { version?: number; url?: string };
-      return value.version === 1 && typeof value.url === "string" && isRestorableTargetUrl(value.url) ? value.url : undefined;
+      raw = await readFile(this.filePath, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
       throw error;
+    }
+    try {
+      const value = JSON.parse(raw) as { version?: number; url?: string };
+      return value.version === 1 && typeof value.url === "string" && isRestorableTargetUrl(value.url) ? value.url : undefined;
+    } catch {
+      return undefined;
     }
   }
 }
@@ -183,18 +209,19 @@ export class PipelineTaskStore {
       targetUrl: selection.targetUrl,
       ...(selection.templateId?.trim() ? { templateId: selection.templateId.trim() } : {})
     };
-    await mkdir(path.dirname(this.filePath), { recursive: true });
-    const temporaryPath = `${this.filePath}.tmp`;
-    await writeFile(temporaryPath, JSON.stringify(payload, null, 2), "utf8");
-    await rename(temporaryPath, this.filePath).catch(async () => {
-      await writeFile(this.filePath, JSON.stringify(payload, null, 2), "utf8");
-      await unlink(temporaryPath).catch(() => undefined);
-    });
+    await atomicWriteFile(this.filePath, JSON.stringify(payload, null, 2));
   }
 
   async load(): Promise<PersistedPipelineTaskSelection | undefined> {
+    let raw: string;
     try {
-      const value = JSON.parse(await readFile(this.filePath, "utf8")) as Partial<PersistedPipelineTaskSelection> & { version?: number };
+      raw = await readFile(this.filePath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    try {
+      const value = JSON.parse(raw) as Partial<PersistedPipelineTaskSelection> & { version?: number };
       if (value.version !== 1
         || (value.mode !== "production" && value.mode !== "test")
         || typeof value.targetUrl !== "string"
@@ -205,9 +232,8 @@ export class PipelineTaskStore {
         targetUrl: value.targetUrl,
         ...(typeof value.templateId === "string" && value.templateId.trim() ? { templateId: value.templateId.trim() } : {})
       };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
+    } catch {
+      return undefined;
     }
   }
 

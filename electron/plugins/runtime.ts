@@ -3,6 +3,7 @@ import type {
   PipelineControl,
   PipelineDryRunOptions,
   PipelineDryRunResult,
+  PipelineStartOptions,
   PluginDiagnosticRequest,
   PluginDiagnosticTargetResult,
   PluginCapabilities,
@@ -11,6 +12,7 @@ import type {
   PluginResponse,
   PluginStatus,
   PluginUiPreferences,
+  TargetPageInspection,
   UiFontFamily,
   UiMonoFontFamily
 } from "../../shared/electron.js";
@@ -57,8 +59,23 @@ type GradingResponse = {
   result?: GradingResult;
 };
 
-const adapters = [createMockAdapter(), createZhixueAdapter(), createRuiyaAdapter(), createGenericDataAdapter()];
-let adapter: SiteAdapter = selectAdapter();
+type RuntimeSiteAdapter = Omit<SiteAdapter, "submitScore"> & {
+  submitScore(payload: ScoreWritePayload): Promise<void | { markedExcellent?: boolean }>;
+};
+
+type BusyOperation = "pipeline" | "dry-run" | "diagnostic" | "skip";
+
+function busyOperationLabel(operation: BusyOperation): string {
+  switch (operation) {
+    case "pipeline": return "自动批改流水线";
+    case "dry-run": return "安全试运行";
+    case "diagnostic": return "插件行为诊断";
+    case "skip": return "手动跳过答卷";
+  }
+}
+
+const adapters: RuntimeSiteAdapter[] = [createMockAdapter(), createZhixueAdapter(), createRuiyaAdapter(), createGenericDataAdapter()];
+let adapter: RuntimeSiteAdapter = selectAdapter();
 let status: PluginStatus = {
   ...EMPTY_PLUGIN_STATUS,
   connected: true,
@@ -70,12 +87,57 @@ let status: PluginStatus = {
   updatedAt: new Date().toISOString()
 };
 let running = false;
+let busyOperation: BusyOperation | null = null;
 let pauseRequested = false;
 let stopRequested = false;
 let skipRequested = false;
 let pageGeneration = 0;
 let lastObservedUrl = window.location.href;
 let preflightRun: { target: PreflightTarget; promise: Promise<boolean> } | null = null;
+
+/** 单卷写分与提交之间毫秒级同页已核验答卷快照复用窗口（绝不跨越模型批改耗时阶段、绝不跨越页面切换）。 */
+const RECENT_VERIFIED_ANSWER_TTL_MS = 600;
+/** 预检通过后同页背靠背启动/复检快照复用窗口。 */
+const RECENT_PREFLIGHT_TTL_MS = 800;
+/** 同页短时间内 inspectSetup 元数据快照复用窗口。 */
+const RECENT_INSPECTION_TTL_MS = 1000;
+
+let recentVerifiedAnswer: {
+  target: PreflightTarget;
+  livePageKey: string | undefined;
+  answer: ExtractedAnswer;
+  verifiedAt: number;
+} | null = null;
+
+let recentPreflightSnapshot: {
+  target: PreflightTarget;
+  adapterId: string;
+  pageKey: string;
+  questionLabel?: string;
+  capabilities: PluginCapabilities;
+  verifiedAt: number;
+} | null = null;
+
+let recentInspectionSnapshot: {
+  target: PreflightTarget;
+  adapterId: string;
+  pageKey: string;
+  inspection: TargetPageInspection;
+  cachedAt: number;
+} | null = null;
+
+function clearTransientPageSnapshots() {
+  recentVerifiedAnswer = null;
+  recentPreflightSnapshot = null;
+  recentInspectionSnapshot = null;
+}
+
+export function normalizeCalibrationLimit(options?: PipelineStartOptions): number | undefined {
+  const raw = options?.pauseAfterCount;
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  const normalized = Math.floor(raw);
+  return normalized >= 1 ? normalized : undefined;
+}
 let pluginPreferences: PluginUiPreferences = {
   accent: "teal",
   visible: true,
@@ -102,6 +164,8 @@ function invalidatePage(message = "正在重新检查阅卷页面") {
   pageGeneration += 1;
   lastObservedUrl = window.location.href;
   preflightRun = null;
+  clearTransientPageSnapshots();
+  if (running) return;
   adapter = selectAdapter();
   phase("preflight", message, {
     adapterId: adapter.manifest.id,
@@ -178,8 +242,7 @@ function ensureWidget() {
     widget!.querySelector<HTMLButtonElement>("[data-hz-collapse]")!.textContent = widget!.classList.contains("hz-collapsed") ? "+" : "−";
   });
   widget.querySelector<HTMLButtonElement>("[data-hz-start]")!.addEventListener("click", () => {
-    if (pluginPreferences.confirmBeforeStart && !window.confirm("开始批改会向当前阅卷网站写入并提交真实分数，确定继续吗？")) return;
-    void control("start");
+    ipcRenderer.send("plugin:request-start");
   });
   widget.querySelector<HTMLButtonElement>("[data-hz-pause]")!.addEventListener("click", () => void control("pause"));
   applyPluginPreferences(widget);
@@ -212,12 +275,14 @@ function applyPluginPreferences(widget = document.getElementById("hengzhun-gradi
 }
 
 function updateWidget() {
+  if (!document.body || !document.documentElement) return;
   const widget = ensureWidget();
   widget.querySelector("[data-hz-state]")!.textContent = statusLabel(status.phase);
   widget.querySelector("[data-hz-message]")!.textContent = status.message;
   widget.querySelector("[data-hz-score]")!.textContent = status.lastScore === undefined ? "-- / --" : `${status.lastScore} / ${status.maxScore ?? "--"}`;
   widget.querySelector<HTMLButtonElement>("[data-hz-start]")!.disabled = running
-    || status.phase !== "ready"
+    || busyOperation !== null
+    || (status.phase !== "ready" && status.phase !== "paused")
     || !hasRequiredPluginCapabilities(status.capabilities);
   widget.querySelector<HTMLButtonElement>("[data-hz-pause]")!.disabled = !running;
 }
@@ -228,6 +293,28 @@ async function runPreflight() {
 
   const candidateAdapter = selectAdapter();
   adapter = candidateAdapter;
+  if (
+    recentPreflightSnapshot
+    && Date.now() - recentPreflightSnapshot.verifiedAt <= RECENT_PREFLIGHT_TTL_MS
+    && recentPreflightSnapshot.adapterId === candidateAdapter.manifest.id
+    && samePreflightTarget(recentPreflightSnapshot.target, target)
+    && !candidateAdapter.isBatchComplete()
+    && candidateAdapter.currentPageKey() === recentPreflightSnapshot.pageKey
+    && hasRequiredPluginCapabilities(recentPreflightSnapshot.capabilities)
+  ) {
+    if (status.phase !== "ready" || status.pageKey !== recentPreflightSnapshot.pageKey) {
+      phase("ready", "站点适配完成，可以开始自动批改", {
+        adapterId: candidateAdapter.manifest.id,
+        adapterName: candidateAdapter.manifest.name,
+        adapterVersion: candidateAdapter.manifest.version,
+        capabilities: recentPreflightSnapshot.capabilities,
+        pageKey: recentPreflightSnapshot.pageKey,
+        questionLabel: recentPreflightSnapshot.questionLabel
+      });
+    }
+    return true;
+  }
+
   const promise = (async () => {
     phase("preflight", "正在检查答卷图片、评分框和翻页控件", {
       adapterId: candidateAdapter.manifest.id,
@@ -245,7 +332,8 @@ async function runPreflight() {
     }
     if (!isCurrentPreflight(target)) return false;
 
-    const result = sanitizePreflightResult(rawResult, candidateAdapter.isBatchComplete());
+    const batchDone = candidateAdapter.isBatchComplete();
+    const result = sanitizePreflightResult(rawResult, batchDone);
     publish({
       adapterId: candidateAdapter.manifest.id,
       adapterName: candidateAdapter.manifest.name,
@@ -255,9 +343,22 @@ async function runPreflight() {
       questionLabel: result.questionLabel
     });
     if (!result.ok) {
+      clearTransientPageSnapshots();
       phase("failed", result.issues.join("；"));
       record({ type: "plugin_preflight_failed", issues: result.issues, capabilities: result.capabilities });
       return false;
+    }
+    if (result.pageKey && !batchDone && hasRequiredPluginCapabilities(result.capabilities)) {
+      recentPreflightSnapshot = {
+        target,
+        adapterId: candidateAdapter.manifest.id,
+        pageKey: result.pageKey,
+        questionLabel: result.questionLabel,
+        capabilities: { ...result.capabilities },
+        verifiedAt: Date.now()
+      };
+    } else {
+      recentPreflightSnapshot = null;
     }
     phase("ready", "站点适配完成，可以开始自动批改", { pageKey: result.pageKey });
     record({ type: "plugin_preflight_completed", capabilities: result.capabilities, pageKey: result.pageKey });
@@ -318,7 +419,31 @@ function readableRemoteError(error: unknown, fallback: string) {
 
 async function buildAnswerSourceContext(answer: ExtractedAnswer): Promise<AnswerSourceContext> {
   const descriptor = getSourceAdapterDescriptor(adapter.manifest.id);
-  const inspected = await adapter.inspectSetup().catch(() => null);
+  const target = currentPreflightTarget();
+  const expectedKey = answer.sourcePageKey ?? adapter.currentPageKey();
+  let inspected: TargetPageInspection | null = null;
+  if (
+    expectedKey
+    && recentInspectionSnapshot
+    && Date.now() - recentInspectionSnapshot.cachedAt <= RECENT_INSPECTION_TTL_MS
+    && recentInspectionSnapshot.adapterId === adapter.manifest.id
+    && samePreflightTarget(recentInspectionSnapshot.target, target)
+    && recentInspectionSnapshot.pageKey === expectedKey
+    && adapter.currentPageKey() === expectedKey
+  ) {
+    inspected = recentInspectionSnapshot.inspection;
+  } else {
+    inspected = await adapter.inspectSetup().catch(() => null);
+    if (inspected?.ok && inspected.pageKey && isCurrentPreflight(target)) {
+      recentInspectionSnapshot = {
+        target,
+        adapterId: adapter.manifest.id,
+        pageKey: inspected.pageKey,
+        inspection: inspected,
+        cachedAt: Date.now()
+      };
+    }
+  }
   return {
     sourceType: descriptor.sourceType,
     adapterId: adapter.manifest.id,
@@ -326,7 +451,7 @@ async function buildAnswerSourceContext(answer: ExtractedAnswer): Promise<Answer
     supportTier: descriptor.supportTier,
     isSimulated: descriptor.supportTier === "test_only",
     pageKey: answer.sourcePageKey ?? answer.pageKey,
-    questionLabel: inspected?.questionLabel || adapter.currentQuestionLabel?.(),
+    questionLabel: inspected?.questionLabel || status.questionLabel || adapter.currentQuestionLabel?.(),
     markingProgressCompleted: inspected?.progress?.completed,
     markingProgressTotal: inspected?.progress?.total,
     targetUrl: window.location.href
@@ -392,30 +517,60 @@ function formatGradingSummary(grading: GradingResponse): string {
   return `得分 ${grading.score}/${grading.maxScore}分 (${parts.join("，")})`;
 }
 
-async function confirmCurrentAnswer(expected: ExtractedAnswer) {
+async function confirmCurrentAnswer(expected: ExtractedAnswer, options?: { bypassCache?: boolean }) {
+  const target = currentPreflightTarget();
   const currentPageKey = adapter.currentPageKey();
   if (expected.sourcePageKey && currentPageKey !== expected.sourcePageKey) {
+    recentVerifiedAnswer = null;
     throw new StaleAnswerError("模型批改期间阅卷页面已经切换，已拒绝写入旧答卷分数");
+  }
+  if (
+    !options?.bypassCache
+    && recentVerifiedAnswer
+    && Date.now() - recentVerifiedAnswer.verifiedAt <= RECENT_VERIFIED_ANSWER_TTL_MS
+    && samePreflightTarget(recentVerifiedAnswer.target, target)
+    && recentVerifiedAnswer.livePageKey === currentPageKey
+    && (!expected.sourcePageKey || recentVerifiedAnswer.answer.sourcePageKey === expected.sourcePageKey)
+  ) {
+    assertSameAnswer(expected, recentVerifiedAnswer.answer);
+    return recentVerifiedAnswer.answer;
   }
   const current = await adapter.getCurrentAnswer();
   assertSameAnswer(expected, current);
+  if (isCurrentPreflight(target)) {
+    recentVerifiedAnswer = {
+      target,
+      livePageKey: adapter.currentPageKey(),
+      answer: current,
+      verifiedAt: Date.now()
+    };
+  }
   return current;
 }
 
 async function skipAnswer(previousPageKey: string) {
+  clearTransientPageSnapshots();
   phase("skipped", "正在记录异常并跳过当前答卷", { pageKey: previousPageKey });
   await adapter.goToNext();
   return await adapter.detectPageChange(previousPageKey);
 }
 
-async function runPipeline(explicitRubricTitle?: string) {
+async function runPipeline(explicitRubricTitle?: string, options?: PipelineStartOptions) {
   if (running) return;
   running = true;
   pauseRequested = false;
   stopRequested = false;
   skipRequested = false;
+  recentVerifiedAnswer = null;
+  const calibrationLimit = normalizeCalibrationLimit(options);
+  let completedInSession = 0;
   publish({ consecutiveFailures: 0 });
-  record({ type: "pipeline_started", mode: "teacher_model_direct_vision", adapterId: adapter.manifest.id });
+  record({
+    type: "pipeline_started",
+    mode: "teacher_model_direct_vision",
+    adapterId: adapter.manifest.id,
+    ...(calibrationLimit !== undefined ? { pauseAfterCount: calibrationLimit } : {})
+  });
 
   let activeRubricTitle = explicitRubricTitle;
   if (!activeRubricTitle) {
@@ -464,6 +619,7 @@ async function runPipeline(explicitRubricTitle?: string) {
       const fallbackPageKey = adapter.currentPageKey() ?? "unknown";
       try {
         checkInterruption();
+        recentVerifiedAnswer = null;
         phase("extracting", "正在读取当前答卷原始图像", { pageKey: fallbackPageKey });
         answer = await adapter.getCurrentAnswer();
         const currentAnswerPageKey = answer.sourcePageKey ?? answer.pageKey;
@@ -527,13 +683,18 @@ async function runPipeline(explicitRubricTitle?: string) {
         await adapter.writeScore(score);
         commitStage = "score_written";
         checkInterruption();
-        await confirmCurrentAnswer(answer);
+        await confirmCurrentAnswer(answer, { bypassCache: true });
+        recentVerifiedAnswer = null;
         phase("submitting", "正在提交当前答卷分数", { pageKey: transitionKey });
         commitStage = "submit_started";
-        await adapter.submitScore(score);
+        const submitResult = await adapter.submitScore(score);
+        const markedExcellent = Boolean(submitResult && typeof submitResult === "object" && submitResult.markedExcellent);
         phase("verifying", "正在验证网页已接收分数", { pageKey: transitionKey });
         await adapter.verifySubmission(score);
         commitStage = "verified";
+        if (markedExcellent) {
+          record({ type: "page_marked_excellent", pageKey: transitionKey });
+        }
         if (gradedResultId) {
           await ipcRenderer.invoke("pipeline:record-submission", {
             resultId: gradedResultId,
@@ -541,7 +702,7 @@ async function runPipeline(explicitRubricTitle?: string) {
             adapterId: adapter.manifest.id,
             submittedScore: grading.score,
             submittedMaxScore: grading.maxScore,
-            markedExcellent: Boolean(reviewRequired && status.capabilities.markExcellent),
+            markedExcellent,
             pageKey: answer.sourcePageKey ?? answer.pageKey,
             imageHash: grading.imageHash ?? answer.imageHash,
             verificationSummary: "目标网页保存提交与变更已通过校验"
@@ -561,7 +722,18 @@ async function runPipeline(explicitRubricTitle?: string) {
           verified: true
         });
         publish({ consecutiveFailures: 0, lastScore: grading.score, maxScore: grading.maxScore });
-        checkInterruption();
+        completedInSession += 1;
+        if (stopRequested) {
+          phase("idle", "当前答卷已确认提交，流水线已停止", { pageKey: transitionKey });
+          record({ type: "pipeline_stopped", pageKey: transitionKey });
+          return;
+        }
+        if (pauseRequested) {
+          phase("paused", "当前答卷已确认提交，流水线已按要求暂停", { pageKey: transitionKey });
+          record({ type: "pipeline_paused", pageKey: transitionKey, reason: "用户暂停", consecutiveFailures: 0 });
+          return;
+        }
+        clearTransientPageSnapshots();
         phase("navigating_next", "当前答卷已提交，正在进入下一份", { pageKey: transitionKey });
         await adapter.goToNext();
         const transition = await adapter.detectPageChange(transitionKey);
@@ -572,35 +744,41 @@ async function runPipeline(explicitRubricTitle?: string) {
         }
         unsafeRetryAttempt = 0;
         lastHandledPageKey = undefined;
-        await runPreflight();
-      } catch (error) {
-        const reason = readableRemoteError(error, "当前答卷处理失败");
-        // 未真正向站点发起提交前即被阻断/中断的运行，不得在本地留下假“已完成”记录。
-        if (gradedResultId && (commitStage === "untouched" || commitStage === "write_started" || commitStage === "score_written")) {
-          await ipcRenderer.invoke("pipeline:discard-unsubmitted", { resultId: gradedResultId }).catch(() => null);
-        }
-        if (stopRequested || reason === "任务已被用户强制停止") {
-          phase("idle", "流水线已强制停止");
-          record({ type: "pipeline_force_stopped", pageKey: answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey });
+        if (stopRequested) {
+          phase("idle", "流水线已停止");
+          record({ type: "pipeline_stopped" });
           return;
         }
-        if (isStaleAnswerError(error)) {
-          const currentKey = adapter.currentPageKey() ?? answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
-          const message = `检测到当前答卷已变化，已停止写分：${reason}`;
-          phase("paused", message, { pageKey: currentKey });
+        if (pauseRequested) {
+          phase("paused", "流水线已按要求暂停");
+          record({ type: "pipeline_paused", reason: "用户暂停", consecutiveFailures: status.consecutiveFailures });
+          return;
+        }
+        if (!(await runPreflight())) return;
+        if (calibrationLimit !== undefined && completedInSession >= calibrationLimit) {
+          const calibrationReason = `已完成前 ${completedInSession} 份试批改并自动暂停，抽查确认无误后点击开始批改即可继续流水线批改`;
+          const nextPageKey = adapter.currentPageKey();
+          phase("paused", calibrationReason, { pageKey: nextPageKey });
           record({
-            type: "pipeline_paused_stale_answer",
-            pageKey: currentKey,
-            expectedPageKey: answer?.sourcePageKey ?? answer?.pageKey,
-            imageHash: answer?.imageHash,
-            reason
+            type: "pipeline_calibration_paused",
+            completedCount: completedInSession,
+            pauseAfterCount: calibrationLimit,
+            reason: calibrationReason,
+            pageKey: nextPageKey
           });
           return;
+        }
+      } catch (error) {
+        const reason = readableRemoteError(error, "当前答卷处理失败");
+        // 仅在完全未触碰网页得分框（untouched）前被阻断/中断的运行才清理未提交本地记录；
+        // 一旦进入写分/提交阶段，必须保留记录并标为 submit_uncertain 供人工核对。
+        if (gradedResultId && commitStage === "untouched") {
+          await ipcRenderer.invoke("pipeline:discard-unsubmitted", { resultId: gradedResultId }).catch(() => null);
         }
         if (failureRequiresPause(commitStage)) {
           const currentKey = answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
           const message = commitFailureMessage(commitStage, reason);
-          if (gradedResultId && (commitStage === "submit_started" || commitStage === "score_written")) {
+          if (gradedResultId && commitStage !== "verified") {
             await ipcRenderer.invoke("pipeline:record-submission", {
               resultId: gradedResultId,
               status: "submit_uncertain",
@@ -620,6 +798,25 @@ async function runPipeline(explicitRubricTitle?: string) {
           });
           return;
         }
+        if (stopRequested || reason === "任务已被用户强制停止") {
+          phase("idle", "流水线已强制停止");
+          record({ type: "pipeline_force_stopped", pageKey: answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey });
+          return;
+        }
+        if (isStaleAnswerError(error)) {
+          const currentKey = adapter.currentPageKey() ?? answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
+          const message = `检测到当前答卷已变化，已停止写分：${reason}`;
+          phase("paused", message, { pageKey: currentKey });
+          record({
+            type: "pipeline_paused_stale_answer",
+            pageKey: currentKey,
+            expectedPageKey: answer?.sourcePageKey ?? answer?.pageKey,
+            imageHash: answer?.imageHash,
+            reason
+          });
+          return;
+        }
+        const skipped = error instanceof PipelineInterruptError && error.code === "skip";
         if (error instanceof PipelineInterruptError) {
           switch (error.code) {
             case "stopped":
@@ -636,8 +833,8 @@ async function runPipeline(explicitRubricTitle?: string) {
           }
         }
         // 无副作用阶段失败（提取/模型调用/校验/写分前确认）：自动重试，避免模型瞬时抖动中断整批。
-        // 有副作用失败（写分/提交/验证/翻页）已在 failureRequiresPause 分支处理，不会到达这里。
-        if (unsafeRetryAttempt < MAX_UNSAFE_RETRIES) {
+        // 手动 skip 中断不走重试；有副作用失败（写分/提交/验证/翻页）已在 failureRequiresPause 分支处理。
+        if (!skipped && unsafeRetryAttempt < MAX_UNSAFE_RETRIES) {
           const expectedKey = answer?.sourcePageKey ?? answer?.pageKey;
           const currentPageKey = adapter.currentPageKey();
           const samePage = expectedKey === undefined || currentPageKey === undefined || currentPageKey === expectedKey;
@@ -671,7 +868,6 @@ async function runPipeline(explicitRubricTitle?: string) {
         unsafeRetryAttempt = 0;
         lastHandledPageKey = undefined;
         const currentKey = answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
-        const skipped = error instanceof PipelineInterruptError && error.code === "skip";
         const failures = skipped ? status.consecutiveFailures : status.consecutiveFailures + 1;
         publish({ consecutiveFailures: failures });
         record({ type: "page_failed", pageKey: currentKey, reason: skipped ? "用户跳过当前答卷" : reason, consecutiveFailures: failures });
@@ -696,7 +892,17 @@ async function runPipeline(explicitRubricTitle?: string) {
             record({ type: "pipeline_completed_after_skip" });
             return;
           }
-          await runPreflight();
+          if (stopRequested) {
+            phase("idle", "流水线已停止");
+            record({ type: "pipeline_stopped" });
+            return;
+          }
+          if (pauseRequested) {
+            phase("paused", "流水线已按要求暂停");
+            record({ type: "pipeline_paused", reason: "用户暂停", consecutiveFailures: status.consecutiveFailures });
+            return;
+          }
+          if (!(await runPreflight())) return;
         } catch (skipError) {
           const skipReason = readableRemoteError(skipError, "异常答卷跳过失败");
           phase("paused", skipReason, { pageKey: currentKey });
@@ -707,16 +913,31 @@ async function runPipeline(explicitRubricTitle?: string) {
     }
   } finally {
     running = false;
+    if (busyOperation === "pipeline") busyOperation = null;
     updateWidget();
   }
 }
 
 async function inspectSetup() {
-  if (running) throw new Error("流水线运行中，无法重新检查任务配置");
+  if (running || busyOperation) {
+    throw new Error(`${busyOperation ? busyOperationLabel(busyOperation) : "流水线"}运行中，无法重新检查任务配置`);
+  }
   adapter = selectAdapter();
+  const target = currentPreflightTarget();
   const preflightOk = await runPreflight();
   const inspection = await adapter.inspectSetup();
-  if (preflightOk) return inspection;
+  if (preflightOk) {
+    if (inspection.ok && inspection.pageKey && isCurrentPreflight(target)) {
+      recentInspectionSnapshot = {
+        target,
+        adapterId: adapter.manifest.id,
+        pageKey: inspection.pageKey,
+        inspection,
+        cachedAt: Date.now()
+      };
+    }
+    return inspection;
+  }
   return {
     ...inspection,
     ok: false,
@@ -726,122 +947,146 @@ async function inspectSetup() {
 }
 
 async function runDryRun(options: PipelineDryRunOptions): Promise<PipelineDryRunResult> {
-  if (running) throw new Error("流水线运行中，无法执行试运行");
-  adapter = selectAdapter();
-  if (!(await runPreflight())) throw new Error(status.message || "目标页面检查未通过");
-  phase("extracting", "试运行：正在读取当前答卷原图");
-  const answer = await adapter.getCurrentAnswer();
-  record({
-    type: "dry_run_image_extracted",
-    pageKey: answer.pageKey,
-    sourcePageKey: answer.sourcePageKey,
-    imageHash: answer.imageHash,
-    imageBytes: answer.imageBytes,
-    imageMimeType: answer.imageMimeType
-  });
-  phase("grading", "试运行：教师模型正在评分，不会提交成绩", { pageKey: answer.sourcePageKey ?? answer.pageKey });
-  const grading = await gradeCurrent(answer, await buildAnswerSourceContext(answer));
-  if (!canCommitGradingResult(grading)) throw new Error("教师模型未返回可写入的有效分数");
-  if (grading.imageHash && grading.imageHash !== answer.imageHash) throw new Error("批改结果与当前答卷图像哈希不一致");
-  await confirmCurrentAnswer(answer);
-  const payload = scorePayload(grading, answer);
-  const writeTest = options.verifyWrite ? await adapter.testScoreWrite(payload) : undefined;
-  phase("ready", options.verifyWrite
-    ? `试运行完成：${grading.requiresReview ? "结果已标记复核；" : ""}评分栏写入校验成功并已恢复原值，未提交成绩`
-    : "试运行完成：原图与模型评分正常，未写入或提交成绩", {
-    pageKey: answer.sourcePageKey ?? answer.pageKey,
-    lastScore: grading.score,
-    maxScore: grading.maxScore
-  });
-  record({
-    type: "pipeline_dry_run_completed",
-    pageKey: answer.pageKey,
-    sourcePageKey: answer.sourcePageKey,
-    score: grading.score,
-    maxScore: grading.maxScore,
-    requiresReview: grading.requiresReview,
-    writeVerified: Boolean(writeTest),
-    segments: payload.segments
-  });
-  return {
-    pageKey: answer.pageKey,
-    sourcePageKey: answer.sourcePageKey,
-    imageHash: answer.imageHash,
-    imageBytes: answer.imageBytes,
-    imageMimeType: answer.imageMimeType,
-    imageSource: answer.imageSource,
-    score: grading.score,
-    maxScore: grading.maxScore,
-    status: grading.status,
-    requiresReview: grading.requiresReview,
-    segments: payload.segments,
-    writeTest
-  };
+  if (running || busyOperation) {
+    throw new Error(`${busyOperation ? busyOperationLabel(busyOperation) : "流水线"}运行中，无法执行试运行`);
+  }
+  busyOperation = "dry-run";
+  updateWidget();
+  try {
+    adapter = selectAdapter();
+    recentVerifiedAnswer = null;
+    if (!(await runPreflight())) throw new Error(status.message || "目标页面检查未通过");
+    phase("extracting", "试运行：正在读取当前答卷原图");
+    const answer = await adapter.getCurrentAnswer();
+    record({
+      type: "dry_run_image_extracted",
+      pageKey: answer.pageKey,
+      sourcePageKey: answer.sourcePageKey,
+      imageHash: answer.imageHash,
+      imageBytes: answer.imageBytes,
+      imageMimeType: answer.imageMimeType
+    });
+    phase("grading", "试运行：教师模型正在评分，不会提交成绩", { pageKey: answer.sourcePageKey ?? answer.pageKey });
+    const grading = await gradeCurrent(answer, await buildAnswerSourceContext(answer));
+    if (!canCommitGradingResult(grading)) throw new Error("教师模型未返回可写入的有效分数");
+    if (grading.imageHash && grading.imageHash !== answer.imageHash) throw new Error("批改结果与当前答卷图像哈希不一致");
+    await confirmCurrentAnswer(answer, { bypassCache: true });
+    const payload = scorePayload(grading, answer);
+    const writeTest = options.verifyWrite ? await adapter.testScoreWrite(payload) : undefined;
+    phase("ready", options.verifyWrite
+      ? `试运行完成：${grading.requiresReview ? "结果已标记复核；" : ""}评分栏写入校验成功并已恢复原值，未提交成绩`
+      : "试运行完成：原图与模型评分正常，未写入或提交成绩", {
+      pageKey: answer.sourcePageKey ?? answer.pageKey,
+      lastScore: grading.score,
+      maxScore: grading.maxScore
+    });
+    record({
+      type: "pipeline_dry_run_completed",
+      pageKey: answer.pageKey,
+      sourcePageKey: answer.sourcePageKey,
+      score: grading.score,
+      maxScore: grading.maxScore,
+      requiresReview: grading.requiresReview,
+      writeVerified: Boolean(writeTest),
+      segments: payload.segments
+    });
+    return {
+      pageKey: answer.pageKey,
+      sourcePageKey: answer.sourcePageKey,
+      imageHash: answer.imageHash,
+      imageBytes: answer.imageBytes,
+      imageMimeType: answer.imageMimeType,
+      imageSource: answer.imageSource,
+      score: grading.score,
+      maxScore: grading.maxScore,
+      status: grading.status,
+      requiresReview: grading.requiresReview,
+      segments: payload.segments,
+      writeTest
+    };
+  } finally {
+    if (busyOperation === "dry-run") busyOperation = null;
+    updateWidget();
+  }
 }
 
 async function runPluginDiagnostic(request: PluginDiagnosticRequest): Promise<PluginDiagnosticTargetResult> {
-  if (running) throw new Error("流水线运行中，无法执行插件行为测试");
-  adapter = selectAdapter();
-  if (!(await runPreflight())) throw new Error(status.message || "目标页面检查未通过");
-  switch (request.action) {
-    case "extract-image": {
-      phase("extracting", "诊断：正在提取当前学生答卷图像");
-      const answer = await adapter.getCurrentAnswer();
-      phase("ready", "诊断：学生答卷图像提取成功", { pageKey: answer.sourcePageKey ?? answer.pageKey });
-      record({
-        type: "plugin_diagnostic_image_extracted",
-        pageKey: answer.pageKey,
-        sourcePageKey: answer.sourcePageKey,
-        imageHash: answer.imageHash,
-        imageBytes: answer.imageBytes,
-        imageMimeType: answer.imageMimeType,
-        imageSource: answer.imageSource
-      });
-      return {
-        action: request.action,
-        message: "学生答卷图像提取成功",
-        pageKey: answer.sourcePageKey ?? answer.pageKey,
-        imageDataUrl: answer.imageDataUrl,
-        imageMimeType: answer.imageMimeType,
-        imageBytes: answer.imageBytes,
-        imageHash: answer.imageHash,
-        imageSource: answer.imageSource
-      };
+  if (running || busyOperation) {
+    throw new Error(`${busyOperation ? busyOperationLabel(busyOperation) : "流水线"}运行中，无法执行插件行为测试`);
+  }
+  busyOperation = "diagnostic";
+  updateWidget();
+  try {
+    adapter = selectAdapter();
+    if (!(await runPreflight())) throw new Error(status.message || "目标页面检查未通过");
+    switch (request.action) {
+      case "extract-image": {
+        phase("extracting", "诊断：正在提取当前学生答卷图像");
+        const answer = await adapter.getCurrentAnswer();
+        phase("ready", "诊断：学生答卷图像提取成功", { pageKey: answer.sourcePageKey ?? answer.pageKey });
+        record({
+          type: "plugin_diagnostic_image_extracted",
+          pageKey: answer.pageKey,
+          sourcePageKey: answer.sourcePageKey,
+          imageHash: answer.imageHash,
+          imageBytes: answer.imageBytes,
+          imageMimeType: answer.imageMimeType,
+          imageSource: answer.imageSource
+        });
+        return {
+          action: request.action,
+          message: "学生答卷图像提取成功",
+          pageKey: answer.sourcePageKey ?? answer.pageKey,
+          imageDataUrl: answer.imageDataUrl,
+          imageMimeType: answer.imageMimeType,
+          imageBytes: answer.imageBytes,
+          imageHash: answer.imageHash,
+          imageSource: answer.imageSource
+        };
+      }
+      case "write-score":
+      case "clear-score": {
+        const score = request.action === "clear-score" ? undefined : request.score;
+        if (request.action === "write-score" && !Number.isFinite(score)) throw new Error("请输入有效的测试分数");
+        phase("writing_score", score === undefined ? "诊断：正在清空最终总分框" : `诊断：正在写入 ${score} 分`);
+        const result = await adapter.setDiagnosticScore(score);
+        const message = score === undefined
+          ? "最终总分框已清空；没有点击提交"
+          : `已向最终总分框写入 ${score} 分；没有点击提交`;
+        phase("ready", message, { pageKey: adapter.currentPageKey() });
+        record({ type: "plugin_diagnostic_score_changed", action: request.action, score, fieldId: result.fieldId, pageKey: adapter.currentPageKey() });
+        return { action: request.action, message, pageKey: adapter.currentPageKey(), fieldId: result.fieldId, score: result.score };
+      }
+      case "previous-page":
+      case "next-page": {
+        const direction = request.action === "previous-page" ? "previous" : "next";
+        const label = direction === "previous" ? "上一份" : "下一份";
+        clearTransientPageSnapshots();
+        phase("navigating_next", `诊断：正在进入${label}`);
+        const result = await adapter.navigateForDiagnostic(direction);
+        if (!(await runPreflight())) throw new Error(status.message || "进入下一份后页面检查未通过");
+        const message = `插件已控制网页进入${label}；没有填写或提交分数`;
+        phase("ready", message, { pageKey: result.pageKey });
+        record({ type: "plugin_diagnostic_page_changed", direction, previousPageKey: result.previousPageKey, pageKey: result.pageKey });
+        return { action: request.action, message, previousPageKey: result.previousPageKey, pageKey: result.pageKey };
+      }
+      case "mark-excellent": {
+        phase("writing_score", "诊断：正在测试调用页面“优”控件");
+        if (!adapter.setExcellentMark) throw new Error(`${adapter.manifest.name} 尚未支持“优”控件操作`);
+        await adapter.setExcellentMark(true);
+        const message = "已成功触发“优”控件勾选，页面处于存疑标记激活状态";
+        phase("ready", message, { pageKey: adapter.currentPageKey() });
+        record({ type: "page_marked_excellent", pageKey: adapter.currentPageKey() });
+        return { action: request.action, message, pageKey: adapter.currentPageKey() };
+      }
+      default: {
+        const unexpectedAction: never = request.action;
+        throw new Error(`未知插件诊断动作：${String(unexpectedAction)}`);
+      }
     }
-    case "write-score":
-    case "clear-score": {
-      const score = request.action === "clear-score" ? undefined : request.score;
-      if (request.action === "write-score" && !Number.isFinite(score)) throw new Error("请输入有效的测试分数");
-      phase("writing_score", score === undefined ? "诊断：正在清空最终总分框" : `诊断：正在写入 ${score} 分`);
-      const result = await adapter.setDiagnosticScore(score);
-      const message = score === undefined
-        ? "最终总分框已清空；没有点击提交"
-        : `已向最终总分框写入 ${score} 分；没有点击提交`;
-      phase("ready", message, { pageKey: adapter.currentPageKey() });
-      record({ type: "plugin_diagnostic_score_changed", action: request.action, score, fieldId: result.fieldId, pageKey: adapter.currentPageKey() });
-      return { action: request.action, message, pageKey: adapter.currentPageKey(), fieldId: result.fieldId, score: result.score };
-    }
-    case "previous-page":
-    case "next-page": {
-      const direction = request.action === "previous-page" ? "previous" : "next";
-      const label = direction === "previous" ? "上一份" : "下一份";
-      phase("navigating_next", `诊断：正在进入${label}`);
-      const result = await adapter.navigateForDiagnostic(direction);
-      if (!(await runPreflight())) throw new Error(status.message || "进入下一份后页面检查未通过");
-      const message = `插件已控制网页进入${label}；没有填写或提交分数`;
-      phase("ready", message, { pageKey: result.pageKey });
-      record({ type: "plugin_diagnostic_page_changed", direction, previousPageKey: result.previousPageKey, pageKey: result.pageKey });
-      return { action: request.action, message, previousPageKey: result.previousPageKey, pageKey: result.pageKey };
-    }
-    case "mark-excellent": {
-      phase("writing_score", "诊断：正在测试调用页面“优”控件");
-      if (!adapter.setExcellentMark) throw new Error(`${adapter.manifest.name} 尚未支持“优”控件操作`);
-      await adapter.setExcellentMark(true);
-      const message = "已成功触发“优”控件勾选，页面处于存疑标记激活状态";
-      phase("ready", message, { pageKey: adapter.currentPageKey() });
-      record({ type: "page_marked_excellent", pageKey: adapter.currentPageKey() });
-      return { action: request.action, message, pageKey: adapter.currentPageKey() };
-    }
+  } finally {
+    if (busyOperation === "diagnostic") busyOperation = null;
+    updateWidget();
   }
 }
 
@@ -865,29 +1110,54 @@ async function handlePluginRequest(request: PluginRequest) {
 }
 
 async function skipWhenIdle() {
+  if (running || busyOperation) {
+    record({
+      type: "pipeline_skip_rejected",
+      reason: `${busyOperation ? busyOperationLabel(busyOperation) : "流水线"}正在执行，无法手动跳过`,
+      pageKey: adapter.currentPageKey()
+    });
+    return;
+  }
   if (!status.capabilities.skip) {
     record({ type: "pipeline_skip_rejected", reason: "当前阅卷页面批完前无法进入下一份，不支持跳过", pageKey: adapter.currentPageKey() });
     return;
   }
-  if (!(await runPreflight())) return;
-  const pageKey = adapter.currentPageKey() ?? "unknown";
+  busyOperation = "skip";
+  updateWidget();
   try {
-    await adapter.goToNext();
-    await adapter.detectPageChange(pageKey);
-    record({ type: "page_skipped", pageKey, reason: "用户手动跳过" });
-    await runPreflight();
-  } catch (error) {
-    const reason = readableRemoteError(error, "当前答卷跳过失败");
-    phase("failed", reason, { pageKey });
+    if (!(await runPreflight())) return;
+    const pageKey = adapter.currentPageKey() ?? "unknown";
+    try {
+      clearTransientPageSnapshots();
+      await adapter.goToNext();
+      await adapter.detectPageChange(pageKey);
+      record({ type: "page_skipped", pageKey, reason: "用户手动跳过" });
+      await runPreflight();
+    } catch (error) {
+      const reason = readableRemoteError(error, "当前答卷跳过失败");
+      phase("failed", reason, { pageKey });
+    }
+  } finally {
+    if (busyOperation === "skip") busyOperation = null;
+    updateWidget();
   }
 }
 
-async function control(command: PipelineControl) {
+async function control(command: PipelineControl, options?: PipelineStartOptions) {
   switch (command) {
     case "preflight":
-      if (!running) await runPreflight();
+      if (!running && !busyOperation) await runPreflight();
       break;
     case "start":
+      if (running || busyOperation) {
+        if (busyOperation && busyOperation !== "pipeline") {
+          const reason = `${busyOperationLabel(busyOperation)}正在执行，请稍后再启动批改`;
+          record({ type: "pipeline_start_rejected", reason });
+        }
+        break;
+      }
+      busyOperation = "pipeline";
+      updateWidget();
       try {
         const taskInfo = await ipcRenderer.invoke("pipeline:assert-task") as {
           templateId: string;
@@ -911,11 +1181,16 @@ async function control(command: PipelineControl) {
           });
           return;
         }
-        await runPipeline(activeRubricTitle);
+        await runPipeline(activeRubricTitle, options);
       } catch (error) {
         const reason = readableRemoteError(error, "批改任务启动失败");
         phase("failed", reason);
         record({ type: "pipeline_start_rejected", reason });
+      } finally {
+        if (!running && busyOperation === "pipeline") {
+          busyOperation = null;
+          updateWidget();
+        }
       }
       break;
     case "pause":
@@ -946,8 +1221,8 @@ export function bootPluginRuntime() {
     updatedAt: new Date().toISOString()
   };
   ipcRenderer.send("plugin:status", status);
-  ipcRenderer.on("plugin:command", (_event, payload: { control?: PipelineControl }) => {
-    if (payload?.control) void control(payload.control);
+  ipcRenderer.on("plugin:command", (_event, payload: { control?: PipelineControl; options?: PipelineStartOptions }) => {
+    if (payload?.control) void control(payload.control, payload.options);
   });
   ipcRenderer.on("plugin:preferences", (_event, preferences: PluginUiPreferences) => {
     pluginPreferences = preferences;
@@ -973,7 +1248,7 @@ export function bootPluginRuntime() {
   });
   ipcRenderer.on("pipeline:page-ready", () => {
     invalidatePage();
-    if (!running) void runPreflight();
+    if (!running && !busyOperation) void runPreflight();
   });
   window.addEventListener("DOMContentLoaded", () => {
     ensureWidget();

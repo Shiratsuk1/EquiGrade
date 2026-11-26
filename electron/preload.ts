@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
+  AnalyticsPdfExportRequest,
   BrowserAction,
   BrowserSurfaceBounds,
   BrowserSessionHealth,
@@ -7,6 +8,7 @@ import type {
   PipelineControl,
   PipelineDryRunOptions,
   PipelineEvent,
+  PipelineStartOptions,
   PluginUiPreferences,
   PluginDiagnosticRequest,
   PipelineTaskSelection,
@@ -24,9 +26,15 @@ const apiToken = apiTokenArgument?.slice("--hengzhun-api-token=".length) ?? "";
 
 // Only the explicitly enabled, isolated inspection window receives this argument.
 // Seed before React mounts so its normal startup effect cannot navigate to a real site.
-if (process.argv.includes("--hengzhun-ui-inspection") && !localStorage.getItem("hengzhun.uiInspectionInitialized")) {
-  localStorage.setItem("hengzhun.desktopPreferences", JSON.stringify({ autoOpenStartUrl: false, windowsNotificationEnabled: false, notificationSoundEnabled: false, reduceMotion: true, motionIntensity: "off" }));
-  localStorage.setItem("hengzhun.uiInspectionInitialized", "1");
+if (process.argv.includes("--hengzhun-ui-inspection")) {
+  try {
+    if (!localStorage.getItem("hengzhun.uiInspectionInitialized")) {
+      localStorage.setItem("hengzhun.desktopPreferences", JSON.stringify({ autoOpenStartUrl: false, windowsNotificationEnabled: false, notificationSoundEnabled: false, reduceMotion: true, motionIntensity: "off" }));
+      localStorage.setItem("hengzhun.uiInspectionInitialized", "1");
+    }
+  } catch {
+    // Restricted storage origin (e.g. opaque/about:blank) must not break preload initialization.
+  }
 }
 
 contextBridge.exposeInMainWorld("electronHost", {
@@ -56,9 +64,19 @@ contextBridge.exposeInMainWorld("electronHost", {
   setBrowserVisible: (visible: boolean) => ipcRenderer.send("browser:set-visible", visible),
   setPluginPreferences: (preferences: PluginUiPreferences) => ipcRenderer.invoke("plugin:set-preferences", preferences),
   setWindowMaterial: (material: WindowMaterial) => ipcRenderer.invoke("window:set-material", material),
-  controlPipeline: (control: PipelineControl) => ipcRenderer.invoke("pipeline:control", control),
+  controlPipeline: (control: PipelineControl, options?: PipelineStartOptions) =>
+    ipcRenderer.invoke("pipeline:control", control, options),
+  onPipelineStartRequest: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on("pipeline:request-start", listener);
+    return () => ipcRenderer.removeListener("pipeline:request-start", listener);
+  },
   showNotification: (options: { title: string; body: string; silent?: boolean }) =>
-    ipcRenderer.invoke("notification:show", options)
+    ipcRenderer.invoke("notification:show", options),
+  exportAnalyticsPdf: (request: AnalyticsPdfExportRequest) =>
+    ipcRenderer.invoke("analytics:export-pdf", request),
+  revealExportedPdf: (filePath: string) =>
+    ipcRenderer.invoke("analytics:reveal-exported-pdf", filePath)
 });
 
 window.addEventListener("DOMContentLoaded", () => document.body.classList.add("electron-host"));

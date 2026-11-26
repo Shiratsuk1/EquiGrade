@@ -1,3 +1,4 @@
+import { matchesStrictInputScore, setControlledInputValue } from "./domInputHelper.js";
 import { extractAnswerImage } from "./imageExtractor.js";
 import { RUIYA_ADAPTER_MANIFEST } from "./manifests.js";
 import { StaleAnswerError } from "./pipelineSafety.js";
@@ -259,6 +260,10 @@ function scoreFieldSetupIssue(inputs: HTMLInputElement[]) {
     : undefined;
 }
 
+function normalizedFieldLabel(field: Pick<RuiyaScoreField, "id" | "label">) {
+  return field.label || field.id;
+}
+
 function snapshotForInputs(
   payload: ScoreWritePayload,
   pageKey: string,
@@ -276,7 +281,7 @@ function snapshotForInputs(
     maxScore: payload.maxScore,
     fields: inputs.map((input, index) => ({
       id: fields[index].id,
-      label: fields[index].label || fields[index].id,
+      label: normalizedFieldLabel(fields[index]),
       identity: fields[index].identity,
       segmentId: plan.assignments?.[index]?.segmentId,
       value: plan.values[index],
@@ -306,12 +311,12 @@ function scoreReadbackMatches(
     const current = fields[index];
     const previous = expected.fields[index];
     const assignment = plan.assignments?.[index];
-    return current.id === previous.id
-      && current.label === previous.label
+    return input.isConnected !== false
+      && current.id === previous.id
+      && normalizedFieldLabel(current) === previous.label
       && current.identity === previous.identity
       && (assignment?.segmentId ?? undefined) === previous.segmentId
-      && Number.isFinite(Number(input.value))
-      && Math.abs(Number(input.value) - previous.value) <= 1e-6
+      && matchesStrictInputScore(input.value, previous.value)
       && (current.maxScore === undefined || previous.maxScore === undefined || Math.abs(current.maxScore - previous.maxScore) <= 1e-6);
   });
 }
@@ -323,18 +328,8 @@ function totalMaximum(doc: Document) {
   return knownMaximums.reduce((sum, maximum) => sum + maximum, 0);
 }
 
-function inputWindow(input: HTMLInputElement) {
-  return input.ownerDocument.defaultView;
-}
-
 function setInputValue(input: HTMLInputElement, value: string) {
-  const view = inputWindow(input);
-  const setter = view && Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value")?.set;
-  if (!view || !setter) throw new Error("无法访问睿芽云网页评分输入框");
-  setter.call(input, value);
-  input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
-  input.dispatchEvent(new view.Event("change", { bubbles: true, composed: true }));
-  input.dispatchEvent(new view.Event("blur", { bubbles: true, composed: true }));
+  setControlledInputValue(input, value, "无法访问睿芽云网页评分输入框");
 }
 
 function isDisabled(element: HTMLElement | null) {
@@ -571,20 +566,48 @@ export function createRuiyaAdapter(): SiteAdapter {
     const fields = scoreFieldsForInputs(inputs);
     const plan = buildRuiyaScorePlan(payload, fields);
     const previousValues = inputs.map((input) => input.value);
+    const preWritePageKey = pageFingerprint(doc);
+    const preWritePageToken = currentPageToken(doc);
     let restored = false;
     const restore = async () => {
-      inputs.forEach((input, index) => setInputValue(input, previousValues[index]));
+      inputs.forEach((input, index) => {
+        if (input.isConnected !== false) setInputValue(input, previousValues[index]);
+      });
       await wait(180);
       inputs.forEach((input, index) => {
-        if (input.value !== previousValues[index]) throw new Error(`睿芽云分数框 ${fields[index].label || fields[index].id} 回滚失败`);
+        if (input.isConnected === false) throw new StaleAnswerError(`睿芽云分数框 ${fields[index].label || fields[index].id} 回滚时已从页面卸载`);
+        const expectedPrev = previousValues[index];
+        const matched = expectedPrev.trim() === ""
+          ? input.value.trim() === ""
+          : input.value === expectedPrev;
+        if (!matched) throw new Error(`睿芽云分数框 ${fields[index].label || fields[index].id} 回滚失败`);
       });
       restored = true;
     };
     try {
       inputs.forEach((input, index) => setInputValue(input, String(plan.values[index])));
       await wait(180);
+      const settledDoc = gradingDocument();
+      if (!settledDoc) throw new StaleAnswerError("写分后睿芽云阅卷页面已经离线，已拒绝确认写入");
       inputs.forEach((input, index) => {
-        if (Number(input.value) !== plan.values[index]) throw new Error(`睿芽云分数框 ${fields[index].label || fields[index].id} 写入校验失败`);
+        if (input.isConnected === false) {
+          throw new StaleAnswerError(`写分后检测到睿芽云分数框 ${fields[index].label || fields[index].id} 已卸载，已拒绝确认写入`);
+        }
+      });
+      const settledPageKey = pageFingerprint(settledDoc);
+      const settledPageToken = currentPageToken(settledDoc);
+      if ((payload.expectedPageKey && settledPageKey !== payload.expectedPageKey)
+        || (preWritePageKey && settledPageKey !== preWritePageKey)) {
+        throw new StaleAnswerError("写分后检测到睿芽云页面已经切换，已拒绝确认写入");
+      }
+      if ((payload.expectedPageToken && settledPageToken !== payload.expectedPageToken)
+        || (preWritePageToken && settledPageToken !== preWritePageToken)) {
+        throw new StaleAnswerError("写分后检测到睿芽云当前答卷实例已经变化，已拒绝确认写入");
+      }
+      inputs.forEach((input, index) => {
+        if (!matchesStrictInputScore(input.value, plan.values[index])) {
+          throw new Error(`睿芽云分数框 ${fields[index].label || fields[index].id} 写入校验失败`);
+        }
       });
       const result = {
         supported: true,
@@ -601,9 +624,8 @@ export function createRuiyaAdapter(): SiteAdapter {
       };
       if (rollbackAfter) await restore();
       else {
-        const pageKey = pageFingerprint(doc);
-        if (!pageKey) throw new StaleAnswerError("写分后无法确认睿芽云当前答卷，已拒绝保留未验证的分数状态");
-        writtenSnapshot = snapshotForInputs(payload, pageKey, currentPageToken(doc), inputs, fields, plan);
+        if (!settledPageKey) throw new StaleAnswerError("写分后无法确认睿芽云当前答卷，已拒绝保留未验证的分数状态");
+        writtenSnapshot = snapshotForInputs(payload, settledPageKey, settledPageToken, inputs, fields, plan);
       }
       return result;
     } catch (error) {
@@ -692,9 +714,21 @@ export function createRuiyaAdapter(): SiteAdapter {
       writtenSnapshot = undefined;
       submittedPageKey = undefined;
       pendingSubmission = undefined;
+      const preWritePageKey = pageFingerprint(doc);
+      const preWritePageToken = currentPageToken(doc);
       setInputValue(input, score === undefined ? "" : String(score));
       await wait(180);
-      const matched = score === undefined ? input.value === "" : Number(input.value) === score;
+      const settledDoc = gradingDocument();
+      if (!settledDoc || input.isConnected === false) {
+        throw new StaleAnswerError("测试写分后睿芽云页面或分数框已卸载");
+      }
+      if ((preWritePageKey && pageFingerprint(settledDoc) !== preWritePageKey)
+        || (preWritePageToken && currentPageToken(settledDoc) !== preWritePageToken)) {
+        throw new StaleAnswerError("测试写分期间睿芽云页面已切换");
+      }
+      const matched = score === undefined
+        ? input.value.trim() === ""
+        : matchesStrictInputScore(input.value, score);
       if (!matched) throw new Error(score === undefined ? "睿芽云总分框清空校验失败" : "睿芽云总分写入校验失败");
       return { fieldId: input.id || "score", score };
     },
@@ -721,50 +755,62 @@ export function createRuiyaAdapter(): SiteAdapter {
         throw new StaleAnswerError("提交前检测到已写分快照与当前答卷不一致，已拒绝提交");
       }
       submittedPageKey = previousPageKey;
+      const probePromise = submissionProbe(
+        previousPageKey,
+        markingProgress(doc),
+        submissionFeedback(doc),
+        currentStudentId(doc),
+        imageSource(answerImage(doc)),
+        writtenSnapshot,
+        payload,
+        currentPageToken
+      );
       pendingSubmission = {
         previousPageKey,
-        promise: submissionProbe(
-          previousPageKey,
-          markingProgress(doc),
-          submissionFeedback(doc),
-          currentStudentId(doc),
-          imageSource(answerImage(doc)),
-          writtenSnapshot,
-          payload,
-          currentPageToken
-        )
+        promise: probePromise
       };
       submit.click();
-      if (payload.score === 0) await confirmZeroIfNeeded(doc);
-    },
-    async verifySubmission(payload) {
-      if (!writtenSnapshot || writtenSnapshot.payloadSignature !== scorePayloadSignature(payload)) {
-        throw new Error("睿芽云待校验分数与已写入分数不一致");
-      }
-      if (!pendingSubmission) throw new Error("睿芽云提交状态丢失");
-      const signal = await pendingSubmission.promise;
-      pendingSubmission = undefined;
-      if (signal.kind !== "acknowledged") {
-        throw new Error(`睿芽云保存状态不确定：${signal.kind === "conflict" ? "页面反馈分数与待写分数不一致" : "只检测到页面变化或弱提交信号，未能回读当前字段和值"}`);
-      }
-
-      const doc = gradingDocument();
-      if (!doc || pageFingerprint(doc) !== writtenSnapshot.pageKey) {
-        throw new StaleAnswerError("分数确认期间睿芽云页面已经切换，已拒绝把当前答卷标记为已提交");
-      }
-      if (!pageTokenAfterSubmission(writtenSnapshot.pageToken, currentPageToken(doc))) {
-        throw new StaleAnswerError("分数确认期间睿芽云答卷实例已经变化，已拒绝把当前答卷标记为已提交");
-      }
-      if (!scoreReadbackMatches(doc, payload, writtenSnapshot)) {
-        throw new Error("睿芽云保存状态不确定：提交后的字段身份或分值回读与待写快照不一致");
-      }
-      if (payload.expectedImageHash) {
-        const current = await readCurrentAnswer();
-        if (current.sourcePageKey !== writtenSnapshot.pageKey || current.imageHash !== payload.expectedImageHash) {
-          throw new StaleAnswerError("分数确认期间睿芽云答卷图像已经变化，已拒绝把当前答卷标记为已提交");
+      if (payload.score === 0) {
+        try {
+          await confirmZeroIfNeeded(doc);
+        } catch (error) {
+          probePromise.catch(() => undefined);
+          pendingSubmission = undefined;
+          throw error;
         }
       }
-      writtenSnapshot = undefined;
+    },
+    async verifySubmission(payload) {
+      try {
+        if (!writtenSnapshot || writtenSnapshot.payloadSignature !== scorePayloadSignature(payload)) {
+          throw new Error("睿芽云待校验分数与已写入分数不一致");
+        }
+        if (!pendingSubmission) throw new Error("睿芽云提交状态丢失");
+        const signal = await pendingSubmission.promise;
+        if (signal.kind !== "acknowledged") {
+          throw new Error(`睿芽云保存状态不确定：${signal.kind === "conflict" ? "页面反馈分数与待写分数不一致" : "只检测到页面变化或弱提交信号，未能回读当前字段和值"}`);
+        }
+
+        const doc = gradingDocument();
+        if (!doc || pageFingerprint(doc) !== writtenSnapshot.pageKey) {
+          throw new StaleAnswerError("分数确认期间睿芽云页面已经切换，已拒绝把当前答卷标记为已提交");
+        }
+        if (!pageTokenAfterSubmission(writtenSnapshot.pageToken, currentPageToken(doc))) {
+          throw new StaleAnswerError("分数确认期间睿芽云答卷实例已经变化，已拒绝把当前答卷标记为已提交");
+        }
+        if (!scoreReadbackMatches(doc, payload, writtenSnapshot)) {
+          throw new Error("睿芽云保存状态不确定：提交后的字段身份或分值回读与待写快照不一致");
+        }
+        if (payload.expectedImageHash) {
+          const current = await readCurrentAnswer();
+          if (current.sourcePageKey !== writtenSnapshot.pageKey || current.imageHash !== payload.expectedImageHash) {
+            throw new StaleAnswerError("分数确认期间睿芽云答卷图像已经变化，已拒绝把当前答卷标记为已提交");
+          }
+        }
+      } finally {
+        pendingSubmission = undefined;
+        writtenSnapshot = undefined;
+      }
     },
     async goToNext() {
       const previousPageKey = submittedPageKey;

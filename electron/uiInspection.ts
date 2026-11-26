@@ -31,6 +31,13 @@ export const uiInspectionCommandSchema = z.discriminatedUnion("action", [
 ]);
 export type UiInspectionCommand = z.infer<typeof uiInspectionCommandSchema>;
 
+export function inspectionViewportMetrics(width: number, height: number, deviceScaleFactor: number) {
+  if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor < 0.5 || deviceScaleFactor > 8) {
+    throw new Error("后台检查无法读取有效的本机 DPI");
+  }
+  return { width, height, deviceScaleFactor, mobile: false };
+}
+
 
 /** Node-only transport: testable without starting Electron or touching the desktop. */
 export async function createUiInspectionServer(options: UiInspectionOptions, execute: (command: UiInspectionCommand) => Promise<unknown>): Promise<Server> {
@@ -85,31 +92,90 @@ export async function createUiInspectionServer(options: UiInspectionOptions, exe
 export async function startUiInspection(options: UiInspectionOptions, window: BrowserWindow, getView: () => WebContentsView, close: () => void) {
   const screenshots = path.join(options.directory, "screenshots");
   await mkdir(screenshots, { recursive: true });
-  async function syncTargetViewport() {
+  let deviceScaleFactor = 1;
+  let attachedDebuggerView: WebContentsView | null = null;
+
+  function assertHostAlive() {
+    if (window.isDestroyed() || window.webContents.isDestroyed()) {
+      throw new Error("后台界面检查主窗口已关闭");
+    }
+  }
+
+  function getLiveView(): WebContentsView {
     const view = getView();
+    if (!view || view.webContents.isDestroyed()) {
+      throw new Error("后台界面检查目标网页已关闭");
+    }
+    return view;
+  }
+
+  function detachInspectionDebugger() {
+    const candidates = new Set<WebContentsView>();
+    if (attachedDebuggerView) candidates.add(attachedDebuggerView);
+    try {
+      const currentView = getView();
+      if (currentView) candidates.add(currentView);
+    } catch {
+      // Browser session may already be disposed.
+    }
+    attachedDebuggerView = null;
+    for (const view of candidates) {
+      try {
+        if (!view.webContents.isDestroyed() && view.webContents.debugger.isAttached()) {
+          view.webContents.debugger.detach();
+        }
+      } catch {
+        // Ignore teardown detach errors.
+      }
+    }
+  }
+
+  async function syncTargetViewport() {
+    assertHostAlive();
+    deviceScaleFactor = await window.webContents.executeJavaScript("window.devicePixelRatio") as number;
+    const view = getLiveView();
     const bounds = view.getBounds();
     if (!view.webContents.isOffscreen() || bounds.width < 2 || bounds.height < 2) return;
     const client = view.webContents.debugger;
-    if (!client.isAttached()) client.attach("1.3");
-    await client.sendCommand("Emulation.setDeviceMetricsOverride", { width: bounds.width, height: bounds.height, deviceScaleFactor: 1, mobile: false });
+    const attachedHere = !client.isAttached();
+    if (attachedHere) {
+      client.attach("1.3");
+      attachedDebuggerView = view;
+    }
+    try {
+      await client.sendCommand("Emulation.setDeviceMetricsOverride", inspectionViewportMetrics(bounds.width, bounds.height, deviceScaleFactor));
+    } catch (error) {
+      if (attachedHere && !view.webContents.isDestroyed() && client.isAttached()) {
+        try { client.detach(); } catch { /* ignore */ }
+        if (attachedDebuggerView === view) attachedDebuggerView = null;
+      }
+      throw error;
+    }
   }
   async function capture(contents: WebContents, size?: { width: number; height: number }) {
+    if (contents.isDestroyed()) throw new Error("后台界面检查目标页面已关闭，无法截图");
     return (await contents.capturePage(size ? { x: 0, y: 0, ...size } : undefined, { stayHidden: true, stayAwake: true })).toPNG();
   }
-  const status = async () => ({
-    pid: process.pid,
-    visible: window.isVisible(),
-    focused: window.isFocused(),
-    url: window.webContents.getURL(),
-    contentSize: window.getContentSize(),
-    renderer: await window.webContents.executeJavaScript(`({ready:!!document.getElementById('root')?.children.length,path:location.pathname,viewport:[innerWidth,innerHeight],devicePixelRatio,hasElectronHost:!!window.electronHost})`),
-    target: { url: getView().webContents.getURL(), bounds: getView().getBounds(), attached: window.contentView.children.includes(getView()) }
-  });
+  const status = async () => {
+    assertHostAlive();
+    const view = getLiveView();
+    return {
+      pid: process.pid,
+      visible: window.isVisible(),
+      focused: window.isFocused(),
+      url: window.webContents.getURL(),
+      contentSize: window.getContentSize(),
+      dpi: { scaleFactor: deviceScaleFactor, effectiveDpi: Math.round(deviceScaleFactor * 96) },
+      renderer: await window.webContents.executeJavaScript(`({ready:!!document.getElementById('root')?.children.length,path:location.pathname,viewport:[innerWidth,innerHeight],devicePixelRatio,hasElectronHost:!!window.electronHost})`),
+      target: { url: view.webContents.getURL(), bounds: view.getBounds(), attached: window.contentView.children.includes(view) }
+    };
+  };
   const server = await createUiInspectionServer(options, async (command) => {
     if (command.action !== "close") await syncTargetViewport();
     switch (command.action) {
       case "status": return status();
       case "navigate": {
+        assertHostAlive();
         // Use the app's router so React cleans up native BrowserSurface ownership.
         // Reloading the renderer directly can leave the previous native view attached.
         const destination = `${command.path}?electron=1`;
@@ -123,16 +189,20 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
         return status();
       }
       case "evaluate": {
-        const contents = command.target === "host" ? window.webContents : getView().webContents;
+        const contents = command.target === "host"
+          ? (assertHostAlive(), window.webContents)
+          : getLiveView().webContents;
         return contents.executeJavaScript(command.expression);
       }
       case "resize":
+        assertHostAlive();
         window.setSize(command.width, command.height);
         return { contentSize: window.getContentSize() };
       case "screenshot": {
+        assertHostAlive();
         const hostPath = path.join(screenshots, `${command.name}.host.png`);
         const targetPath = path.join(screenshots, `${command.name}.target.png`);
-        const view = getView();
+        const view = getLiveView();
         const attached = window.contentView.children.includes(view);
         if (command.target !== "target") {
           await writeFile(hostPath, await capture(window.webContents));
@@ -148,6 +218,7 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
         };
       }
       case "close":
+        detachInspectionDebugger();
         setTimeout(close, 100);
         return { closing: true };
     }
@@ -157,6 +228,9 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
   await writeFile(path.join(options.directory, "connection.json"), JSON.stringify({
     url: `http://127.0.0.1:${address.port}`, token: options.token, pid: process.pid
   }, null, 2), "utf8");
-  window.once("closed", () => server.close());
+  window.once("closed", () => {
+    detachInspectionDebugger();
+    server.close();
+  });
   return server;
 }

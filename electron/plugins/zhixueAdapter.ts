@@ -1,3 +1,4 @@
+import { matchesStrictInputScore, setControlledInputValue } from "./domInputHelper.js";
 import { extractAnswerImage } from "./imageExtractor.js";
 import { ZHIXUE_ADAPTER_MANIFEST } from "./manifests.js";
 import { StaleAnswerError } from "./pipelineSafety.js";
@@ -13,6 +14,14 @@ import {
   type ZhixueScoreField
 } from "./zhixueLogic.js";
 
+export type ZhixueSubmitScoreResult = {
+  markedExcellent: boolean;
+};
+
+export type ZhixueSiteAdapter = Omit<SiteAdapter, "submitScore"> & {
+  submitScore(payload: ScoreWritePayload): Promise<ZhixueSubmitScoreResult>;
+};
+
 type SubmissionSignal = "acknowledged" | "changed" | "progressed";
 
 type SubmissionProbe = {
@@ -20,12 +29,14 @@ type SubmissionProbe = {
   promise: Promise<SubmissionSignal>;
 };
 
+const IGNORED_VISIBLE_TEXT_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+const SUCCESS_TOAST_SELECTOR = ".el-message--success, .el-message__content, .topicTxt_errorTips, [class*='scoreTip']";
+const SUCCESS_TOAST_PATTERN = /(保存成功|自动提交成功)/;
+const BATCH_COMPLETE_PATTERN = /(任务量已全部完成|本题的当前任务量已完成)/;
+const AUTO_TRANSITION_GRACE_MS = 500;
+
 function wait(ms: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-}
-
-function inputWindow(input: HTMLInputElement) {
-  return input.ownerDocument.defaultView;
 }
 
 function isRendered(element: Element) {
@@ -33,6 +44,30 @@ function isRendered(element: Element) {
   const rect = element.getBoundingClientRect();
   const style = view?.getComputedStyle(element);
   return rect.width > 0 && rect.height > 0 && style?.display !== "none" && style?.visibility !== "hidden";
+}
+
+function visibleTextOfElement(element: Element): string {
+  const tagName = element.tagName?.toUpperCase();
+  if (tagName && IGNORED_VISIBLE_TEXT_TAGS.has(tagName)) return "";
+  if (!isRendered(element)) return "";
+  const htmlElement = element as HTMLElement;
+  if (typeof htmlElement.innerText === "string") {
+    return htmlElement.innerText;
+  }
+  const childNodes = (element as { childNodes?: ArrayLike<Node> }).childNodes;
+  if (childNodes && childNodes.length > 0) {
+    let combined = "";
+    for (let index = 0; index < childNodes.length; index += 1) {
+      const node = childNodes[index];
+      if (node.nodeType === 3) {
+        combined += node.textContent ?? "";
+      } else if (node.nodeType === 1) {
+        combined += ` ${visibleTextOfElement(node as Element)}`;
+      }
+    }
+    return combined;
+  }
+  return element.textContent ?? "";
 }
 
 function collectDocuments(root: Document) {
@@ -116,7 +151,7 @@ function answerImage(doc: Document) {
 }
 
 function scoreArea(doc: Document) {
-  return doc.querySelector(".scorearea") ?? doc.querySelector("#scoreareaDiv") ?? doc.body;
+  return doc.querySelector(".scorearea") ?? doc.querySelector("#scoreareaDiv") ?? null;
 }
 
 function usableScoreInputs(doc: Document) {
@@ -150,7 +185,7 @@ function totalScoreInput(doc: Document) {
   if (scoped.length === 1) return scoped[0];
   const contextual = inputs.filter((input) => /(?:最终)?总分|满分\s*\d/i.test(input.parentElement?.textContent ?? ""));
   if (contextual.length === 1) return contextual[0];
-  return inputs.length === 1 ? inputs[0] : null;
+  return null;
 }
 
 function scoreInputDiagnostics(doc: Document) {
@@ -173,14 +208,7 @@ function totalMaximum(doc: Document) {
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
-  const view = inputWindow(input);
-  const setter = view && Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, "value")?.set;
-  if (!view || !setter) throw new Error("无法访问智学网分数输入框");
-  input.focus?.();
-  setter.call(input, value);
-  input.dispatchEvent(new view.Event("input", { bubbles: true, composed: true }));
-  input.dispatchEvent(new view.Event("change", { bubbles: true, composed: true }));
-  input.dispatchEvent(new view.Event("blur", { bubbles: true, composed: true }));
+  setControlledInputValue(input, value, "无法访问智学网分数输入框");
 }
 
 function isDisabled(element: HTMLElement | null) {
@@ -231,17 +259,19 @@ async function setZhixueExcellentMark(doc: Document, checked: boolean = true): P
   const currentlyActive = isZhixueExcellentControlActive(control);
   if (currentlyActive === checked) return true;
 
-  if (typeof MouseEvent !== "undefined") {
+  const view = control.ownerDocument.defaultView;
+  const MouseEventCtor = view?.MouseEvent ?? (typeof MouseEvent !== "undefined" ? MouseEvent : undefined);
+  if (MouseEventCtor) {
     try {
-      control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      control.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+      control.dispatchEvent(new MouseEventCtor("mousedown", { bubbles: true, cancelable: true }));
+      control.dispatchEvent(new MouseEventCtor("mouseup", { bubbles: true, cancelable: true }));
     } catch {
       // 容错处理
     }
   }
   control.click();
   await wait(120);
-  return true;
+  return control.isConnected !== false;
 }
 
 function pageFingerprint(doc: Document) {
@@ -270,7 +300,15 @@ function batchComplete(doc: Document) {
   const progress = markingProgress(doc);
   if (progress && progress.total > 0 && progress.completed >= progress.total) return true;
   const docs = collectDocuments(doc);
-  return docs.some((d) => /(任务量已全部完成|本题的当前任务量已完成)/.test(d.body?.textContent ?? ""));
+  return docs.some((d) => {
+    const messageNodes = Array.from(d.querySelectorAll<HTMLElement>(
+      ".el-message-box__wrapper, .el-dialog__wrapper, .el-message, .marking_left_title, .nvatool, #topicImgContent, #img_Tip, #imgBoxTip, .img-tip-div, [role='dialog'], [role='alert']"
+    ));
+    if (messageNodes.some((element) => BATCH_COMPLETE_PATTERN.test(visibleTextOfElement(element)))) {
+      return true;
+    }
+    return Boolean(d.body && BATCH_COMPLETE_PATTERN.test(visibleTextOfElement(d.body)));
+  });
 }
 
 function autoSubmitState(doc: Document) {
@@ -308,15 +346,42 @@ async function waitForPageChange(previousPageKey: string | undefined, timeoutMs:
   return undefined;
 }
 
-function submissionProbe(previousPageKey: string | undefined, previousProgress: ReturnType<typeof markingProgress>) {
+function collectRenderedSuccessToasts(): Map<Element, string> {
+  const snapshot = new Map<Element, string>();
+  const docs = collectDocuments(document);
+  for (const candidateDoc of docs) {
+    const elements = Array.from(candidateDoc.querySelectorAll<HTMLElement>(SUCCESS_TOAST_SELECTOR));
+    for (const element of elements) {
+      if (!isRendered(element)) continue;
+      const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (SUCCESS_TOAST_PATTERN.test(text)) {
+        snapshot.set(element, text);
+      }
+    }
+  }
+  return snapshot;
+}
+
+function submissionProbe(
+  previousPageKey: string | undefined,
+  previousProgress: ReturnType<typeof markingProgress>,
+  baselineToasts: Map<Element, string>
+) {
   const deadline = Date.now() + 12_000;
+  const observedBaseline = new Map(baselineToasts);
   return new Promise<SubmissionSignal>((resolve, reject) => {
     const poll = () => {
-      const docs = collectDocuments(document);
-      const successText = docs.some((candidateDoc) => Array.from(candidateDoc.querySelectorAll<HTMLElement>(
-        ".el-message--success, .el-message__content, .topicTxt_errorTips, [class*='scoreTip']"
-      )).some((element) => /(保存成功|自动提交成功)/.test(element.textContent ?? "")));
-      if (successText) return resolve("acknowledged");
+      const currentToasts = collectRenderedSuccessToasts();
+      for (const existingElement of Array.from(observedBaseline.keys())) {
+        if (!currentToasts.has(existingElement)) {
+          observedBaseline.delete(existingElement);
+        }
+      }
+      for (const [element, text] of currentToasts.entries()) {
+        if (!observedBaseline.has(element) || observedBaseline.get(element) !== text) {
+          return resolve("acknowledged");
+        }
+      }
 
       const doc = gradingDocument();
       if (doc) {
@@ -329,11 +394,12 @@ function submissionProbe(previousPageKey: string | undefined, previousProgress: 
       if (Date.now() >= deadline) return reject(new Error("智学网未返回明确的分数保存成功信号"));
       window.setTimeout(poll, 100);
     };
-    poll();
+    // Never resolve synchronously before submit.click() is dispatched.
+    window.setTimeout(poll, 50);
   });
 }
 
-export function createZhixueAdapter(): SiteAdapter {
+export function createZhixueAdapter(): ZhixueSiteAdapter {
   const pageTokens = new WeakMap<object, string>();
   const observedControls = new WeakSet<HTMLElement>();
   let pageTokenSequence = 0;
@@ -430,6 +496,7 @@ export function createZhixueAdapter(): SiteAdapter {
   };
   let writtenPayload: ScoreWritePayload | undefined;
   let submittedPageKey: string | undefined;
+  let lastSubmissionSignal: SubmissionSignal | undefined;
   let pendingSubmission: SubmissionProbe | undefined;
 
   const applyScorePayload = async (payload: ScoreWritePayload, rollbackAfter: boolean) => {
@@ -441,20 +508,46 @@ export function createZhixueAdapter(): SiteAdapter {
     const fields: ZhixueScoreField[] = [{ id: total.id, maxScore: totalMaximum(doc) }];
     const plan = buildZhixueScorePlan(payload, fields);
     const previousValues = targets.map((input) => input.value);
+    const preWritePageKey = pageFingerprint(doc);
+    const preWritePageToken = currentPageToken(doc);
     let restored = false;
     const restore = async () => {
-      targets.forEach((input, index) => setInputValue(input, previousValues[index]));
+      targets.forEach((input, index) => {
+        if (input.isConnected !== false) setInputValue(input, previousValues[index]);
+      });
       await wait(180);
       targets.forEach((input, index) => {
-        if (input.value !== previousValues[index]) throw new Error(`智学网分数框 ${input.id} 回滚失败`);
+        if (input.isConnected === false) throw new StaleAnswerError(`智学网分数框 ${input.id} 回滚时已从页面卸载`);
+        const expectedPrev = previousValues[index];
+        const matched = expectedPrev.trim() === ""
+          ? input.value.trim() === ""
+          : input.value === expectedPrev;
+        if (!matched) throw new Error(`智学网分数框 ${input.id} 回滚失败`);
       });
       restored = true;
     };
     try {
       targets.forEach((input, index) => setInputValue(input, String(plan.values[index])));
       await wait(180);
+      const settledDoc = gradingDocument();
+      if (!settledDoc) throw new StaleAnswerError("写分后智学网阅卷子页面已经离线，已拒绝确认写入");
+      targets.forEach((input) => {
+        if (input.isConnected === false) throw new StaleAnswerError(`写分后检测到智学网分数框 ${input.id} 已卸载，已拒绝确认写入`);
+      });
+      const settledPageKey = pageFingerprint(settledDoc);
+      const settledPageToken = currentPageToken(settledDoc);
+      if ((payload.expectedPageKey && settledPageKey !== payload.expectedPageKey)
+        || (preWritePageKey && settledPageKey !== preWritePageKey)) {
+        throw new StaleAnswerError("写分后检测到智学网页面已经切换，已拒绝确认写入");
+      }
+      if ((payload.expectedPageToken && settledPageToken !== payload.expectedPageToken)
+        || (preWritePageToken && settledPageToken !== preWritePageToken)) {
+        throw new StaleAnswerError("写分后检测到智学网当前答卷实例已经变化，已拒绝确认写入");
+      }
       targets.forEach((input, index) => {
-        if (Number(input.value) !== plan.values[index]) throw new Error(`智学网分数框 ${input.id} 写入校验失败`);
+        if (!matchesStrictInputScore(input.value, plan.values[index])) {
+          throw new Error(`智学网分数框 ${input.id} 写入校验失败`);
+        }
       });
       const result = {
         supported: true,
@@ -558,10 +651,23 @@ export function createZhixueAdapter(): SiteAdapter {
       }
       writtenPayload = undefined;
       submittedPageKey = undefined;
+      lastSubmissionSignal = undefined;
       pendingSubmission = undefined;
+      const preWritePageKey = pageFingerprint(doc);
+      const preWritePageToken = currentPageToken(doc);
       setInputValue(input, score === undefined ? "" : String(score));
       await wait(180);
-      const matched = score === undefined ? input.value === "" : Number(input.value) === score;
+      const settledDoc = gradingDocument();
+      if (!settledDoc || input.isConnected === false) {
+        throw new StaleAnswerError("测试写分后智学网页面或总分框已卸载");
+      }
+      if ((preWritePageKey && pageFingerprint(settledDoc) !== preWritePageKey)
+        || (preWritePageToken && currentPageToken(settledDoc) !== preWritePageToken)) {
+        throw new StaleAnswerError("测试写分期间智学网页面已切换");
+      }
+      const matched = score === undefined
+        ? input.value.trim() === ""
+        : matchesStrictInputScore(input.value, score);
       if (!matched) throw new Error(score === undefined ? "智学网总分框清空校验失败" : "智学网总分写入校验失败");
       return { fieldId: input.id || "totalScore", score };
     },
@@ -574,6 +680,7 @@ export function createZhixueAdapter(): SiteAdapter {
       if (!control) throw new Error(`智学网${title}控件当前不可用`);
       writtenPayload = undefined;
       submittedPageKey = undefined;
+      lastSubmissionSignal = undefined;
       pendingSubmission = undefined;
       control.click();
       const deadline = Date.now() + 12_000;
@@ -600,50 +707,79 @@ export function createZhixueAdapter(): SiteAdapter {
       return true;
     },
     async submitScore(payload) {
-      const doc = await assertCurrentTarget(payload);
-      const submit = doc?.querySelector<HTMLElement>("#bnt_save, [data-grading-submit]");
-      if (!doc || !submit) throw new Error("未找到智学网提交分数按钮");
-      if (!writtenPayload) throw new Error("提交前尚未完成智学网分数写入校验");
-      if (isDisabled(submit)) throw new Error("智学网提交分数按钮当前不可用");
+      let doc = await assertCurrentTarget(payload);
+      if (!writtenPayload || writtenPayload.score !== payload.score || writtenPayload.maxScore !== payload.maxScore) {
+        throw new Error("提交前尚未完成智学网分数写入校验");
+      }
 
       // 存疑卷回评标记：按业务使用步骤，在提交分数前先勾选页面“优”控件
+      let markedExcellent = false;
       if (payload.requiresReview) {
-        await setZhixueExcellentMark(doc, true).catch(() => false);
+        markedExcellent = await setZhixueExcellentMark(doc, true).catch(() => false);
+        // 勾选“优”存在 120ms 异步等待，必须重新校验当前目标页并实时查询提交按钮，杜绝串卷点击旧 DOM。
+        doc = await assertCurrentTarget(payload);
       }
 
-      submittedPageKey = pageFingerprint(doc);
+      const submit = doc.querySelector<HTMLElement>("#bnt_save, [data-grading-submit]");
+      if (!submit) throw new Error("未找到智学网提交分数按钮");
+      if (isDisabled(submit)) throw new Error("智学网提交分数按钮当前不可用");
+
+      const currentPageKey = pageFingerprint(doc);
+      if (!currentPageKey) throw new StaleAnswerError("提交前无法确认智学网当前答卷，已拒绝提交");
+      if (payload.expectedPageKey && currentPageKey !== payload.expectedPageKey) {
+        throw new StaleAnswerError("提交前检测到智学网页面已经切换，已拒绝提交旧答卷分数");
+      }
+
+      submittedPageKey = currentPageKey;
+      lastSubmissionSignal = undefined;
+      const baselineToasts = collectRenderedSuccessToasts();
       pendingSubmission = {
         previousPageKey: submittedPageKey,
-        promise: submissionProbe(submittedPageKey, markingProgress(doc))
+        promise: submissionProbe(submittedPageKey, markingProgress(doc), baselineToasts)
       };
       submit.click();
+      return { markedExcellent };
     },
     async verifySubmission(payload) {
-      if (!writtenPayload || writtenPayload.score !== payload.score || writtenPayload.maxScore !== payload.maxScore) {
-        throw new Error("智学网待校验分数与已写入分数不一致");
+      try {
+        if (!writtenPayload || writtenPayload.score !== payload.score || writtenPayload.maxScore !== payload.maxScore) {
+          throw new Error("智学网待校验分数与已写入分数不一致");
+        }
+        if (!pendingSubmission) throw new Error("智学网提交状态丢失");
+        lastSubmissionSignal = await pendingSubmission.promise;
+      } finally {
+        pendingSubmission = undefined;
+        writtenPayload = undefined;
       }
-      if (!pendingSubmission) throw new Error("智学网提交状态丢失");
-      await pendingSubmission.promise;
-      pendingSubmission = undefined;
-      writtenPayload = undefined;
     },
     async goToNext() {
       const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline) {
-        if (this.isBatchComplete()) return;
-        const doc = gradingDocument();
-        if (doc) {
-          const currentKey = pageFingerprint(doc);
-          if (submittedPageKey && currentKey && currentKey !== submittedPageKey) return;
-          const next = enabledNext(doc);
-          if (next) {
-            next.click();
-            return;
+      const autoTransitionGraceUntil = lastSubmissionSignal === "acknowledged"
+        ? Date.now() + AUTO_TRANSITION_GRACE_MS
+        : 0;
+      try {
+        while (Date.now() < deadline) {
+          if (this.isBatchComplete()) return;
+          const doc = gradingDocument();
+          if (doc) {
+            const currentKey = pageFingerprint(doc);
+            if (submittedPageKey && currentKey && currentKey !== submittedPageKey) return;
+            const pastGraceWindow = Date.now() >= autoTransitionGraceUntil;
+            const stillOnSubmittedPaper = submittedPageKey ? currentKey === submittedPageKey : Boolean(currentKey);
+            if (pastGraceWindow && stillOnSubmittedPaper) {
+              const next = enabledNext(doc);
+              if (next) {
+                next.click();
+                return;
+              }
+            }
           }
+          await wait(100);
         }
-        await wait(200);
+        throw new Error("智学网未自动进入下一份，且回评下一份控件不可用");
+      } finally {
+        lastSubmissionSignal = undefined;
       }
-      throw new Error("智学网未自动进入下一份，且回评下一份控件不可用");
     },
     async detectPageChange(previousPageKey) {
       const transition = await waitForPageChange(previousPageKey, 12_000);

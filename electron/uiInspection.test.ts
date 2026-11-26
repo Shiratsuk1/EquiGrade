@@ -1,14 +1,19 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { Server } from "node:http";
-import { createUiInspectionServer, readUiInspectionOptions, type UiInspectionCommand } from "./uiInspection.js";
+import type { BrowserWindow, WebContentsView } from "electron";
+import { createUiInspectionServer, inspectionViewportMetrics, readUiInspectionOptions, startUiInspection, type UiInspectionCommand } from "./uiInspection.js";
 
 const token = "ui-inspection-test-token-12345678901234567890";
 const servers: Server[] = [];
+const tempDirs: string[] = [];
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => {
     server.close(() => resolve()); server.closeAllConnections();
   })));
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 async function fixture(execute: (command: UiInspectionCommand) => Promise<unknown> = async command => command) {
   const server = await createUiInspectionServer({ directory: path.resolve("tmp/test-ui-inspection"), token }, execute);
@@ -19,6 +24,12 @@ async function fixture(execute: (command: UiInspectionCommand) => Promise<unknow
 }
 
 describe("background UI inspection", () => {
+  it("keeps fractional native DPI for the embedded renderer instead of forcing 100%", () => {
+    expect(inspectionViewportMetrics(894, 658, 1.25)).toEqual({ width: 894, height: 658, deviceScaleFactor: 1.25, mobile: false });
+    expect(inspectionViewportMetrics(894, 658, 1.5).deviceScaleFactor).toBe(1.5);
+    expect(() => inspectionViewportMetrics(894, 658, NaN)).toThrow("DPI");
+    expect(() => inspectionViewportMetrics(894, 658, 0)).toThrow("DPI");
+  });
   it("is absent in normal runs and packaged applications, even with the flag present", () => {
     expect(readUiInspectionOptions({}, false)).toBeUndefined();
     expect(readUiInspectionOptions({ HENGZHUN_UI_INSPECTION: "1" }, true)).toBeUndefined();
@@ -97,5 +108,69 @@ describe("background UI inspection", () => {
     } finally {
       release(); await pending;
     }
+  });
+
+  it("detaches attached debugger on close and rejects commands once host window is destroyed", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "hengzhun-ui-inspect-test-"));
+    tempDirs.push(dir);
+    let hostDestroyed = false;
+    let attached = false;
+    const detach = vi.fn(() => { attached = false; });
+    const attach = vi.fn(() => { attached = true; });
+    const sendCommand = vi.fn().mockResolvedValue(undefined);
+    let closedListener: (() => void) | undefined;
+
+    const fakeView = {
+      getBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+      webContents: {
+        isDestroyed: () => false,
+        isOffscreen: () => true,
+        getURL: () => "http://127.0.0.1:5173/zhixue-mock",
+        debugger: {
+          isAttached: () => attached,
+          attach,
+          detach,
+          sendCommand
+        }
+      }
+    } as unknown as WebContentsView;
+
+    const fakeWindow = {
+      isDestroyed: () => hostDestroyed,
+      isVisible: () => false,
+      isFocused: () => false,
+      getContentSize: () => [1280, 800],
+      contentView: { children: [fakeView] },
+      once: (event: string, listener: () => void) => {
+        if (event === "closed") closedListener = listener;
+      },
+      webContents: {
+        isDestroyed: () => hostDestroyed,
+        getURL: () => "http://127.0.0.1:5173/?electron=1",
+        executeJavaScript: vi.fn(async (expr: string) => (expr === "window.devicePixelRatio" ? 1.25 : { ready: true }))
+      }
+    } as unknown as BrowserWindow;
+
+    const server = await startUiInspection({ directory: dir, token }, fakeWindow, () => fakeView, vi.fn());
+    servers.push(server);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("server address missing");
+    const post = (body: unknown) => fetch(`http://127.0.0.1:${address.port}/command`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body)
+    });
+
+    expect((await post({ action: "status" })).status).toBe(200);
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(sendCommand).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", expect.objectContaining({ deviceScaleFactor: 1.25 }));
+
+    hostDestroyed = true;
+    const afterDestroyed = await post({ action: "status" });
+    expect(afterDestroyed.status).toBe(500);
+    expect(await afterDestroyed.json()).toEqual({ error: "后台界面检查主窗口已关闭" });
+
+    closedListener?.();
+    expect(detach).toHaveBeenCalledTimes(1);
   });
 });

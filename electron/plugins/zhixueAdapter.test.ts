@@ -8,6 +8,7 @@ vi.mock("./imageExtractor.js", () => ({ extractAnswerImage: vi.fn() }));
 
 type FakeElement = {
   id: string;
+  tagName?: string;
   className: string;
   classList: { contains: (value: string) => boolean };
   dataset: Record<string, string>;
@@ -17,7 +18,9 @@ type FakeElement = {
   placeholder: string;
   title: string;
   disabled: boolean;
+  isConnected: boolean;
   textContent: string;
+  childNodes?: Array<{ nodeType: number; textContent?: string; tagName?: string } & Partial<FakeElement>>;
   currentSrc?: string;
   src?: string;
   naturalWidth: number;
@@ -86,6 +89,7 @@ function installZhixuePage() {
       placeholder: "",
       title: "",
       disabled: false,
+      isConnected: true,
       textContent: "",
       naturalWidth: 800,
       naturalHeight: 1200,
@@ -330,7 +334,7 @@ describe("智学网页面适配器", () => {
     expect(page.scoreInput.value).toBe("");
   });
 
-  it("submits score and verifies submission when success toast appears", async () => {
+  it("submits score and verifies submission when success toast appears after click", async () => {
     const page = installZhixuePage();
     const adapter = createZhixueAdapter();
     const payload: ScoreWritePayload = {
@@ -341,19 +345,22 @@ describe("智学网页面适配器", () => {
 
     await adapter.writeScore(payload);
 
-    const toast = page.element({
-      className: "el-message el-message--success",
-      textContent: "保存成功"
+    page.submit.click.mockImplementation(() => {
+      const toast = page.element({
+        className: "el-message el-message--success",
+        textContent: "保存成功"
+      });
+      page.setToast(toast);
     });
-    page.setToast(toast);
 
-    await adapter.submitScore(payload);
+    const submitResult = await adapter.submitScore(payload);
+    expect(submitResult).toEqual({ markedExcellent: false });
     expect(page.submit.click).toHaveBeenCalled();
 
     await expect(adapter.verifySubmission(payload)).resolves.toBeUndefined();
   });
 
-  it("submits review-flagged score by first marking excellent control", async () => {
+  it("submits review-flagged score by first marking excellent control and reports markedExcellent=true", async () => {
     const page = installZhixuePage();
     const adapter = createZhixueAdapter();
     const payload: ScoreWritePayload = {
@@ -364,11 +371,15 @@ describe("智学网页面适配器", () => {
     };
 
     await adapter.writeScore(payload);
-    page.setToast(page.element({ className: "el-message el-message--success", textContent: "保存成功" }));
+    page.submit.click.mockImplementation(() => {
+      page.setToast(page.element({ className: "el-message el-message--success", textContent: "保存成功" }));
+    });
 
-    await adapter.submitScore(payload);
+    const submitResult = await adapter.submitScore(payload);
+    expect(submitResult).toEqual({ markedExcellent: true });
     expect(page.excellentButton.click).toHaveBeenCalled();
     expect(page.submit.click).toHaveBeenCalled();
+    await expect(adapter.verifySubmission(payload)).resolves.toBeUndefined();
   });
 
   it("submits normal score without unnecessary excellent mark", async () => {
@@ -382,11 +393,15 @@ describe("智学网页面适配器", () => {
     };
 
     await adapter.writeScore(payload);
-    page.setToast(page.element({ className: "el-message el-message--success", textContent: "保存成功" }));
+    page.submit.click.mockImplementation(() => {
+      page.setToast(page.element({ className: "el-message el-message--success", textContent: "保存成功" }));
+    });
 
-    await adapter.submitScore(payload);
+    const submitResult = await adapter.submitScore(payload);
+    expect(submitResult).toEqual({ markedExcellent: false });
     expect(page.excellentButton.click).not.toHaveBeenCalled();
     expect(page.submit.click).toHaveBeenCalled();
+    await expect(adapter.verifySubmission(payload)).resolves.toBeUndefined();
   });
 
   it("setExcellentMark method can be called directly to toggle control", async () => {
@@ -416,14 +431,20 @@ describe("智学网页面适配器", () => {
     const payload: ScoreWritePayload = { score: 18, maxScore: 18, segments: [] };
     await adapter.writeScore(payload);
 
-    page.setToast(page.element({ className: "el-message--success", textContent: "保存成功" }));
+    page.submit.click.mockImplementation(() => {
+      page.setToast(page.element({ className: "el-message--success", textContent: "保存成功" }));
+    });
     await adapter.submitScore(payload);
+    await adapter.verifySubmission(payload);
 
-    // Simulate automatic page flip by changing the image src
-    page.image.currentSrc = "https://zhixue-sc.oss-cn-hangzhou.aliyuncs.com/answer-2.jpg";
+    // Simulate automatic page flip by changing the image src during the grace window
+    page.next.className = "btn_next";
+    setTimeout(() => {
+      page.image.currentSrc = "https://zhixue-sc.oss-cn-hangzhou.aliyuncs.com/answer-2.jpg";
+    }, 120);
 
     await adapter.goToNext();
-    // next button should NOT be clicked because the page already transitioned automatically
+    // next button should NOT be clicked because the page transitioned automatically during grace window
     expect(page.next.click).not.toHaveBeenCalled();
   });
 
@@ -514,5 +535,111 @@ describe("智学网页面适配器", () => {
     expect(result.ok).toBe(true);
     expect(result.capabilities.answerImage).toBe(true);
     expect(result.pageKey).toBeDefined();
+  });
+
+  it("rejects 0-score write when page framework clears the score input to empty string", async () => {
+    const page = installZhixuePage();
+    const adapter = createZhixueAdapter();
+    page.scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") page.scoreInput.value = "";
+      return true;
+    });
+
+    await expect(adapter.writeScore({ score: 0, maxScore: 18, segments: [] })).rejects.toThrow("写入校验失败");
+  });
+
+  it("rejects writeScore when input detaches or page drifts during the post-write wait", async () => {
+    const page = installZhixuePage();
+    const adapter = createZhixueAdapter();
+    page.scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") page.scoreInput.isConnected = false;
+      return true;
+    });
+
+    await expect(adapter.writeScore({ score: 10, maxScore: 18, segments: [] })).rejects.toThrow("已卸载");
+  });
+
+  it("re-asserts target after 120ms excellent mark click and aborts submit if paper changed", async () => {
+    const page = installZhixuePage();
+    const adapter = createZhixueAdapter();
+    const answer = await adapter.getCurrentAnswer();
+    const payload: ScoreWritePayload = {
+      score: 12,
+      maxScore: 18,
+      segments: [],
+      requiresReview: true,
+      expectedPageKey: answer.sourcePageKey,
+      expectedPageToken: answer.pageToken,
+      expectedImageHash: answer.imageHash
+    };
+
+    await adapter.writeScore(payload);
+    page.excellentButton.click.mockImplementation(() => {
+      page.image.currentSrc = "https://zhixue-sc.oss-cn-hangzhou.aliyuncs.com/answer-drifted.jpg";
+    });
+
+    await expect(adapter.submitScore(payload)).rejects.toThrow("智学网页面已经切换");
+    expect(page.submit.click).not.toHaveBeenCalled();
+  });
+
+  it("does not treat a stale pre-existing toast as acknowledgement, only newly appeared/changed toast", async () => {
+    const page = installZhixuePage();
+    const adapter = createZhixueAdapter();
+    const payload: ScoreWritePayload = { score: 15, maxScore: 18, segments: [] };
+    await adapter.writeScore(payload);
+
+    // Pre-existing toast already rendered before submit.click()
+    const staleToast = page.element({ className: "el-message--success", textContent: "保存成功" });
+    page.setToast(staleToast);
+
+    let verifiedEarly = false;
+    await adapter.submitScore(payload);
+    const verifyPromise = adapter.verifySubmission(payload).then(() => { verifiedEarly = true; });
+
+    await new Promise((r) => setTimeout(r, 150));
+    expect(verifiedEarly).toBe(false);
+
+    // A fresh toast element appears after submit -> resolves verification
+    page.setToast(page.element({ className: "el-message--success", textContent: "保存成功" }));
+    await expect(verifyPromise).resolves.toBeUndefined();
+    expect(verifiedEarly).toBe(true);
+  });
+
+  it("ignores hidden elements and script tags when detecting batch completion", () => {
+    const page = installZhixuePage();
+    const hiddenDiv = page.element({
+      tagName: "DIV",
+      textContent: "任务量已全部完成",
+      getBoundingClientRect: () => ({ width: 0, height: 0 })
+    });
+    const scriptNode = page.element({
+      tagName: "SCRIPT",
+      textContent: "const msg = '任务量已全部完成';"
+    });
+    page.fakeDocument.body.childNodes = [
+      { ...hiddenDiv, nodeType: 1 },
+      { ...scriptNode, nodeType: 1 }
+    ];
+    page.fakeDocument.body.textContent = "任务量已全部完成";
+
+    const adapter = createZhixueAdapter();
+    expect(adapter.isBatchComplete()).toBe(false);
+  });
+
+  it("does not fall back to an unrelated lone input outside the score area", async () => {
+    const page = installZhixuePage();
+    const searchInput = page.element({ id: "global_search", placeholder: "搜索学生姓名", parentElement: page.fakeDocument.body });
+    page.scoreAreaDiv.contains = () => false;
+    page.fakeDocument.querySelectorAll.mockImplementation((selector: string) => {
+      if (selector === "iframe") return [];
+      if (selector.includes("input")) return [searchInput];
+      if (selector.includes("img")) return [page.image];
+      return [];
+    });
+
+    const adapter = createZhixueAdapter();
+    const result = await adapter.preflight();
+    expect(result.ok).toBe(false);
+    expect(result.capabilities.scoreInput).toBe(false);
   });
 });

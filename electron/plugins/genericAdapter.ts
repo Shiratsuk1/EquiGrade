@@ -1,3 +1,4 @@
+import { matchesStrictInputScore, setControlledInputValue } from "./domInputHelper.js";
 import { extractAnswerImage } from "./imageExtractor.js";
 import { StaleAnswerError } from "./pipelineSafety.js";
 import type { AdapterManifest, AdapterSelectors, ExtractedAnswer, ScoreWritePayload, SiteAdapter } from "./types.js";
@@ -26,12 +27,7 @@ function clickElement(element: HTMLElement | null, missingMessage: string) {
 }
 
 function setInputValue(input: HTMLInputElement, value: number | string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-  if (!setter) throw new Error("无法访问网页评分输入框");
-  setter.call(input, String(value));
-  input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
-  input.dispatchEvent(new Event("blur", { bubbles: true, composed: true }));
+  setControlledInputValue(input, value, "无法访问网页评分输入框");
 }
 
 function inputMaximum(input: HTMLInputElement) {
@@ -203,9 +199,18 @@ export function createGenericAdapter(manifest: AdapterManifest, selectors: Adapt
         if (!Number.isFinite(score) || score < 0) throw new Error("测试分数必须是大于等于 0 的数字");
         if (maximum !== undefined && score > maximum) throw new Error(`测试分数不能超过网页满分 ${maximum}`);
       }
+      const preWritePageKey = currentPageKey();
+      const preWritePageToken = currentPageToken();
       setInputValue(input, score === undefined ? "" : score);
       await wait(120);
-      const matched = score === undefined ? input.value === "" : Number(input.value) === score;
+      if (input.isConnected === false) throw new StaleAnswerError("测试写分后分数输入框已从页面卸载");
+      if ((preWritePageKey && currentPageKey() !== preWritePageKey)
+        || (preWritePageToken && currentPageToken() !== preWritePageToken)) {
+        throw new StaleAnswerError("测试写分期间阅卷页面已切换");
+      }
+      const matched = score === undefined
+        ? input.value.trim() === ""
+        : matchesStrictInputScore(input.value, score);
       if (!matched) throw new Error(score === undefined ? "网页分数框清空校验失败" : "网页分数写入校验失败");
       return { fieldId: input.id || "score", score };
     },
@@ -227,19 +232,45 @@ export function createGenericAdapter(manifest: AdapterManifest, selectors: Adapt
       await assertCurrentTarget(payload);
       const input = pageElements(selectors).scoreInput;
       if (!input) throw new Error("未找到分数输入框");
+      const preWritePageKey = currentPageKey();
+      const preWritePageToken = currentPageToken();
       setInputValue(input, payload.score);
       await wait(120);
-      if (Number(input.value) !== payload.score) throw new Error("网页分数写入校验失败");
+      if (input.isConnected === false) {
+        throw new StaleAnswerError("写分后检测到分数输入框已从页面卸载，已拒绝确认写入");
+      }
+      if ((payload.expectedPageKey && currentPageKey() !== payload.expectedPageKey)
+        || (preWritePageKey && currentPageKey() !== preWritePageKey)) {
+        throw new StaleAnswerError("写分后检测到阅卷页面已经切换，已拒绝确认写入");
+      }
+      if ((payload.expectedPageToken && currentPageToken() !== payload.expectedPageToken)
+        || (preWritePageToken && currentPageToken() !== preWritePageToken)) {
+        throw new StaleAnswerError("写分后检测到当前答卷实例已经变化，已拒绝确认写入");
+      }
+      if (!matchesStrictInputScore(input.value, payload.score)) throw new Error("网页分数写入校验失败");
     },
     async testScoreWrite(payload) {
       await assertCurrentTarget(payload);
       const input = pageElements(selectors).scoreInput;
       if (!input) throw new Error("未找到分数输入框");
       const previous = input.value;
+      const preWritePageKey = currentPageKey();
+      const preWritePageToken = currentPageToken();
       try {
         setInputValue(input, payload.score);
         await wait(120);
-        if (Number(input.value) !== payload.score) throw new Error("网页分数写入校验失败");
+        if (input.isConnected === false) {
+          throw new StaleAnswerError("试写分后检测到分数输入框已从页面卸载，已拒绝确认写入");
+        }
+        if ((payload.expectedPageKey && currentPageKey() !== payload.expectedPageKey)
+          || (preWritePageKey && currentPageKey() !== preWritePageKey)) {
+          throw new StaleAnswerError("试写分后检测到阅卷页面已经切换，已拒绝确认写入");
+        }
+        if ((payload.expectedPageToken && currentPageToken() !== payload.expectedPageToken)
+          || (preWritePageToken && currentPageToken() !== preWritePageToken)) {
+          throw new StaleAnswerError("试写分后检测到当前答卷实例已经变化，已拒绝确认写入");
+        }
+        if (!matchesStrictInputScore(input.value, payload.score)) throw new Error("网页分数写入校验失败");
         return {
           supported: true,
           rolledBack: true,
@@ -248,7 +279,9 @@ export function createGenericAdapter(manifest: AdapterManifest, selectors: Adapt
           message: "分数写入与回读成功，已恢复原值"
         };
       } finally {
-        setInputValue(input, previous);
+        if (input.isConnected !== false) {
+          setInputValue(input, previous);
+        }
       }
     },
     async submitScore(payload) {
@@ -264,21 +297,24 @@ export function createGenericAdapter(manifest: AdapterManifest, selectors: Adapt
       clickElement(elements.submit, "未找到提交分数按钮");
     },
     async verifySubmission(_payload) {
-      await wait(350);
-      if (!submissionSnapshot) throw new Error("网页提交前状态丢失");
-      const elements = pageElements(selectors);
-      const submitted = elements.card?.dataset.gradingState === "submitted";
-      const disabled = elements.submit?.matches(":disabled") ?? false;
-      const currentPageKey = this.currentPageKey();
-      const currentPageToken = elements.card ? pageTokenFor(elements.card) : undefined;
-      const positiveConfirmation = (!submissionSnapshot.submitted && submitted)
-        || (!submissionSnapshot.disabled && disabled)
-        || (!submissionSnapshot.batchComplete && this.isBatchComplete())
-        || Boolean(submissionSnapshot.pageKey && currentPageKey && submissionSnapshot.pageKey !== currentPageKey)
-        || Boolean(submissionSnapshot.pageToken && currentPageToken !== submissionSnapshot.pageToken);
-      submissionSnapshot = undefined;
-      if (!positiveConfirmation) {
-        throw new Error("网页未确认分数已提交");
+      try {
+        await wait(350);
+        if (!submissionSnapshot) throw new Error("网页提交前状态丢失");
+        const elements = pageElements(selectors);
+        const submitted = elements.card?.dataset.gradingState === "submitted";
+        const disabled = elements.submit?.matches(":disabled") ?? false;
+        const observedPageKey = this.currentPageKey();
+        const observedPageToken = currentPageToken();
+        const positiveConfirmation = (!submissionSnapshot.submitted && submitted)
+          || (!submissionSnapshot.disabled && disabled)
+          || (!submissionSnapshot.batchComplete && this.isBatchComplete())
+          || Boolean(submissionSnapshot.pageKey && observedPageKey && submissionSnapshot.pageKey !== observedPageKey)
+          || Boolean(submissionSnapshot.pageToken && observedPageToken !== submissionSnapshot.pageToken);
+        if (!positiveConfirmation) {
+          throw new Error("网页未确认分数已提交");
+        }
+      } finally {
+        submissionSnapshot = undefined;
       }
     },
     async goToNext() {

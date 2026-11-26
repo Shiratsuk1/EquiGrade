@@ -21,6 +21,72 @@ type ImageCandidate = {
 
 type RemoteImageResult = ExtractedImage;
 
+const IMAGE_FETCH_TIMEOUT_MS = 15_000;
+const MIN_BACKGROUND_IMAGE_WIDTH = 100;
+const MIN_BACKGROUND_IMAGE_HEIGHT = 30;
+
+function detectImageMagicMime(bytes: Uint8Array): string | null {
+  if (bytes.byteLength >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return "image/png";
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.byteLength >= 6) {
+    const header = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]);
+    if (header === "GIF87a" || header === "GIF89a") return "image/gif";
+  }
+  if (bytes.byteLength >= 12
+    && String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === "RIFF"
+    && String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) === "WEBP") {
+    return "image/webp";
+  }
+  if (bytes.byteLength >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return "image/bmp";
+  }
+  const sampleLength = Math.min(bytes.byteLength, 512);
+  let head = "";
+  for (let i = 0; i < sampleLength; i += 1) {
+    head += String.fromCharCode(bytes[i]);
+  }
+  const trimmedHead = head.replace(/^\uFEFF/, "").trimStart().toLowerCase();
+  if ((trimmedHead.startsWith("<svg") || trimmedHead.startsWith("<?xml"))
+    && trimmedHead.includes("<svg")
+    && !trimmedHead.includes("<html")
+    && !trimmedHead.includes("<!doctype html")) {
+    return "image/svg+xml";
+  }
+  return null;
+}
+
+function isCanvasBlank(canvas: HTMLCanvasElement): boolean {
+  if (canvas.width < MIN_BACKGROUND_IMAGE_WIDTH || canvas.height < MIN_BACKGROUND_IMAGE_HEIGHT) {
+    return true;
+  }
+  try {
+    const context = canvas.getContext("2d");
+    if (!context || typeof context.getImageData !== "function") return false;
+    const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const totalPixels = canvas.width * canvas.height;
+    // Sample up to ~20,000 pixels evenly to keep main-thread work fast on high-DPI canvases.
+    const stepPixels = Math.max(1, Math.floor(totalPixels / 20_000));
+    let hasVisiblePixel = false;
+    for (let pixel = 0; pixel < totalPixels; pixel += stepPixels) {
+      const alpha = data[pixel * 4 + 3];
+      if (alpha > 0) {
+        hasVisiblePixel = true;
+        break;
+      }
+    }
+    return !hasVisiblePixel;
+  } catch {
+    // Tainted canvas cannot be read via getImageData; toBlob will fail explicitly if cross-origin.
+    return false;
+  }
+}
+
 function normalizeUrl(value: string | undefined, baseUrl = document.baseURI) {
   const trimmed = value?.trim();
   if (!trimmed) return null;
@@ -68,7 +134,10 @@ function collectImageCandidates(context: AnswerImageContext) {
   });
 
   scope.querySelectorAll<HTMLElement>("[style*='background']").forEach((element) => {
-    const background = getComputedStyle(element).backgroundImage;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < MIN_BACKGROUND_IMAGE_WIDTH || rect.height < MIN_BACKGROUND_IMAGE_HEIGHT) return;
+    const view = element.ownerDocument.defaultView ?? window;
+    const background = view.getComputedStyle(element).backgroundImage;
     for (const match of background.matchAll(/url\(["']?(.*?)["']?\)/g)) {
       addCandidate(candidates, `${element.tagName.toLowerCase()}.background-image`, match[1], baseUrl);
     }
@@ -114,22 +183,41 @@ async function rasterizeSvg(dataUrl: string) {
 }
 
 async function imageElementToBlob(image: HTMLImageElement) {
+  if (!image.complete || image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+    throw new Error("答卷图片尚未加载完成");
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth || image.width || 900;
-  canvas.height = image.naturalHeight || image.height || 1200;
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法创建答卷图片转换画布");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvasToBlob(canvas);
 }
 
 async function candidateToBlob(candidate: ImageCandidate, image: HTMLImageElement | null) {
   try {
-    const response = await fetch(candidate.url, { credentials: "include" });
+    const signal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS)
+      : undefined;
+    const response = await fetch(candidate.url, { credentials: "include", signal });
     if (!response.ok) throw new Error(`图片请求返回 ${response.status}`);
-    return await response.blob();
+    const contentType = response.headers?.get("content-type")?.toLowerCase() ?? "";
+    if (contentType && (contentType.includes("text/html") || contentType.includes("application/json"))) {
+      throw new Error(`图片请求返回了非图片内容（${contentType}）`);
+    }
+    const blob = await response.blob();
+    const headBytes = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
+    const detectedMime = detectImageMagicMime(headBytes);
+    if (!detectedMime) {
+      throw new Error("图片请求返回内容未通过图像文件头校验");
+    }
+    return blob;
   } catch (error) {
-    if (image && candidate.url === normalizeUrl(image.currentSrc || image.src)) {
+    const imageBaseUrl = image?.ownerDocument.baseURI ?? document.baseURI;
+    if (image && candidate.url === normalizeUrl(image.currentSrc || image.src, imageBaseUrl)) {
       try {
         return await imageElementToBlob(image);
       } catch {
@@ -164,7 +252,7 @@ async function sha256Bytes(bytes: Uint8Array) {
   } catch {
     // Non-secure HTTP pages use the isolated Electron main-process fallback.
   }
-  return String(await ipcRenderer.invoke("pipeline:sha256", { bytes: Array.from(bytes) }));
+  return String(await ipcRenderer.invoke("pipeline:sha256", { bytes }));
 }
 
 function assertExtractedImageSize(bytes: number) {
@@ -173,22 +261,37 @@ function assertExtractedImageSize(bytes: number) {
   }
 }
 
+function selectFallbackAnswerCanvas(context: AnswerImageContext): HTMLCanvasElement | null {
+  const scope: ParentNode = context.card ?? document;
+  const explicitCanvas = scope.querySelector<HTMLCanvasElement>("canvas[data-answer-canvas], canvas[data-grading-answer-canvas]");
+  if (explicitCanvas) return explicitCanvas;
+  // 存在 <img> 答卷元素时严禁静默回退到未标注的覆盖批注 <canvas>，防止网络抖动时误把空白批注层当答卷批改。
+  if (context.image) return null;
+  return scope.querySelector<HTMLCanvasElement>("canvas");
+}
+
 export async function extractAnswerImage(context: AnswerImageContext): Promise<ExtractedImage> {
   const candidates = collectImageCandidates(context);
   let lastFailure: string | undefined;
   for (const candidate of candidates) {
     try {
       let blob = await candidateToBlob(candidate, context.image);
-      const sourceMimeType = blob.type.toLowerCase();
+      let bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!bytes.length) throw new Error("提取出的答卷图片为空");
+      let detectedMime = detectImageMagicMime(bytes);
+      const sourceMimeType = (detectedMime || blob.type).toLowerCase();
       if (sourceMimeType === "image/svg+xml" || sourceMimeType === "image/svg") {
         blob = await rasterizeSvg(await blobToDataUrl(blob));
+        bytes = new Uint8Array(await blob.arrayBuffer());
+        detectedMime = detectImageMagicMime(bytes);
       }
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (!bytes.length) throw new Error("提取出的答卷图片为空");
+      if (!detectedMime || detectedMime === "image/svg+xml") {
+        throw new Error("提取出的答卷图片不是受支持的位图格式");
+      }
       assertExtractedImageSize(bytes.byteLength);
       return {
         dataUrl: await blobToDataUrl(blob),
-        mimeType: blob.type || "image/png",
+        mimeType: detectedMime,
         sha256: await sha256Bytes(bytes),
         source: candidate.source,
         bytes: bytes.byteLength
@@ -205,18 +308,23 @@ export async function extractAnswerImage(context: AnswerImageContext): Promise<E
     }
   }
 
-  const canvas = (context.card ?? document).querySelector<HTMLCanvasElement>("canvas");
+  const canvas = selectFallbackAnswerCanvas(context);
   if (canvas) {
-    const blob = await canvasToBlob(canvas);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    assertExtractedImageSize(bytes.byteLength);
-    return {
-      dataUrl: await blobToDataUrl(blob),
-      mimeType: "image/png",
-      sha256: await sha256Bytes(bytes),
-      source: "canvas.toBlob",
-      bytes: bytes.byteLength
-    };
+    if (isCanvasBlank(canvas)) {
+      lastFailure = lastFailure || "候选答卷画布为空白或尺寸过小";
+    } else {
+      const blob = await canvasToBlob(canvas);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!bytes.length) throw new Error("提取出的答卷画布图片为空");
+      assertExtractedImageSize(bytes.byteLength);
+      return {
+        dataUrl: await blobToDataUrl(blob),
+        mimeType: "image/png",
+        sha256: await sha256Bytes(bytes),
+        source: "canvas.toBlob",
+        bytes: bytes.byteLength
+      };
+    }
   }
   const reason = lastFailure ? `；最后一次尝试失败原因：${lastFailure}` : "（页面上没有出现候选答卷图片来源）";
   throw new Error(`未找到可提取的学生作答图片（已尝试 ${candidates.length} 个候选来源${reason}）`);

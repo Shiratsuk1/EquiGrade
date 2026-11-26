@@ -94,4 +94,22 @@ describe("stable Electron user data", () => {
     expect(recoverAffectedLegacyCookies(stable, legacy)).toBe(false);
     expect(readFileSync(stableCookie, "utf8")).toBe("new:SSO_R_SESSION_ID");
   });
+
+  it("synchronizes SQLite WAL/SHM sidecar files during legacy cookie recovery and removes stale sidecars", () => {
+    const root = temporaryDirectory();
+    const stable = path.join(root, "HengzhunGradingWorkbench");
+    const legacy = path.join(root, "Electron");
+    createBrowserState(stable, new Date("2026-08-10T01:00:00Z"), "deviceId-only");
+    createBrowserState(legacy, new Date("2026-08-10T00:00:00Z"), "base-db");
+    const stableCookie = path.join(stable, "Partitions", "hengzhun-target", "Network", "Cookies");
+    const legacyCookie = path.join(legacy, "Partitions", "hengzhun-target", "Network", "Cookies");
+    writeFileSync(`${stableCookie}-journal`, "stale-journal", "utf8");
+    writeFileSync(`${legacyCookie}-wal`, "wal-data:SSO_R_SESSION_ID", "utf8");
+    writeFileSync(`${legacyCookie}-shm`, "shm-index", "utf8");
+
+    expect(recoverAffectedLegacyCookies(stable, legacy)).toBe(true);
+    expect(readFileSync(`${stableCookie}-wal`, "utf8")).toBe("wal-data:SSO_R_SESSION_ID");
+    expect(readFileSync(`${stableCookie}-shm`, "utf8")).toBe("shm-index");
+    expect(existsSync(`${stableCookie}-journal`)).toBe(false);
+  });
 });

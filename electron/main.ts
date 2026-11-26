@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -6,12 +6,15 @@ import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AnalyticsPdfExportRequest,
+  AnalyticsPdfExportResult,
   BrowserAction,
   BrowserSurfaceBounds,
   ModelConnectionTestResult,
   ModelSetupStatus,
   PipelineControl,
   PipelineDryRunOptions,
+  PipelineStartOptions,
   PipelineSubmissionRecordInput,
   PipelineTaskSelection,
   PipelineTemplateContext,
@@ -36,6 +39,7 @@ import { EmbeddedBrowserSession } from "./browserSession.js";
 import { PipelineTaskStore, type PersistedPipelineTaskSelection } from "./sessionPersistence.js";
 import { configureStableUserData } from "./userData.js";
 import { readUiInspectionOptions, startUiInspection } from "./uiInspection.js";
+import { createAnalyticsPdfExporter } from "./analyticsPdfExport.js";
 
 app.commandLine.appendSwitch("disable-gpu-sandbox");
 
@@ -156,7 +160,8 @@ async function flushAllBrowserStorage() {
 async function apiJson<T>(pathname: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("X-Hengzhun-Token", localApiToken);
-  const response = await fetch(`http://127.0.0.1:${apiPort}${pathname}`, { ...init, headers });
+  const signal = init?.signal ?? AbortSignal.timeout(30_000);
+  const response = await fetch(`http://127.0.0.1:${apiPort}${pathname}`, { ...init, headers, signal });
   const body = await response.json().catch(() => ({})) as { error?: string };
   if (!response.ok) throw new Error(body.error || `本地服务返回 ${response.status}`);
   return body as T;
@@ -181,6 +186,84 @@ function isTrustedHostSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMa
 
 function requireHostSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
   if (!isTrustedHostSender(event)) throw new Error("非可信工作台页面不允许执行该操作");
+}
+
+function isTargetMainFrameSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
+  if (!browserSession) return false;
+  const contents = browserSession.view.webContents;
+  if (contents.isDestroyed()) return false;
+  return event.sender === contents && event.senderFrame === contents.mainFrame;
+}
+
+function requireTargetMainFrameSender(
+  event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+  message = "非目标网页主框架不允许执行该操作"
+) {
+  const session = requireBrowserSession();
+  const contents = session.view.webContents;
+  if (contents.isDestroyed() || event.sender !== contents || event.senderFrame !== contents.mainFrame) {
+    throw new Error(message);
+  }
+  return session;
+}
+
+function detectBitmapMimeType(bytes: Buffer): string | null {
+  if (bytes.byteLength >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return "image/png";
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (bytes.byteLength >= 6) {
+    const gifHeader = bytes.subarray(0, 6).toString("ascii");
+    if (gifHeader === "GIF87a" || gifHeader === "GIF89a") return "image/gif";
+  }
+  if (bytes.byteLength >= 12
+    && bytes.subarray(0, 4).toString("ascii") === "RIFF"
+    && bytes.subarray(8, 12).toString("ascii") === "WEBP") {
+    return "image/webp";
+  }
+  if (bytes.byteLength >= 2 && bytes.subarray(0, 2).toString("ascii") === "BM") {
+    return "image/bmp";
+  }
+  return null;
+}
+
+function decodeGradeImageDataUrl(imageDataUrl: unknown): { bytes: Buffer; mimeType: string } {
+  if (typeof imageDataUrl !== "string" || !imageDataUrl) {
+    throw new Error("答卷图片数据无效");
+  }
+  const maxDataUrlLength = Math.ceil((MAX_GRADE_IMAGE_BYTES * 4) / 3) + 128;
+  if (imageDataUrl.length > maxDataUrlLength) {
+    throw new Error("答卷图片超过 25 MB 安全上限");
+  }
+  const match = imageDataUrl.match(/^data:(image\/(?:png|jpeg|webp|gif|bmp));base64,([A-Za-z0-9+/=\r\n]+)$/i);
+  if (!match) {
+    throw new Error("答卷图片格式无效，仅支持 PNG/JPEG/WebP/GIF/BMP Base64 Data URL");
+  }
+  const bytes = Buffer.from(match[2], "base64");
+  if (!bytes.byteLength) {
+    throw new Error("无法读取网页答卷图片：图片内容为空");
+  }
+  if (bytes.byteLength > MAX_GRADE_IMAGE_BYTES) {
+    throw new Error("答卷图片超过 25 MB 安全上限");
+  }
+  const detectedMime = detectBitmapMimeType(bytes);
+  if (!detectedMime) {
+    throw new Error("答卷图片文件头校验失败，不是受支持的位图图片");
+  }
+  return { bytes, mimeType: detectedMime };
+}
+
+function terminateServerProcess() {
+  if (serverProcess && !serverProcess.killed) {
+    try {
+      serverProcess.kill();
+    } catch {
+      // Child process may have already exited.
+    }
+  }
+  serverProcess = null;
 }
 
 async function loadPipelineTemplate(selection: PipelineTaskSelection): Promise<PipelineTemplateContext> {
@@ -212,12 +295,26 @@ async function restorePipelineTask() {
   if (activePipelineTask) return;
   if (pipelineTaskRestorePromise) return pipelineTaskRestorePromise;
   pipelineTaskRestorePromise = (async () => {
-    const saved = await pipelineTaskStore.load();
+    let saved: PersistedPipelineTaskSelection | undefined;
+    try {
+      saved = await pipelineTaskStore.load();
+    } catch (error) {
+      recordStartupLog("读取持久化批改任务失败，已自动清理损坏配置", error);
+      await pipelineTaskStore.clear().catch(() => undefined);
+      return;
+    }
     if (!saved) return;
     const selection: PersistedPipelineTaskSelection = saved.mode === "test"
       ? { mode: "test", targetUrl: `${localBaseUrl()}/zhixue-mock?embedded=1` }
       : saved;
-    const context = await loadPipelineTemplate(selection);
+    let context: PipelineTemplateContext;
+    try {
+      context = await loadPipelineTemplate(selection);
+    } catch (error) {
+      recordStartupLog("恢复持久化评分模板失败，已自动清理过期任务绑定", error);
+      await pipelineTaskStore.clear().catch(() => undefined);
+      return;
+    }
     const session = requireBrowserSession();
     await session.initialize();
     if (activePipelineTask) return;
@@ -293,24 +390,40 @@ async function startPackagedServer() {
   child.stderr?.on("data", (chunk: Buffer | string) => recordStartupLog(`本地 API 错误：${String(chunk).trimEnd()}`));
   child.once("error", (error) => recordStartupLog("本地 API 子进程错误", error));
   child.once("exit", (code, signal) => {
+    if (serverProcess === child) serverProcess = null;
     recordStartupLog(`本地 API 子进程退出：code=${code ?? "unknown"}, signal=${signal ?? "none"}`);
   });
   apiPort = await new Promise<number>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("本地 API 服务启动超时")), 12_000);
+    const onMessage = (message: unknown) => {
+      const payload = message as { type?: string; port?: number };
+      if (payload.type !== "hengzhun-api-listening" || !Number.isInteger(payload.port) || Number(payload.port) <= 0) return;
+      clearTimeout(timeout);
+      child.off("message", onMessage);
+      resolve(Number(payload.port));
+    };
+    const timeout = setTimeout(() => {
+      child.off("message", onMessage);
+      if (!child.killed) {
+        try {
+          child.kill();
+        } catch {
+          // Process may have exited already.
+        }
+      }
+      if (serverProcess === child) serverProcess = null;
+      reject(new Error("本地 API 服务启动超时"));
+    }, 12_000);
     child.once("error", (error) => {
       clearTimeout(timeout);
+      child.off("message", onMessage);
       reject(error);
     });
     child.once("exit", (code) => {
       clearTimeout(timeout);
+      child.off("message", onMessage);
       reject(new Error(`本地 API 服务提前退出：${code ?? "unknown"}`));
     });
-    child.on("message", (message) => {
-      const payload = message as { type?: string; port?: number };
-      if (payload.type !== "hengzhun-api-listening" || !Number.isInteger(payload.port) || Number(payload.port) <= 0) return;
-      clearTimeout(timeout);
-      resolve(Number(payload.port));
-    });
+    child.on("message", onMessage);
   });
 }
 
@@ -388,6 +501,7 @@ function createWindow() {
   });
 
   window.on("closed", () => {
+    browserSession?.dispose();
     hostWindow = null;
     browserSession = null;
   });
@@ -441,16 +555,28 @@ function createWindow() {
   });
 }
 
-ipcMain.handle("pipeline:sha256", async (event, payload: { bytes?: number[] }) => {
-  const session = requireBrowserSession();
-  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许计算答卷哈希");
-  if (!Array.isArray(payload.bytes) || payload.bytes.length === 0) throw new Error("没有收到可计算哈希的图片数据");
-  return createHash("sha256").update(Buffer.from(payload.bytes)).digest("hex");
+ipcMain.handle("pipeline:sha256", async (event, payload: { bytes?: Uint8Array | number[] }) => {
+  requireTargetMainFrameSender(event, "非目标网页主框架不允许计算答卷哈希");
+  const raw = payload?.bytes;
+  let buffer: Buffer;
+  if (raw instanceof Uint8Array) {
+    if (raw.byteLength < 1 || raw.byteLength > MAX_IMAGE_BYTES) {
+      throw new Error("待计算哈希的图片数据长度超出安全范围");
+    }
+    buffer = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  } else if (Array.isArray(raw)) {
+    if (raw.length < 1 || raw.length > MAX_IMAGE_BYTES) {
+      throw new Error("待计算哈希的图片数据长度超出安全范围");
+    }
+    buffer = Buffer.from(raw);
+  } else {
+    throw new Error("没有收到可计算哈希的图片数据");
+  }
+  return createHash("sha256").update(buffer).digest("hex");
 });
 
 ipcMain.handle("pipeline:read-target-image", async (event, payload: { url?: string; documentUrl?: string }) => {
-  const session = requireBrowserSession();
-  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许读取答卷图片");
+  const session = requireTargetMainFrameSender(event, "非目标网页主框架不允许读取答卷图片");
   if (typeof payload?.url !== "string" || typeof payload?.documentUrl !== "string") {
     throw new Error("答卷图片请求参数无效");
   }
@@ -568,8 +694,7 @@ ipcMain.handle("pipeline:template-context", (event) => {
 
 ipcMain.handle("pipeline:assert-task", (event) => {
   return (async () => {
-    const session = requireBrowserSession();
-    if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许启动批改任务");
+    requireTargetMainFrameSender(event, "非目标网页主框架不允许启动批改任务");
     await restorePipelineTask();
     if (!activePipelineTask?.context.ready) throw new Error("尚未选择批改任务，请先在工作台绑定评分标准");
     return {
@@ -590,22 +715,12 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
   fileName?: string;
   sourceContext?: Record<string, unknown>;
 }) => {
-  const session = requireBrowserSession();
-  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许提交答卷图像");
+  requireTargetMainFrameSender(event, "非目标网页主框架不允许提交答卷图像");
   await restorePipelineTask();
   const task = activePipelineTask;
   if (!task?.context.ready) throw new Error("请先从批改任务或流水线测试入口选择任务");
-  const imageController = new AbortController();
-  const imageTimeout = setTimeout(() => imageController.abort(), 30_000);
-  let imageResponse: Response;
-  try {
-    imageResponse = await fetch(payload.imageDataUrl, { signal: imageController.signal });
-  } finally {
-    clearTimeout(imageTimeout);
-  }
-  if (!imageResponse.ok) throw new Error("无法读取网页答卷图片");
-  const blob = await imageResponse.blob();
-  if (blob.size > MAX_GRADE_IMAGE_BYTES) throw new Error("答卷图片超过 25 MB 安全上限");
+  const { bytes, mimeType } = decodeGradeImageDataUrl(payload?.imageDataUrl);
+  const blob = new Blob([new Uint8Array(bytes)], { type: mimeType });
   const form = new FormData();
   form.append("templateId", task.context.templateId);
   form.append("pageKey", payload.pageKey);
@@ -626,8 +741,7 @@ ipcMain.handle("pipeline:grade-image", async (event, payload: {
 });
 
 ipcMain.handle("pipeline:record-submission", async (event, payload: PipelineSubmissionRecordInput) => {
-  const session = requireBrowserSession();
-  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许写入站点提交状态");
+  requireTargetMainFrameSender(event, "非目标网页主框架不允许写入站点提交状态");
   if (!payload?.resultId) return null;
   const response = await fetch(`http://127.0.0.1:${apiPort}/api/history-records/${encodeURIComponent(payload.resultId)}/site-submission`, {
     method: "POST",
@@ -641,8 +755,7 @@ ipcMain.handle("pipeline:record-submission", async (event, payload: PipelineSubm
 });
 
 ipcMain.handle("pipeline:discard-unsubmitted", async (event, payload: { resultId?: string }) => {
-  const session = requireBrowserSession();
-  if (event.sender !== session.view.webContents) throw new Error("非目标网页进程不允许清理未提交记录");
+  requireTargetMainFrameSender(event, "非目标网页主框架不允许清理未提交记录");
   const resultId = payload?.resultId?.trim();
   if (!resultId) return null;
   const response = await fetch(`http://127.0.0.1:${apiPort}/api/history-records`, {
@@ -657,18 +770,24 @@ ipcMain.handle("pipeline:discard-unsubmitted", async (event, payload: { resultId
 });
 
 ipcMain.on("pipeline:event", (event, payload: Record<string, unknown>) => {
-  if (!browserSession || event.sender !== browserSession.view.webContents) return;
+  if (!isTargetMainFrameSender(event)) return;
   recordPipelineEvent(payload);
 });
 
 ipcMain.on("plugin:status", (event, payload: PluginStatus) => {
-  if (!browserSession || event.sender !== browserSession.view.webContents) return;
-  requireBrowserSession().updatePlugin(payload);
+  if (!isTargetMainFrameSender(event)) return;
+  browserSession?.updatePlugin(payload);
+});
+
+ipcMain.on("plugin:request-start", (event) => {
+  if (!isTargetMainFrameSender(event)) return;
+  if (!hostWindow || hostWindow.isDestroyed()) return;
+  hostWindow.webContents.send("pipeline:request-start");
 });
 
 ipcMain.on("plugin:response", (event, payload: PluginResponse) => {
-  if (!browserSession || event.sender !== browserSession.view.webContents) return;
-  browserSession.resolvePluginResponse(payload);
+  if (!isTargetMainFrameSender(event)) return;
+  browserSession?.resolvePluginResponse(payload);
 });
 
 ipcMain.handle("browser:get-state", (event) => {
@@ -733,15 +852,27 @@ ipcMain.handle("window:set-material", (event, material: WindowMaterial) => {
     hostWindow.setBackgroundMaterial("none");
   }
 });
-ipcMain.handle("pipeline:control", async (event, control: PipelineControl) => {
+ipcMain.handle("pipeline:control", async (event, control: PipelineControl, options?: PipelineStartOptions) => {
   requireHostSender(event);
-  await restorePipelineTask();
-  if (control === "start" && !activePipelineTask) {
-    const reason = "尚未选择批改任务，请先在工作台绑定评分标准";
-    recordPipelineEvent({ type: "pipeline_start_rejected", phase: "failed", reason });
-    throw new Error(reason);
+  if (control === "start") {
+    await restorePipelineTask();
+    if (!activePipelineTask) {
+      const reason = "尚未选择批改任务，请先在工作台绑定评分标准";
+      recordPipelineEvent({ type: "pipeline_start_rejected", phase: "failed", reason });
+      throw new Error(reason);
+    }
   }
-  return requireBrowserSession().controlPipeline(control);
+  const session = requireBrowserSession();
+  const sanitizedOptions: PipelineStartOptions | undefined =
+    typeof options?.pauseAfterCount === "number" && Number.isFinite(options.pauseAfterCount) && Math.floor(options.pauseAfterCount) >= 1
+      ? { pauseAfterCount: Math.floor(options.pauseAfterCount) }
+      : undefined;
+  if (sanitizedOptions !== undefined) {
+    if (session.view.webContents.isDestroyed()) return { ok: false, message: "目标网页已关闭" };
+    session.view.webContents.send("plugin:command", { control, options: sanitizedOptions });
+    return { ok: true };
+  }
+  return session.controlPipeline(control);
 });
 
 ipcMain.handle("notification:show", (event, options: { title: string; body: string; silent?: boolean }) => {
@@ -769,6 +900,46 @@ ipcMain.handle("notification:show", (event, options: { title: string; body: stri
     recordStartupLog("显示系统通知失败", err);
     return { ok: false, message };
   }
+});
+
+const analyticsPdfExporter = createAnalyticsPdfExporter({
+  getHostWindow: () => hostWindow,
+  showSaveDialog: (options) => {
+    if (!hostWindow || hostWindow.isDestroyed()) {
+      throw new Error("工作台主窗口尚未就绪，无法打开 PDF 保存对话框");
+    }
+    return dialog.showSaveDialog(hostWindow, options);
+  },
+  getDocumentsPath: () => {
+    try {
+      return app.getPath("documents");
+    } catch {
+      return app.getPath("userData");
+    }
+  },
+  createPrintWindow: (options) => new BrowserWindow(options),
+  showItemInFolder: (fullPath) => shell.showItemInFolder(fullPath),
+  getBaseUrl: () => localBaseUrl(),
+  isTrustedHostUrl,
+  preloadPath: path.join(currentDirectory, "preload.cjs"),
+  localApiToken,
+  uiInspection
+});
+
+ipcMain.handle("analytics:export-pdf", async (event, request: AnalyticsPdfExportRequest): Promise<AnalyticsPdfExportResult> => {
+  requireHostSender(event);
+  try {
+    return await analyticsPdfExporter.exportAnalyticsPdf(request);
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err || "导出学情 A4 PDF 失败");
+    recordStartupLog("导出学情 A4 PDF 失败", err);
+    return { ok: false, message };
+  }
+});
+
+ipcMain.handle("analytics:reveal-exported-pdf", (event, filePath: string) => {
+  requireHostSender(event);
+  return analyticsPdfExporter.revealExportedPdf(filePath);
 });
 
 ipcMain.on("browser:set-surface", (event, bounds: BrowserSurfaceBounds) => {
@@ -826,7 +997,12 @@ app.on("before-quit", (event) => {
   });
 });
 
+app.on("will-quit", () => {
+  browserSession?.dispose();
+  terminateServerProcess();
+});
+
 app.on("window-all-closed", () => {
-  if (serverProcess && !serverProcess.killed) serverProcess.kill();
+  terminateServerProcess();
   if (process.platform !== "darwin") app.quit();
 });

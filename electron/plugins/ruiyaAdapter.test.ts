@@ -17,6 +17,7 @@ type FakeElement = {
   placeholder: string;
   title: string;
   disabled: boolean;
+  isConnected: boolean;
   textContent: string;
   currentSrc?: string;
   parentElement: FakeElement | null;
@@ -64,6 +65,7 @@ function installPage() {
     placeholder: "",
     title: "",
     disabled: false,
+    isConnected: true,
     textContent: "",
     parentElement: null,
     ownerDocument: fakeDocument,
@@ -100,7 +102,7 @@ function installPage() {
   });
   Object.assign(fakeDocument.defaultView as unknown as Record<string, unknown>, {
     HTMLInputElement: { prototype: inputPrototype },
-    Event: class { constructor(_type: string, _init?: unknown) {} }
+    Event: class { constructor(readonly type: string, readonly init?: unknown) {} }
   });
   const imageElement = image as FakeElement;
   const selectorMap: Record<string, FakeElement | null> = {
@@ -379,5 +381,55 @@ describe("睿芽云页面适配器", () => {
     const inspection = await createRuiyaAdapter().inspectSetup();
 
     expect(inspection.batchComplete).toBe(true);
+  });
+
+  it("matches readback for a single total score input that has no subquestion label", async () => {
+    const page = installPage();
+    page.scoreField.textContent = "总分 <= 10";
+    const feedback = page.element({ textContent: "" });
+    page.selectorMap["#alertSpan"] = feedback;
+    const target = createRuiyaAdapter();
+    const payload: ScoreWritePayload = { score: 8, maxScore: 10, segments: [] };
+
+    await target.writeScore(payload);
+    page.submit.click.mockImplementation(() => { feedback.textContent = "保存成功"; });
+    await target.submitScore(payload);
+    await expect(target.verifySubmission(payload)).resolves.toBeUndefined();
+  });
+
+  it("rejects 0-score write when Ruiya clears the input back to empty string", async () => {
+    const page = installPage();
+    const target = createRuiyaAdapter();
+    page.scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") page.scoreInput.value = "";
+      return true;
+    });
+
+    await expect(target.writeScore({ score: 0, maxScore: 2, segments: [] })).rejects.toThrow("写入校验失败");
+  });
+
+  it("rejects writeScore when input detaches during the post-write wait", async () => {
+    const page = installPage();
+    const target = createRuiyaAdapter();
+    page.scoreInput.dispatchEvent.mockImplementation((evt: { type?: string }) => {
+      if (evt?.type === "blur") page.scoreInput.isConnected = false;
+      return true;
+    });
+
+    await expect(target.writeScore({ score: 1, maxScore: 2, segments: [] })).rejects.toThrow("已卸载");
+  });
+
+  it("resets submission state in finally after verifySubmission fails", async () => {
+    const page = installPage();
+    const feedback = page.element({ textContent: "" });
+    page.selectorMap["#alertSpan"] = feedback;
+    const target = createRuiyaAdapter();
+    const payload: ScoreWritePayload = { score: 1, maxScore: 2, segments: [] };
+
+    await target.writeScore(payload);
+    page.submit.click.mockImplementation(() => { feedback.textContent = "保存成功，得分：2分"; });
+    await target.submitScore(payload);
+    await expect(target.verifySubmission(payload)).rejects.toThrow("页面反馈分数与待写分数不一致");
+    await expect(target.verifySubmission(payload)).rejects.toThrow("待校验分数与已写入分数不一致");
   });
 });
