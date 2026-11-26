@@ -13,6 +13,7 @@ import type {
   PluginUiPreferences,
   PluginDiagnosticRequest,
   PipelineTaskSelection,
+  ReportHtmlPreviewRequest,
   WindowMaterial
 } from "../shared/electron.js";
 
@@ -96,7 +97,9 @@ contextBridge.exposeInMainWorld("electronHost", {
   exportAnalyticsPdf: (request: AnalyticsPdfExportRequest) =>
     ipcRenderer.invoke("analytics:export-pdf", request),
   revealExportedPdf: (filePath: string) =>
-    ipcRenderer.invoke("analytics:reveal-exported-pdf", filePath)
+    ipcRenderer.invoke("analytics:reveal-exported-pdf", filePath),
+  openReportHtmlPreview: (request: ReportHtmlPreviewRequest) =>
+    ipcRenderer.invoke("report:open-html-preview", request)
 });
 
 window.addEventListener("DOMContentLoaded", () => document.body.classList.add("electron-host"));

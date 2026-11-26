@@ -89,7 +89,7 @@ export async function createUiInspectionServer(options: UiInspectionOptions, exe
   return server;
 }
 
-export async function startUiInspection(options: UiInspectionOptions, window: BrowserWindow, getView: () => WebContentsView, close: () => void) {
+export async function startUiInspection(options: UiInspectionOptions, window: BrowserWindow, getView: () => WebContentsView | null, close: () => void) {
   const screenshots = path.join(options.directory, "screenshots");
   await mkdir(screenshots, { recursive: true });
   let deviceScaleFactor = 1;
@@ -101,10 +101,20 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
     }
   }
 
+  function getOptionalLiveView(): WebContentsView | null {
+    try {
+      const view = getView();
+      if (!view || view.webContents.isDestroyed()) return null;
+      return view;
+    } catch {
+      return null;
+    }
+  }
+
   function getLiveView(): WebContentsView {
-    const view = getView();
-    if (!view || view.webContents.isDestroyed()) {
-      throw new Error("后台界面检查目标网页已关闭");
+    const view = getOptionalLiveView();
+    if (!view) {
+      throw new Error("后台界面检查目标网页已关闭或当前处于商业独立合规模式");
     }
     return view;
   }
@@ -133,7 +143,8 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
   async function syncTargetViewport() {
     assertHostAlive();
     deviceScaleFactor = await window.webContents.executeJavaScript("window.devicePixelRatio") as number;
-    const view = getLiveView();
+    const view = getOptionalLiveView();
+    if (!view) return;
     const bounds = view.getBounds();
     if (!view.webContents.isOffscreen() || bounds.width < 2 || bounds.height < 2) return;
     const client = view.webContents.debugger;
@@ -158,7 +169,7 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
   }
   const status = async () => {
     assertHostAlive();
-    const view = getLiveView();
+    const view = getOptionalLiveView();
     return {
       pid: process.pid,
       visible: window.isVisible(),
@@ -167,7 +178,9 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
       contentSize: window.getContentSize(),
       dpi: { scaleFactor: deviceScaleFactor, effectiveDpi: Math.round(deviceScaleFactor * 96) },
       renderer: await window.webContents.executeJavaScript(`({ready:!!document.getElementById('root')?.children.length,path:location.pathname,viewport:[innerWidth,innerHeight],devicePixelRatio,hasElectronHost:!!window.electronHost})`),
-      target: { url: view.webContents.getURL(), bounds: view.getBounds(), attached: window.contentView.children.includes(view) }
+      target: view
+        ? { url: view.webContents.getURL(), bounds: view.getBounds(), attached: window.contentView.children.includes(view) }
+        : { url: "", bounds: { x: 0, y: 0, width: 0, height: 0 }, attached: false }
     };
   };
   const server = await createUiInspectionServer(options, async (command) => {
@@ -202,19 +215,22 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
         assertHostAlive();
         const hostPath = path.join(screenshots, `${command.name}.host.png`);
         const targetPath = path.join(screenshots, `${command.name}.target.png`);
-        const view = getLiveView();
-        const attached = window.contentView.children.includes(view);
+        const view = command.target === "target" ? getLiveView() : getOptionalLiveView();
+        const attached = Boolean(view && window.contentView.children.includes(view));
         if (command.target !== "target") {
           await writeFile(hostPath, await capture(window.webContents));
         }
-        if (command.target === "target" || (command.target === "composite" && attached)) {
+        if (view && (command.target === "target" || (command.target === "composite" && attached))) {
           const { width, height } = view.getBounds();
           await writeFile(targetPath, await capture(view.webContents, { width, height }));
         }
         return {
           hostPath: command.target === "target" ? undefined : hostPath,
-          targetPath: command.target === "target" || (command.target === "composite" && attached) ? targetPath : undefined,
-          bounds: view.getBounds(), contentSize: window.getContentSize(), visible: window.isVisible(), focused: window.isFocused()
+          targetPath: view && (command.target === "target" || (command.target === "composite" && attached)) ? targetPath : undefined,
+          bounds: view ? view.getBounds() : { x: 0, y: 0, width: 0, height: 0 },
+          contentSize: window.getContentSize(),
+          visible: window.isVisible(),
+          focused: window.isFocused()
         };
       }
       case "close":

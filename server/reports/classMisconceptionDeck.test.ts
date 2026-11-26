@@ -410,12 +410,16 @@ describe("classMisconceptionDeck", () => {
     expect(html).not.toContain("<img src=x onerror=alert(1)>");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
 
-    // 4. 强断言：零机器黑话
+    // 4. 强断言：零机器黑话与工程缩写，且原卷标注框使用紧贴像素盒防错位
     expect(html).not.toContain("sub_1");
     expect(html).not.toContain("sub_2");
     expect(html).not.toContain("pt_1_1");
     expect(html).not.toContain("bbox");
     expect(html).not.toContain("confidence");
     expect(html).not.toContain("not_satisfied");
+    expect(html).not.toContain("零学生 PII");
+    expect(html).toContain("已隐藏姓名考号");
+    expect(html).toContain("evidence-tight-box");
+    expect(html).not.toContain("object-fit: contain");
   });
 });

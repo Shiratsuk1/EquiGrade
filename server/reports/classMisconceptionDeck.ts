@@ -569,8 +569,10 @@ function renderDeckEvidenceCard(card: DeckEvidenceCard, cardIdx: number): string
   const visual = card.imageSrc
     ? `
       <div class="evidence-img-frame">
-        <img src="${escapeHtml(card.imageSrc)}" alt="${escapeHtml(card.anonymousCode)} 匿名原卷切片" />
-        ${renderEvidenceOverlaySvg(annotations)}
+        <div class="evidence-tight-box">
+          <img src="${escapeHtml(card.imageSrc)}" alt="${escapeHtml(card.anonymousCode)} 匿名原卷切片" />
+          ${renderEvidenceOverlaySvg(annotations)}
+        </div>
       </div>
     `
     : `
@@ -632,7 +634,7 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
           <div class="eyebrow-row">
             <span class="brand-pill">${escapeHtml(model.institutionName)}</span>
             ${model.className ? `<span class="class-pill">${escapeHtml(model.className)}</span>` : ""}
-            <span class="privacy-pill">课堂隐私脱敏 · 零学生 PII</span>
+            <span class="privacy-pill">课堂匿名讲评 · 已隐藏姓名考号</span>
           </div>
           <h1 class="cover-title">${escapeHtml(model.deckTitle)}</h1>
           <p class="cover-summary">${model.sampleCount > 0 ? renderOfflineMathHtml(model.primaryBottleneckSummary) : "当前批次暂无已批改答卷，请先完成批改后重新导出讲评投屏包。"}</p>
@@ -801,6 +803,7 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
       --ok-bg: rgba(34, 197, 94, 0.14);
       --warn: #fbbf24;
     }
+    html.theme-light,
     body.theme-light {
       --bg: #f1f5f9;
       --surface: #ffffff;
@@ -1013,12 +1016,20 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
       display: flex;
       align-items: center;
       justify-content: center;
+      padding: 6px;
     }
-    .evidence-img-frame img {
+    .evidence-tight-box {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+      line-height: 0;
+    }
+    .evidence-tight-box img {
       display: block;
-      width: 100%;
+      max-width: 100%;
+      width: auto;
+      height: auto;
       max-height: 430px;
-      object-fit: contain;
     }
     .evidence-overlay-svg {
       position: absolute;
@@ -1026,6 +1037,23 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
       width: 100%;
       height: 100%;
       pointer-events: none;
+    }
+    .evidence-badge-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      line-height: 1.2;
+    }
+    .evidence-box-badge {
+      position: absolute;
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
     }
     .evidence-img-placeholder {
       min-height: 200px;
@@ -1184,7 +1212,9 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
       });
       if (themeBtn) {
         themeBtn.addEventListener("click", function () {
-          document.body.classList.toggle("theme-light");
+          var isLight = !document.body.classList.contains("theme-light");
+          document.body.classList.toggle("theme-light", isLight);
+          document.documentElement.classList.toggle("theme-light", isLight);
         });
       }
       if (fsBtn) {

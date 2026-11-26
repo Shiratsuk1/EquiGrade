@@ -26,6 +26,7 @@ import {
   renderEvidenceOverlaySvg,
   renderOfflineMathHtml,
   sanitizeReportProse,
+  sanitizeStudentDisplayLabel,
   type EvidenceBoxAnnotation,
   type ReportImageResolver
 } from "./reportCommon.js";
@@ -166,17 +167,7 @@ function resolvePerformanceBand(
 }
 
 function buildStudentDisplayName(record: AnalyticsTemplateRecordSnapshot, index0: number): string {
-  const raw = (record.result.studentId ?? "").trim();
-  if (!raw || /^样本\s*#?\d+$/i.test(raw)) {
-    return `考生 #${String(index0 + 1).padStart(3, "0")}`;
-  }
-  // 去掉类似 "手动上传 xxx.jpg" 的冗余前缀
-  const cleaned = raw
-    .replace(/^手动上传\s+/, "")
-    .replace(/^网页答卷\s+/, "")
-    .replace(/\.(?:png|jpe?g|webp|bmp)$/i, "")
-    .trim();
-  return cleaned || `考生 #${String(index0 + 1).padStart(3, "0")}`;
+  return sanitizeStudentDisplayLabel(record.result.studentId, index0);
 }
 
 function buildSubquestionDiagnosis(params: {
@@ -235,7 +226,9 @@ function buildSubquestionDiagnosis(params: {
                 ? "卷面未体现该关键得分步骤，建议对照标准解析补齐对应列式。"
                 : ptStatus === "unreadable"
                   ? "该处字迹或涂改影响辨认，建议书写更清晰规范。"
-                  : "该步骤列式、符号或数值推导与题意要求存在偏差。")
+                  : ptStatus === "insufficient_evidence"
+                    ? "该步骤卷面关键推导待任课教师结合原卷笔迹进一步核定。"
+                    : "该步骤列式、符号或数值推导与题意要求存在偏差。")
           }
         : {})
     };
@@ -657,10 +650,10 @@ export function renderStudentDiagnosisHtml(model: StudentDiagnosisReportModel): 
       border-bottom: 1px solid #334155;
       box-shadow: 0 2px 10px rgba(15, 23, 42, 0.18);
     }
-    .toolbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .toolbar-left strong { font-size: 14px; }
-    .toolbar-left span { font-size: 12px; color: #cbd5e1; }
-    .toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .toolbar-left { display: flex; align-items: center; gap: 10px; flex: 1 1 320px; min-width: 0; flex-wrap: wrap; }
+    .toolbar-left strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+    .toolbar-left span { font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+    .toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; }
     .toolbar-select {
       padding: 6px 10px;
       border-radius: 6px;
@@ -710,16 +703,20 @@ export function renderStudentDiagnosisHtml(model: StudentDiagnosisReportModel): 
       border-bottom: 2px solid #0f172a;
       margin-bottom: 14px;
     }
+    .masthead-brand { flex: 1 1 0; min-width: 0; }
     .institution-badge {
       display: inline-block;
-      padding: 2px 10px;
-      border-radius: 999px;
+      max-width: 100%;
+      padding: 3px 10px;
+      border-radius: 6px;
       background: #eff6ff;
       color: #1d4ed8;
       border: 1px solid #bfdbfe;
       font-size: 12px;
       font-weight: 700;
+      line-height: 1.4;
       margin-bottom: 6px;
+      word-break: break-word;
     }
     .masthead-brand h1 {
       margin: 0 0 6px;
@@ -792,25 +789,27 @@ export function renderStudentDiagnosisHtml(model: StudentDiagnosisReportModel): 
       border: 1px solid #cbd5e1;
       border-radius: 8px;
       background: #f8fafc;
-      padding: 10px;
+      padding: 12px;
+      text-align: center;
       break-inside: avoid;
     }
     .sheet-image-wrapper {
       position: relative;
-      display: block;
-      width: 100%;
+      display: inline-block;
+      max-width: 100%;
       line-height: 0;
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 6px;
       overflow: hidden;
+      vertical-align: top;
     }
     .sheet-answer-img {
       display: block;
-      width: 100%;
+      max-width: 100%;
+      width: auto;
       height: auto;
-      max-height: 460px;
-      object-fit: contain;
+      max-height: 480px;
       background: #ffffff;
     }
     .evidence-overlay-svg {
@@ -820,11 +819,30 @@ export function renderStudentDiagnosisHtml(model: StudentDiagnosisReportModel): 
       height: 100%;
       pointer-events: none;
     }
+    .evidence-badge-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      line-height: 1.2;
+    }
+    .evidence-box-badge {
+      position: absolute;
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+    }
     .evidence-legend {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
       align-items: center;
+      justify-content: flex-start;
+      text-align: left;
       margin-top: 8px;
       font-size: 11.5px;
       color: #475569;

@@ -43,6 +43,11 @@ import {
 import { pushRoute } from "./navigation";
 import { RecordDetailCache } from "./recordDetailCache";
 
+function formatStandaloneRecordTitle(rawTitle: string): string {
+  const cleaned = cleanRecordDisplayTitle(rawTitle);
+  return cleaned.replace(/^(?:智学网|睿芽云|第三方网阅)答卷/, "答卷任务");
+}
+
 function formatShortTime(value: unknown): string {
   if (typeof value !== "string") return "--:--:--";
   const date = new Date(value);
@@ -137,11 +142,11 @@ export function ProductModeSettingsCard({
 
       <div className="desktop-setting-block vertical">
         <div className="desktop-setting-copy">
-          <strong>模式切换（支持环境变量 <code>HENGZHUN_COMMERCIAL_MODE=1</code> 强制锁定）</strong>
+          <strong>运行模式切换</strong>
           <span>
             {productMode.lockedByEnv
-              ? `当前进程已通过环境变量 ${productMode.envVarName} 强制锁定为「${productMode.displayName}」，界面切换已禁用以防合规降级。`
-              : "对外商业交付时请开启独立合规模式：彻底禁用智学网/睿芽云等第三方页面 DOM 注入、写分回填与自动提交，仅保留本地批改、风险分流与教师终审放行。"}
+              ? `当前工作台已由部署配置锁定为「${productMode.displayName}」，界面切换已停用以确保合规边界稳定。`
+              : "对外商业交付时请启用独立合规模式：物理隔离第三方网阅网页读取、写分回填与自动提交，仅保留本地批改、风险分流与教师终审放行。"}
           </span>
         </div>
         <div className="desktop-segment-control" role="group" aria-label="产品运行模式">
@@ -168,12 +173,12 @@ export function ProductModeSettingsCard({
 
       <div className="desktop-policy-list">
         <div>
-          <span>第三方网阅 DOM 注入</span>
-          <strong>{productMode.compliance.disableThirdPartyDomInjection ? "已物理禁用（IPC + 运行时双拦截）" : "内部调试启用"}</strong>
+          <span>第三方网阅页面隔离</span>
+          <strong>{productMode.compliance.disableThirdPartyDomInjection ? "已物理隔离（不读取、不写入第三方阅卷网页）" : "内部调试启用"}</strong>
         </div>
         <div>
           <span>自动填分与自动提交</span>
-          <strong>{productMode.compliance.disableAutoScoreSubmission ? "已禁止（返回 E_COMMERCIAL_COMPLIANCE_BLOCKED）" : "内部可控启用"}</strong>
+          <strong>{productMode.compliance.disableAutoScoreSubmission ? "已全面禁用（成绩仅本地归档，须教师终审确认）" : "内部可控启用"}</strong>
         </div>
         <div>
           <span>成绩裁定边界</span>
@@ -370,29 +375,10 @@ export function StandaloneCommercialWorkbench({
 
   return (
     <div className="desktop-job-page commercial-workbench" data-product-mode={productMode.mode}>
-      <section className="commercial-compliance-banner" role="status" aria-label="商业独立合规工作台状态">
-        <div className="commercial-compliance-banner-main">
-          <span className="commercial-compliance-badge">
-            <ShieldCheck size={14} />
-            {productMode.complianceBannerText}
-          </span>
-          <h2>衡准对外商业独立合规工作台</h2>
-          <p>{productMode.complianceSubtitle}</p>
-        </div>
-        <div className="commercial-compliance-quicklinks">
-          <a className="desktop-secondary-action" href="/templates/new?electron=1">
-            <Plus size={14} />新建评分标准
-          </a>
-          <a className="desktop-secondary-action" href="/analytics?electron=1">
-            <BarChart3 size={14} />学情诊断与讲评
-          </a>
-        </div>
-      </section>
-
-      <section className="commercial-local-upload-card" aria-label="本地答卷上传与预判分">
+      <section className="commercial-local-upload-card commercial-toolbar" aria-label="本地答卷上传与预判分">
         <div className="commercial-upload-controls">
           <label className="commercial-template-select">
-            <span>当前评分标准</span>
+            <span>评分标准</span>
             <select
               aria-label="选择本地批改评分标准"
               value={selectedTemplateId}
@@ -432,6 +418,12 @@ export function StandaloneCommercialWorkbench({
                 ? `预判分中 (${gradingProgress.current}/${gradingProgress.total})`
                 : "开始本地 AI 证据级预判分"}
             </button>
+            <a className="desktop-secondary-action commercial-quicklink" href="/templates/new?electron=1">
+              <Plus size={14} />新建标准
+            </a>
+            <a className="desktop-secondary-action commercial-quicklink" href="/analytics?electron=1">
+              <BarChart3 size={14} />学情讲评
+            </a>
           </div>
           <input
             ref={fileInputRef}
@@ -520,7 +512,7 @@ export function StandaloneCommercialWorkbench({
                         onClick={() => void selectRecord(record.id)}
                       >
                         <div className="optical-stream-top">
-                          <strong>{cleanRecordDisplayTitle(clueLabel.title)}</strong>
+                          <strong>{formatStandaloneRecordTitle(clueLabel.title)}</strong>
                           <b className="optical-stream-score">
                             <span className="teacher-score-value">{record.result.score}</span>
                             <span className="teacher-score-max">/{record.result.maxScore}</span>

@@ -362,6 +362,13 @@ export interface AnalyticsPdfExportResult {
   message?: string;
 }
 
+export interface ReportHtmlPreviewRequest {
+  html: string;
+  title?: string;
+  suggestedFileName?: string;
+  fullscreenPreferred?: boolean;
+}
+
 export interface ElectronHostBridge {
   isElectron: true;
   version: string;
@@ -393,6 +400,7 @@ export interface ElectronHostBridge {
   showNotification?(options: { title: string; body: string; silent?: boolean }): Promise<BrowserActionResult>;
   exportAnalyticsPdf?(request: AnalyticsPdfExportRequest): Promise<AnalyticsPdfExportResult>;
   revealExportedPdf?(filePath: string): Promise<BrowserActionResult>;
+  openReportHtmlPreview?(request: ReportHtmlPreviewRequest): Promise<BrowserActionResult>;
 }
 
 export const EMPTY_PLUGIN_STATUS: PluginStatus = {

@@ -140,7 +140,12 @@ async function worker() {
     }
     if (!c) throw new Error('隐藏 Electron 启动超时，请检查 electron.log 和 api.log');
     // Use the actual frontend and IPC bridge, with isolated preferences and a local target.
-    await request(c, { action: 'evaluate', target: 'host', expression: `window.electronHost.navigateBrowser(${JSON.stringify(`http://127.0.0.1:${webPort}/zhixue-mock`)})` });
+    // In standalone commercial compliance mode, embedded browser navigation is intentionally blocked.
+    await request(c, {
+      action: 'evaluate',
+      target: 'host',
+      expression: `(async () => { const mode = await window.electronHost.getProductMode?.().catch(() => null); if (mode?.mode === 'standalone_commercial') return { skipped: true }; return window.electronHost.navigateBrowser(${JSON.stringify(`http://127.0.0.1:${webPort}/zhixue-mock`)}); })()`
+    });
     await request(c, { action: 'navigate', path: '/' });
     await waitForRenderer(c, '/');
     await writeFile(path.join(directory, 'ready.json'), JSON.stringify({ directory, workerPid: process.pid, electronPid: electron.pid, apiPid: api.pid, webPort, apiPort, artifactsCopied: args.includes('--with-artifacts'), snapshot: !args.includes('--empty') }, null, 2));

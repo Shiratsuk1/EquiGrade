@@ -9,7 +9,8 @@ import { readCachedL2Briefing } from "../learningAnalytics.js";
 import { generateClassMisconceptionDeck } from "./classMisconceptionDeck.js";
 import {
   buildDownloadContentDisposition,
-  collectRecordEvidenceAnnotations
+  collectRecordEvidenceAnnotations,
+  sanitizeStudentDisplayLabel
 } from "./reportCommon.js";
 import { generateStudentDiagnosisReport } from "./studentDiagnosisReport.js";
 
@@ -59,14 +60,9 @@ export function registerReportRoutes(app: express.Express): void {
     const items = effectiveRecords.map((rec, idx) => {
       const rubric = rec.rubricSnapshot ?? snapshot.template.rubric;
       const annotations = collectRecordEvidenceAnnotations(rec, rubric.subquestions);
-      const rawStudent = (rec.result.studentId ?? "").trim()
-        .replace(/^手动上传\s+/, "")
-        .replace(/^网页答卷\s+/, "")
-        .replace(/\.(?:png|jpe?g|webp|bmp)$/i, "")
-        .trim();
       return {
         recordId: rec.id,
-        studentLabel: rawStudent || `考生 #${String(idx + 1).padStart(3, "0")}`,
+        studentLabel: sanitizeStudentDisplayLabel(rec.result.studentId, idx),
         score: resolveEffectiveTotalScore(rec),
         maxScore: rec.result.maxScore || rubric.totalScore,
         status: rec.result.status,

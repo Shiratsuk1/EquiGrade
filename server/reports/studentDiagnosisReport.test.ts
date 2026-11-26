@@ -486,4 +486,63 @@ describe("studentDiagnosisReport", () => {
     expect(html).not.toContain("javascript:alert(9)");
     expect(html).toContain("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;");
   });
+
+  it("strips third-party site fingerprints, internal audit fallback logs, and shrink-wraps evidence overlays to prevent letterbox offset", async () => {
+    const rawRec = makeRecord({
+      id: "rec-audit-clean",
+      studentId: "zhixue:33c2acbc",
+      score: 3,
+      withBoxes: true,
+      subquestions: [
+        {
+          id: "sub_2",
+          title: "(2) 求支持力",
+          score: 0,
+          maxScore: 7,
+          finalAnswerStatus: "uncertain",
+          studentFinalAnswer: "F_N = 3mg",
+          finalAnswerReason: "未配置独立局部视觉复核模型，保留第一次评分并标记人工复核",
+          decisions: [
+            {
+              subquestionId: "sub_2",
+              pointId: "pt_2_1",
+              status: "insufficient_evidence",
+              awardedScore: 0,
+              maxScore: 2,
+              evidenceQuote: "",
+              confidence: 0.4,
+              requiresReview: true,
+              reason: "未配置独立小分审验模型，已保留当前分数并标记人工复核。",
+              evidenceLineIds: ["line-2"]
+            }
+          ],
+          deductions: []
+        }
+      ]
+    });
+    rawRec.result.teacherCommentary = {
+      overallComment: "本次作答当前确定得分为 3/10 分。待复核项目当前不计分，复核状态不形成分数区间。",
+      strengths: [],
+      lostPoints: [],
+      auditConcerns: [],
+      reviewItems: [],
+      basedOnDecisionIds: [],
+      status: "fallback",
+      version: "1"
+    };
+
+    const { model, html } = await generateStudentDiagnosisReport(makeTemplate([rawRec]), {
+      imageResolver: stubImageResolver
+    });
+
+    expect(model.sheets[0]!.studentDisplayName).toBe("考生 #001");
+    expect(html).not.toContain("zhixue:33c2acbc");
+    expect(html).not.toContain("未配置独立局部视觉复核模型");
+    expect(html).not.toContain("未配置独立小分审验模型");
+    expect(html).not.toContain("复核状态不形成分数区间");
+    // Shrink-wrap image wrapper ensures SVG overlay aligns 1:1 with rendered image pixels (no object-fit letterbox offset)
+    expect(html).toContain("display: inline-block;");
+    expect(html).not.toContain("object-fit: contain;");
+    expect(html).toContain("evidence-badge-layer");
+  });
 });

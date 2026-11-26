@@ -156,11 +156,44 @@ export function sanitizeReportProse(raw: string | undefined | null): string {
   return text
     .replace(/首轮识别为[“"][\s\S]*?[”"]；?\s*/g, "")
     .replace(/局部视觉复核确认(?:最终答案)?为[“"][\s\S]*?[”"][。.]?\s*/g, "")
+    .replace(/未配置独立(?:局部视觉|小分|终审)?(?:复核|审验)?模型[，,；;：:]?\s*(?:已?保留(?:第一次评分|当前分数)并标记人工复核)?[。.]?\s*/g, "")
+    .replace(/已?保留(?:第一次评分|当前分数)并标记人工复核[。.]?\s*/g, "")
+    .replace(/本次作答当前确定得分为[^。.]*[。.]?\s*/g, "")
+    .replace(/待复核项目当前不计分[，,；;]?\s*(?:复核状态不形成分数区间)?[。.]?\s*/g, "")
+    .replace(/复核状态不形成分数区间[。.]?\s*/g, "")
     .replace(/缺失审验锚点[：:]?\s*/g, "")
     .replace(/\(\s*\)|（\s*）/g, "")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\s+([，。；：、！？])/g, "$1")
     .trim();
+}
+
+/**
+ * 清洗面向教师/家长的学生展示称谓，屏蔽 zhixue:xxxx / ruiya:xxxx 等第三方站点指纹前缀与纯哈希。
+ */
+export function sanitizeStudentDisplayLabel(
+  rawStudentId: string | undefined | null,
+  index0: number
+): string {
+  const fallback = `考生 #${String(index0 + 1).padStart(3, "0")}`;
+  const raw = (rawStudentId ?? "").trim();
+  if (!raw || /^样本\s*#?\d+$/i.test(raw)) {
+    return fallback;
+  }
+  const cleaned = raw
+    .replace(/^手动上传\s+/, "")
+    .replace(/^网页答卷\s+/, "")
+    .replace(/\.(?:png|jpe?g|webp|bmp)$/i, "")
+    .trim();
+  if (!cleaned) return fallback;
+  // 屏蔽内部第三方网阅站点指纹（如 zhixue:33c2acbc、ruiya:abcd1234、mock:xxxx）及纯长十六进制哈希
+  if (/^(?:zhixue|ruiya|mock|web|page|task)[:：_-]/i.test(cleaned)) {
+    return fallback;
+  }
+  if (/^[a-f0-9]{8,}$/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned;
 }
 
 /**
@@ -637,7 +670,7 @@ export function formatReportDate(isoOrDate?: string): string {
 }
 
 /**
- * 渲染叠加在原卷图片之上的 SVG 矢量红框/绿框层（0..1000 归一化坐标系）。
+ * 渲染叠加在紧贴原卷图片像素盒之上的 SVG 矢量红框/绿框层 + 防畸变 HTML 编号角标（0..1000 归一化坐标系）。
  */
 export function renderEvidenceOverlaySvg(annotations: readonly EvidenceBoxAnnotation[]): string {
   if (!annotations.length) return "";
@@ -652,19 +685,23 @@ export function renderEvidenceOverlaySvg(annotations: readonly EvidenceBoxAnnota
         : ann.tone === "review"
           ? "rgba(217, 119, 6, 0.12)"
           : "rgba(22, 163, 74, 0.08)";
-      const badgeW = Math.min(240, Math.max(92, ann.caption.length * 14 + 28));
-      const badgeH = 30;
-      const badgeX = Math.max(2, Math.min(1000 - badgeW - 2, x1));
-      const badgeY = y1 >= badgeH + 4 ? y1 - badgeH - 2 : Math.min(1000 - badgeH - 2, y1 + 4);
       return [
         `<g class="evidence-box tone-${ann.tone}">`,
-        `<rect x="${x1}" y="${y1}" width="${w}" height="${h}" rx="6" ry="6" fill="${fill}" stroke="${stroke}" stroke-width="4" stroke-dasharray="${ann.tone === "awarded" ? "10 5" : "none"}" vector-effect="non-scaling-stroke"/>`,
-        `<rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="${badgeH}" rx="6" ry="6" fill="${stroke}"/>`,
-        `<text x="${badgeX + 10}" y="${badgeY + 20}" fill="#ffffff" font-size="16" font-weight="700" font-family="Microsoft YaHei, PingFang SC, sans-serif">${escapeHtml(`${ann.index}. ${ann.caption}`)}</text>`,
+        `<rect x="${x1}" y="${y1}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="2.5" stroke-dasharray="${ann.tone === "awarded" ? "8 4" : "none"}" vector-effect="non-scaling-stroke"/>`,
         `</g>`
       ].join("");
     })
     .join("");
 
-  return `<svg class="evidence-overlay-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="原卷红框证据标注层">${shapes}</svg>`;
+  const badges = annotations
+    .map((ann) => {
+      const [x1, y1] = ann.box;
+      const leftPct = Math.max(0.5, Math.min(82, x1 / 10)).toFixed(2);
+      const topPct = (y1 >= 42 ? (y1 - 36) / 10 : Math.min(92, (y1 + 6) / 10)).toFixed(2);
+      const bg = ann.tone === "loss" ? "#dc2626" : ann.tone === "review" ? "#d97706" : "#16a34a";
+      return `<span class="evidence-box-badge tone-${ann.tone}" style="left:${leftPct}%;top:${topPct}%;background:${bg};">${escapeHtml(`${ann.index}. ${ann.caption}`)}</span>`;
+    })
+    .join("");
+
+  return `<svg class="evidence-overlay-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="原卷红框证据标注层">${shapes}</svg><div class="evidence-badge-layer" aria-hidden="true">${badges}</div>`;
 }

@@ -2164,6 +2164,7 @@ export function LearningAnalyticsPage({
 
       {commercialExportKind && l1 && (
         <CommercialReportExportModal
+          key={`${commercialExportKind}:${l1.templateId}`}
           kind={commercialExportKind}
           templateId={l1.templateId}
           templateTitle={l1.templateTitle}
