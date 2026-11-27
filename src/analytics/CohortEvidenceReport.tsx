@@ -19,6 +19,11 @@ import {
   SwingBeltFlightModal,
   type MotionSimRequest
 } from "./SwingBeltFlightAnimation";
+import {
+  PhysicsDiagramModal,
+  PhysicsDiagramStage
+} from "./physicsDiagrams/PhysicsDiagramStage";
+import type { PhysicsDiagramId } from "./physicsDiagrams/types";
 import "./cohortEvidenceReport.css";
 
 const BUILTIN_SWING_BELT_TEMPLATE_ID = "43de5ef4-e0e6-4f25-aa04-976a52f889ea";
@@ -96,6 +101,14 @@ export function CohortEvidenceReport({
   const [rightTab, setRightTab] = useState<"diagram" | "rubric">("diagram");
   const [hoverPreview, setHoverPreview] = useState<{ src: string; title: string; quote: string } | null>(null);
   const [simModalRequest, setSimModalRequest] = useState<MotionSimRequest | null>(null);
+  const [diagramMode, setDiagramMode] = useState<"library" | "builtin">("library");
+  const [diagramModalTemplate, setDiagramModalTemplate] = useState<PhysicsDiagramId | null>(null);
+
+  const diagramQuestionContext = useMemo(() => ({
+    title: l1.templateTitle,
+    questionText: materials.questionText,
+    rubricText: materials.referenceText
+  }), [l1.templateTitle, materials.questionText, materials.referenceText]);
 
   useEffect(() => {
     if (!hoverPreview) return;
@@ -452,11 +465,40 @@ export function CohortEvidenceReport({
           </div>
         </div>
 
-        {hasBuiltInSim && (
-          <div id="handout-motion">
+        <div id="handout-motion">
+          {hasBuiltInSim && (
+            <div className="pds-mode-switch">
+              <div className="pds-mode-tabs" role="tablist" aria-label="物理动态演示模式切换">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={diagramMode === "library"}
+                  className={`pds-mode-tab ${diagramMode === "library" ? "is-active" : ""}`}
+                  onClick={() => setDiagramMode("library")}
+                >
+                  高频物理母题模板库（5 套）
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={diagramMode === "builtin"}
+                  className={`pds-mode-tab ${diagramMode === "builtin" ? "is-active" : ""}`}
+                  onClick={() => setDiagramMode("builtin")}
+                >
+                  本卷定制三段仿真
+                </button>
+              </div>
+            </div>
+          )}
+          {hasBuiltInSim && diagramMode === "builtin" ? (
             <SwingBeltFlightAnimation onOpenModal={(req) => setSimModalRequest(req)} />
-          </div>
-        )}
+          ) : (
+            <PhysicsDiagramStage
+              questionContext={diagramQuestionContext}
+              onOpenModal={(tplId) => setDiagramModalTemplate(tplId)}
+            />
+          )}
+        </div>
       </section>
 
       {/* 三、逐问卷面实证与课堂引回 */}
@@ -576,6 +618,14 @@ export function CohortEvidenceReport({
           onClose={() => setSimModalRequest(null)}
         />
       )}
+
+      {/* 参数化高频物理母题中央投屏模态框 */}
+      <PhysicsDiagramModal
+        open={diagramModalTemplate !== null}
+        initialTemplateId={diagramModalTemplate ?? undefined}
+        questionContext={diagramQuestionContext}
+        onClose={() => setDiagramModalTemplate(null)}
+      />
     </div>
   );
 }
