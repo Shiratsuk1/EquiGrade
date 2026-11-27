@@ -5,7 +5,7 @@ import {
   selectEffectiveRecords
 } from "../../shared/recordVersionChain.js";
 import { getTemplateForAnalytics } from "../historyStore.js";
-import { readCachedL2Briefing } from "../learningAnalytics.js";
+import { readBatchCustomNames, readCachedL2Briefing } from "../learningAnalytics.js";
 import { generateClassMisconceptionDeck } from "./classMisconceptionDeck.js";
 import {
   buildDownloadContentDisposition,
@@ -29,6 +29,8 @@ const classDeckQuerySchema = z.object({
   institutionName: z.string().trim().max(120).optional(),
   className: z.string().trim().max(120).optional(),
   deckTitle: z.string().trim().max(160).optional(),
+  batchId: z.string().trim().max(120).optional(),
+  batchIds: z.string().trim().max(600).optional(),
   maxFocusSlides: z.coerce.number().int().min(1).max(20).optional(),
   download: z.enum(["0", "1", "true", "false"]).optional()
 });
@@ -120,12 +122,21 @@ export function registerReportRoutes(app: express.Express): void {
       return;
     }
 
-    const l2Briefing = await readCachedL2Briefing(templateId).catch(() => null);
+    const rawBatchParam = query.batchIds ?? query.batchId;
+    const selectedBatchIds = rawBatchParam
+      ? rawBatchParam.split(",").map((s) => s.trim()).filter(Boolean)
+      : undefined;
+    const [l2Briefing, customBatchNames] = await Promise.all([
+      readCachedL2Briefing(templateId).catch(() => null),
+      readBatchCustomNames(templateId).catch(() => ({}))
+    ]);
     const { html, suggestedFileName } = await generateClassMisconceptionDeck(snapshot.template, {
       institutionName: query.institutionName,
       className: query.className,
       deckTitle: query.deckTitle,
       maxFocusSlides: query.maxFocusSlides,
+      batchIds: selectedBatchIds,
+      customBatchNames,
       l2Briefing
     });
 

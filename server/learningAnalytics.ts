@@ -27,6 +27,8 @@ import {
   type CohortAnalyticsOverviewItem,
   type CohortAnalyticsOverviewResponse,
   type CohortAnalyticsPayload,
+  type CohortBatchSliceContext,
+  type CohortBatchSliceSummary,
   type CohortEvidenceEdition,
   type CohortEvidenceExample,
   type CohortEvidenceFinding,
@@ -36,6 +38,7 @@ import {
   type DiscriminationTier,
   type PhysicsCompetencyKey,
   type ScorePointDiagnostic,
+  type SolutionApproachCluster,
   type SubquestionDiagnostic,
   type WrongAnswerCategory,
   type WrongAnswerCluster,
@@ -983,6 +986,531 @@ function selectEffectiveRecords(template: AnalyticsTemplateSnapshot): AnalyticsT
   return selectVersionChainEffectiveRecords(template.records).effectiveRecords;
 }
 
+export const DEFAULT_BATCH_SLICE_GAP_MINUTES = 30;
+
+interface ApproachPatternSpec {
+  key: string;
+  label: string;
+  highlight: string;
+  pattern: RegExp;
+}
+
+const PHYSICS_APPROACH_PATTERNS: readonly ApproachPatternSpec[] = [
+  {
+    key: "momentum_theorem",
+    label: "动量定理巧解",
+    highlight: "直接对过程列冲量与动量变化方程，跳过加速度分解大幅缩减计算量",
+    pattern: /动量定理|冲量|(?<![A-Za-z])I\s*=\s*(?:\\Delta|Δ)\s*p|F\s*(?:\\Delta|Δ)?\s*t\s*=\s*m/i
+  },
+  {
+    key: "work_energy_whole",
+    label: "动能定理整体法",
+    highlight: "跨多阶段直接列全过程动能定理，避开中间状态速度求解",
+    pattern: /动能定理|全过程.*动能|整体.*动能|(?:\\Delta|Δ)\s*E_\{?k\}?|W_\{?(?:合|总)\}?/i
+  },
+  {
+    key: "energy_conservation",
+    label: "能量守恒 / 功能关系法",
+    highlight: "紧扣系统机械能转化与摩擦生热关系，一步建立初末态方程",
+    pattern: /机械能守恒|能量守恒|功能关系|摩擦生热|Q\s*=\s*f/i
+  },
+  {
+    key: "vt_graph_area",
+    label: "v-t 图像面积巧解",
+    highlight: "借助速度-时间图像斜率与围成面积直观读取位移及追及关系",
+    pattern: /v\s*[-—–]\s*t|图像面积|速度.?时间图|面积.*位移|梯形面积|三角形面积/i
+  },
+  {
+    key: "relative_motion",
+    label: "相对运动 / 参考系巧解",
+    highlight: "巧妙切换参照系化双体耦合为单体运动，显著降低联立复杂度",
+    pattern: /相对运动|相对速度|相对加速度|质心系|换参考系|以.*为参考系/i
+  },
+  {
+    key: "vector_geometry",
+    label: "矢量三角形 / 几何巧解",
+    highlight: "用正余弦定理、相似三角形或辅助圆直接锁定空间与力的几何约束",
+    pattern: /矢量三角形|力的三角形|正弦定理|余弦定理|相似三角形|辅助圆|几何法|弦高/i
+  },
+  {
+    key: "extrema_substitution",
+    label: "换元 / 极值配方法",
+    highlight: "通过换元、配方或均值不等式快速定位物理量极值条件",
+    pattern: /换元法|换元|配方法|均值不等式|基本不等式|二次函数极值|求导|微元法/i
+  },
+  {
+    key: "ratio_symmetry",
+    label: "比例放缩 / 对称性巧解",
+    highlight: "利用运动对称性或比例放缩关系直接推得结论，避免冗长代入",
+    pattern: /对称性|逆向思维|逆过程|比例法|比值法|量纲法|极限法|特值法/i
+  }
+];
+
+const EXPLICIT_ALTERNATIVE_SIGNAL_RE =
+  /另一种解法|替代解法|等价解法|等价替代|另解|巧解|不同思路|不同解法|非常规解法|简捷解法/;
+
+export interface ClassifiedSolutionApproach {
+  approachKey: string;
+  label: string;
+  isAlternative: boolean;
+  highlight: string;
+  evidenceLineIds?: string[];
+  representativeExpression?: string;
+}
+
+function normalizeApproachKeyFromLabel(label: string): string {
+  const compact = label
+    .normalize("NFKC")
+    .replace(/[\s·\-—/\\()（）【】[\]「」『』:：,，。]+/g, "")
+    .toLowerCase();
+  if (!compact) return "custom_alt";
+  const digest = createHash("sha256").update(compact).digest("hex").slice(0, 8);
+  return `custom_${digest}`;
+}
+
+function cleanApproachTagLabel(raw: string): string {
+  const cleaned = sanitizeShortTagDisplay(raw)
+    .replace(/^(?:解法|方法|思路|路径)[：:\s]*/u, "")
+    .trim();
+  return truncateMathSafeProse(cleaned || "等价替代巧解", 28);
+}
+
+/**
+ * 从满分答卷的评分证据、步骤说明与原式摘录中无损提取「一题多解 / 巧解」标签。
+ * 1. 若记录已携带显式 `solutionApproachTag` 字段，清洗后直接复用；
+ * 2. 若历史旧记录不含该字段，基于物理方法信号与评分标准基准做无损本地启发式归类，绝不破坏旧数据。
+ */
+export function classifyFullScoreSolutionApproach(params: {
+  rec: AnalyticsTemplateRecordSnapshot;
+  sqRes: SubquestionResult;
+  sqRubric: SubquestionRubric;
+  questionType: QuestionType;
+}): ClassifiedSolutionApproach {
+  const { rec, sqRes, sqRubric, questionType } = params;
+  const satisfiedDecisions = (sqRes.decisions || []).filter(
+    (d) => d.status === "satisfied" || (d.maxScore > 0 && d.awardedScore >= d.maxScore - 1e-6)
+  );
+
+  // 1. 优先读取显式 solutionApproachTag（向后兼容未来模型直出字段）
+  const explicitRawTag = (
+    (sqRes as { solutionApproachTag?: string }).solutionApproachTag
+    ?? satisfiedDecisions
+      .map((d) => (d as { solutionApproachTag?: string }).solutionApproachTag)
+      .find((t) => typeof t === "string" && t.trim().length > 0)
+  )?.trim();
+
+  if (explicitRawTag) {
+    const label = cleanApproachTagLabel(explicitRawTag);
+    const isStandard = /^(?:参考标准解法|规范通解|标准解法|常规解法|常规通解)$/.test(label);
+    const quote = satisfiedDecisions.find((d) => d.evidenceQuote?.trim())?.evidenceQuote;
+    const safeQuote = quote ? extractSafeLatexProcessQuote(quote, 72) : "";
+    return {
+      approachKey: isStandard ? "standard_rubric" : normalizeApproachKeyFromLabel(label),
+      label,
+      isAlternative: !isStandard,
+      highlight: isStandard
+        ? "物理方程层次清晰、符号与单位规范完整，适合作为课堂标准板书示范"
+        : safeQuote
+          ? `采用「${label}」切入，核心式 ${wrapUndelimitedLatexInProse(safeQuote)} 简洁直达结论`
+          : `采用「${label}」等价物理建模路径准确求得满分，适合课堂拓展一题多解视野`,
+      evidenceLineIds: sqRes.finalAnswerEvidenceLineIds,
+      representativeExpression: safeQuote || sqRes.studentFinalAnswer?.trim()
+    };
+  }
+
+  // 2. 构建标准评分点主方法基线，用于区分「题解自带常规路线」与「区别于标答的等价巧解」
+  const rubricBaselineCorpus = sqRubric.scorePoints
+    .map((pt) => `${pt.title} ${pt.description} ${pt.expected}`)
+    .join(" ");
+  const rubricBaselineKeys = new Set(
+    PHYSICS_APPROACH_PATTERNS.filter((spec) => spec.pattern.test(rubricBaselineCorpus)).map((spec) => spec.key)
+  );
+
+  const studentDecisionText = satisfiedDecisions
+    .map((d) => `${d.reason ?? ""} ${d.evidenceQuote ?? ""}`)
+    .join(" ");
+  const studentReasonCorpus = `${sqRes.finalAnswerReason ?? ""} ${studentDecisionText}`;
+  const rawTranscript = extractRawSubquestionTranscript(rec, sqRubric, sqRes) ?? "";
+  const fullStudentCorpus = `${studentReasonCorpus} ${rawTranscript}`;
+
+  const explicitAltDecision = satisfiedDecisions.find((d) => EXPLICIT_ALTERNATIVE_SIGNAL_RE.test(d.reason || ""));
+  const hasExplicitAltSignal = Boolean(explicitAltDecision) || EXPLICIT_ALTERNATIVE_SIGNAL_RE.test(sqRes.finalAnswerReason || "");
+
+  // 3. 检测评分点中教师预先配置过的 alternativeMethods 关键词
+  const rubricAltMethods = sqRubric.scorePoints
+    .flatMap((pt) => pt.alternativeMethods ?? [])
+    .map((m) => m.trim())
+    .filter((m) => m.length >= 2);
+
+  // 4. 优先匹配「非标答基线」的物理巧解方法族
+  const matchedPatterns = PHYSICS_APPROACH_PATTERNS.filter((spec) => spec.pattern.test(fullStudentCorpus));
+  const nonBaselineMatch = matchedPatterns.find((spec) => !rubricBaselineKeys.has(spec.key));
+  if (nonBaselineMatch) {
+    const triggeringDecision =
+      satisfiedDecisions.find((d) => nonBaselineMatch.pattern.test(`${d.reason} ${d.evidenceQuote}`))
+      ?? explicitAltDecision;
+    const quote = triggeringDecision?.evidenceQuote?.trim()
+      ? extractSafeLatexProcessQuote(triggeringDecision.evidenceQuote, 72)
+      : "";
+    return {
+      approachKey: nonBaselineMatch.key,
+      label: nonBaselineMatch.label,
+      isAlternative: true,
+      highlight: nonBaselineMatch.highlight,
+      evidenceLineIds: triggeringDecision?.evidenceLineIds?.length
+        ? triggeringDecision.evidenceLineIds
+        : sqRes.finalAnswerEvidenceLineIds,
+      representativeExpression: quote || sqRes.studentFinalAnswer?.trim()
+    };
+  }
+
+  // 5. 若明确检测到「另解/替代解法/巧解」信号，尝试命名具体方法或归入等价替代巧解
+  if (hasExplicitAltSignal) {
+    const matchedAltInRubric = rubricAltMethods.find((m) => fullStudentCorpus.includes(m.slice(0, 6)));
+    const baseSpec = matchedPatterns[0];
+    const derivedLabel = baseSpec
+      ? baseSpec.label
+      : matchedAltInRubric
+        ? cleanApproachTagLabel(matchedAltInRubric)
+        : "等价替代巧解";
+    const derivedHighlight = baseSpec
+      ? baseSpec.highlight
+      : "采用不同于评分标准参考路径的等价物理关系准确推导至满分，值得课堂对比拓展";
+    const quote = explicitAltDecision?.evidenceQuote?.trim()
+      ? extractSafeLatexProcessQuote(explicitAltDecision.evidenceQuote, 72)
+      : "";
+    return {
+      approachKey: baseSpec ? baseSpec.key : normalizeApproachKeyFromLabel(derivedLabel),
+      label: derivedLabel,
+      isAlternative: true,
+      highlight: derivedHighlight,
+      evidenceLineIds: explicitAltDecision?.evidenceLineIds?.length
+        ? explicitAltDecision.evidenceLineIds
+        : sqRes.finalAnswerEvidenceLineIds,
+      representativeExpression: quote || sqRes.studentFinalAnswer?.trim()
+    };
+  }
+
+  // 6. 检查是否写出了多解/等价形式的最终答案（例如非首个参考答案表达式）
+  const stuAnsClean = (sqRes.studentFinalAnswer ?? "").replace(/[\s$]/g, "");
+  if (stuAnsClean && sqRubric.finalAnswers.length > 1) {
+    const primaryRefClean = (sqRubric.finalAnswers[0]?.expression ?? "").replace(/[\s$]/g, "");
+    const altRefRule = sqRubric.finalAnswers.slice(1).find(
+      (r) => r.expression.replace(/[\s$]/g, "") === stuAnsClean && stuAnsClean !== primaryRefClean
+    );
+    if (altRefRule) {
+      const label = altRefRule.label?.trim()
+        ? cleanApproachTagLabel(altRefRule.label)
+        : "等价表达巧解";
+      return {
+        approachKey: `alt_expr_${normalizeApproachKeyFromLabel(label)}`,
+        label,
+        isAlternative: true,
+        highlight: "采用等价物理表达式准确作答，适合课堂展示多视角等价变形",
+        evidenceLineIds: sqRes.finalAnswerEvidenceLineIds,
+        representativeExpression: sqRes.studentFinalAnswer?.trim()
+      };
+    }
+  }
+
+  // 7. 若命中标准基线方法族且为大题，标明该方法名（非另解但比笼统“满分”更有信息量）
+  if (questionType === "large" && matchedPatterns.length > 0) {
+    const primary = matchedPatterns[0]!;
+    return {
+      approachKey: `std_${primary.key}`,
+      label: `${primary.label.replace(/巧解$/, "法")}（标准路线）`,
+      isAlternative: false,
+      highlight: "沿主干物理规律逐步规范列式，逻辑链完整、采分点清晰，适合课堂板书示范",
+      evidenceLineIds: sqRes.finalAnswerEvidenceLineIds,
+      representativeExpression:
+        satisfiedDecisions.find((d) => d.evidenceQuote?.trim())?.evidenceQuote?.trim()
+        || sqRes.studentFinalAnswer?.trim()
+    };
+  }
+
+  return {
+    approachKey: "standard_rubric",
+    label: "规范通解（标准步骤）",
+    isAlternative: false,
+    highlight: "书写层次清晰、物理量符号与精度规范，适合作为本问标准满分示范",
+    evidenceLineIds: sqRes.finalAnswerEvidenceLineIds,
+    representativeExpression: sqRes.studentFinalAnswer?.trim()
+  };
+}
+
+interface InternalBatchCluster {
+  batchId: string;
+  defaultLabel: string;
+  startAt: string;
+  endAt: string;
+  records: AnalyticsTemplateRecordSnapshot[];
+}
+
+function formatBatchTimestampZh(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "未知时段";
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(dt);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("month")}/${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
+/**
+ * 基于批改时间聚类切分平行班 / 自然批次（相邻两条有效批改记录间隔 > gapMinutes 分钟即切分新批次）。
+ */
+export function clusterRecordsIntoNaturalBatches(
+  effectiveRecords: readonly AnalyticsTemplateRecordSnapshot[],
+  gapMinutes = DEFAULT_BATCH_SLICE_GAP_MINUTES
+): InternalBatchCluster[] {
+  if (effectiveRecords.length === 0) return [];
+  const safeGapMs = Math.max(5, Math.min(24 * 60, gapMinutes)) * 60_000;
+  const sorted = [...effectiveRecords].sort((a, b) => {
+    const ta = Date.parse(a.createdAt);
+    const tb = Date.parse(b.createdAt);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+    return a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  });
+
+  const groups: AnalyticsTemplateRecordSnapshot[][] = [];
+  let currentGroup: AnalyticsTemplateRecordSnapshot[] = [];
+  let prevTimeMs: number | null = null;
+
+  for (const rec of sorted) {
+    const curMs = Date.parse(rec.createdAt);
+    if (
+      currentGroup.length > 0
+      && prevTimeMs !== null
+      && Number.isFinite(curMs)
+      && curMs - prevTimeMs > safeGapMs
+    ) {
+      groups.push(currentGroup);
+      currentGroup = [rec];
+    } else {
+      currentGroup.push(rec);
+    }
+    if (Number.isFinite(curMs)) {
+      prevTimeMs = curMs;
+    }
+  }
+  if (currentGroup.length > 0) {
+    groups.push(currentGroup);
+  }
+
+  return groups.map((group, idx) => {
+    const first = group[0]!;
+    const last = group[group.length - 1]!;
+    const stableHash = createHash("sha256")
+      .update(`${first.id}|${first.createdAt}`)
+      .digest("hex")
+      .slice(0, 6);
+    const batchId = `batch-${idx + 1}-${stableHash}`;
+    const startText = formatBatchTimestampZh(first.createdAt);
+    const defaultLabel = groups.length === 1
+      ? `第 1 批 · ${startText}`
+      : `第 ${idx + 1} 批 · ${startText}`;
+    return {
+      batchId,
+      defaultLabel,
+      startAt: first.createdAt,
+      endAt: last.createdAt,
+      records: group
+    };
+  });
+}
+
+function batchLabelsFile(templateId: string): string | null {
+  const activeFile = resolveAnalyticsCacheFile(templateId);
+  return activeFile ? path.join(activeFile.slice(0, -5), "batch-labels.json") : null;
+}
+
+export async function readBatchCustomNames(templateId: string): Promise<Record<string, string>> {
+  const file = batchLabelsFile(templateId);
+  if (!file) return {};
+  try {
+    const raw = await readFile(file, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "string" && value.trim()) {
+        out[key] = value.trim().slice(0, 40);
+      }
+    }
+    return out;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    return {};
+  }
+}
+
+export async function saveBatchCustomName(
+  templateId: string,
+  batchId: string,
+  customName: string
+): Promise<Record<string, string>> {
+  const file = batchLabelsFile(templateId);
+  if (!file) {
+    throw new Error("评分标准编号无效，无法保存批次名称");
+  }
+  const existing = await readBatchCustomNames(templateId);
+  const trimmed = customName.trim().slice(0, 40);
+  if (trimmed) {
+    existing[batchId] = trimmed;
+  } else {
+    delete existing[batchId];
+  }
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, JSON.stringify(existing, null, 2), "utf8");
+    await rename(tmp, file);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+  return existing;
+}
+
+function summarizeBatchTopWeakness(
+  template: AnalyticsTemplateSnapshot,
+  batchRecords: readonly AnalyticsTemplateRecordSnapshot[]
+): string {
+  if (batchRecords.length === 0) return "暂无有效样本";
+  const subqs = template.rubric.subquestions;
+  let worstLabel = "";
+  let worstRate = 2;
+  for (const [idx, sq] of subqs.entries()) {
+    if (sq.maxScore <= 0) continue;
+    let sum = 0;
+    let count = 0;
+    for (const rec of batchRecords) {
+      const sqRes = rec.result.subquestions.find((s) => s.id === sq.id);
+      if (sqRes) {
+        sum += sqRes.score;
+        count += 1;
+      }
+    }
+    if (count === 0) continue;
+    const rate = sum / (count * sq.maxScore);
+    if (rate < worstRate) {
+      worstRate = rate;
+      const cleanTitle = sq.title.replace(/^\s*sub_\w+\s*/i, "").trim() || `第(${idx + 1})问`;
+      worstLabel = `${truncateMathSafeProse(cleanTitle, 14)}得分率 ${(rate * 100).toFixed(0)}%`;
+    }
+  }
+  if (!worstLabel) return "整体平稳";
+  if (worstRate >= 0.95) return "整体达成良好，无明显集中失分";
+  return `主要薄弱：${worstLabel}`;
+}
+
+export function buildBatchSliceContext(params: {
+  template: AnalyticsTemplateSnapshot;
+  customNames?: Readonly<Record<string, string>>;
+  selectedBatchIds?: readonly string[];
+  gapMinutes?: number;
+}): {
+  context: CohortBatchSliceContext;
+  selectedRecords: AnalyticsTemplateRecordSnapshot[];
+  isSubsetSlice: boolean;
+} {
+  const { template, customNames = {}, selectedBatchIds = [], gapMinutes = DEFAULT_BATCH_SLICE_GAP_MINUTES } = params;
+  const effectiveRecords = selectEffectiveRecords(template);
+  const clusters = clusterRecordsIntoNaturalBatches(effectiveRecords, gapMinutes);
+  const totalScore = template.rubric.totalScore;
+
+  const batches: CohortBatchSliceSummary[] = clusters.map((cluster) => {
+    const n = cluster.records.length;
+    const scores = cluster.records.map((r) => resolveEffectiveTotalScore(r));
+    const rawMean = n > 0 ? scores.reduce((s, v) => s + v, 0) / n : 0;
+    const fullCount = totalScore > 0
+      ? scores.filter((s) => Math.abs(s - totalScore) < 1e-6).length
+      : 0;
+    const zeroCount = scores.filter((s) => s <= 0).length;
+    const customName = customNames[cluster.batchId]?.trim() || undefined;
+    return {
+      batchId: cluster.batchId,
+      label: customName || cluster.defaultLabel,
+      defaultLabel: cluster.defaultLabel,
+      ...(customName ? { customName } : {}),
+      startAt: cluster.startAt,
+      endAt: cluster.endAt,
+      sampleCount: n,
+      meanScore: roundTo(rawMean, 2),
+      difficultyIndex: n > 0 && totalScore > 0 ? roundTo(clamp01(rawMean / totalScore), 4) : 0,
+      fullScoreCount: fullCount,
+      fullScoreRate: n > 0 ? roundTo(fullCount / n) : 0,
+      zeroScoreCount: zeroCount,
+      topWeaknessNote: summarizeBatchTopWeakness(template, cluster.records)
+    };
+  });
+
+  const validIdSet = new Set(batches.map((b) => b.batchId));
+  const normalizedSelected = [...new Set(selectedBatchIds.map((id) => id.trim()).filter((id) => validIdSet.has(id)))];
+  const isAllSelected = normalizedSelected.length === 0 || normalizedSelected.length === batches.length;
+
+  const selectedRecords = isAllSelected
+    ? effectiveRecords
+    : clusters
+        .filter((c) => normalizedSelected.includes(c.batchId))
+        .flatMap((c) => c.records);
+
+  const activeScopeLabel = isAllSelected
+    ? `全年级汇总（${effectiveRecords.length} 份）`
+    : normalizedSelected.length === 1
+      ? (() => {
+          const b = batches.find((item) => item.batchId === normalizedSelected[0])!;
+          return `${b.label}（${b.sampleCount} 份）`;
+        })()
+      : `已合并 ${normalizedSelected.length} 个班级批次（${selectedRecords.length} 份）`;
+
+  return {
+    context: {
+      gapMinutes,
+      selectedBatchIds: isAllSelected ? [] : normalizedSelected,
+      activeScopeLabel,
+      batches
+    },
+    selectedRecords,
+    isSubsetSlice: !isAllSelected
+  };
+}
+
+export function sliceTemplateByBatchIds(params: {
+  template: AnalyticsTemplateSnapshot;
+  customNames?: Readonly<Record<string, string>>;
+  batchIds?: readonly string[];
+  gapMinutes?: number;
+}): {
+  slicedTemplate: AnalyticsTemplateSnapshot;
+  batchContext: CohortBatchSliceContext;
+  isSubsetSlice: boolean;
+} {
+  const { template, customNames, batchIds, gapMinutes } = params;
+  const { context, selectedRecords, isSubsetSlice } = buildBatchSliceContext({
+    template,
+    customNames,
+    selectedBatchIds: batchIds,
+    gapMinutes
+  });
+  if (!isSubsetSlice) {
+    return { slicedTemplate: template, batchContext: context, isSubsetSlice: false };
+  }
+  const keepIds = new Set(selectedRecords.map((r) => r.id));
+  return {
+    slicedTemplate: {
+      ...template,
+      records: template.records.filter((r) => keepIds.has(r.id))
+    },
+    batchContext: context,
+    isSubsetSlice: true
+  };
+}
+
 export function computeCohortAnalyticsL1(
   template: AnalyticsTemplateSnapshot,
   revision: string
@@ -1145,6 +1673,14 @@ export function computeCohortAnalyticsL1(
     }>();
 
     const exemplarCandidates: AnalyticsEvidenceSample[] = [];
+    const approachBuckets = new Map<string, {
+      approachKey: string;
+      label: string;
+      isAlternative: boolean;
+      highlight: string;
+      count: number;
+      samples: AnalyticsEvidenceSample[];
+    }>();
 
     for (const { rec, sqRes } of evaluatedRecords) {
       sqScoreSum += sqRes.score;
@@ -1269,21 +1805,22 @@ export function computeCohortAnalyticsL1(
         && sqRubric.maxScore > 0
         && Math.abs(sqRes.score - sqRubric.maxScore) < 1e-6;
       if (isFullCorrectSubq) {
-        const altDecision = (sqRes.decisions || []).find(
-          (d) =>
-            (d.status === "satisfied" || (d.maxScore > 0 && d.awardedScore >= d.maxScore - 1e-6))
-            && /另一种解法|替代解法|动量定理|巧解|换元法/.test(d.reason)
-        );
+        const classified = classifyFullScoreSolutionApproach({
+          rec,
+          sqRes,
+          sqRubric,
+          questionType
+        });
         const { cropImageUrl, focusBoxNormalized } = resolveSampleCropAndBox(
           rec,
           sqRubric.id,
-          altDecision?.evidenceLineIds?.length ? altDecision.evidenceLineIds : sqRes.finalAnswerEvidenceLineIds
+          classified.evidenceLineIds?.length ? classified.evidenceLineIds : sqRes.finalAnswerEvidenceLineIds
         );
-        const expr = altDecision?.evidenceQuote?.trim()
+        const expr = classified.representativeExpression?.trim()
           || sqRes.studentFinalAnswer?.trim()
           || sqRubric.finalAnswers[0]?.expression
           || "规范作答";
-        exemplarCandidates.push({
+        const sampleItem: AnalyticsEvidenceSample = {
           recordId: rec.id,
           resultId: rec.result.id,
           anonymousCode: anonCodeByRecordId.get(rec.id) ?? "样本",
@@ -1296,8 +1833,28 @@ export function computeCohortAnalyticsL1(
           cropImageUrl,
           fullImageUrl: rec.answerImageUrl,
           focusBoxNormalized,
-          isAlternativeMethod: Boolean(altDecision)
-        });
+          isAlternativeMethod: classified.isAlternative,
+          solutionApproachTag: classified.label,
+          solutionApproachHighlight: classified.highlight
+        };
+        exemplarCandidates.push(sampleItem);
+
+        let approachEntry = approachBuckets.get(classified.approachKey);
+        if (!approachEntry) {
+          approachEntry = {
+            approachKey: classified.approachKey,
+            label: classified.label,
+            isAlternative: classified.isAlternative,
+            highlight: classified.highlight,
+            count: 0,
+            samples: []
+          };
+          approachBuckets.set(classified.approachKey, approachEntry);
+        }
+        approachEntry.count += 1;
+        if (approachEntry.samples.length < 6) {
+          approachEntry.samples.push(sampleItem);
+        }
       }
     }
 
@@ -1426,6 +1983,31 @@ export function computeCohortAnalyticsL1(
       )
       .slice(0, 6);
 
+    const totalClassifiedFull = Math.max(1, exemplarCandidates.length);
+    const solutionApproaches: SolutionApproachCluster[] = [...approachBuckets.values()]
+      .sort(
+        (a, b) =>
+          Number(b.isAlternative) - Number(a.isAlternative)
+          || b.count - a.count
+      )
+      .slice(0, 6)
+      .map((entry) => ({
+        approachKey: entry.approachKey,
+        label: entry.label,
+        isAlternative: entry.isAlternative,
+        highlight: entry.highlight,
+        count: entry.count,
+        shareOfFullScore: roundTo(entry.count / totalClassifiedFull),
+        samples: [...entry.samples]
+          .sort(
+            (a, b) =>
+              Number(hasRegion(b)) - Number(hasRegion(a))
+              || Number(Boolean(b.cropImageUrl)) - Number(Boolean(a.cropImageUrl))
+              || b.confidence - a.confidence
+          )
+          .slice(0, 4)
+      }));
+
     const sqTotalLostPoints = [...sqLossMap.values()].reduce((s, item) => s + item.pointsLost, 0);
     const categoryBreakdown = WRONG_ANSWER_CATEGORIES
       .map((cat) => {
@@ -1508,7 +2090,8 @@ export function computeCohortAnalyticsL1(
       points: rawPoints,
       topWrongClusters,
       wrongProcessClusters,
-      exemplarSamples
+      exemplarSamples,
+      solutionApproaches
     };
   });
 
@@ -2192,7 +2775,8 @@ export async function deduplicateL1VisualSamples(
     const pools = [
       ...sq.topWrongClusters.flatMap((c) => c.samples),
       ...sq.wrongProcessClusters.flatMap((w) => w.samples),
-      ...sq.exemplarSamples
+      ...sq.exemplarSamples,
+      ...(sq.solutionApproaches ?? []).flatMap((a) => a.samples)
     ];
     for (const sample of pools) {
       const key = sample.fullImageUrl || sample.recordId;
@@ -2244,29 +2828,67 @@ export async function deduplicateL1VisualSamples(
         ...w,
         samples: deduplicateVisualSamples(w.samples, hashesByKey, maxHammingDistance).slice(0, 2)
       })),
-      exemplarSamples: deduplicateVisualSamples(sq.exemplarSamples, hashesByKey, maxHammingDistance).slice(0, 3)
+      exemplarSamples: deduplicateVisualSamples(sq.exemplarSamples, hashesByKey, maxHammingDistance).slice(0, 3),
+      ...(sq.solutionApproaches
+        ? {
+            solutionApproaches: sq.solutionApproaches.map((a) => ({
+              ...a,
+              samples: deduplicateVisualSamples(a.samples, hashesByKey, maxHammingDistance).slice(0, 3)
+            }))
+          }
+        : {})
     }))
   };
 }
 
-export async function getTemplateAnalyticsPayload(templateId: string, briefingVersion?: string): Promise<CohortAnalyticsPayload | null> {
+export interface TemplateAnalyticsPayloadOptions {
+  briefingVersion?: string;
+  batchIds?: string[];
+  gapMinutes?: number;
+}
+
+export async function getTemplateAnalyticsPayload(
+  templateId: string,
+  options?: string | TemplateAnalyticsPayloadOptions
+): Promise<CohortAnalyticsPayload | null> {
+  const normalizedOpts: TemplateAnalyticsPayloadOptions =
+    typeof options === "string" ? { briefingVersion: options } : (options ?? {});
   const snapshot = await getTemplateForAnalytics(templateId);
   if (!snapshot) return null;
-  const effectiveRecords = selectEffectiveRecords(snapshot.template);
-  const rawL1 = computeCohortAnalyticsL1(snapshot.template, snapshot.revision);
-  const l1 = await deduplicateL1VisualSamples(snapshot.template.id, rawL1, snapshot.template.records);
+
+  const customNames = await readBatchCustomNames(templateId);
+  const { slicedTemplate, batchContext, isSubsetSlice } = sliceTemplateByBatchIds({
+    template: snapshot.template,
+    customNames,
+    batchIds: normalizedOpts.batchIds,
+    gapMinutes: normalizedOpts.gapMinutes
+  });
+
+  const effectiveRecords = selectEffectiveRecords(slicedTemplate);
+  const sliceRevision = isSubsetSlice
+    ? `${snapshot.revision}:batches=${batchContext.selectedBatchIds.join(",")}`
+    : snapshot.revision;
+  const rawL1 = computeCohortAnalyticsL1(slicedTemplate, sliceRevision);
+  const l1 = await deduplicateL1VisualSamples(slicedTemplate.id, rawL1, slicedTemplate.records);
   const active = await readCachedL2Briefing(templateId);
   const previous = await readPreviousBriefings(templateId, active?.generatedAt);
+  const briefingVersion = normalizedOpts.briefingVersion;
   const rawL2 = briefingVersion && briefingVersion !== active?.generatedAt
     ? previous.find((briefing) => briefing.generatedAt === briefingVersion)
     : active;
   if (briefingVersion && !rawL2) return null;
   const l2 = rawL2 ? normalizeL2BriefingDisplay(rawL2) : null;
-  const evidenceEdition = await loadEvidenceEditionForVersion(templateId, l2?.generatedAt);
+  // 仅全年级视图挂载全量卷面实证长文；分班切片视图聚焦该班实时 L1 统计、巧解与对比投屏，避免人数口径混淆
+  const evidenceEdition = isSubsetSlice
+    ? undefined
+    : await loadEvidenceEditionForVersion(templateId, l2?.generatedAt);
   return {
-    l1, l2, isL2Stale: l2 ? briefingIsStale(l2, l1, effectiveRecords) : false,
+    l1,
+    l2,
+    isL2Stale: l2 ? briefingIsStale(l2, l1, effectiveRecords) : false,
     ...(evidenceEdition ? { evidenceEdition } : {}),
     materials: extractMaterials(snapshot.template),
+    batchSlice: batchContext,
     ...(previous.length ? { previousBriefings: previous.map((briefing) => ({
       briefing: normalizeL2BriefingDisplay(briefing), isStale: briefingIsStale(briefing, l1, effectiveRecords)
     })) } : {})

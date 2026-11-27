@@ -84,6 +84,57 @@ export interface AnalyticsEvidenceSample {
   focusBoxNormalized?: [number, number, number, number];
   /** 是否属于不同于参考答案字面表达的等价替代巧解 */
   isAlternativeMethod?: boolean;
+  /** 一题多解解法路径中文标签（如「动能定理整体法」「图像面积法」「规范通解」） */
+  solutionApproachTag?: string;
+  /** 该解法路径的一句话亮点说明 */
+  solutionApproachHighlight?: string;
+}
+
+export interface SolutionApproachCluster {
+  approachKey: string;
+  /** 面向教师的清晰中文解法标签，绝不暴露内部枚举键 */
+  label: string;
+  /** 是否属于区别于标准步骤的一题多解 / 等价巧解 */
+  isAlternative: boolean;
+  /** 解法亮点一句话 */
+  highlight: string;
+  /** 采用该解法的满分样本数 */
+  count: number;
+  /** 占本小问全部满分样本的比例 0..1 */
+  shareOfFullScore: number;
+  /** 代表匿名满分原卷样本 */
+  samples: AnalyticsEvidenceSample[];
+}
+
+export interface CohortBatchSliceSummary {
+  batchId: string;
+  /** 展示名称（若有自定义班名则优先显示自定义班名） */
+  label: string;
+  /** 自动基于时间段生成的默认名称 */
+  defaultLabel: string;
+  /** 教师自定义班名 */
+  customName?: string;
+  startAt: string;
+  endAt: string;
+  sampleCount: number;
+  meanScore: number;
+  difficultyIndex: number;
+  fullScoreCount: number;
+  fullScoreRate: number;
+  zeroScoreCount: number;
+  /** 本批次首要薄弱点简述 */
+  topWeaknessNote: string;
+}
+
+export interface CohortBatchSliceContext {
+  /** 自动识别自然班级批次的时间间隔阈值（分钟），默认 30 */
+  gapMinutes: number;
+  /** 当前选中的批次 ID 列表；为空表示「全年级汇总」 */
+  selectedBatchIds: string[];
+  /** 当前生效范围的友好中文标题 */
+  activeScopeLabel: string;
+  /** 按时间先后排序的全部自然批次列表 */
+  batches: CohortBatchSliceSummary[];
 }
 
 export interface ClusterStepEvidenceItem {
@@ -189,6 +240,8 @@ export interface SubquestionDiagnostic {
   topWrongClusters: WrongAnswerCluster[];
   wrongProcessClusters: WrongProcessQuoteCluster[];
   exemplarSamples: AnalyticsEvidenceSample[];
+  /** 满分卷按「一题多解 / 巧解」解法路径归类后的聚合结果 */
+  solutionApproaches?: SolutionApproachCluster[];
 }
 
 export interface CohortAnalyticsL1Report {
@@ -468,6 +521,8 @@ export interface CohortAnalyticsPayload {
   materials: CohortAnalyticsMaterials;
   previousBriefings?: Array<{ briefing: CohortAnalyticsL2Briefing; isStale: boolean }>;
   evidenceEdition?: CohortEvidenceEdition;
+  /** 平行班 / 批改时间自然批次切片上下文 */
+  batchSlice?: CohortBatchSliceContext;
 }
 
 export interface CohortEvidenceEdition {
