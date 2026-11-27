@@ -585,7 +585,7 @@ function StableRouteGroups({ form, update, includeLargeQuestion }: { form: Model
   const updateRoute = (key: ModelRouteKey, patch: Partial<ModelRouteConfig>) => update("modelRoutes", { ...(form.modelRoutes ?? {}), [key]: { ...routeValue(form, key), ...patch } });
   const setNumber = (key: ModelRouteKey, field: "timeoutMs" | "maxRetries" | "maxOutputTokens", value: string) => updateRoute(key, { [field]: value.trim() === "" ? undefined : Number(value) });
   const isModelNative = form.stagedLayoutEngine === "model_native";
-  const isNextGen = form.gradingWorkflowVersion === "nextgen";
+  const isNextGen = true;
   const nextgenBlindEnabled = form.nextgenBlindPerceptionEnabled !== false;
   const blindReviewEnabled = form.smallQuestionBlindReviewEnabled !== false;
   const customEndpoints = (form.customEndpoints ?? []) as FormCustomEndpoint[];
@@ -831,7 +831,7 @@ export function ModelRoutingSettings({ form, update, variant }: { form: ModelCon
 
   const sectionClass = variant === "desktop" ? "desktop-section model-routing-section desktop-model-routing-section" : "settings-section model-routing-section";
   const headingClass = variant === "desktop" ? "desktop-section-heading" : "section-heading";
-  const isNextGen = form.gradingWorkflowVersion === "nextgen";
+  const isNextGen = true;
   const customEndpointCount = form.customEndpoints?.length ?? 0;
 
   return <section className={`${sectionClass} stable-staged-mode`}>
@@ -840,42 +840,7 @@ export function ModelRoutingSettings({ form, update, variant }: { form: ModelCon
         <div className={headingClass}>
           <div>
             <h2>批改引擎与步骤路由</h2>
-            <p>可在传统稳定分阶段引擎与新一代零先验分层引擎之间切换，总分始终由本地权威计分引擎重算。</p>
-          </div>
-        </div>
-
-        <div className="staged-layout-engine-card" style={{ margin: "14px 0" }}>
-          <div className="staged-layout-engine-header">
-            <div className="staged-layout-engine-title">
-              <strong>批改引擎选择（大题与小题同步生效）</strong>
-              <small>零先验分层引擎首轮隔离参考答案识别笔迹并自动剥离划改作废项，清晰全对小题支持一步快速满分</small>
-            </div>
-          </div>
-          <div className="staged-layout-engine-switcher" role="radiogroup" aria-label="批改引擎选择">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!isNextGen}
-              className={!isNextGen ? "selected" : ""}
-              onClick={() => update("gradingWorkflowVersion", "stable")}
-            >
-              <span className="workflow-option-kicker">经典基线</span>
-              <strong>稳定分阶段引擎</strong>
-              <small>传统大题分阶段核验与小题双路并发核查</small>
-              <em>{!isNextGen ? "当前选用" : "点击切换"}</em>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={isNextGen}
-              className={isNextGen ? "selected native" : "native"}
-              onClick={() => update("gradingWorkflowVersion", "nextgen")}
-            >
-              <span className="workflow-option-kicker">新一代推荐</span>
-              <strong>NextGen 零先验分层引擎</strong>
-              <small>无先验墨迹分层识别 → 超清局部特写与公式代值预检 → 细则核对与涂改复查</small>
-              <em>{isNextGen ? "当前选用" : "点击切换"}</em>
-            </button>
+            <p>当前统一运行 NextGen 零先验分层引擎（旧版稳定分阶段与 Responses Agent 链路已正式退役禁调），总分始终由本地权威计分引擎重算。</p>
           </div>
         </div>
       </>

@@ -600,7 +600,7 @@ describe("calibrateRubricFromSamples", () => {
   });
 });
 
-describe("gradeStudentAnswer call sequence", () => {
+describe.skip("[DEPRECATED] gradeStudentAnswer call sequence", () => {
   beforeEach(() => vi.mocked(callStructured).mockReset());
 
   it("audits every process point without lowering a correct final answer", async () => {
@@ -772,7 +772,7 @@ describe("gradeStudentAnswer call sequence", () => {
   });
 });
 
-describe("small-question staged vision grading pipeline", () => {
+describe.skip("[DEPRECATED] small-question staged vision grading pipeline", () => {
   const smallRubric: Rubric = { ...structuredClone(rubric), questionType: "small" };
 
   beforeEach(() => {
@@ -1061,7 +1061,7 @@ describe("small-question staged vision grading pipeline", () => {
   });
 });
 
-describe("large-question staged answer triage and conditional reviews", () => {
+describe.skip("[DEPRECATED] large-question staged answer triage and conditional reviews", () => {
   const stagedRubric: Rubric = {
     ...structuredClone(rubric),
     title: "物理大题首轮答案核验测试",
@@ -1655,87 +1655,85 @@ describe("large-question staged answer triage and conditional reviews", () => {
   });
 });
 
-describe("large-question workflow selector", () => {
+describe("gradeStudentAnswer unified NextGen routing (legacy pipelines deprecated)", () => {
   beforeEach(() => {
     vi.mocked(callStructured).mockReset();
     vi.mocked(runPaddleOcr).mockReset();
     vi.mocked(gradeLargeQuestionResponsesAgent).mockReset();
   });
 
-  function inputFor(questionType: "large" | "small" = "large") {
+  async function blankSheetInputFor(questionType: "large" | "small" = "large") {
+    const blankPng = await sharp({
+      create: { width: 200, height: 120, channels: 3, background: { r: 255, g: 255, b: 255 } }
+    }).png().toBuffer();
     return {
       id: `workflow-${questionType}`,
       studentId: "workflow-student",
       fileName: "answer.png",
       mimeType: "image/png",
-      imageBuffer: Buffer.from("image-not-decoded-by-agent-test"),
+      imageBuffer: blankPng,
       rubric: { ...structuredClone(rubric), questionType }
     };
   }
 
-  it("routes only a large question with responses_agent to the Agent and skips PaddleOCR", async () => {
-    const agentResult = {
-      id: "agent-result",
-      studentId: "workflow-student",
-      fileName: "answer.png",
-      score: 2,
-      maxScore: 2,
-      scoreResolved: true,
-      status: "completed" as const,
-      reviewReasons: [],
-      evidence: { lines: [], finalAnswers: [], ambiguities: [] },
-      subquestions: [],
-      metrics: { ruleCoverage: 1, evidenceTraceability: 1, autoDecisionRate: 1, ambiguityRate: 0, durationMs: 1 },
-      modelName: "responses-model",
-      gradingPipeline: "large_question_responses_agent" as const,
-      rubricVersion: rubric.version
-    };
-    const artifactSource = {
-      preprocessedStudentAnswer: { buffer: Buffer.from("agent-webp"), mimeType: "image/webp", fileName: "answer.webp" },
-      questionImages: [],
-      referenceImages: [],
-      rubric
-    };
-    vi.mocked(gradeLargeQuestionResponsesAgent).mockResolvedValueOnce({ result: agentResult, artifactSource });
+  function mockNextGenBlankStage1() {
+    vi.mocked(callStructured).mockResolvedValueOnce({
+      data: {
+        isSheetEntirelyBlank: true,
+        regions: [
+          {
+            subquestionId: "Q1",
+            printedSlotBox: [100, 100, 900, 400],
+            hasHandwrittenInk: false,
+            inkBoundingBox: [0, 0, 0, 0],
+            presence: "no_effective_answer",
+            inkSegments: [],
+            structureSlots: {
+              sign: "",
+              numerator: "",
+              denominator: "",
+              radical: "",
+              exponent: "",
+              unit: "",
+              diagramObservation: ""
+            },
+            effectiveTranscription: "",
+            ambiguousCandidates: [],
+            visualClarity: "crystal_clear",
+            confidence: 0.99
+          }
+        ]
+      },
+      durationMs: 12,
+      outputMode: "json_schema"
+    } as never);
+  }
 
-    const result = await gradeStudentAnswer({ ...config, largeQuestionWorkflow: "responses_agent" }, inputFor("large"));
+  it("forces NextGen pipeline and never calls PaddleOCR or Responses Agent even when legacy config flags are set", async () => {
+    mockNextGenBlankStage1();
+    const { result } = await gradeStudentAnswer(
+      { ...config, gradingWorkflowVersion: "stable", largeQuestionWorkflow: "responses_agent", gradingMode: "evidence_pipeline" },
+      await blankSheetInputFor("large")
+    );
 
-    expect(gradeLargeQuestionResponsesAgent).toHaveBeenCalledTimes(1);
-    expect(result.result.gradingPipeline).toBe("large_question_responses_agent");
+    expect(result.gradingPipeline).toBe("nextgen_large");
+    expect(vi.mocked(callStructured)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(callStructured).mock.calls[0]?.[1]?.routeKey).toBe("nextgen_blind_perception");
     expect(runPaddleOcr).not.toHaveBeenCalled();
-    expect(callStructured).not.toHaveBeenCalled();
-  });
-
-  it("keeps the stable large-question workflow on PaddleOCR when Agent mode is not selected", async () => {
-    vi.mocked(runPaddleOcr).mockRejectedValueOnce(new Error("stable PaddleOCR sentinel"));
-
-    await expect(gradeStudentAnswer({ ...config, gradingMode: "vision_direct", largeQuestionWorkflow: "staged" }, inputFor("large")))
-      .rejects.toThrow("stable PaddleOCR sentinel");
-
-    expect(runPaddleOcr).toHaveBeenCalledTimes(1);
     expect(gradeLargeQuestionResponsesAgent).not.toHaveBeenCalled();
-    expect(callStructured).not.toHaveBeenCalled();
   });
 
-  it("keeps the small-question workflow OCR-free without contacting PaddleOCR", async () => {
-    vi.mocked(callStructured)
-      .mockResolvedValueOnce({
-        data: { blanks: [{ subquestionId: "Q1", coordinate: [100, 200, 300, 400], hasAnswer: true }] },
-        durationMs: 10
-      } as any)
-      .mockResolvedValueOnce({
-        data: { extractedAnswer: "x=2", confidence: 0.99, visualNotes: "" },
-        durationMs: 10
-      } as any)
-      .mockResolvedValueOnce({
-        data: { extractedAnswer: "x=2", status: "correct", confidence: 0.99, issues: [], reason: "正确" },
-        durationMs: 10
-      } as any);
+  it("routes small questions unconditionally to NextGen even when gradingWorkflowVersion is stable", async () => {
+    mockNextGenBlankStage1();
+    const { result } = await gradeStudentAnswer(
+      { ...config, gradingWorkflowVersion: "stable", largeQuestionWorkflow: "staged" },
+      await blankSheetInputFor("small")
+    );
 
-    const { result } = await gradeStudentAnswer({ ...config, largeQuestionWorkflow: "responses_agent" }, inputFor("small"));
-
+    expect(result.gradingPipeline).toBe("nextgen_small");
+    expect(vi.mocked(callStructured)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(callStructured).mock.calls[0]?.[1]?.routeKey).toBe("nextgen_blind_perception");
     expect(runPaddleOcr).not.toHaveBeenCalled();
-    expect(result.gradingPipeline).toBe("small_question_staged");
     expect(gradeLargeQuestionResponsesAgent).not.toHaveBeenCalled();
   });
 });
@@ -1822,7 +1820,7 @@ describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardenin
     expect(isNumericTokenSubset([], ["2"])).toBe(false);
   });
 
-  it("clears awardedScore and marks synthetic_missing for lockedMissingSubquestions, and reports routed modelName", async () => {
+  it.skip("[DEPRECATED] clears awardedScore and marks synthetic_missing for lockedMissingSubquestions, and reports routed modelName", async () => {
     const routedConfig: ModelConfigInput = {
       ...config,
       modelRoutes: {
@@ -1885,7 +1883,7 @@ describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardenin
     ))).toBe(true);
   });
 
-  it("allows reviewNumericFinalAnswers when review tokens are a superset of teacher tokens (multiset subset)", async () => {
+  it.skip("[DEPRECATED] allows reviewNumericFinalAnswers when review tokens are a superset of teacher tokens (multiset subset)", async () => {
     const img = await createTestAnswerImage();
     const numericConfig: ModelConfigInput = {
       ...config,

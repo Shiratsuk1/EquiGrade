@@ -43,7 +43,7 @@ function completedMessage(text = '{"status":"ok"}'): Record<string, unknown> {
   };
 }
 
-describe("Responses Agent transport contract", () => {
+describe.skip("[DEPRECATED] Responses Agent transport contract", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();

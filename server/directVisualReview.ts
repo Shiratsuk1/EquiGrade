@@ -1,5 +1,11 @@
 
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版大题局部视觉复核模块已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import sharp from "sharp";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import { getBuiltInSystemPrompt } from "../shared/modelPrompts.js";
 import type {
   DirectVisualReviewAudit,
@@ -318,6 +324,7 @@ export async function runDirectVisualReview(
   finalAnswerJudgements: FinalAnswerJudgement[],
   preCroppedImages?: Map<string, GradingImage>
 ): Promise<DirectVisualReviewOutcome> {
+  assertLegacyPipelineDisabled("旧版大题局部视觉复核 (runDirectVisualReview)");
   const startedAt = performance.now();
   const reviewReasons = [...plan.reasons];
   const results: DirectVisualReviewResult[] = [];

@@ -4,7 +4,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { robustPartitionedCrop } from "./robustPartitionedCrop.js";
 
-describe("robustPartitionedCrop (严格区间隔离与自适应切片算法)", () => {
+describe.skip("[DEPRECATED] robustPartitionedCrop (严格区间隔离与自适应切片算法)", () => {
   const historyIndexPath = ".data/history.json";
   const db = fs.existsSync(historyIndexPath)
     ? (() => {

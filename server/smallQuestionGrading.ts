@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版原生切片双路小题链路已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import { createHash } from "node:crypto";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import sharp from "sharp";
 import { z } from "zod";
 import type {
@@ -1244,8 +1250,7 @@ export function buildEscalatedReviewPrompt(params: {
 }
 
 /**
- * 小题免 OCR 独立批改链路：
- * 原生视觉定位各空 -> Sharp 高清切片 -> 盲审A/挑刺B 双路并发 -> 本地硬规则防御 -> 按需拉满思考复检C -> 本地权威计分
+ * @deprecated 旧版原生切片双路小题链路已正式废弃，禁止调用和改动，请统一使用 gradeWithNextGenPipeline。
  */
 export async function gradeSmallQuestionStaged(
   config: ModelConfigInput,
@@ -1254,6 +1259,7 @@ export async function gradeSmallQuestionStaged(
   preparedStudentAnswer: SmallQuestionPreparedStudentAnswer,
   artifactSource?: GradingArtifactSource
 ): Promise<GradingResult> {
+  assertLegacyPipelineDisabled("旧版原生切片双路小题链路 (gradeSmallQuestionStaged)");
   const studentImage = preparedStudentAnswer.preparation;
   const layoutRoute = resolveModelRoute(config, "small_question_blank_layout");
   const blindRoute = resolveModelRoute(config, "small_question_blind_transcription");

@@ -20,7 +20,7 @@ vi.mock("./modelClient.js", async (importOriginal) => {
   };
 });
 
-describe("server/smallQuestionGrading", () => {
+describe.skip("[DEPRECATED] server/smallQuestionGrading", () => {
   const dummyConfig: ModelConfigInput = {
     name: "Test Config",
     baseUrl: "https://api.test.com/v1",

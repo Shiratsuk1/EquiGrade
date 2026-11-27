@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版稳定分阶段大题链路已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import { createHash } from "node:crypto";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import type {
   AnswerEvidence,
   AnswerLine,
@@ -1026,6 +1032,7 @@ async function runLargeQuestionPointReview(
   }
 }
 
+/** @deprecated 旧版稳定分阶段大题链路已正式废弃，禁止调用和改动，请统一使用 gradeWithNextGenPipeline。 */
 export async function gradeLargeQuestionStaged(
   config: ModelConfigInput,
   input: LargeQuestionGradingInput,
@@ -1033,6 +1040,7 @@ export async function gradeLargeQuestionStaged(
   preparedStudentAnswer: LargeQuestionPreparedStudentAnswer,
   artifactSource?: GradingArtifactSource
 ): Promise<GradingResult> {
+  assertLegacyPipelineDisabled("旧版稳定分阶段大题链路 (gradeLargeQuestionStaged)");
   const replayingOcr = Boolean(input.ocrAudit);
   const useModelNativeLayout = config.stagedLayoutEngine === "model_native";
   const studentImage = preparedStudentAnswer.preparation;

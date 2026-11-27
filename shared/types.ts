@@ -56,16 +56,19 @@ export function normalizeTeacherReasoningEffort(value: unknown): TeacherReasonin
 export const DEFAULT_RESPONSES_AGENT_REASONING_EFFORT: TeacherReasoningEffort = "low";
 export const DEFAULT_REVIEW_REASONING_EFFORT: TeacherReasoningEffort = "low";
 export const MAX_MODEL_SYSTEM_PROMPT_LENGTH = 20_000;
+/** @deprecated 旧版批改模式字段已废弃，仅保留用于历史账本与旧配置反序列化兼容，禁止再做改动或调用老链路。 */
 export const GRADING_MODES = ["vision_direct", "evidence_pipeline"] as const;
 export type GradingMode = typeof GRADING_MODES[number];
 export const DEFAULT_GRADING_MODE: GradingMode = "vision_direct";
-/** Large-question workflow selector.  Kept separate from the legacy gradingMode compatibility field. */
+/** @deprecated 旧版大题工作流选择字段已废弃（staged / responses_agent 均已退役禁止调用），仅保留用于历史配置兼容。 */
 export const LARGE_QUESTION_WORKFLOWS = ["staged", "responses_agent"] as const;
 export type LargeQuestionWorkflow = typeof LARGE_QUESTION_WORKFLOWS[number];
 export const DEFAULT_LARGE_QUESTION_WORKFLOW: LargeQuestionWorkflow = "staged";
+/** 批改引擎代际。`"stable"` 旧版分阶段链路已正式废弃禁止调用，保留字面量仅用于兼容旧配置与历史记录；运行时一律强制收敛至 `"nextgen"`。 */
 export const GRADING_WORKFLOW_VERSIONS = ["stable", "nextgen"] as const;
 export type GradingWorkflowVersion = typeof GRADING_WORKFLOW_VERSIONS[number];
-export const DEFAULT_GRADING_WORKFLOW_VERSION: GradingWorkflowVersion = "stable";
+export const DEFAULT_GRADING_WORKFLOW_VERSION: GradingWorkflowVersion = "nextgen";
+/** @deprecated 旧版分阶段版面引擎字段已废弃，仅保留用于历史配置兼容。 */
 export const STAGED_LAYOUT_ENGINES = ["paddleocr", "model_native"] as const;
 export type StagedLayoutEngine = typeof STAGED_LAYOUT_ENGINES[number];
 export const DEFAULT_STAGED_LAYOUT_ENGINE: StagedLayoutEngine = "model_native";

@@ -179,7 +179,7 @@ function toolResponse(callId: string, name: string, args: Record<string, unknown
   };
 }
 
-describe("Responses Agent large-question grading", () => {
+describe.skip("[DEPRECATED] Responses Agent large-question grading", () => {
   beforeEach(() => {
     vi.mocked(callResponsesAgent).mockReset();
   });

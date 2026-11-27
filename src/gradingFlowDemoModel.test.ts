@@ -36,23 +36,26 @@ describe("resolveGradingFlowEngineMode", () => {
     ).toBe("nextgen_blind");
   });
 
-  it("resolves responses_agent when workflow is responses_agent under non-nextgen version", () => {
+  it("always resolves to NextGen even when legacy stable or responses_agent flags are passed", () => {
     expect(
       resolveGradingFlowEngineMode({
         gradingWorkflowVersion: "stable",
         workflow: "responses_agent"
       })
-    ).toBe("responses_agent");
-  });
-
-  it("falls back to stable_staged for stable or unset workflow", () => {
+    ).toBe("nextgen_blind");
     expect(
       resolveGradingFlowEngineMode({
         gradingWorkflowVersion: "stable",
         workflow: "staged"
       })
-    ).toBe("stable_staged");
-    expect(resolveGradingFlowEngineMode({})).toBe("stable_staged");
+    ).toBe("nextgen_blind");
+    expect(
+      resolveGradingFlowEngineMode({
+        gradingWorkflowVersion: "stable",
+        nextgenBlindPerceptionEnabled: false
+      })
+    ).toBe("nextgen_direct");
+    expect(resolveGradingFlowEngineMode({})).toBe("nextgen_blind");
   });
 
   it("picks appropriate default question type per engine", () => {

@@ -427,4 +427,12 @@ describe("model configuration persistence", () => {
       expect(restoredRaw).not.toContain("sk-backup-recovery-secret-8888");
     });
   });
+
+  it("forces legacy gradingWorkflowVersion='stable' configs to normalize to 'nextgen'", async () => {
+    await withConfig(async (store) => {
+      const saved = await store.saveModelConfig(config({ gradingWorkflowVersion: "stable" }));
+      expect(saved.gradingWorkflowVersion).toBe("nextgen");
+      expect((await store.readModelConfig())?.gradingWorkflowVersion).toBe("nextgen");
+    });
+  });
 });

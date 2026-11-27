@@ -629,7 +629,7 @@ const defaultModelConfig: ModelConfigInput = {
   maxConcurrency: 2,
   maxOutputTokens: 4096,
   unreadableReviewThreshold: DEFAULT_UNREADABLE_REVIEW_THRESHOLD,
-  gradingWorkflowVersion: "stable",
+  gradingWorkflowVersion: "nextgen",
   largeQuestionWorkflow: "staged",
   stagedLayoutEngine: "model_native",
   responsesAgent: defaultResponsesAgentConfig,
@@ -5084,6 +5084,7 @@ function ModelsPage() {
     if (value) {
       const hydrated: ModelConfigInput = {
         ...value,
+        gradingWorkflowVersion: "nextgen",
         largeQuestionWorkflow: "staged",
         stagedLayoutEngine: "model_native",
         apiKey: "",

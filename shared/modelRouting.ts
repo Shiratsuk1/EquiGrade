@@ -104,84 +104,84 @@ export const MODEL_ROUTE_DEFINITIONS: readonly ModelRouteDefinition[] = [
   },
   {
     key: "large_question_answer_triage",
-    label: "大题首轮最终答案判定",
-    description: "结合预处理答卷图和 OCR bbox，只确认每个小问最终答案",
+    label: "大题首轮最终答案判定（已废弃）",
+    description: "已废弃的旧版稳定大题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "large_question_layout_detection",
-    label: "大题模型原生视觉分块",
-    description: "免 PaddleOCR 时直接对答卷进行视觉版面分析、作答区域与边界框定位",
+    label: "大题模型原生视觉分块（已废弃）",
+    description: "已废弃的旧版稳定大题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "large_question_responses_agent",
-    label: "大题 Responses Agent 主教师",
-    description: "无 OCR 的整页视觉判定，按需调用只读局部放大工具并继续判断",
+    label: "大题 Responses Agent 主教师（已废弃）",
+    description: "已废弃的旧版 Responses Agent 链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "large_question_visual_review",
-    label: "大题最终答案局部复核",
-    description: "复核判错、判空或不确定的最终答案",
+    label: "大题最终答案局部复核（已废弃）",
+    description: "已废弃的旧版稳定大题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "review",
     modelField: "reviewModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "large_question_point_review",
-    label: "大题评分点审验",
-    description: "复核指定小问的过程评分点和扣分规则",
+    label: "大题评分点审验（已废弃）",
+    description: "已废弃的旧版稳定大题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "review",
     modelField: "reviewModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "small_question_blank_layout",
-    label: "小题整卷初检与定位",
-    description: "多模态原生视觉分析整卷、初评各空作答并定位边界框（免 OCR）",
+    label: "小题整卷初检与定位（已废弃）",
+    description: "已废弃的旧版双路小题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "small_question_blind_transcription",
-    label: "小题切片盲审转录（请求 A）",
-    description: "不携带参考答案，客观忠实转录高清切片中的手写字符",
+    label: "小题切片盲审转录（已废弃）",
+    description: "已废弃的旧版双路小题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "small_question_skeptic_assessment",
-    label: "小题切片挑刺审查（请求 B）",
-    description: "对照参考答案，严加挑刺审查有效数字、符号与涂改",
+    label: "小题切片挑刺审查（已废弃）",
+    description: "已废弃的旧版双路小题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "small_question_escalated_review",
-    label: "小题切片深度终审（请求 C）",
-    description: "拉满思考预算，终审裁决初检分歧与微观笔迹争议",
+    label: "小题切片深度终审（已废弃）",
+    description: "已废弃的旧版双路小题链路路由，禁止调用与进一步改动，仅保留用于历史日志兼容",
     endpoint: "teacher",
     modelField: "visionModel",
     modality: "vision",
-    active: true
+    active: false
   },
   {
     key: "small_question_reconstruction",

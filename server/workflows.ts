@@ -61,10 +61,8 @@ import {
 import { runPaddleOcr } from "./paddleOcr.js";
 import { comparePhysicsAnswer, PHYSICS_SIGN_POLICY_GUIDANCE } from "./physicsAnswerEquivalence.js";
 import { normalizeDirectVisualReviewPlan, runDirectVisualReview, type DirectVisualReviewPayloadItem } from "./directVisualReview.js";
-import { gradeLargeQuestionStaged } from "./largeQuestionGrading.js";
-import { gradeSmallQuestionStaged } from "./smallQuestionGrading.js";
-import { gradeLargeQuestionResponsesAgent } from "./responsesAgentGrading.js";
 import { gradeWithNextGenPipeline } from "./nextgenGrading/index.js";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import { preprocessStudentAnswerImage, type StudentAnswerImagePreparation } from "./imagePreprocess.js";
 import { normalizeFinalAnswerJudgement } from "./finalAnswerNormalization.js";
 import { combineFinalAnswerExpression } from "../shared/finalAnswer.js";
@@ -2095,12 +2093,14 @@ function finalizeTeacherCommentary(
   };
 }
 
+/** @deprecated 历史单次整题视觉直批老链路已正式废弃，禁止调用和进一步改动。 */
 async function gradeStudentAnswerDirectLegacy(
   config: ModelConfigInput,
   input: StudentAnswerGradingInput,
   operationId: string,
   preparedStudentAnswer: PreparedStudentAnswer
 ): Promise<GradingResult> {
+  assertLegacyPipelineDisabled("历史整题视觉直批老链路 (gradeStudentAnswerDirectLegacy)");
   logProgress(operationId, "grading", "paddleocr_started", "大题链路正在调用 PaddleOCR 读取整张学生答卷并提取区域索引", {
     provider: "paddleocr",
     model: config.paddleOcr?.model?.trim() || process.env.PADDLEOCR_MODEL?.trim() || "PaddleOCR-VL-1.6",
@@ -2405,57 +2405,49 @@ export async function gradeStudentAnswer(config: ModelConfigInput, input: Studen
   operationId: string;
   artifactSource: GradingArtifactSource;
 }> {
-  const gradingMode: GradingMode = config.gradingMode ?? DEFAULT_GRADING_MODE;
+  // 所有旧版批改链路（stable 分阶段大题、双路小题、Responses Agent、历史直批/提取式）
+  // 已正式废弃并禁止调用，统一强制收敛至唯一现役引擎 NextGen (gradeWithNextGenPipeline)。
+  const gradingMode: GradingMode = DEFAULT_GRADING_MODE;
   const questionType = input.rubric.questionType ?? DEFAULT_QUESTION_TYPE;
-  const useNextGen = config.gradingWorkflowVersion === "nextgen";
-  const useResponsesAgent = !useNextGen && questionType === "large" && config.largeQuestionWorkflow === "responses_agent";
-  const initialStep = useNextGen
-    ? (config.nextgenBlindPerceptionEnabled === false ? "nextgen_rubric_judge" : "nextgen_blind_perception")
-    : questionType === "small"
-      ? "small_question_blank_layout"
-      : useResponsesAgent
-        ? "large_question_responses_agent"
-        : gradingMode === "vision_direct" ? "large_question_staged" : "extract_answer";
+  const normalizedConfig: ModelConfigInput = {
+    ...config,
+    gradingWorkflowVersion: "nextgen"
+  };
+  const initialStep = normalizedConfig.nextgenBlindPerceptionEnabled === false
+    ? "nextgen_rubric_judge"
+    : "nextgen_blind_perception";
   const operationId = beginOperation("grading", `开始批改 ${input.studentId}`, initialStep, {
     studentId: input.studentId,
     fileName: input.fileName,
     rubricVersion: input.rubric.version,
     gradingMode,
-    gradingWorkflowVersion: useNextGen ? "nextgen" : "stable",
-    largeQuestionWorkflow: config.largeQuestionWorkflow ?? "staged",
+    gradingWorkflowVersion: "nextgen",
     questionType
   });
   try {
     assertRubricIntegrity(input.rubric);
-    if (useResponsesAgent) {
-      const grading = await gradeLargeQuestionResponsesAgent(config, input, operationId);
-      throwIfOperationCancelled(operationId);
-      completeOperation(operationId, "grading", "grading_completed", `${input.studentId} Responses Agent 大题批改完成：${grading.result.score}/${grading.result.maxScore}分`, {
-        status: grading.result.status,
-        gradingPipeline: grading.result.gradingPipeline,
-        reviewReasons: grading.result.reviewReasons.length,
-        scoreResolved: grading.result.scoreResolved
-      });
-      return { result: grading.result, operationId, artifactSource: grading.artifactSource };
-    }
     const preparedStudentAnswer = await prepareStudentAnswerForModels(input, operationId);
     const artifactSource = createGradingArtifactSource(input, preparedStudentAnswer);
     throwIfOperationCancelled(operationId);
-    if (useNextGen) {
-      const result = await gradeWithNextGenPipeline(config, input, operationId, preparedStudentAnswer, artifactSource);
-      throwIfOperationCancelled(operationId);
-      return { result, operationId, artifactSource };
-    }
-    if (questionType === "small") {
-      const result = await gradeSmallQuestionStaged(config, input, operationId, preparedStudentAnswer, artifactSource);
-      throwIfOperationCancelled(operationId);
-      return { result, operationId, artifactSource };
-    }
-    if (gradingMode === "vision_direct") {
-      const result = await gradeLargeQuestionStaged(config, input, operationId, preparedStudentAnswer, artifactSource);
-      throwIfOperationCancelled(operationId);
-      return { result, operationId, artifactSource };
-    }
+    const result = await gradeWithNextGenPipeline(normalizedConfig, input, operationId, preparedStudentAnswer, artifactSource);
+    throwIfOperationCancelled(operationId);
+    return { result, operationId, artifactSource };
+  } catch (error) {
+    failOperation(operationId, "grading", "grading_failed", error, { studentId: input.studentId });
+    // 失败路径统一释放模型调用记录，避免调用方无法拿到 operationId 时泄漏（成功路径由保存方释放）。
+    releaseOperationModelCalls(operationId);
+    throw error;
+  }
+}
+
+/** @deprecated 保留签名仅作静态参考；已禁止调用。 */
+async function _deprecatedLegacyEvidencePipelineStub(config: ModelConfigInput, input: StudentAnswerGradingInput, operationId: string, preparedStudentAnswer: PreparedStudentAnswer, artifactSource: GradingArtifactSource): Promise<{
+  result: GradingResult;
+  operationId: string;
+  artifactSource: GradingArtifactSource;
+}> {
+  assertLegacyPipelineDisabled("旧版提取式批改链路 (evidence_pipeline)");
+  try {
     const extractionRoute = resolveModelRoute(config, "legacy_evidence_extraction");
     logProgress(operationId, "model", "extract_answer", "正在调用多模态模型提取卷面证据", {
       model: extractionRoute.model,

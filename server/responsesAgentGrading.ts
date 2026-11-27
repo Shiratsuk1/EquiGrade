@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版大题无 OCR Responses Agent 链路已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import { createHash } from "node:crypto";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import sharp from "sharp";
 import type {
   AnswerEvidence,
@@ -1462,11 +1468,13 @@ function emptyFallbackResult(input: LargeQuestionGradingInput, model: string, du
   return result;
 }
 
+/** @deprecated 旧版 Responses Agent 大题链路已正式废弃，禁止调用和改动，请统一使用 gradeWithNextGenPipeline。 */
 export async function gradeLargeQuestionResponsesAgent(
   config: ModelConfigInput,
   input: LargeQuestionGradingInput,
   operationId: string
 ): Promise<AgentGradeResult> {
+  assertLegacyPipelineDisabled("旧版 Responses Agent 大题链路 (gradeLargeQuestionResponsesAgent)");
   const agentConfig = config.responsesAgent;
   if (!agentConfig?.baseUrl?.trim() || !agentConfig.model?.trim() || !agentConfig.apiKey?.trim()) {
     throw new Error("Responses Agent 链路未完整配置 Base URL、模型和 API Key");

@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版大题原生视觉分块模块已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import sharp from "sharp";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import { z } from "zod";
 import { getBuiltInSystemPrompt } from "../shared/modelPrompts.js";
 import type { ModelConfigInput, PaddleOcrAudit, PaddleOcrLayoutBlock } from "../shared/types.js";
@@ -108,13 +114,11 @@ export function normalizeBlockCoordinates(
   return [x1, y1, x2, y2];
 }
 
-/**
- * Detects visual layout blocks on a student answer image using the multimodal model directly,
- * bypassing external PaddleOCR completely.
- */
+/** @deprecated 旧版大题原生视觉分块已正式废弃，禁止调用和进一步改动，请统一使用 NextGen 链路。 */
 export async function detectModelNativeLayout(
   input: DetectModelNativeLayoutInput
 ): Promise<PaddleOcrAudit> {
+  assertLegacyPipelineDisabled("旧版大题原生视觉分块 (detectModelNativeLayout)");
   const metadata = await sharp(input.imageBuffer).metadata();
   const imageWidth = metadata.width || 900;
   const imageHeight = metadata.height || 1200;

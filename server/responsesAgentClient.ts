@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版 Responses Agent 传输客户端已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import { createHash } from "node:crypto";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import sharp from "sharp";
 import {
   decodeSafeLatexTokens,
@@ -951,7 +957,9 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
   }
 }
 
+/** @deprecated 旧版 Responses Agent 客户端已正式废弃，禁止调用和进一步改动。 */
 export async function callResponsesAgent<T>(input: ResponsesAgentCallInput<T>): Promise<ResponsesAgentCallResult<T>> {
+  assertLegacyPipelineDisabled("旧版 Responses Agent 客户端 (callResponsesAgent)");
   const maxAttempts = modelRequestAttempts(input.config.maxRetries);
   const operationSignal = getOperationSignal(input.operationId);
   const concurrencyKey = endpointConcurrencyKey(input.baseUrl, input.model);
@@ -977,15 +985,12 @@ const connectionSchema = {
   properties: { status: { type: "string" } }
 } as const;
 
-/**
- * Exercise the real Responses wire contract without sending a student page:
- * text structured output, vision structured output, then a forced custom
- * function call followed by a replayed function_call_output final response.
- */
+/** @deprecated 旧版 Responses Agent 连接测试已正式废弃，禁止调用和进一步改动。 */
 export async function testResponsesAgentConnection(
   config: ModelConfigInput,
   operationId?: string
 ): Promise<{ ok: true; durationMs: number; model: string; message: string }> {
+  assertLegacyPipelineDisabled("旧版 Responses Agent 连接测试 (testResponsesAgentConnection)");
   const agent = config.responsesAgent;
   if (!agent?.baseUrl?.trim() || !agent.model?.trim() || !agent.apiKey?.trim()) {
     throw new Error("Responses Agent 连接测试需要完整的 Base URL、模型和 API Key");

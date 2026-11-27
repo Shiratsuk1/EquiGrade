@@ -452,31 +452,27 @@ describe("model_stream_telemetry real HTTP E2E & boundary audit", () => {
     expect(peakConcurrentActive).toBeGreaterThanOrEqual(2);
     expect(systemLog.getActiveModelStreams()).toHaveLength(0);
 
-    // Case D: Responses Agent real SSE stream emits connecting -> headers -> thinking -> streaming -> done
-    const respRes = await responsesClient.callResponsesAgent<{ status: string }>({
-      config: makeModelConfig(`${mockServer.baseUrl}/v1`),
-      baseUrl: `${mockServer.baseUrl}/v1`,
-      apiKey: "sk-resp-e2e",
-      model: "responses-vision-model",
-      routeKey: "large_question_responses_agent",
-      instructions: "Return JSON",
-      input: [],
-      schemaName: "responses_e2e_test",
-      schema: {
-        type: "object",
-        additionalProperties: false,
-        required: ["status"],
-        properties: { status: { type: "string" } }
-      },
-      round: 1
-    });
-    expect(respRes.data).toEqual({ status: "ok" });
+    // Case D: Responses Agent is officially deprecated and blocked from runtime execution
+    await expect(
+      responsesClient.callResponsesAgent<{ status: string }>({
+        config: makeModelConfig(`${mockServer.baseUrl}/v1`),
+        baseUrl: `${mockServer.baseUrl}/v1`,
+        apiKey: "sk-resp-e2e",
+        model: "responses-vision-model",
+        routeKey: "large_question_responses_agent",
+        instructions: "Return JSON",
+        input: [],
+        schemaName: "responses_e2e_test",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["status"],
+          properties: { status: { type: "string" } }
+        },
+        round: 1
+      })
+    ).rejects.toThrow(/\[DEPRECATED\]/);
     expect(systemLog.getActiveModelStreams()).toHaveLength(0);
-    const respEvents = receivedTelemetry.filter((t) => t.model === "responses-vision-model");
-    expect(respEvents.map((e) => e.phase)).toEqual(
-      expect.arrayContaining(["connecting", "headers", "thinking", "streaming", "done"])
-    );
-    expect(respEvents.every((e) => e.transport === "responses_agent")).toBe(true);
-    expect(respEvents[respEvents.length - 1]?.phase).toBe("done");
+    expect(receivedTelemetry.some((t) => t.model === "responses-vision-model")).toBe(false);
   });
 });
