@@ -598,7 +598,7 @@ describe("NextGen inkReconciler", () => {
     expect(missingConsensusTriggers).toEqual([]);
   });
 
-  it("grants Stage 1 exact-match fast exit only when all small subquestions are crystal-clear, unaltered, and 100% precision-exact", () => {
+  it("always delegates non-blank small answers to the teacher model instead of local Stage 1 symbolic exact-match fast exit", () => {
     const fastRubric: Rubric = {
       title: "实验与动力学小题",
       recognizedQuestionText: "(1) 读数；(2) 动能表达式",
@@ -628,17 +628,7 @@ describe("NextGen inkReconciler", () => {
         }
       ]
     };
-
-    const makePerception = (
-      ans1: string,
-      opts?: {
-        clarity?: NextGenBlindRegion["visualClarity"];
-        conf?: number;
-        struckOut?: boolean;
-        candidates?: string[];
-        diagram?: boolean;
-      }
-    ) => ({
+    const clearExact = {
       isSheetEntirelyBlank: false,
       regions: [
         {
@@ -648,16 +638,13 @@ describe("NextGen inkReconciler", () => {
           inkBoundingBox: [90, 180, 320, 820] as [number, number, number, number],
           presence: "confirmed_answer" as const,
           inkSegments: [
-            ...(opts?.struckOut
-              ? [{ segmentId: "del1", layer: "struck_out" as const, text: "3.10", latex: "3.10", box: [90, 180, 180, 820] as [number, number, number, number], visualNote: "划除" }]
-              : []),
-            { segmentId: "act1", layer: "active" as const, text: ans1, latex: ans1, box: [200, 180, 320, 820] as [number, number, number, number], visualNote: "" }
+            { segmentId: "act1", layer: "active" as const, text: "3.00", latex: "3.00", box: [200, 180, 320, 820] as [number, number, number, number], visualNote: "" }
           ],
-          structureSlots: { ...emptySlots(), ...(opts?.diagram ? { kind: "diagram" as const } : {}) },
-          effectiveTranscription: ans1,
-          ambiguousCandidates: opts?.candidates ?? [],
-          visualClarity: opts?.clarity ?? "crystal_clear",
-          confidence: opts?.conf ?? 0.96
+          structureSlots: emptySlots(),
+          effectiveTranscription: "3.00",
+          ambiguousCandidates: [],
+          visualClarity: "crystal_clear" as const,
+          confidence: 0.96
         },
         {
           subquestionId: "2",
@@ -675,87 +662,22 @@ describe("NextGen inkReconciler", () => {
           confidence: 0.95
         }
       ]
-    });
-
-    const computePrechecks = (perception: ReturnType<typeof makePerception>, rubricOverride = fastRubric) =>
-      new Map(
-        rubricOverride.subquestions.map((sq) => {
-          const r = perception.regions.find((reg) => reg.subquestionId === sq.id)!;
-          return [
-            sq.id,
-            runSymbolicPrecheckForSubquestion({
-              subquestion: sq,
-              effectiveExpression: r.effectiveTranscription,
-              ambiguousCandidates: r.ambiguousCandidates
-            })
-          ];
-        })
-      );
-
-    // Exact clear match on both blanks -> allowed!
-    const clearExact = makePerception("3.00");
-    const clearPrechecks = computePrechecks(clearExact);
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, clearExact, clearPrechecks)).toBe(true);
-
-    const fastArtifacts = buildExactMatchFastExitArtifacts({
-      rubric: fastRubric,
-      imageWidth: 1000,
-      imageHeight: 200,
-      blindPerception: clearExact,
-      prechecks: clearPrechecks,
-      crops: new Map()
-    });
-    expect(fastArtifacts.finalAnswerJudgements.every((j) => j.status === "correct")).toBe(true);
-    expect(fastArtifacts.subquestionAudits.every((a) => a.resolutionStage === "stage1_exact_match_fast_exit")).toBe(true);
-    expect(fastArtifacts.evidence.lines).toHaveLength(2);
-
-    // Trailing-zero mismatch ("3" vs "3.00", even if precisionPolicy="value_only") -> blocked!
-    const valueOnlyRubric: Rubric = {
-      ...fastRubric,
-      subquestions: [
-        {
-          ...fastRubric.subquestions[0]!,
-          finalAnswers: [{ expression: "3.00", precisionPolicy: "value_only" }]
-        },
-        fastRubric.subquestions[1]!
-      ]
     };
-    const missingZeros = makePerception("3");
-    expect(isSheetConfirmedExactFullCreditByStage1(valueOnlyRubric, missingZeros, computePrechecks(missingZeros, valueOnlyRubric))).toBe(false);
-
-    // Any struck-out ink, cursive clarity, low confidence (<0.90), ambiguous candidates, diagram slot, or large question -> blocked!
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, makePerception("3.00", { struckOut: true }), clearPrechecks)).toBe(false);
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, makePerception("3.00", { clarity: "legible_cursive" }), clearPrechecks)).toBe(false);
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, makePerception("3.00", { conf: 0.89 }), clearPrechecks)).toBe(false);
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, makePerception("3.00", { candidates: ["3.08"] }), clearPrechecks)).toBe(false);
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, makePerception("3.00", { diagram: true }), clearPrechecks)).toBe(false);
-    expect(isSheetConfirmedExactFullCreditByStage1({ ...fastRubric, questionType: "large" }, clearExact, clearPrechecks)).toBe(false);
-
-    // Local cropEmptyOrMisaligned or suspectedStrikeThrough also blocks Stage 1 fast exit!
-    const suspectedCrops = new Map([
-      [
-        "1",
-        {
-          subquestionId: "1",
-          title: "(1)",
-          cropAudit: {
-            subquestionId: "1",
-            title: "(1)",
-            sourceBox: [50, 100, 420, 900] as [number, number, number, number],
-            pixelBox: { left: 50, top: 20, width: 370, height: 160 },
-            upscaleFactor: 2,
-            outputWidth: 740,
-            outputHeight: 320,
-            usedBatchPriorFallback: false,
-            artifactFileName: "c1.webp",
-            suspectedStrikeThrough: true
-          },
-          cropBuffer: Buffer.alloc(0),
-          cropImage: { mimeType: "image/webp", base64: "" }
-        }
-      ]
-    ]);
-    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, clearExact, clearPrechecks, suspectedCrops)).toBe(false);
+    const clearPrechecks = new Map(
+      fastRubric.subquestions.map((sq) => {
+        const r = clearExact.regions.find((reg) => reg.subquestionId === sq.id)!;
+        return [
+          sq.id,
+          runSymbolicPrecheckForSubquestion({
+            subquestion: sq,
+            effectiveExpression: r.effectiveTranscription,
+            ambiguousCandidates: r.ambiguousCandidates
+          })
+        ];
+      })
+    );
+    expect(isSheetConfirmedExactFullCreditByStage1(fastRubric, clearExact, clearPrechecks)).toBe(false);
+    expect(buildExactMatchFastExitArtifacts).toBeTypeOf("function");
   });
 
   it("triggers crop_truncation on machine-detected empty crops and stroke_alteration_audit under Stage 1/2 consensus", () => {
@@ -1005,13 +927,13 @@ describe("NextGen inkReconciler", () => {
       precheck: runSymbolicPrecheckForSubquestion({ subquestion: choiceSq, effectiveExpression: "B/", ambiguousCandidates: [] })
     })).toContain("stroke_alteration_audit");
 
-    // Claimed correct while symbolic precheck says contradictory -> prior_anchor_flip
+    // Teacher model adjudicates equivalence/correctness autonomously; local symbolic precheck never forces prior_anchor_flip in Direct-First mode
     expect(detectDirectModeEscalations({
       subquestion: sq2,
       questionType: "small",
       directEval: makeDirectEval({ subquestionId: "2", observedAnswer: "5", finalAnswerStatus: "correct", confidence: 0.95 }),
       precheck: runSymbolicPrecheckForSubquestion({ subquestion: sq2, effectiveExpression: "5", ambiguousCandidates: [] })
-    })).toContain("prior_anchor_flip");
+    })).toEqual([]);
 
     // Direct-First cropEmptyOrMisaligned triggers crop_truncation, but suspectedStrikeThrough alone does NOT force Stage 3
     expect(detectDirectModeEscalations({
@@ -1107,8 +1029,8 @@ describe("NextGen inkReconciler", () => {
     });
     expect(zeroInkTriggers).toContain("anti_washout");
 
-    // 3. Symmetric reverse prior_anchor_flip when high-confidence Stage 1 matched rubric (`equivalent`) yet Stage 2 rejected
-    const reverseFlipTriggers = detectSubquestionConflicts({
+    // 3. When Stage 1 and Stage 2 agree on visual reading ("4") and Stage 2 autonomously adjudicates incorrect, respect teacher verdict without local symbolic override
+    const autonomousTeacherTriggers = detectSubquestionConflicts({
       subquestion: sq2,
       questionType: "small",
       stage1Region: {
@@ -1129,13 +1051,13 @@ describe("NextGen inkReconciler", () => {
         finalAnswerStatus: "incorrect",
         constraintChecks: { mathematicalEquivalence: "mismatched", significantFigures: "not_required", unitAndDirection: "not_required" },
         riskFlags: ["none"],
-        reason: "误判错",
+        reason: "教师模型自主裁定不符题意",
         confidence: 0.9,
         pointDecisions: [],
         appliedDeductions: []
       }
     });
-    expect(reverseFlipTriggers).toContain("prior_anchor_flip");
+    expect(autonomousTeacherTriggers).toEqual([]);
 
     // 4. Diagram subquestion by rubric title avoids false prior_anchor_flip when Stage 1/2 wording differs
     const diagSq: SubquestionRubric = {
@@ -1274,7 +1196,7 @@ describe("NextGen inkReconciler", () => {
     expect(reconciledLarge.appliedDeductions).toEqual([]);
   });
 
-  it("skips false prior_anchor_flip when Stage 1 and Stage 2 are mathematically equivalent without alteration, but preserves alteration escalation", () => {
+  it("triggers visual prior_anchor_flip when Stage 2 flips Stage 1 visual reading to correct without relying on local symbolic precheck", () => {
     const subq: SubquestionRubric = {
       id: "q1",
       title: "第(1)空",
@@ -1297,20 +1219,20 @@ describe("NextGen inkReconciler", () => {
       visualClarity: "crystal_clear",
       confidence: 0.95
     };
-    const cleanTriggers = detectSubquestionConflicts({
+    const cleanConsensusTriggers = detectSubquestionConflicts({
       questionType: "small",
       subquestion: subq,
       stage1Region: cleanRegion,
       stage2Eval: {
         subquestionId: "q1",
-        cropObservedAnswer: "1/2",
-        agreesWithStage1Blind: false,
+        cropObservedAnswer: "\\frac{1}{2}",
+        agreesWithStage1Blind: true,
         stage1OverrideEvidence: "",
         referencedActiveSegmentIds: ["s1"],
         finalAnswerStatus: "correct",
         constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" },
         riskFlags: ["none"],
-        reason: "等价",
+        reason: "一致",
         confidence: 0.95,
         pointDecisions: [],
         appliedDeductions: []
@@ -1321,7 +1243,7 @@ describe("NextGen inkReconciler", () => {
         ambiguousCandidates: cleanRegion.ambiguousCandidates
       })
     });
-    expect(cleanTriggers).not.toContain("prior_anchor_flip");
+    expect(cleanConsensusTriggers).toEqual([]);
 
     const alteredRegion: NextGenBlindRegion = {
       subquestionId: "q1",

@@ -42,7 +42,6 @@ import {
   type NextGenDirectEvaluation,
   type NextGenSubquestionEvaluation
 } from "./schemas.js";
-import { runSymbolicPrecheckForSubquestion } from "./symbolicPrecheck.js";
 import type {
   ComposedVisualBundle,
   NextGenAblationOptions,
@@ -250,21 +249,34 @@ function buildStaticQuestionImages(input: NextGenStudentGradingInput): NextGenIm
   }));
 }
 
+function buildNeutralPrecheckSummary(subquestionId: string, effectiveExpression = ""): SymbolicPrecheckSummary {
+  return {
+    subquestionId,
+    effectiveExpression,
+    effectiveMatchStatus: "no_match",
+    effectiveReason: "已停用本地硬性符号/有效数字校验，完全由教师模型自主裁定",
+    valueRelation: "unparsed",
+    precisionRelation: "not_applicable",
+    significantFiguresExpected: null,
+    significantFiguresObserved: null,
+    significantFiguresSatisfied: null,
+    matchingCandidates: [],
+    nonMatchingCandidates: [],
+    promptDigest: ""
+  };
+}
+
 function buildStage2JudgePrompt(params: {
   questionType: QuestionType;
   targetSubquestions: readonly SubquestionRubric[];
   lockedSummaries?: readonly { subquestionId: string; status: string; answer: string }[];
   blindRegionsSummary: unknown;
-  precheckDigests: string[];
-  exactMatchedSubquestionIds?: readonly string[];
 }): string {
   const {
     questionType,
     targetSubquestions,
     lockedSummaries = [],
-    blindRegionsSummary,
-    precheckDigests,
-    exactMatchedSubquestionIds = []
+    blindRegionsSummary
   } = params;
   const targetIds = targetSubquestions.map((s) => s.id);
   const sections: string[] = [
@@ -273,23 +285,11 @@ function buildStage2JudgePrompt(params: {
 
   if (lockedSummaries.length > 0) {
     sections.push(
-      `【已由 Stage 1 零先验与本地符号预检确定性锁定（无需重审）】\n${lockedSummaries.map((l) => `- ${l.subquestionId}: ${l.status} (${l.answer || "空白"})`).join("\n")}`
+      `【已由 Stage 1 零先验确认为纯空白未作答（无需重审）】\n${lockedSummaries.map((l) => `- ${l.subquestionId}: ${l.status} (${l.answer || "空白"})`).join("\n")}`
     );
   }
 
   sections.push(`【Stage 1 零先验空间墨迹分层盲读记录（待审项）】\n${JSON.stringify(blindRegionsSummary, null, 2)}`);
-  sections.push(`【本地确定性符号与有效数字预检报告】\n${precheckDigests.join("\n")}`);
-
-  if (questionType === "large" && exactMatchedSubquestionIds.length > 0) {
-    sections.push(
-      exactMatchedSubquestionIds
-        .map(
-          (sqId) =>
-            `【本地确定性满分预检提示：小问 ${sqId} 的零先验盲读表达式已与参考答案精确恒等，核对切图确认无涂改截断后可直接判 finalAnswerStatus="correct" 且 pointDecisions 填 []，无需耗费算力推演中间过程分】`
-        )
-        .join("\n")
-    );
-  }
 
   return sections.join("\n\n");
 }
@@ -913,17 +913,8 @@ async function gradeWithNextGenDirectPipeline(
   }
 
   const prechecks = new Map<string, SymbolicPrecheckSummary>();
-  const regionBySubquestion = new Map(fullBlindPerception.regions.map((r) => [r.subquestionId, r]));
   for (const sq of input.rubric.subquestions) {
-    const r = regionBySubquestion.get(sq.id);
-    prechecks.set(
-      sq.id,
-      runSymbolicPrecheckForSubquestion({
-        subquestion: sq,
-        effectiveExpression: r?.effectiveTranscription ?? "",
-        ambiguousCandidates: r?.ambiguousCandidates ?? []
-      })
-    );
+    prechecks.set(sq.id, buildNeutralPrecheckSummary(sq.id));
   }
 
   // =========================================================================
@@ -1248,15 +1239,7 @@ export async function gradeWithNextGenPipeline(
   const regionBySubquestion = new Map(blindPerception.regions.map((r) => [r.subquestionId, r]));
   const prechecks = new Map<string, SymbolicPrecheckSummary>();
   for (const sq of input.rubric.subquestions) {
-    const r = regionBySubquestion.get(sq.id);
-    prechecks.set(
-      sq.id,
-      runSymbolicPrecheckForSubquestion({
-        subquestion: sq,
-        effectiveExpression: r?.effectiveTranscription ?? "",
-        ambiguousCandidates: r?.ambiguousCandidates ?? []
-      })
-    );
+    prechecks.set(sq.id, buildNeutralPrecheckSummary(sq.id));
   }
 
   // =========================================================================
@@ -1341,14 +1324,8 @@ export async function gradeWithNextGenPipeline(
     return result;
   }
 
-  const exactMatchedSubquestionIds = (!disableReconcilerAndSymbolic && questionType === "large")
-    ? input.rubric.subquestions
-        .filter((sq) => isSubquestionConfirmedExactByStage1(sq, regionBySubquestion.get(sq.id), prechecks.get(sq.id), visuals.crops.get(sq.id)))
-        .map((sq) => sq.id)
-    : [];
-
   // =========================================================================
-  // STAGE 2: Differential Dual-View Rubric & Symbolic Judge (Skip Locked Slots)
+  // STAGE 2: Differential Dual-View Rubric Judge (Skip Pure Blank Slots Only)
   // =========================================================================
   const lockedStage2Map = new Map<string, NextGenSubquestionEvaluation>();
   const pendingStage2Subquestions: SubquestionRubric[] = [];
@@ -1426,13 +1403,7 @@ export async function gradeWithNextGenPipeline(
           lockedSummaries,
           blindRegionsSummary: blindPerception.regions
             .filter((r) => pendingIdSet.has(r.subquestionId))
-            .map(({ structureSlots: _omitSlots, ...rest }) => rest),
-          precheckDigests: disableReconcilerAndSymbolic
-            ? ["（消融实验 A3：已禁用本地符号与有效数字预检）"]
-            : pendingStage2Subquestions
-                .map((sq) => prechecks.get(sq.id)?.promptDigest)
-                .filter((d): d is string => Boolean(d)),
-          exactMatchedSubquestionIds
+            .map(({ structureSlots: _omitSlots, ...rest }) => rest)
         }),
         images: stage2Images,
         schemaName: "nextgen_rubric_evaluation",

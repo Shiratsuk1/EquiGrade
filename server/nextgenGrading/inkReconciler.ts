@@ -23,7 +23,6 @@ import type {
 } from "./schemas.js";
 
 export const NEXTGEN_DIRECT_CONFIDENCE_THRESHOLD = 0.85;
-import { countSignificantFigures, evaluateSingleExpressionAgainstRules } from "./symbolicPrecheck.js";
 import type { ComposedSubquestionVisual, SymbolicPrecheckSummary } from "./types.js";
 import { normalizedBoxToPixelRegion } from "./visualComposer.js";
 
@@ -98,14 +97,10 @@ export function detectSubquestionConflicts(params: {
     triggers.add("anti_washout");
   }
 
-  // 2. Prior-Anchor Flip Guard:
-  //    a) Deterministic symbolic precheck proved Stage 1's reading contradicts the rubric (`contradictory`),
-  //       yet Stage 2 flipped the verdict to `correct`; OR
-  //    b) Stage 1 blind reader observed non-empty, non-equivalent handwriting (regardless of blind confidence —
-  //       lower blind confidence increases Stage 2 reference-anchoring washout risk!) and Stage 2 overrode
-  //       Stage 1's blind reading to match the reference answer (`!agreesWithStage1Blind`, or changed small token); OR
-  //    c) Symmetric reverse gate: high-confidence Stage 1 blind reading (>= 0.80) matched rubric (`equivalent`)
-  //       deterministically, yet Stage 2 did not mark it `correct`.
+  // 2. Pure-Visual Prior-Anchor Flip Guard (no local symbolic/precision judgement):
+  //    Teachers adjudicate physics equivalence & significant figures autonomously.
+  //    Escalate ONLY on genuine visual reading conflict where Stage 1 read non-empty
+  //    handwriting and Stage 2 overrode Stage 1's visual transcription to award `correct`.
   const hasNonEmptyBlindReading = stage1Region.effectiveTranscription.trim() !== "";
   const normExpr = (s: string) => s
     .normalize("NFKC")
@@ -115,53 +110,25 @@ export function detectSubquestionConflicts(params: {
   const isProseDiagram = stage1Region.structureSlots?.kind === "diagram" || isDiagramSubquestionByRubric(subquestion);
   const stage2Observed = stage2Eval.cropObservedAnswer.trim();
   const stage1Observed = stage1Region.effectiveTranscription.trim();
-  const expressionsEquivalent = (() => {
-    if (!stage2Observed || !stage1Observed) return false;
-    if (normExpr(stage2Observed) === normExpr(stage1Observed)) return true;
-    if (isProseDiagram) return false;
-    return evaluateSingleExpressionAgainstRules(
-      stage2Observed,
-      [{ expression: stage1Observed }]
-    ).status === "equivalent";
-  })();
-  const hasAlterationRisk =
-    discardedSegments.length > 0
-    || stage1Region.visualClarity === "heavy_alteration"
-    || stage1Region.visualClarity === "severely_degraded";
+  const visualTokensMatch =
+    Boolean(stage2Observed) && Boolean(stage1Observed) && normExpr(stage2Observed) === normExpr(stage1Observed);
   const stage2OverrodeStage1 =
-    (!stage2Eval.agreesWithStage1Blind && (!expressionsEquivalent || hasAlterationRisk))
-    || (questionType === "small" && !isProseDiagram && !expressionsEquivalent);
+    !stage2Eval.agreesWithStage1Blind
+    || (questionType === "small" && !isProseDiagram && !visualTokensMatch);
   if (
     hasNonEmptyBlindReading
     && stage2Eval.finalAnswerStatus === "correct"
-    && precheck.matchingCandidates.length === 0
-    && (
-      precheck.effectiveMatchStatus === "contradictory"
-      || (precheck.effectiveMatchStatus !== "equivalent" && stage2OverrodeStage1)
-    )
-  ) {
-    triggers.add("prior_anchor_flip");
-  }
-  if (
-    stage1Region.confidence >= 0.80
-    && precheck.effectiveMatchStatus === "equivalent"
-    && stage2Eval.finalAnswerStatus !== "correct"
+    && stage2OverrodeStage1
   ) {
     triggers.add("prior_anchor_flip");
   }
 
-  // 3. Score-Sensitive Candidate Ambiguity (Unconditional VoI Gate: ΔS(H(I), C) > 0):
-  //    a) Explicit beam split: Stage 1's candidate beam contains both a rubric-matching and non-matching reading.
-  //    b) Structural altered-slot split: inside a heavily altered / degraded region with discarded ink,
-  //       either Stage 1 & Stage 2 disagree, blind confidence is low, or the primary structural slot matches
-  //       a rubric expression while another cramped/retouched slot caused Stage 2 to reject
-  //       (skipped when both stages already agree a large subquestion has no final answer written).
-  if (
-    precheck.matchingCandidates.length > 0
-    && precheck.nonMatchingCandidates.length > 0
-  ) {
+  // 3. Visual Candidate Ambiguity & Heavy-Alteration Guard (purely visual, no local rubric matching):
+  const nonEmptyAmbiguousCandidates = stage1Region.ambiguousCandidates.filter((c) => c.trim() !== "");
+  if (nonEmptyAmbiguousCandidates.length > 0) {
     triggers.add("score_sensitive_ambiguity");
-  } else if (stage1Region.visualClarity === "heavy_alteration" || stage1Region.visualClarity === "severely_degraded") {
+  }
+  if (stage1Region.visualClarity === "heavy_alteration" || stage1Region.visualClarity === "severely_degraded") {
     const bothAgreeFinalMissing =
       questionType === "large"
       && stage1Region.effectiveTranscription.trim() === ""
@@ -169,12 +136,7 @@ export function detectSubquestionConflicts(params: {
       && stage2Eval.agreesWithStage1Blind;
     if (!bothAgreeFinalMissing) {
       if (discardedSegments.length > 0) {
-        const primaryToken = stage1Region.structureSlots.primaryValueOrMantissa.trim();
-        const partialSlotMatchesRubric =
-          stage2Eval.finalAnswerStatus === "incorrect"
-          && primaryToken.length >= 2
-          && subquestion.finalAnswers.some((rule) => rule.expression.includes(primaryToken));
-        if (!stage2Eval.agreesWithStage1Blind || stage1Region.confidence < 0.75 || partialSlotMatchesRubric) {
+        if (!stage2Eval.agreesWithStage1Blind || stage1Region.confidence < 0.75) {
           triggers.add("score_sensitive_ambiguity");
         }
       } else if (stage1Region.confidence < 0.70 && stage2Eval.finalAnswerStatus !== "missing") {
@@ -299,19 +261,10 @@ export function detectDirectModeEscalations(params: {
     triggers.add("crop_truncation");
   }
 
-  if (precheck.matchingCandidates.length > 0 && precheck.nonMatchingCandidates.length > 0) {
-    triggers.add("score_sensitive_ambiguity");
-  }
-
+  // Teacher model adjudicates equivalence & significant figures autonomously;
+  // local symbolic precheck no longer overrides or blocks teacher verdicts in Direct-First mode.
+  void precheck;
   const observedText = directEval.observedAnswer.trim();
-  if (
-    directEval.finalAnswerStatus === "correct"
-    && observedText !== ""
-    && precheck.effectiveMatchStatus === "contradictory"
-    && precheck.matchingCandidates.length === 0
-  ) {
-    triggers.add("prior_anchor_flip");
-  }
 
   const directChoiceRegex = (() => {
     if (subquestion.choiceDomainPattern) {
@@ -436,56 +389,21 @@ function isDiagramSubquestionByRubric(sq: SubquestionRubric): boolean {
   return /图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim());
 }
 
+/**
+ * Local symbolic exact-match fast-exit is disabled so every non-blank answer is
+ * adjudicated autonomously by the teacher model rather than local hardcoded rules.
+ */
 export function isSubquestionConfirmedExactByStage1(
   subquestion: SubquestionRubric,
   region: NextGenBlindRegion | undefined,
   precheck: SymbolicPrecheckSummary | undefined,
   crop?: ComposedSubquestionVisual
 ): boolean {
-  if (!region || !precheck) return false;
-  if (crop?.cropAudit.cropEmptyOrMisaligned === true || crop?.cropAudit.suspectedStrikeThrough === true) {
-    return false;
-  }
-  if (subquestion.finalAnswers.length === 0 || subquestion.deductions.length > 0) return false;
-
-  // 1) Confirmed handwritten non-empty answer
-  if (region.presence !== "confirmed_answer") return false;
-  if (!region.hasHandwrittenInk) return false;
-  if (region.effectiveTranscription.trim() === "") return false;
-
-  // 2) Crystal-clear visual certainty
-  if (region.visualClarity !== "crystal_clear") return false;
-  if (region.confidence < 0.90) return false;
-
-  // 3) Non-diagram modality (diagram questions must always go to Stage 2 vision)
-  if (region.structureSlots?.kind === "diagram" || isDiagramSubquestionByRubric(subquestion)) return false;
-
-  // 4) Zero altered / discarded ink layers, and at least one active segment
-  const hasDiscardedInk = region.inkSegments.some(
-    (seg) => seg.layer === "struck_out" || seg.layer === "overwritten" || seg.layer === "marginal_draft"
-  );
-  if (hasDiscardedInk) return false;
-  const hasActiveSegment = region.inkSegments.some((seg) => seg.layer === "active");
-  if (!hasActiveSegment) return false;
-
-  // 5) Zero ambiguous visual candidates
-  if (region.ambiguousCandidates.filter((c) => c.trim() !== "").length > 0) return false;
-
-  // 6) Deterministic 100% exact symbolic / numeric precheck match
-  if (precheck.effectiveMatchStatus !== "equivalent") return false;
-  if (precheck.precisionRelation === "trailing_zero_or_sigfig_mismatch") return false;
-  if (precheck.significantFiguresSatisfied === false) return false;
-  if (precheck.nonMatchingCandidates.length > 0) return false;
-
-  const allRulesPureNumeric = subquestion.finalAnswers.every((r) => countSignificantFigures(r.expression) !== null);
-  if (
-    (allRulesPureNumeric || (precheck.significantFiguresExpected !== null && precheck.significantFiguresObserved !== null))
-    && precheck.precisionRelation !== "exact_match"
-  ) {
-    return false;
-  }
-
-  return true;
+  void subquestion;
+  void region;
+  void precheck;
+  void crop;
+  return false;
 }
 
 export function isSubquestionDeterministicallyLockedByStage1(params: {
@@ -947,26 +865,8 @@ export function reconcileNextGenGrading(params: {
       finalPresence = r?.presence ?? "unreadable_answer";
     }
 
-    // Local symbolic hard safety check for small questions when expression is clear and non-diagram:
-    // If model judged `incorrect` solely due to unsimplified radical (e.g. 2\sqrt{8} vs 4\sqrt{2}) with no sigfig/unit violation,
-    // verify via deterministic symbolic evaluator; NEVER override Stage 3 arbiter or trailing-zero / sigfig / unit violations.
-    if (
-      !params.disableSymbolicOverride
-      && !s3
-      && rubric.questionType === "small"
-      && finalExpression
-      && !requiresHumanReview
-      && finalStatus === "incorrect"
-      && precheck?.precisionRelation !== "trailing_zero_or_sigfig_mismatch"
-      && s2?.constraintChecks.significantFigures !== "violated"
-      && s2?.constraintChecks.unitAndDirection !== "violated"
-    ) {
-      const recheck = evaluateSingleExpressionAgainstRules(finalExpression, sq.finalAnswers);
-      if (recheck.status === "equivalent" && recheck.precisionRelation !== "trailing_zero_or_sigfig_mismatch") {
-        finalStatus = "correct";
-        finalReason = `${finalReason}（本地符号恒等校验确认 ${finalExpression} 与参考答案精确等价）`;
-      }
-    }
+    // Teacher model verdicts are authoritative; local symbolic override is disabled.
+    void precheck;
 
     if (requiresHumanReview && humanReviewReason) {
       extraReviewReasons.push(humanReviewReason);
