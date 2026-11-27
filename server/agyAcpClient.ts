@@ -41,9 +41,9 @@ export interface AgyAcpStructuredAttemptParams {
   reasoningEffort?: TeacherReasoningEffort;
   system: string;
   staticPrefixText?: string;
-  staticPrefixImages?: Array<{ mimeType: string; base64: string; label?: string }>;
+  staticPrefixImages?: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }>;
   prompt: string;
-  images?: Array<{ mimeType: string; base64: string; label?: string }>;
+  images?: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }>;
   validationCorrection?: string;
   schemaName: string;
   schema: Record<string, unknown>;
@@ -62,6 +62,7 @@ export interface AgyAcpStructuredAttemptResult {
     promptTokens?: number;
     completionTokens?: number;
     reasoningTokens?: number;
+    cachedPromptTokens?: number;
   };
   resolvedModel: string;
 }
@@ -815,17 +816,51 @@ function mapAcpUsage(rawUsage: unknown): AgyAcpStructuredAttemptResult["usage"] 
     inputTokens?: unknown;
     outputTokens?: unknown;
     thoughtTokens?: unknown;
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    reasoning_tokens?: unknown;
+    cachedReadTokens?: unknown;
+    cachedInputTokens?: unknown;
+    cached_tokens?: unknown;
+    cacheReadInputTokens?: unknown;
+    cachedPromptTokens?: unknown;
+    cache_read_input_tokens?: unknown;
+    prompt_tokens_details?: { cached_tokens?: unknown };
+    input_tokens_details?: { cached_tokens?: unknown };
   };
-  const promptTokens = typeof usage.inputTokens === "number" ? usage.inputTokens : undefined;
-  const completionTokens = typeof usage.outputTokens === "number" ? usage.outputTokens : undefined;
-  const reasoningTokens = typeof usage.thoughtTokens === "number" ? usage.thoughtTokens : undefined;
-  if (promptTokens === undefined && completionTokens === undefined && reasoningTokens === undefined) {
+  const promptTokens = typeof usage.inputTokens === "number"
+    ? usage.inputTokens
+    : (typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined);
+  const completionTokens = typeof usage.outputTokens === "number"
+    ? usage.outputTokens
+    : (typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined);
+  const reasoningTokens = typeof usage.thoughtTokens === "number"
+    ? usage.thoughtTokens
+    : (typeof usage.reasoning_tokens === "number" ? usage.reasoning_tokens : undefined);
+  const cachedCandidates = [
+    usage.cachedReadTokens,
+    usage.cachedInputTokens,
+    usage.cached_tokens,
+    usage.cacheReadInputTokens,
+    usage.cachedPromptTokens,
+    usage.cache_read_input_tokens,
+    usage.prompt_tokens_details?.cached_tokens,
+    usage.input_tokens_details?.cached_tokens
+  ];
+  const cachedPromptTokens = cachedCandidates.find((value): value is number => typeof value === "number");
+  if (
+    promptTokens === undefined
+    && completionTokens === undefined
+    && reasoningTokens === undefined
+    && cachedPromptTokens === undefined
+  ) {
     return undefined;
   }
   return {
     ...(promptTokens !== undefined ? { promptTokens } : {}),
     ...(completionTokens !== undefined ? { completionTokens } : {}),
-    ...(reasoningTokens !== undefined ? { reasoningTokens } : {})
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {})
   };
 }
 

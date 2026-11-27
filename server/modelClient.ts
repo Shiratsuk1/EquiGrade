@@ -43,11 +43,11 @@ export interface StructuredRequest<T = unknown> {
   /** Optional static prompt prefix placed before dynamic prompt/images to maximize provider prompt cache hit rates. */
   staticPrefixText?: string;
   /** Optional static prefix images (e.g. question figures) placed right after staticPrefixText. */
-  staticPrefixImages?: Array<{ mimeType: string; base64: string; label?: string }>;
+  staticPrefixImages?: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }>;
   /** Optional OpenAI-compatible prompt_cache_key forwarded when supported by the upstream gateway. */
   promptCacheKey?: string;
   prompt: string;
-  images?: Array<{ mimeType: string; base64: string; label?: string }>;
+  images?: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }>;
   schemaName: string;
   schema: JsonSchema;
   validate?: (value: unknown) => T;
@@ -1063,13 +1063,13 @@ async function request(
   return result;
 }
 
-function buildImageBlocks(images: Array<{ mimeType: string; base64: string; label?: string }> | undefined): Array<Record<string, unknown>> {
+function buildImageBlocks(images: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }> | undefined): Array<Record<string, unknown>> {
   const blocks: Array<Record<string, unknown>> = [];
   for (const image of images ?? []) {
     if (image.label) blocks.push({ type: "text", text: image.label });
     blocks.push({
       type: "image_url",
-      image_url: { url: `data:${image.mimeType};base64,${image.base64}`, detail: "high" }
+      image_url: { url: `data:${image.mimeType};base64,${image.base64}`, detail: image.detail ?? "high" }
     });
   }
   return blocks;
@@ -1218,7 +1218,10 @@ export async function callStructured<T>(
               usage: {
                 ...(acpResult.usage.promptTokens !== undefined ? { prompt_tokens: acpResult.usage.promptTokens } : {}),
                 ...(acpResult.usage.completionTokens !== undefined ? { completion_tokens: acpResult.usage.completionTokens } : {}),
-                ...(acpResult.usage.reasoningTokens !== undefined ? { reasoning_tokens: acpResult.usage.reasoningTokens } : {})
+                ...(acpResult.usage.reasoningTokens !== undefined ? { reasoning_tokens: acpResult.usage.reasoningTokens } : {}),
+                ...(acpResult.usage.cachedPromptTokens !== undefined
+                  ? { prompt_tokens_details: { cached_tokens: acpResult.usage.cachedPromptTokens } }
+                  : {})
               }
             } : {}),
             _transport: "agy_acp",

@@ -38,6 +38,7 @@ export interface ResponsesAgentImageInput {
   base64: string;
   label?: string;
   imageId?: string;
+  detail?: "low" | "high" | "auto";
 }
 
 export interface ResponsesAgentToolDefinition {
@@ -60,6 +61,7 @@ export interface ResponsesAgentCallInput<T = unknown> {
   model: string;
   routeKey?: ModelRouteKey;
   instructions: string;
+  promptCacheKey?: string;
   input: unknown[];
   images?: ResponsesAgentImageInput[];
   tools?: ResponsesAgentToolDefinition[];
@@ -576,6 +578,75 @@ async function readResponsesPayload(
   }
 }
 
+interface ResponsesUsageMetrics {
+  promptTokens?: number;
+  completionTokens?: number;
+  reasoningTokens?: number;
+  cachedPromptTokens?: number;
+  totalTokens?: number;
+}
+
+export function extractResponsesUsage(rawUsage: unknown): ResponsesUsageMetrics | undefined {
+  if (!rawUsage || typeof rawUsage !== "object") return undefined;
+  const usage = rawUsage as {
+    input_tokens?: unknown;
+    output_tokens?: unknown;
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    total_tokens?: unknown;
+    reasoning_tokens?: unknown;
+    cached_tokens?: unknown;
+    cache_read_input_tokens?: unknown;
+    prompt_cache_hit_tokens?: unknown;
+    cached_prompt_tokens?: unknown;
+    input_tokens_details?: { cached_tokens?: unknown };
+    prompt_tokens_details?: { cached_tokens?: unknown };
+    output_tokens_details?: { reasoning_tokens?: unknown };
+    completion_tokens_details?: { reasoning_tokens?: unknown };
+  };
+  const promptTokens = typeof usage.input_tokens === "number"
+    ? usage.input_tokens
+    : (typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : undefined);
+  const completionTokens = typeof usage.output_tokens === "number"
+    ? usage.output_tokens
+    : (typeof usage.completion_tokens === "number" ? usage.completion_tokens : undefined);
+  const reasoningCandidates = [
+    usage.output_tokens_details?.reasoning_tokens,
+    usage.completion_tokens_details?.reasoning_tokens,
+    usage.reasoning_tokens
+  ];
+  const reasoningTokens = reasoningCandidates.find((value): value is number => typeof value === "number");
+  const cachedCandidates = [
+    usage.input_tokens_details?.cached_tokens,
+    usage.prompt_tokens_details?.cached_tokens,
+    usage.cached_tokens,
+    usage.cache_read_input_tokens,
+    usage.prompt_cache_hit_tokens,
+    usage.cached_prompt_tokens
+  ];
+  const cachedPromptTokens = cachedCandidates.find((value): value is number => typeof value === "number");
+  const totalTokens = typeof usage.total_tokens === "number"
+    ? usage.total_tokens
+    : (promptTokens !== undefined && completionTokens !== undefined ? promptTokens + completionTokens : undefined);
+
+  if (
+    promptTokens === undefined
+    && completionTokens === undefined
+    && reasoningTokens === undefined
+    && cachedPromptTokens === undefined
+    && totalTokens === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+    ...(cachedPromptTokens !== undefined ? { cachedPromptTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {})
+  };
+}
+
 function logResponsesCall(input: ResponsesAgentCallInput, endpoint: string, result: {
   status: number;
   raw: string;
@@ -583,14 +654,17 @@ function logResponsesCall(input: ResponsesAgentCallInput, endpoint: string, resu
   responseHeadersMs?: number;
   outputItems: unknown[];
   functionCalls: ResponsesAgentFunctionCall[];
+  usage?: Record<string, unknown>;
 }, attempt: number, maxAttempts: number, error?: unknown, retryDelayMs?: number) {
   if (!input.operationId) return;
   const inputImages = (input.images ?? []).map(imageMetadata);
   const retrying = retryDelayMs !== undefined;
   const outcome = retrying ? "准备重试" : error ? "调用失败" : "调用完成";
+  const parsedUsage = extractResponsesUsage(result.usage);
   logEvent(input.operationId, "model", "model_call", `Responses Agent ${outcome}：${input.schemaName}`, {
     kind: "model_call",
     model: input.model,
+    ...(input.routeKey ? { routeKey: input.routeKey } : {}),
     configuration: { name: "Responses Agent", baseUrl: redactSecrets(endpoint.replace(/\/responses$/, "")) },
     schemaName: input.schemaName,
     outputMode: "responses_text_json_schema",
@@ -600,6 +674,7 @@ function logResponsesCall(input: ResponsesAgentCallInput, endpoint: string, resu
     ...(retrying ? { retryDelayMs } : {}),
     durationMs: result.durationMs,
     ...(result.responseHeadersMs !== undefined ? { responseHeadersMs: result.responseHeadersMs } : {}),
+    ...(parsedUsage ? { usage: parsedUsage } : {}),
     request: {
       systemPrompt: redactSecrets(protectedInstructions(input.instructions)),
       userPrompt: "Responses Agent input items are recorded in the local agent audit",
@@ -685,6 +760,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
     durationMs: number;
     outputItems: unknown[];
     functionCalls: ResponsesAgentFunctionCall[];
+    usage?: Record<string, unknown>;
   }, error?: unknown, retryDelayMs?: number) => {
     if (callLogged) return;
     callLogged = true;
@@ -702,7 +778,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
             { type: "input_text", text: "请按 instructions 完成任务。" },
             ...(input.images ?? []).flatMap((image) => [
               ...(image.label ? [{ type: "input_text", text: image.label }] : []),
-              { type: "input_image", image_url: `data:${image.mimeType};base64,${image.base64}`, detail: "high" }
+              { type: "input_image", image_url: `data:${image.mimeType};base64,${image.base64}`, detail: image.detail ?? "high" }
             ])
           ]
         }];
@@ -724,6 +800,9 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
       },
       include: ["reasoning.encrypted_content"]
     };
+    if (input.promptCacheKey?.trim()) {
+      body.prompt_cache_key = input.promptCacheKey.trim();
+    }
     const reasoning = reasoningValue(input.reasoningEffort);
     if (reasoning) body.reasoning = { effort: reasoning };
     if (input.tools?.length) {
@@ -739,7 +818,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
       body.tool_choice = input.toolChoice;
     }
     const trimmedApiKey = input.apiKey?.trim();
-    const requestInit: RequestInit & { dispatcher?: unknown } = {
+    const buildRequestInit = (payload: Record<string, unknown>): RequestInit & { dispatcher?: unknown } => ({
       method: "POST",
       redirect: "manual",
       headers: {
@@ -750,19 +829,33 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
         ...cloudflareAccessHeaders(endpoint),
         ...openCodeResponsesSessionHeaders(endpoint, input.apiKey, input.operationId)
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
       signal: deadline.signal,
       ...(dispatcher ? { dispatcher } : {})
-    };
+    });
     const concurrencyKey = endpointConcurrencyKey(input.baseUrl, input.model);
     let httpResponse: Response;
     try {
-      httpResponse = await fetch(endpoint, requestInit);
+      httpResponse = await fetch(endpoint, buildRequestInit(body));
       httpStatus = httpResponse.status;
+      if (httpResponse.status === 400 && "prompt_cache_key" in body) {
+        const probeError = await readModelErrorBody(httpResponse, deadline.signal);
+        if (/prompt_cache_key/i.test(probeError)) {
+          const fallbackBody = { ...body };
+          delete fallbackBody.prompt_cache_key;
+          httpResponse = await fetch(endpoint, buildRequestInit(fallbackBody));
+          httpStatus = httpResponse.status;
+        } else {
+          rawErrorBody = probeError;
+          retryAfter = httpResponse.headers.get("retry-after");
+          throw new Error(modelError(httpResponse.status, rawErrorBody));
+        }
+      }
       responseHeadersMs = Math.round(performance.now() - startedAt);
       emitLiveTelemetry("headers", { headersMs: responseHeadersMs });
     } catch (error) {
       deadline.signal.throwIfAborted();
+      if (rawErrorBody && httpStatus >= 400) throw error;
       throw new Error(`Responses Agent URL ${redactSecrets(endpoint)} 请求失败：${redactSecrets(error instanceof Error ? error.message : String(error))}`);
     }
     if (httpResponse.status === 429 || httpResponse.status === 529) {
@@ -801,7 +894,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
     if (status !== "completed") {
       const statusLabel = status || "缺少 status";
       const unusable = new Error(`Responses Agent 返回不可用状态：${statusLabel}${responseStatusDetail(response)}`);
-      recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls }, unusable);
+      recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls, usage: result.usage }, unusable);
       throw unusable;
     }
     try {
@@ -820,14 +913,14 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
         }
       }
     } catch (error) {
-      recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls }, error);
+      recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls, usage: result.usage }, error);
       throw error;
     }
     emitLiveTelemetry("done", {
       headersMs: responseHeadersMs,
       outputChars: Math.max(liveOutputChars, messageText?.length ?? 0)
     });
-    recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls });
+    recordCall({ status: httpResponse.status, raw, durationMs, outputItems, functionCalls, usage: result.usage });
     return result;
   } catch (error) {
     emitLiveTelemetry("error", { headersMs: responseHeadersMs });

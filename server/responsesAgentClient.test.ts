@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelConfigInput } from "../shared/types.js";
-import { callResponsesAgent } from "./responsesAgentClient.js";
+import { callResponsesAgent, extractResponsesUsage } from "./responsesAgentClient.js";
 
 const config: ModelConfigInput = {
   name: "responses-test",
@@ -410,5 +410,19 @@ describe("Responses Agent transport contract", () => {
       schema: { type: "object" },
       round: 1
     })).rejects.toSatisfy((err: Error) => !err.message.includes("AQ.AbCdEfGhIj") && !err.message.includes("AIzaSyD123456"));
+
+    expect(extractResponsesUsage({
+      input_tokens: 1200,
+      output_tokens: 300,
+      total_tokens: 1500,
+      input_tokens_details: { cached_tokens: 900 },
+      output_tokens_details: { reasoning_tokens: 120 }
+    })).toEqual({
+      promptTokens: 1200,
+      completionTokens: 300,
+      reasoningTokens: 120,
+      cachedPromptTokens: 900,
+      totalTokens: 1500
+    });
   });
 });

@@ -113,9 +113,24 @@ export function detectSubquestionConflicts(params: {
     .replace(/[\s$\\{},，;；、]/g, "")
     .toLowerCase();
   const isProseDiagram = stage1Region.structureSlots?.kind === "diagram" || isDiagramSubquestionByRubric(subquestion);
+  const stage2Observed = stage2Eval.cropObservedAnswer.trim();
+  const stage1Observed = stage1Region.effectiveTranscription.trim();
+  const expressionsEquivalent = (() => {
+    if (!stage2Observed || !stage1Observed) return false;
+    if (normExpr(stage2Observed) === normExpr(stage1Observed)) return true;
+    if (isProseDiagram) return false;
+    return evaluateSingleExpressionAgainstRules(
+      stage2Observed,
+      [{ expression: stage1Observed }]
+    ).status === "equivalent";
+  })();
+  const hasAlterationRisk =
+    discardedSegments.length > 0
+    || stage1Region.visualClarity === "heavy_alteration"
+    || stage1Region.visualClarity === "severely_degraded";
   const stage2OverrodeStage1 =
-    !stage2Eval.agreesWithStage1Blind
-    || (questionType === "small" && !isProseDiagram && normExpr(stage2Eval.cropObservedAnswer) !== normExpr(stage1Region.effectiveTranscription));
+    (!stage2Eval.agreesWithStage1Blind && (!expressionsEquivalent || hasAlterationRisk))
+    || (questionType === "small" && !isProseDiagram && !expressionsEquivalent);
   if (
     hasNonEmptyBlindReading
     && stage2Eval.finalAnswerStatus === "correct"

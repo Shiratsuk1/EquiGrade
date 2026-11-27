@@ -28,6 +28,7 @@ export interface AblationTokenUsage {
   promptTokens: number;
   completionTokens: number;
   reasoningTokens: number;
+  cachedPromptTokens?: number;
   totalTokens: number;
   arbiterPromptTokens?: number;
   arbiterCompletionTokens?: number;
@@ -153,6 +154,8 @@ export interface PresetMetricsSummary {
   avgPromptTokens: number;
   avgCompletionTokens: number;
   avgReasoningTokens: number;
+  avgCachedPromptTokens: number;
+  cacheHitRatePct: number;
   avgTotalTokens: number;
   estimatedCostPerPaper: number;
   currency: "CNY" | "USD";
@@ -1016,9 +1019,13 @@ export function evaluateAblationSuite(
     const n = records.length;
     const avgModelCalls = records.reduce((s, r) => s + r.modelCallCount, 0) / n;
     const avgDurationMs = records.reduce((s, r) => s + r.durationMs, 0) / n;
-    const avgPromptTokens = records.reduce((s, r) => s + r.tokens.promptTokens, 0) / n;
+    const totalPromptTokens = records.reduce((s, r) => s + r.tokens.promptTokens, 0);
+    const totalCachedPromptTokens = records.reduce((s, r) => s + (r.tokens.cachedPromptTokens ?? 0), 0);
+    const avgPromptTokens = totalPromptTokens / n;
     const avgCompletionTokens = records.reduce((s, r) => s + r.tokens.completionTokens, 0) / n;
     const avgReasoningTokens = records.reduce((s, r) => s + r.tokens.reasoningTokens, 0) / n;
+    const avgCachedPromptTokens = totalCachedPromptTokens / n;
+    const cacheHitRatePct = totalPromptTokens > 0 ? (totalCachedPromptTokens / totalPromptTokens) * 100 : 0;
     const avgTotalTokens = records.reduce((s, r) => s + r.tokens.totalTokens, 0) / n;
     const estimatedCostPerPaper = records.reduce((s, r) => s + estimateSampleCost(r.tokens, pricing), 0) / n;
 
@@ -1041,6 +1048,8 @@ export function evaluateAblationSuite(
       avgPromptTokens,
       avgCompletionTokens,
       avgReasoningTokens,
+      avgCachedPromptTokens,
+      cacheHitRatePct,
       avgTotalTokens,
       estimatedCostPerPaper,
       currency: pricing.currency,

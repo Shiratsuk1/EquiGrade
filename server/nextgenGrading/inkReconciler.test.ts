@@ -1273,4 +1273,96 @@ describe("NextGen inkReconciler", () => {
     expect(reconciledLarge.decisions.find((d) => d.pointId === "LP1")?.status).toBe("satisfied");
     expect(reconciledLarge.appliedDeductions).toEqual([]);
   });
+
+  it("skips false prior_anchor_flip when Stage 1 and Stage 2 are mathematically equivalent without alteration, but preserves alteration escalation", () => {
+    const subq: SubquestionRubric = {
+      id: "q1",
+      title: "第(1)空",
+      maxScore: 2,
+      finalAnswerPolicy: "full_credit",
+      finalAnswers: [{ expression: "\\frac{1}{2}" }],
+      scorePoints: [],
+      deductions: []
+    };
+    const cleanRegion: NextGenBlindRegion = {
+      subquestionId: "q1",
+      printedSlotBox: [100, 100, 200, 300],
+      inkBoundingBox: [110, 110, 190, 290],
+      hasHandwrittenInk: true,
+      presence: "confirmed_answer",
+      inkSegments: [{ segmentId: "s1", layer: "active", text: "1/2", latex: "\\frac{1}{2}", box: [0, 0, 0, 0], visualNote: "" }],
+      effectiveTranscription: "\\frac{1}{2}",
+      ambiguousCandidates: [],
+      structureSlots: { ...emptySlots(), kind: "fraction", primaryValueOrMantissa: "1" },
+      visualClarity: "crystal_clear",
+      confidence: 0.95
+    };
+    const cleanTriggers = detectSubquestionConflicts({
+      questionType: "small",
+      subquestion: subq,
+      stage1Region: cleanRegion,
+      stage2Eval: {
+        subquestionId: "q1",
+        cropObservedAnswer: "1/2",
+        agreesWithStage1Blind: false,
+        stage1OverrideEvidence: "",
+        referencedActiveSegmentIds: ["s1"],
+        finalAnswerStatus: "correct",
+        constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" },
+        riskFlags: ["none"],
+        reason: "等价",
+        confidence: 0.95,
+        pointDecisions: [],
+        appliedDeductions: []
+      },
+      precheck: runSymbolicPrecheckForSubquestion({
+        subquestion: subq,
+        effectiveExpression: cleanRegion.effectiveTranscription,
+        ambiguousCandidates: cleanRegion.ambiguousCandidates
+      })
+    });
+    expect(cleanTriggers).not.toContain("prior_anchor_flip");
+
+    const alteredRegion: NextGenBlindRegion = {
+      subquestionId: "q1",
+      printedSlotBox: [100, 100, 200, 300],
+      inkBoundingBox: [110, 110, 190, 290],
+      hasHandwrittenInk: true,
+      presence: "confirmed_answer",
+      inkSegments: [
+        { segmentId: "s1", layer: "struck_out", text: "0.5", latex: "0.5", box: [0, 0, 0, 0], visualNote: "划掉" }
+      ],
+      effectiveTranscription: "0.8",
+      ambiguousCandidates: [],
+      structureSlots: { ...emptySlots(), kind: "plain", primaryValueOrMantissa: "0.8" },
+      visualClarity: "heavy_alteration",
+      confidence: 0.85
+    };
+    const alteredTriggers = detectSubquestionConflicts({
+      questionType: "small",
+      subquestion: subq,
+      stage1Region: alteredRegion,
+      stage2Eval: {
+        subquestionId: "q1",
+        cropObservedAnswer: "0.5",
+        agreesWithStage1Blind: false,
+        stage1OverrideEvidence: "复活",
+        referencedActiveSegmentIds: ["s1"],
+        finalAnswerStatus: "correct",
+        constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" },
+        riskFlags: ["none"],
+        reason: "改判",
+        confidence: 0.9,
+        pointDecisions: [],
+        appliedDeductions: []
+      },
+      precheck: runSymbolicPrecheckForSubquestion({
+        subquestion: subq,
+        effectiveExpression: alteredRegion.effectiveTranscription,
+        ambiguousCandidates: alteredRegion.ambiguousCandidates
+      })
+    });
+    expect(alteredTriggers).toContain("anti_washout");
+    expect(alteredTriggers).toContain("prior_anchor_flip");
+  });
 });

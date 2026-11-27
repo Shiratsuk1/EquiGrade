@@ -5,7 +5,10 @@ import {
   computeSafeCropBox,
   buildBlankLayoutContextMap,
   detectInitialVsSkepticDiscrepancy,
-  checkThreeWayConsensus
+  checkThreeWayConsensus,
+  areAnswersLocallyEquivalent,
+  doesEscalatedReviewNeedPageContext,
+  buildSmallQuestionPromptCacheKey
 } from "./smallQuestionGrading.js";
 import { callStructured } from "./modelClient.js";
 
@@ -1801,6 +1804,47 @@ describe("server/smallQuestionGrading", () => {
         confidence: 0.96,
         issues: []
       }, multiCandSubq, "numeric").pass).toBe(true);
+    });
+
+    it("avoids false escalated C on symbolic/numeric format equivalence while preserving high-risk escalation and low-detail page context", () => {
+      expect(areAnswersLocallyEquivalent("1.5e-3", "1.5 \\times 10^{-3}")).toBe(true);
+      expect(areAnswersLocallyEquivalent("2.50e2", "2.50 \\times 10^{2}")).toBe(true);
+      expect(areAnswersLocallyEquivalent("1.5e-3", "2.5e-3")).toBe(false);
+
+      const eqConsensus = checkThreeWayConsensus({
+        layoutBlank: { subquestionId: "sq-1", hasAnswer: true, status: "correct", extractedAnswer: "1.5e-3", confidence: 0.85 },
+        resA: { extractedAnswer: "1.5 \\times 10^{-3}", confidence: 0.96 },
+        resB: { extractedAnswer: "1.5e-3", status: "correct", confidence: 0.96, riskPoints: ["无"], issues: [], reason: "等价" },
+        finalAnswers: [{ expression: "1.5e-3" }]
+      });
+      expect(eqConsensus.isConsistent).toBe(true);
+
+      const highRiskConsensus = checkThreeWayConsensus({
+        layoutBlank: { subquestionId: "sq-1", hasAnswer: true, status: "correct", extractedAnswer: "1.5e-3", confidence: 0.85 },
+        resA: { extractedAnswer: "1.5 \\times 10^{-3}", confidence: 0.96 },
+        resB: { extractedAnswer: "1.5e-3", status: "correct", confidence: 0.96, riskPoints: ["严重涂改"], issues: ["存在涂改"], reason: "涂改" },
+        finalAnswers: [{ expression: "1.5e-3" }]
+      });
+      expect(highRiskConsensus.isConsistent).toBe(false);
+
+      expect(doesEscalatedReviewNeedPageContext({
+        layoutBlank: { subquestionId: "sq-1", hasAnswer: true, status: "incorrect", extractedAnswer: "3.86", confidence: 0.85 },
+        resA: { extractedAnswer: "3.80" },
+        resB: { extractedAnswer: "3.86", status: "incorrect", confidence: 0.9, riskPoints: ["无"], issues: [], reason: "末位不同" },
+        triggerReason: "字符不一致"
+      })).toBe(false);
+
+      expect(doesEscalatedReviewNeedPageContext({
+        layoutBlank: { subquestionId: "sq-1", hasAnswer: true, status: "correct", extractedAnswer: "A", confidence: 0.85 },
+        resA: { extractedAnswer: "" },
+        resB: { extractedAnswer: "", status: "missing", confidence: 0.9, riskPoints: ["切片截断"], issues: ["切片截断"], reason: "截断" },
+        triggerReason: "切片截断"
+      })).toBe(true);
+
+      const key1 = buildSmallQuestionPromptCacheKey({ rubric, questionText: "题干", referenceText: "标答" }, "small_question_blank_layout", "m1");
+      const key2 = buildSmallQuestionPromptCacheKey({ rubric, questionText: "题干", referenceText: "标答" }, "small_question_blank_layout", "m1");
+      expect(key1).toBe(key2);
+      expect(key1).toMatch(/^hz_[a-f0-9]{12}_v\d+_small_question_blank_layout$/);
     });
   });
 });

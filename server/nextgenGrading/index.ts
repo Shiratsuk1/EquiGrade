@@ -211,11 +211,12 @@ function resolveNextGenReferenceText(input: Pick<NextGenStudentGradingInput, "re
 
 function buildStablePromptCacheKey(
   rubric: NextGenStudentGradingInput["rubric"],
-  routeTag: string
+  routeTag: string,
+  model?: string
 ): string {
   const rubricFingerprint = createHash("sha1")
     .update(
-      `${rubric.title.trim()}|${rubric.questionType ?? DEFAULT_QUESTION_TYPE}|v${rubric.version}|${rubric.subquestions.map((s) => s.id).join(",")}`
+      `${rubric.title.trim()}|${rubric.questionType ?? DEFAULT_QUESTION_TYPE}|v${rubric.version}|${rubric.subquestions.map((s) => s.id).join(",")}|${(model ?? "").trim()}`
     )
     .digest("hex")
     .slice(0, 12);
@@ -394,17 +395,6 @@ function buildStage3ArbiterPrompt(params: {
     triggerDigest
   ];
 
-  if (params.questionType === "large") {
-    const resolvedQuestionText = resolveNextGenQuestionText(input);
-    if (resolvedQuestionText) {
-      sections.push(`【题目文字材料】\n${resolvedQuestionText}`);
-    }
-    const resolvedReferenceText = resolveNextGenReferenceText(input);
-    if (resolvedReferenceText) {
-      sections.push(`【参考解答补充文字】\n${resolvedReferenceText}`);
-    }
-  }
-
   sections.push(`【待仲裁小问标准与脱敏观测记录】\n${JSON.stringify(items, null, 2)}`);
   return sections.join("\n\n");
 }
@@ -561,7 +551,19 @@ async function runNextGenStage3Arbiter(params: {
   const stage3Route = resolveModelRoute(config, "nextgen_conflict_arbiter");
   stage3ModelUsed = stage3Route.model;
   const configuredArbiterEffort = config.modelRoutes?.nextgen_conflict_arbiter?.reasoningEffort;
-  const effectiveArbiterEffort: TeacherReasoningEffort = configuredArbiterEffort ?? "high";
+  const hasHighRiskArbiterTrigger = conflictedSubquestions.some((sq) => {
+    const triggers = conflictsBySubquestion.get(sq.id) ?? [];
+    if (triggers.some((trigger) => trigger !== "crop_truncation")) return true;
+    const region = blindPerceptionRegions.find((r) => r.subquestionId === sq.id);
+    if (!region) return true;
+    if (region.visualClarity === "heavy_alteration" || region.visualClarity === "severely_degraded") return true;
+    if (region.inkSegments.some((seg) => seg.layer === "struck_out" || seg.layer === "overwritten")) return true;
+    const cropAudit = visuals.crops.get(sq.id)?.cropAudit;
+    if (cropAudit?.suspectedStrikeThrough) return true;
+    return false;
+  });
+  const effectiveArbiterEffort: TeacherReasoningEffort =
+    configuredArbiterEffort ?? (hasHighRiskArbiterTrigger ? "high" : "medium");
   const stage3System = getBuiltInSystemPrompt("nextgen_conflict_arbiter", questionType);
 
   const regionBySubquestion = new Map(blindPerceptionRegions.map((r) => [r.subquestionId, r]));
@@ -663,14 +665,9 @@ async function runNextGenStage3Arbiter(params: {
   }, "warning");
 
   try {
+    const staticPrefixText = buildStaticGradingPrefixText(input, questionType);
+    const staticPrefixImages = questionType === "large" ? buildStaticQuestionImages(input) : [];
     const stage3Images = [
-      ...(questionType === "large"
-        ? (input.questionImages ?? []).map((img, i) => ({
-            mimeType: img.mimeType,
-            base64: img.base64,
-            label: img.label || `题图 ${i + 1}`
-          }))
-        : []),
       visuals.anchorMapImage,
       ...expandedCrops
     ];
@@ -680,6 +677,9 @@ async function runNextGenStage3Arbiter(params: {
         model: stage3Route.model,
         routeKey: stage3Route.routeKey,
         system: stage3System,
+        staticPrefixText,
+        ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+        promptCacheKey: buildStablePromptCacheKey(input.rubric, stage3Route.routeKey, stage3Route.model),
         prompt: buildStage3ArbiterPrompt({
           input,
           questionType,
@@ -1105,6 +1105,7 @@ export async function gradeWithNextGenPipeline(
       model: stage1Route.model,
       routeKey: stage1Route.routeKey,
       system: stage1System,
+      promptCacheKey: buildStablePromptCacheKey(input.rubric, stage1Route.routeKey, stage1Route.model),
       prompt: buildStage1BlindPrompt(input.rubric, questionType, ablation),
       images: [
         {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
 import type {
@@ -18,6 +19,7 @@ import { getBuiltInSystemPrompt } from "../shared/modelPrompts.js";
 import { callStructured } from "./modelClient.js";
 import { resolveModelRoute } from "./modelRouting.js";
 import { comparePhysicsAnswer } from "./physicsAnswerEquivalence.js";
+import { evaluateSingleExpressionAgainstRules } from "./nextgenGrading/symbolicPrecheck.js";
 import { calculateGrade, createFallbackTeacherCommentary, normalizeEvidenceReferences } from "./gradingEngine.js";
 import type { GradingArtifactSource } from "./gradingArtifactStore.js";
 import type { StudentAnswerImagePreparation } from "./imagePreprocess.js";
@@ -67,8 +69,7 @@ export const smallQuestionBlankLayoutSchema = z.object({
     confidence: z.number().min(0).max(1).default(0.5),
     riskPoints: z.array(z.string()).default(["无"]),
     issues: z.array(z.string()).default([]),
-    reason: z.string().default(""),
-    description: z.string().optional()
+    reason: z.string().default("")
   }))
 });
 
@@ -77,7 +78,7 @@ export const smallQuestionBlankLayoutJsonSchema = {
   additionalProperties: false,
   required: ["blanks"],
   properties: {
-    isEntirelyBlank: { type: "boolean", description: "整张答题区域是否完全空白无任何有效手写笔迹" },
+    isEntirelyBlank: { type: "boolean", description: "整卷是否完全空白" },
     blanks: {
       type: "array",
       items: {
@@ -91,23 +92,22 @@ export const smallQuestionBlankLayoutJsonSchema = {
             items: { type: "number" },
             minItems: 4,
             maxItems: 4,
-            description: "印刷下划线/答题框及其作答区域边界框 [x1, y1, x2, y2] (0..1000)，即使未作答也须框出印刷位置"
+            description: "印刷下划线/答题框 [x1, y1, x2, y2] (0..1000)"
           },
-          hasAnswer: { type: "boolean", description: "是否存在有效手写笔迹" },
-          extractedAnswer: { type: "string", description: "学生手写的答案文本、数字或符号" },
-          status: { type: "string", enum: ["correct", "incorrect", "uncertain", "missing"], description: "初步正误判定" },
-          confidence: { type: "number", minimum: 0, maximum: 1, description: "初检置信度" },
+          hasAnswer: { type: "boolean" },
+          extractedAnswer: { type: "string" },
+          status: { type: "string", enum: ["correct", "incorrect", "uncertain", "missing"] },
+          confidence: { type: "number", minimum: 0, maximum: 1 },
           riskPoints: {
             type: "array",
             items: {
               type: "string",
               enum: ["无", "切片截断", "严重涂改", "符号歧义", "字迹难辨"]
             },
-            description: "影响打分可靠性的风险点列表。若卷面正常无任何风险，必须填 [\"无\"]；仅在存在确凿风险时填入对应枚举项"
+            description: "无风险填 [\"无\"]"
           },
-          issues: { type: "array", items: { type: "string" }, description: "仅记录涂改、模糊、选项混淆歧义或有效数字不符等实质性瑕疵；正常草写连笔请保持为空数组 []" },
-          reason: { type: "string", description: "判定依据说明" },
-          description: { type: "string" }
+          issues: { type: "array", items: { type: "string" }, description: "实质性瑕疵列表，正常书写留空 []" },
+          reason: { type: "string" }
         }
       }
     }
@@ -117,8 +117,7 @@ export const smallQuestionBlankLayoutJsonSchema = {
 // 2. 盲审转录员 Schema (请求 A，不提供参考答案)
 export const smallQuestionBlindTranscriberSchema = z.object({
   extractedAnswer: z.string().default(""),
-  confidence: z.number().min(0).max(1),
-  visualNotes: z.string().optional().default("")
+  confidence: z.number().min(0).max(1)
 });
 
 export const smallQuestionBlindTranscriberJsonSchema = {
@@ -126,9 +125,8 @@ export const smallQuestionBlindTranscriberJsonSchema = {
   additionalProperties: false,
   required: ["extractedAnswer", "confidence"],
   properties: {
-    extractedAnswer: { type: "string", description: "切片中实际可见的手写作答字符、数字或符号" },
-    confidence: { type: "number", minimum: 0, maximum: 1 },
-    visualNotes: { type: "string", description: "笔画闭合、涂改痕迹或微观特征记录" }
+    extractedAnswer: { type: "string" },
+    confidence: { type: "number", minimum: 0, maximum: 1 }
   }
 };
 
@@ -147,7 +145,7 @@ export const smallQuestionSkepticAssessorJsonSchema = {
   additionalProperties: false,
   required: ["extractedAnswer", "status", "confidence", "riskPoints", "issues", "reason"],
   properties: {
-    extractedAnswer: { type: "string", description: "手写答案内容" },
+    extractedAnswer: { type: "string" },
     status: { type: "string", enum: ["correct", "incorrect", "uncertain", "missing"] },
     confidence: { type: "number", minimum: 0, maximum: 1 },
     riskPoints: {
@@ -156,10 +154,10 @@ export const smallQuestionSkepticAssessorJsonSchema = {
         type: "string",
         enum: ["无", "切片截断", "严重涂改", "符号歧义", "字迹难辨"]
       },
-      description: "影响打分可靠性的风险点列表。若切片清晰无任何风险，必须填 [\"无\"]；仅在存在确凿风险时填入对应枚举项"
+      description: "无风险填 [\"无\"]"
     },
-    issues: { type: "array", items: { type: "string" }, description: "发现的潜在瑕疵、有效数字问题或涂改点" },
-    reason: { type: "string", description: "判定依据" }
+    issues: { type: "array", items: { type: "string" } },
+    reason: { type: "string" }
   }
 };
 
@@ -178,7 +176,7 @@ export const smallQuestionEscalatedReviewJsonSchema = {
   additionalProperties: false,
   required: ["finalExtractedAnswer", "status", "confidence", "riskPoints", "visualAnalysis", "resolutionReason"],
   properties: {
-    finalExtractedAnswer: { type: "string", description: "深度视觉审阅后确切的学生手写答案" },
+    finalExtractedAnswer: { type: "string" },
     status: { type: "string", enum: ["correct", "incorrect", "uncertain", "missing"] },
     confidence: { type: "number", minimum: 0, maximum: 1 },
     riskPoints: {
@@ -187,10 +185,10 @@ export const smallQuestionEscalatedReviewJsonSchema = {
         type: "string",
         enum: ["无", "切片截断", "严重涂改", "符号歧义", "字迹难辨"]
       },
-      description: "终审核验后是否存在影响打分可靠性的风险点。对照全景图后若确认无风险，必须填 [\"无\"]；若仍存在无法消解的风险则填入对应枚举项"
+      description: "无风险填 [\"无\"]"
     },
-    visualAnalysis: { type: "string", description: "对笔画、连笔、涂改、正负号的微观视觉分析" },
-    resolutionReason: { type: "string", description: "终审裁决理由" }
+    visualAnalysis: { type: "string", description: "微观视觉分析" },
+    resolutionReason: { type: "string" }
   }
 };
 
@@ -253,9 +251,24 @@ function formatFinalAnswers(rules: readonly FinalAnswerRule[] | undefined): stri
  */
 function normalizeAnswerString(str: string): string {
   return str.trim()
+    .normalize("NFKC")
+    .replace(/\\(?:quad|;|,|:|!)/g, "")
+    .replace(/[$]/g, "")
     .replace(/[−﹣－]/g, "-")
     .replace(/[×✕]/g, "*")
     .replace(/\s+/g, "");
+}
+
+export function areAnswersLocallyEquivalent(ans1: string, ans2: string): boolean {
+  const clean1 = normalizeAnswerString(ans1);
+  const clean2 = normalizeAnswerString(ans2);
+  if (clean1 === clean2) return true;
+  if (!clean1 || !clean2) return false;
+  if (comparePhysicsAnswer(ans1, [{ expression: ans2 }]).status === "equivalent") return true;
+  return evaluateSingleExpressionAgainstRules(
+    ans1,
+    [{ expression: ans2 }]
+  ).status === "equivalent";
 }
 
 const SUBSTANTIVE_ISSUE_KEYWORDS = [
@@ -980,14 +993,11 @@ export function detectInitialVsSkepticDiscrepancy(
   }
 
   // 5. 提取作答内容实质不一致
-  if (cleanInit && cleanB && cleanInit !== cleanB) {
-    const equiv = comparePhysicsAnswer(layoutBlank.extractedAnswer, [{ expression: resB.extractedAnswer }]);
-    if (equiv.status !== "equivalent") {
-      return {
-        isDiscrepant: true,
-        reason: `初检提取内容("${layoutBlank.extractedAnswer}")与切片审查内容("${resB.extractedAnswer}")实质不一致`
-      };
-    }
+  if (cleanInit && cleanB && !areAnswersLocallyEquivalent(layoutBlank.extractedAnswer, resB.extractedAnswer)) {
+    return {
+      isDiscrepant: true,
+      reason: `初检提取内容("${layoutBlank.extractedAnswer}")与切片审查内容("${resB.extractedAnswer}")实质不一致`
+    };
   }
 
   // 6. B 明确报告切片存在截断或视野残缺
@@ -1035,11 +1045,7 @@ export function checkThreeWayConsensus(options: CheckThreeWayConsensusOptions): 
   const cleanA = normalizeAnswerString(resA.extractedAnswer || "");
   const cleanB = normalizeAnswerString(resB.extractedAnswer || "");
 
-  const areEquivalent = (ans1: string, ans2: string): boolean => {
-    if (ans1 === ans2) return true;
-    if (!ans1 || !ans2) return false;
-    return comparePhysicsAnswer(ans1, [{ expression: ans2 }]).status === "equivalent";
-  };
+  const areEquivalent = (ans1: string, ans2: string): boolean => areAnswersLocallyEquivalent(ans1, ans2);
 
   const activeRisksB = extractActiveRiskPoints(resB.riskPoints);
   const isNegatedTruncation = (text: string) =>
@@ -1152,6 +1158,76 @@ export function buildDomainGuardC(domain: BlankSemanticDomain, finalAnswers: rea
 高中物理阅卷以考查学科实质为准，只要考生的笔迹动态能合理解释为参考答案的书写习惯，且不存在实质错误与严重涂改冲突，终审应倾向于认定正确。`;
 }
 
+export function buildSmallQuestionPromptCacheKey(
+  input: Pick<SmallQuestionGradingInput, "rubric" | "questionText" | "referenceText">,
+  routeTag: string,
+  model: string,
+  subquestionId?: string
+): string {
+  const fingerprint = createHash("sha1")
+    .update(
+      `${input.rubric.title.trim()}|v${input.rubric.version}|${input.rubric.subquestions.map((s) => s.id).join(",")}|${(input.questionText ?? "").trim()}|${(input.referenceText ?? "").trim()}|${subquestionId ?? "*"}|${model.trim()}`
+    )
+    .digest("hex")
+    .slice(0, 12);
+  return `hz_${fingerprint}_v${input.rubric.version}_${routeTag}`;
+}
+
+export function doesEscalatedReviewNeedPageContext(params: {
+  layoutBlank?: DiscrepancyLayoutBlankInput;
+  resA?: { extractedAnswer: string };
+  resB: SmallQuestionSkepticAssessorOutput;
+  triggerReason: string;
+}): boolean {
+  const { layoutBlank, resA, resB, triggerReason } = params;
+  if (resB.status === "missing") return true;
+  const activeRisksB = extractActiveRiskPoints(resB.riskPoints);
+  if (activeRisksB.includes("切片截断")) return true;
+  if (layoutBlank?.hasAnswer && (!resB.extractedAnswer.trim() || (resA && !resA.extractedAnswer.trim()))) {
+    return true;
+  }
+  const combinedText = [triggerReason, ...(resB.issues ?? []), resB.reason ?? ""].join(" ");
+  if (/截断|残缺|视野|偏离|跨行|定位|未见有效笔迹|裁切/.test(combinedText)) {
+    return true;
+  }
+  if (detectInitialVsSkepticDiscrepancy(layoutBlank, resB).isDiscrepant) {
+    return true;
+  }
+  return false;
+}
+
+export function buildEscalatedReviewStaticPrefix(params: {
+  title: string;
+  finalAnswers: readonly FinalAnswerRule[];
+  criteriaGuidance?: string;
+  domainGuardC: string;
+}): string {
+  return [
+    `对应小题：${params.title}`,
+    `参考答案（满足任一即为正确）：${formatFinalAnswers(params.finalAnswers)}`,
+    ...(params.criteriaGuidance ? [`评分规则与特殊要求：${params.criteriaGuidance}`] : []),
+    ...(params.domainGuardC.trim() ? [params.domainGuardC.trim()] : [])
+  ].join("\n");
+}
+
+export function buildEscalatedReviewDynamicPrompt(params: {
+  comparisonDetails: string;
+  triggerReason: string;
+  needPageContext: boolean;
+}): string {
+  const viewNote = params.needPageContext
+    ? "【多视角输入说明】：图 1 为本空高清局部切片；图 2 起为整卷全景对照图（用于核查截断、跨行或定位偏离）。"
+    : "【局部高清输入说明】：仅传入本空高清局部切片，聚焦微观笔画与符号辨析。";
+  return `请对该小题作答执行终审裁决。
+${viewNote}
+
+【前序审查结论与分歧】：
+${params.comparisonDetails}
+- 触发仲裁原因：${params.triggerReason}
+
+要求：结合局部高清细节${params.needPageContext ? "与全景上下文" : ""}判定 finalExtractedAnswer、status、confidence、riskPoints（无风险填 ["无"]）、visualAnalysis 与 resolutionReason。`;
+}
+
 export function buildEscalatedReviewPrompt(params: {
   title: string;
   finalAnswers: readonly FinalAnswerRule[];
@@ -1159,25 +1235,13 @@ export function buildEscalatedReviewPrompt(params: {
   domainGuardC: string;
   comparisonDetails: string;
   triggerReason: string;
+  needPageContext?: boolean;
 }): string {
-  return `请对该小题手写作答进行拉满思考预算的权威终审裁决。
-对应小题：${params.title}
-参考答案（满足任一即为正确）：${formatFinalAnswers(params.finalAnswers)}
-${params.criteriaGuidance ? `评分规则与特殊要求：${params.criteriaGuidance}\n` : ""}${params.domainGuardC}
-
-【多视角输入说明】：
-- 图 1：本空高清局部切片（可能存在算法定位偏移、边缘截断或仅截取了部分笔画的情况）；
-- 图 2 起：学生答卷整卷/整页全景图（包含该题完整原始手写笔迹上下文）。
-
-【前序审查结论与分歧】：
-${params.comparisonDetails}
-- 触发仲裁原因：${params.triggerReason}
-
-终审要求：
-1. 【多视角与切片截断核查】：请特别注意“局部切片打歪截断”的假象！若局部切片（图1）仅截取到了字符的上半截、下半截或部分孤立笔画（如半边圆弧），你必须立即对照整卷全景图（图2起）中对应题目的完整原始手写笔迹！若全景图完整笔迹明确符合正确答案（如手写大写字母 C），切片打歪截断绝不能作为扣分、判错或 uncertain 的理由；
-2. 【涂改微观解构】：若存在重叠笔画或穿透性划线，辨别考生先写与后划的墨迹关系。被明显划掉的废弃笔迹绝对作废（如在 C 上画竖线划掉，有效作答绝非 D/d）；
-3. 展开完整的微观视觉反思链，综合切片高清细节与整卷全景完整性，严格根据参考答案及评分规则做出权威终审判定；
-4. 【打分可靠性风险点裁决（riskPoints）】：终审必须明确输出 riskPoints 数组。若对照全景图后视野完整、笔迹清晰，必须填 ["无"]；若对照全景图后仍存在确凿的卷面物理风险，选择对应枚举项（"切片截断"、"严重涂改"、"符号歧义"、"字迹难辨"）。若无风险请标无，绝不无故复核。`;
+  return `${buildEscalatedReviewStaticPrefix(params)}\n\n${buildEscalatedReviewDynamicPrompt({
+    comparisonDetails: params.comparisonDetails,
+    triggerReason: params.triggerReason,
+    needPageContext: params.needPageContext ?? true
+  })}`;
 }
 
 /**
@@ -1214,48 +1278,38 @@ export async function gradeSmallQuestionStaged(
   const subquestionsList = input.rubric.subquestions.map((sq: Rubric["subquestions"][number]) => {
     const finalAnswers = sq.finalAnswers ?? [];
     const domain = detectBlankDomain(finalAnswers);
-    const domainName = domain === "choice_letter" ? "单项选择题(选项单字母A/B/C/D)" :
-      domain === "numeric" ? "数值计算/读数" :
-      domain === "chinese_text" ? "汉字词语填空" :
-      domain === "formula" ? "物理字母代数式公式" : "常规填空";
-    const criteriaGuidance = sq.scorePoints
-      .map((p) => [p.title, p.description, p.expected].filter(Boolean).join("："))
-      .filter(Boolean)
-      .join("；");
-    return `- ${sq.id} (${sq.title}) [题型: ${domainName}]：参考答案: ${formatFinalAnswers(finalAnswers)}${criteriaGuidance ? `；评分规则: ${criteriaGuidance}` : ""}`;
+    const domainName = domain === "choice_letter" ? "单选/多选字母" :
+      domain === "numeric" ? "数值" :
+      domain === "chinese_text" ? "汉字词语" :
+      domain === "formula" ? "物理公式" : "常规填空";
+    const isProcessSubquestion = sq.scorePoints.some((p) => p.type !== "result") && finalAnswers.length === 0;
+    const criteriaGuidance = isProcessSubquestion
+      ? sq.scorePoints
+          .map((p) => [p.title, p.description, p.expected].filter(Boolean).join("："))
+          .filter(Boolean)
+          .join("；")
+      : "";
+    return `- ${sq.id} (${sq.title}) [${domainName}]：参考答案 ${formatFinalAnswers(finalAnswers)}${criteriaGuidance ? `；评分规则 ${criteriaGuidance}` : ""}`;
   }).join("\n");
+
+  const staticPrefixImages = [
+    ...(input.questionImages ?? []),
+    ...(input.referenceImages ?? [])
+  ];
+  const layoutStaticPrefixText = `题目文字（参考）：${input.questionText?.trim() || "见题图"}\n\n空位列表与参考标准：\n${subquestionsList}`;
 
   const layoutStart = performance.now();
   const layoutResponse = await callStructured(layoutRoute.config, {
     model: layoutRoute.model,
     routeKey: layoutRoute.routeKey,
     system: getBuiltInSystemPrompt(layoutRoute.routeKey),
-    prompt: `请对这份高中物理小题答卷进行整卷全景初检与版面分析：
-空位列表与参考标准：
-${subquestionsList}
-
-题目文字（参考）：${input.questionText?.trim() || "见题图"}
-
-核心任务：
-1. 全卷作答状态：若整张答题区域完全空白未见任何有效手写笔迹，isEntirelyBlank 设为 true；
-2. 逐空定位与印刷下划线/答题框选：
-   - coordinate: [x1, y1, x2, y2]（0..1000 归一化答题框坐标）：
-     【印刷下划线/答题框核心定位准则】：coordinate 必须精准框选试卷印刷的作答下划线（______）、括号或填空方框本身！
-     - 框选范围必须覆盖该印刷下划线/方框的完整物理全长（左端点至右端点），并包含横线上方足够高的学生手写作答空间；
-     - 【空卷/未作答绝对不为 null】：无论学生是否书写、即使该空完全未作答，试卷上的印刷横线依然客观存在，coordinate 必须精准返回该印刷下划线/方框的物理边界框（供生成未作答切片留存审计证据），同时 hasAnswer 设为 false，status 设为 "missing"；只有在卷面完全找不到对应印刷位置的极端异常情况下才允许为 null；
-     - 【一空一问独立精准框选】：每一个 subquestion 必须且只能对应具体的单个填空横线/括号！若一道小题包含多个填空空格（如“(2)第1空”、“(2)第2空”），每个 subquestion 的 coordinate 必须严格、独立地仅框选该空自身对应的单条印刷横线及其上方作答区域，绝不能跨越到其他空格的横线上，各空格之间互不包含、边界清晰；
-     - 【严禁仅按手写文字扣图】：严禁仅贴着学生手写的局部墨水边缘取微小切片，必须以印刷下划线/方框作为作答容器进行稳定框选；
-3. 初检转录与正误初评：
-   - 忠实提取学生实际书写的答案（extractedAnswer）；
-   - 对照参考答案与评分要求给出初步判定（status: "correct" | "incorrect" | "uncertain" | "missing"）；
-   - 给出判定置信度（confidence: 0..1）；
-   - 评估影响打分可靠性的风险点（riskPoints）：若卷面完整正常无风险，必须填 ["无"]；若存在影响判分可靠性的确凿卷面问题，填入对应枚举项（"切片截断"、"严重涂改"、"符号歧义"、"字迹难辨"）；
-   - 记录任何实质性笔迹瑕疵、涂改、歧义混淆或有效数字疑问（issues）；中学生正常草写连笔若无歧义请保持 issues 为空 []；
-4. 阅卷准则与常识警示：
-   - 【选择题】：考生的合法作答仅限单字母（A/B/C/D）。注意中学生常见草写变形（如大写 A 的左竖右圈、连笔横杠、尖顶稍长）。若整体笔势符合参考选项且未选其他冲突选项，初评应果断认定为 correct，且 issues 保持为空 []；严禁将正常草写连笔误当作 issue，严禁脱离单选题背景将单字母误读为多位无关数字！
-   - 【涂改划掉与防拼接警示】：考生写错后常在字符上画穿透性的竖线、斜线或单横线划掉作废。已被划掉作废的字符绝对作废，【严禁将划线与字符残影机械拼接误读为新字母】（特别警惕经典多模态视觉错觉：在圆弧字母 C 上画竖线划掉，极易被机械拼接误判为字母 D 或 d！写了 A、B 且将随后的 C 划掉时，有效作答应提取为 AB，绝非 ABD；若写了 C 划掉改写 A，有效作答为 A）。被划掉的字符应在 issues 中注明；
-   - 【数值题】：仔细核对有效数字位数与小数点位置（例如参考答案要求3.80时，是否保留了2位小数）；
-   - 【公式题】：输出规范 LaTeX 表达式，物理/数学代数恒等形式应认定为 correct。`,
+    staticPrefixText: layoutStaticPrefixText,
+    ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+    promptCacheKey: buildSmallQuestionPromptCacheKey(input, layoutRoute.routeKey, layoutRoute.model),
+    prompt: `请对高中物理小题答卷执行整卷全景初检与版面分析：
+1. 若整卷完全空白无有效笔迹，isEntirelyBlank 设为 true；
+2. 逐空返回印刷下划线/答题框坐标 coordinate: [x1, y1, x2, y2] (0..1000)，未作答也须框出印刷位置；
+3. 提取 extractedAnswer、初评 status、confidence、riskPoints（无风险填 ["无"]）、实质性 issues（正常草写留空 []）与 reason。`,
     images: preparedStudentAnswer.modelImages,
     schemaName: "small_question_blank_layout",
     schema: smallQuestionBlankLayoutJsonSchema,
@@ -1811,42 +1865,26 @@ ${subquestionsList}
 
       let domainGuidanceB = "";
       if (crop.domain === "choice_letter") {
-        domainGuidanceB = `\n【选择题阅卷善意推定与排除法原则】：
-1. 物理阅卷考查学科理解而非书法比赛，对笔迹应秉持考场善意推定原则；
-2. 中学生在快速书写选项大写字母时常有明显草写变形（例如字母 A 常有左竖右弧圈、手写体 a、α 式运笔，或单笔环连）；
-3. 判定重点在于“排除实质错误”：重点排查考生是否明确选择了其他相冲突的选项（如明确写了 B、C、D），或存在严重涂改冲突；
-4. 若卷面无涂改，且未观察到考生明确选择了其他相冲突选项的特征，整体笔势符合参考答案（${formatFinalAnswers(crop.finalAnswers)}），应认定为满足评分要求（status: correct），严禁因非标准印刷体字形苛求扣分；
-5. 【涂改划掉排除与防拼接错觉】：考生写错后常在字符上打单竖线、斜线或横杠划掉作废。已被划掉作废的选项绝不应计入有效作答，且【严禁将划线与原字符机械拼接误读为新字母】（极其典型多模态错觉：在字母 C 上打竖线划掉，极易被机械识别误读为字母 D 或 d！严禁犯此错误！若考生写了 AB 并划掉了 C，有效作答为 AB，绝非 ABD；若考生写了 C 划掉改写 A，有效作答为 A）。`;
+        domainGuidanceB = "\n【选择题域】：合法作答为选项字母，区分草写变形与划线作废（划掉的 C 勿拼接为 D/d）。";
       } else if (crop.domain === "formula") {
-        domainGuidanceB = `\n【字母公式题阅卷准则与代数等价放行原则】：
-1. 代数恒等放行：凡在数学/物理上代数恒等的形式（包括乘除系数提取如 1/2*at^2 与 at^2/2、因式展开与合并如 mg(1-cosθ) 与 mg-mg*cosθ、分式与斜杠表达如 U/I 与 \\frac{U}{I}、加减乘项顺序交换等），只要使用的物理量符号符合要求，必须无条件判定为 correct；
-2. 物理量已知量先验：结合高中物理常见符号，对书写形似字符采取善意对齐（例如：表达式中的重力加速度 g 尾部带勾不应误判为数字 9 或 q；长度 l 不应误判为 1；速度 v 不应误判为 u）；
-3. 容差与排除法：若根号线、分数线略短但覆盖范围无歧义，或上下标略有下沉但无其他物理含义，应认定为正确；仅在表达式存在物理量缺失、错误运算、量纲不符或明显涂改冲突时，才判定为错误。`;
+        domainGuidanceB = "\n【公式域】：代数恒等形式放行；结合物理符号区分 g/9、l/1、v/u。";
       } else if (crop.domain === "numeric") {
-        domainGuidanceB = `\n【数值题阅卷准则】：
-重点排查数值大小是否正确、有效数字位数是否满足评分要求、小数点位置是否明确。连笔造成的轻微笔迹粘连或拖尾（如末位0与8连笔略扁），只要能辨识出对应数字且符合有效数字要求，应倾向于认定正确。`;
+        domainGuidanceB = "\n【数值域】：核对数值大小、有效数字位数与小数点。";
       }
 
       const initialSummary = layoutBlank
-        ? `\n【整卷全景初检（首评）识别结果参考】：
+        ? `【整卷全景初检（首评）识别结果参考】：
 - 全景初检识别作答：${layoutBlank.extractedAnswer ? `"${layoutBlank.extractedAnswer}"` : "（未提取到有效作答字符）"}
 - 全景初检判定状态：${layoutBlank.status}（置信度: ${layoutBlank.confidence ?? "未标明"}）
-${layoutBlank.reason ? `- 全景初检判定依据：${layoutBlank.reason}\n` : ""}${layoutBlank.issues?.length ? `- 全景初检记录疑点：${layoutBlank.issues.join("; ")}\n` : ""}
-【重要核验与切片防御要求】：
-1. 若切片中看似空白或未见笔迹，但全景初检明确检测到手写作答（如提取为"${layoutBlank.extractedAnswer || ""}"）：极可能是切片算法定位偏移、坐标框偏或切到了空白区域！请在 issues 中明确指出“切片未见有效笔迹/疑似裁切偏离，与初检识别到'${layoutBlank.extractedAnswer}'不符”，并在 reason 中详细说明，切勿盲目直接判空！
-2. 若切片中可见完整手写作答，请严格对照参考答案独立挑刺审查，验证初检结论是否成立。`
+${layoutBlank.reason ? `- 全景初检判定依据：${layoutBlank.reason}\n` : ""}${layoutBlank.issues?.length ? `- 全景初检记录疑点：${layoutBlank.issues.join("; ")}\n` : ""}注意：若切片看似空白但全景初检检测到"${layoutBlank.extractedAnswer || ""}"，极可能是切片算法定位偏移、坐标框偏或切到了空白区域，须在 issues 中说明，勿盲目判空。`
         : "";
 
-      // 挑刺 B：对照参考答案与评分要求审验
-      const promptSkeptic = `请依据高中物理阅卷标准审查该切片中学生手写作答与参考答案及评分要求。
-对应小题：${crop.title}
+      const skepticStaticPrefixText = `对应小题：${crop.title}
 参考答案（满足任一即为正确）：${formatFinalAnswers(crop.finalAnswers)}
-${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance}\n` : ""}${domainGuidanceB}${initialSummary}
-要求：
-1. 仔细核对学生作答是否符合参考答案与评分要求；
-2. 排查实质性错误（如选错选项、物理符号实质错误、代数表达式不等价、有效数字位数错误、运算错误或涂改未清）；
-3. 发现任何明确实质性瑕疵在 issues 中列出，若完全符合或笔势合理支持正确答案则判定为 correct；
-4. 明确评估影响打分可靠性的风险点（riskPoints）：若切片视野完整、字迹清晰无任何风险，必须填 ["无"]；若存在影响判分可靠性的确凿问题，从枚举项中选取（"切片截断"、"严重涂改"、"符号歧义"、"字迹难辨"）。若无风险请标无，绝不无故复核。`;
+${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance}` : ""}${domainGuidanceB}`.trim();
+
+      // 挑刺 B：对照参考答案与评分要求审验
+      const promptSkeptic = `${initialSummary ? `${initialSummary}\n\n` : ""}请依据参考答案（${formatFinalAnswers(crop.finalAnswers)}）审查该切片中学生手写作答：核对是否符合评分要求，排查实质性错误并评估 riskPoints（无风险填 ["无"]）。`;
 
       const blindReviewEnabled = config.smallQuestionBlindReviewEnabled !== false;
 
@@ -1861,6 +1899,9 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
           model: skepticRoute.model,
           routeKey: skepticRoute.routeKey,
           system: getBuiltInSystemPrompt(skepticRoute.routeKey),
+          staticPrefixText: skepticStaticPrefixText,
+          ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+          promptCacheKey: buildSmallQuestionPromptCacheKey(input, skepticRoute.routeKey, skepticRoute.model, crop.subquestionId),
           prompt: promptSkeptic,
           images: imagePayload,
           schemaName: "small_question_skeptic_assessor",
@@ -1893,21 +1934,34 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
             `- 切片挑刺审查（局部切片）：识别为 "${resB.extractedAnswer}"（判定状态: ${resB.status}, 置信度: ${resB.confidence}, 疑点: ${resB.issues.join("; ") || "无"}, 说明: "${resB.reason || ""}"）`
           ].join("\n");
 
-          const promptC = buildEscalatedReviewPrompt({
+          const needPageContext = doesEscalatedReviewNeedPageContext({
+            layoutBlank,
+            resB,
+            triggerReason: discrepancy.reason
+          });
+          const staticPrefixC = buildEscalatedReviewStaticPrefix({
             title: crop.title,
             finalAnswers: crop.finalAnswers,
             criteriaGuidance: crop.criteriaGuidance,
-            domainGuardC,
+            domainGuardC
+          });
+          const promptC = buildEscalatedReviewDynamicPrompt({
             comparisonDetails,
-            triggerReason: discrepancy.reason
+            triggerReason: discrepancy.reason,
+            needPageContext
           });
 
-          const dualImagesPayload = [...imagePayload, ...preparedStudentAnswer.modelImages];
+          const dualImagesPayload = needPageContext
+            ? [...imagePayload, ...preparedStudentAnswer.modelImages.map((img) => ({ ...img, detail: "low" as const }))]
+            : imagePayload;
           const cStart = performance.now();
           const responseC = await callStructured(reviewRoute.config, {
             model: reviewRoute.model,
             routeKey: reviewRoute.routeKey,
             system: getBuiltInSystemPrompt(reviewRoute.routeKey),
+            staticPrefixText: staticPrefixC,
+            ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+            promptCacheKey: buildSmallQuestionPromptCacheKey(input, reviewRoute.routeKey, reviewRoute.model, crop.subquestionId),
             prompt: promptC,
             images: dualImagesPayload,
             schemaName: "small_question_escalated_review",
@@ -2021,26 +2075,18 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
 
       let domainHintA = "";
       if (crop.domain === "choice_letter") {
-        domainHintA = `\n【题型与字符域提示】：本空为选择题，考生的合法作答预期为单字母选项（如 A、B、C、D 等）。
-请仔细观察手写笔迹，重点辨别考生的单字母书写意图。注意区分中学生快速答题时的常见草写习惯（如左竖右弧圈、单笔开环或手写体a形态），严禁脱离单选题背景将单字母潦草笔迹误读为多位数字。`;
+        domainHintA = "\n【题型域】：单字母选项（A/B/C/D 等），注意区分草写与数字。";
       } else if (crop.domain === "formula") {
-        domainHintA = `\n【题型与字符域提示】：本空为物理量/字母代数式公式填空，作答预期为物理字母、公式表达式（包含分式、根式、上下标、希腊字母等）。
-请输出标准 LaTeX 表达式。仔细区分物理常用字母与相近数字（例如：重力加速度 g 与数字 9/字母 q、长度 l 与数字 1/大写 I、时间 t 与加号 +、速度 v 与 u/ν）；即使上下标位置略有平移（如 v0、t2），亦请客观按物理公式逻辑识别规范上下标。`;
+        domainHintA = "\n【题型域】：物理公式（输出标准 LaTeX），区分 g/9/q、l/1/I、t/+、v/u。";
       } else if (crop.domain === "numeric") {
-        domainHintA = `\n【题型与字符域提示】：本空为数值计算或读数填空，作答预期为纯数字（包含小数点、负号或有效数字尾数0）。
-请客观照实记录数字与有效数字位数，注意区分笔画闭合。`;
+        domainHintA = "\n【题型域】：纯数字（含小数点、负号与有效数字尾数 0）。";
       } else if (crop.domain === "chinese_text") {
-        domainHintA = `\n【题型与字符域提示】：本空为文字/物理术语填空，作答预期为汉字词语。请照实识别汉字笔迹。`;
+        domainHintA = "\n【题型域】：汉字物理术语。";
       }
 
+      const blindStaticPrefixText = `对应小题：${crop.title}${domainHintA}`;
       // 盲审 A：严禁给出参考答案
-      const promptBlind = `请客观像素级识别该切片中学生实际写出的答案。
-对应小题：${crop.title}${domainHintA}
-
-要求：
-1. 仔细观察手写笔迹，严格照实输出字符、数字或公式；
-2. 严禁主观猜测，严禁根据外部经验纠正或补写学生笔迹；
-3. 给出识别出的完整手写作答与置信度。`;
+      const promptBlind = "请客观像素级识别该切片中学生实际写出的答案（extractedAnswer 与 confidence），严禁猜测或补写。";
 
       // 并发发起双路请求 A 和 B
       const [responseA, responseB] = await Promise.all([
@@ -2048,6 +2094,8 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
           model: blindRoute.model,
           routeKey: blindRoute.routeKey,
           system: getBuiltInSystemPrompt(blindRoute.routeKey),
+          staticPrefixText: blindStaticPrefixText,
+          promptCacheKey: buildSmallQuestionPromptCacheKey(input, blindRoute.routeKey, blindRoute.model, crop.subquestionId),
           prompt: promptBlind,
           images: imagePayload,
           schemaName: "small_question_blind_transcriber",
@@ -2060,6 +2108,9 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
           model: skepticRoute.model,
           routeKey: skepticRoute.routeKey,
           system: getBuiltInSystemPrompt(skepticRoute.routeKey),
+          staticPrefixText: skepticStaticPrefixText,
+          ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+          promptCacheKey: buildSmallQuestionPromptCacheKey(input, skepticRoute.routeKey, skepticRoute.model, crop.subquestionId),
           prompt: promptSkeptic,
           images: imagePayload,
           schemaName: "small_question_skeptic_assessor",
@@ -2109,21 +2160,35 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
           layoutBlank ? `- 整卷全景初检识别为: "${layoutBlank.extractedAnswer}" (判定: ${layoutBlank.status}, 置信度: ${layoutBlank.confidence})` : ""
         ].filter(Boolean).join("\n");
 
-        const promptC = buildEscalatedReviewPrompt({
+        const needPageContext = doesEscalatedReviewNeedPageContext({
+          layoutBlank,
+          resA,
+          resB,
+          triggerReason: effectiveTriggerReason
+        });
+        const staticPrefixC = buildEscalatedReviewStaticPrefix({
           title: crop.title,
           finalAnswers: crop.finalAnswers,
           criteriaGuidance: crop.criteriaGuidance,
-          domainGuardC,
+          domainGuardC
+        });
+        const promptC = buildEscalatedReviewDynamicPrompt({
           comparisonDetails,
-          triggerReason: effectiveTriggerReason
+          triggerReason: effectiveTriggerReason,
+          needPageContext
         });
 
-        const dualImagesPayload = [...imagePayload, ...preparedStudentAnswer.modelImages];
+        const dualImagesPayload = needPageContext
+          ? [...imagePayload, ...preparedStudentAnswer.modelImages.map((img) => ({ ...img, detail: "low" as const }))]
+          : imagePayload;
         const cStart = performance.now();
         const responseC = await callStructured(reviewRoute.config, {
           model: reviewRoute.model,
           routeKey: reviewRoute.routeKey,
           system: getBuiltInSystemPrompt(reviewRoute.routeKey),
+          staticPrefixText: staticPrefixC,
+          ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+          promptCacheKey: buildSmallQuestionPromptCacheKey(input, reviewRoute.routeKey, reviewRoute.model, crop.subquestionId),
           prompt: promptC,
           images: dualImagesPayload,
           schemaName: "small_question_escalated_review",
