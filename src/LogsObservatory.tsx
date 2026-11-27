@@ -33,14 +33,16 @@ import {
   Zap
 } from "lucide-react";
 import type { PluginStatus } from "../shared/electron";
-import type {
-  ActiveOperation,
-  LiveModelStreamTelemetry,
-  ModelCallLogDetails,
-  SystemLogEntry,
-  SystemLogSnapshot
+import {
+  isTerminalModelStreamPhase,
+  type ActiveOperation,
+  type LiveModelStreamTelemetry,
+  type ModelCallLogDetails,
+  type SystemLogEntry,
+  type SystemLogSnapshot
 } from "../shared/types";
 import { AmbientMonitorView } from "./AmbientMonitorView";
+import { formatLiveStreamPhaseLabel } from "./ambient/ambientWorldModel";
 import {
   extractStructuredModelResult,
   LogDetailsSummary,
@@ -411,6 +413,7 @@ function UserLiveView({
   traces,
   metrics,
   activeOperations,
+  liveModelStreams = [],
   query,
   stoppingId,
   onForceStop,
@@ -419,6 +422,7 @@ function UserLiveView({
   traces: TraceGroup[];
   metrics: ObservatoryMetrics;
   activeOperations: ActiveOperation[];
+  liveModelStreams?: LiveModelStreamTelemetry[];
   query: string;
   stoppingId: string | null;
   onForceStop: (operationId: string, label: string, scope: SystemLogEntry["scope"]) => void;
@@ -451,9 +455,11 @@ function UserLiveView({
 
   const attentionCount = metrics.failedCount + metrics.warningCount + metrics.stoppedCount;
   const activeTrace = traces.find((t) => t.status === "running");
+  const activeStreams = liveModelStreams.filter((s) => !isTerminalModelStreamPhase(s.phase));
+  const leadStream = activeStreams[0];
   const llm = metrics.modelCalls;
   const llmTone =
-    activeOperations.length > 0
+    activeStreams.length > 0 || activeOperations.length > 0
       ? "running"
       : llm.failedCount > 0
         ? "degraded"
@@ -583,20 +589,28 @@ function UserLiveView({
             <Cpu size={13} />
             <span>AI 模型运行状态</span>
             <em className={`obs-probe-badge ${llmTone === "running" ? "healthy" : llmTone}`}>
-              {llmTone === "running"
-                ? "正在推理"
-                : llmTone === "degraded"
-                  ? `含 ${llm.failedCount} 次异常`
-                  : llmTone === "healthy"
-                    ? "响应顺畅"
-                    : "等待调用"}
+              {leadStream
+                ? formatLiveStreamPhaseLabel(leadStream.phase)
+                : llmTone === "running"
+                  ? "正在推理"
+                  : llmTone === "degraded"
+                    ? `含 ${llm.failedCount} 次异常`
+                    : llmTone === "healthy"
+                      ? "响应顺畅"
+                      : "等待调用"}
             </em>
           </div>
           <div className="obs-llm-model-strip">
-            <strong title={llm.latestModelName || "当前默认阅卷模型"}>
-              {llm.latestModelName || "当前已配置阅卷模型"}
+            <strong title={leadStream?.model || llm.latestModelName || "当前默认阅卷模型"}>
+              {leadStream?.model || llm.latestModelName || "当前已配置阅卷模型"}
             </strong>
-            <span>{llm.count > 0 ? `本轮调用 ${llm.count} 次` : "就绪待命"}</span>
+            <span>
+              {leadStream
+                ? `已接收 ${leadStream.receivedChars ?? (leadStream.reasoningChars + leadStream.outputChars)} 字${leadStream.charsPerSec > 0 ? ` · ${leadStream.charsPerSec} 字/秒` : ""}`
+                : llm.count > 0
+                  ? `本轮调用 ${llm.count} 次`
+                  : "就绪待命"}
+            </span>
           </div>
           <div className="obs-llm-mini-grid">
             <div className="obs-llm-mini-tile">
@@ -1096,6 +1110,7 @@ function EngineerObservatoryView({
   traces,
   foldedStream,
   metrics,
+  liveModelStreams = [],
   query,
   initialSelectedTraceId,
   stoppingId,
@@ -1104,6 +1119,7 @@ function EngineerObservatoryView({
   traces: TraceGroup[];
   foldedStream: FoldedSpan[];
   metrics: ObservatoryMetrics;
+  liveModelStreams?: LiveModelStreamTelemetry[];
   query: string;
   initialSelectedTraceId: string | null;
   stoppingId: string | null;
@@ -1262,25 +1278,41 @@ function EngineerObservatoryView({
             <span>LLM 路由与吞吐 / 重试</span>
             <Wrench size={13} />
           </header>
-          <div className="obs-kpi-value-row">
-            <strong>{metrics.modelCalls.avgTokPerSec > 0 ? `${metrics.modelCalls.avgTokPerSec}` : "0.0"}</strong>
-            <small>
-              tok/s · 重试 {metrics.modelCalls.totalRetries} 次 · 传图 {metrics.modelCalls.totalImagesSent} 张
-            </small>
-          </div>
-          <div className="obs-kpi-probe-mini">
-            {metrics.modelCalls.byRoute.length > 0 ? (
-              metrics.modelCalls.byRoute.slice(0, 2).map((rt) => (
-                <span key={rt.routeKey} className="obs-compress-pill">
-                  {rt.label} ×{rt.calls}
-                </span>
-              ))
-            ) : (
-              <span className="obs-compress-pill">
-                {metrics.modelCalls.latestModelName || "等待模型调用"}
-              </span>
-            )}
-          </div>
+          {(() => {
+            const activeStreams = liveModelStreams.filter((s) => !isTerminalModelStreamPhase(s.phase));
+            const lead = activeStreams[0];
+            const liveCharsPerSec = activeStreams.reduce((acc, s) => acc + Math.max(0, s.charsPerSec), 0);
+            const liveTokPerSec = liveCharsPerSec > 0 ? Number((liveCharsPerSec / 2.2).toFixed(1)) : 0;
+            return (
+              <>
+                <div className="obs-kpi-value-row">
+                  <strong>{lead ? `${liveTokPerSec.toFixed(1)}` : metrics.modelCalls.avgTokPerSec > 0 ? `${metrics.modelCalls.avgTokPerSec}` : "0.0"}</strong>
+                  <small>
+                    {lead
+                      ? `实时 tok/s · ${formatLiveStreamPhaseLabel(lead.phase)} · ${liveCharsPerSec} 字/秒`
+                      : `tok/s · 重试 ${metrics.modelCalls.totalRetries} 次 · 传图 ${metrics.modelCalls.totalImagesSent} 张`}
+                  </small>
+                </div>
+                <div className="obs-kpi-probe-mini">
+                  {lead ? (
+                    <span className="obs-compress-pill">
+                      {lead.model} · 思 {lead.reasoningChars} / 出 {lead.outputChars} 字{activeStreams.length > 1 ? ` ×${activeStreams.length}` : ""}
+                    </span>
+                  ) : metrics.modelCalls.byRoute.length > 0 ? (
+                    metrics.modelCalls.byRoute.slice(0, 2).map((rt) => (
+                      <span key={rt.routeKey} className="obs-compress-pill">
+                        {rt.label} ×{rt.calls}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="obs-compress-pill">
+                      {metrics.modelCalls.latestModelName || "等待模型调用"}
+                    </span>
+                  )}
+                </div>
+              </>
+            );
+          })()}
           <div className="obs-kpi-foot">
             {metrics.modelCalls.errorClasses.length > 0 ? (
               metrics.modelCalls.errorClasses.slice(0, 2).map((ec) => (
@@ -1619,16 +1651,26 @@ export function LogsObservatory({
         )}
 
         <div className="obs-bar-actions" style={mode === "ambient" ? { marginLeft: "auto" } : undefined}>
-          <span className={`obs-live-badge ${activeOps.length > 0 ? "running" : "idle"}`}>
-            <i />
-            {activeOps.length > 0 ? `运行中 ${activeOps.length}` : "待命"}
-          </span>
+          {(() => {
+            const activeStreamCount = (liveModelStreams ?? []).filter((s) => !isTerminalModelStreamPhase(s.phase)).length;
+            const busyCount = activeOps.length + activeStreamCount;
+            return (
+              <span className={`obs-live-badge ${busyCount > 0 ? "running" : "idle"}`}>
+                <i />
+                {activeStreamCount > 0
+                  ? `流式推理 ${activeStreamCount}`
+                  : activeOps.length > 0
+                    ? `运行中 ${activeOps.length}`
+                    : "待命"}
+              </span>
+            );
+          })()}
           <button
             type="button"
             className={`obs-bar-btn ${autoRefresh ? "active" : ""}`}
             onClick={onToggleAutoRefresh}
           >
-            <RefreshCw className={autoRefresh ? "spin-slow" : ""} size={13} />
+            <RefreshCw size={13} />
             <span>自动刷新</span>
           </button>
           <button type="button" className="obs-bar-btn icon-only" title="立即刷新" onClick={onReload}>
@@ -1656,6 +1698,7 @@ export function LogsObservatory({
           traces={model.traces}
           metrics={model.metrics}
           activeOperations={activeOps}
+          liveModelStreams={liveModelStreams}
           query={query}
           stoppingId={stoppingId}
           onForceStop={onForceStop}
@@ -1681,6 +1724,7 @@ export function LogsObservatory({
           traces={model.traces}
           foldedStream={model.foldedStream}
           metrics={model.metrics}
+          liveModelStreams={liveModelStreams}
           query={query}
           initialSelectedTraceId={drillTraceId}
           stoppingId={stoppingId}

@@ -26,6 +26,7 @@ import {
 import {
   AmbientChoreographyQueue,
   buildAmbientWorldSnapshot,
+  formatLiveStreamPhaseLabel,
   type AmbientViewId
 } from "./ambient/ambientWorldModel";
 import {
@@ -155,21 +156,27 @@ export function AmbientMonitorView({
       const rect = el.getBoundingClientRect();
       const nextW = Math.max(640, Math.round(rect.width));
       const nextH = fullViewport
-        ? Math.max(380, Math.round(rect.height))
+        ? Math.max(360, Math.round(rect.height))
         : nextW < 820
           ? 420
           : 480;
       setStageSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
     };
     updateSize();
-    if (typeof ResizeObserver === "undefined") return;
+    window.addEventListener("resize", updateSize);
+    if (typeof ResizeObserver === "undefined") {
+      return () => window.removeEventListener("resize", updateSize);
+    }
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", updateSize);
+    };
   }, [fullViewport]);
 
   // Layer 1: Redraw offscreen-cached static precision hardware ONLY when size or view changes
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = staticCanvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
@@ -341,7 +348,23 @@ export function AmbientMonitorView({
   const recentEvents = foldedStream.slice(0, 4);
   const sparkBuckets = metrics.histogram.slice(-16);
   const maxSpark = Math.max(1, ...sparkBuckets.map((b) => b.total));
-  const leadLiveStream = liveModelStreams[0];
+  const activeLiveStreams = world.liveModelStreams;
+  const leadLiveStream = activeLiveStreams[0];
+  const isLiveBusy = activeOperations.length > 0 || activeLiveStreams.length > 0;
+  const livePhaseLabel = leadLiveStream ? formatLiveStreamPhaseLabel(leadLiveStream.phase) : "";
+  const liveSpeedSummary = leadLiveStream
+    ? [
+        leadLiveStream.model,
+        activeLiveStreams.length > 1 ? `并发 ${activeLiveStreams.length} 路` : null,
+        world.liveTtfbMs !== undefined ? `首包 ${world.liveTtfbMs}ms` : null,
+        `思 ${world.liveReasoningChars} / 出 ${world.liveOutputChars} 字`,
+        world.liveCharsPerSec > 0 ? `${world.liveCharsPerSec} 字/秒` : null
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : world.historicalAvgTokPerSec > 0
+      ? `待命归零 · 历史均速 ${world.historicalAvgTokPerSec.toFixed(1)} tok/s · 总计 ${formatTokenCount(metrics.tokens.total)}`
+      : `待命归零 · 总计 ${formatTokenCount(metrics.tokens.total)} · 思考占比 ${metrics.tokens.reasoningRatio}%`;
 
   return (
     <div className={`amb-root ${fullViewport ? "amb-full-viewport" : ""}`}>
@@ -383,9 +406,13 @@ export function AmbientMonitorView({
         {/* Top-Right Floating Live Control Cluster (when in standalone full-viewport mode) */}
         {fullViewport && (
           <div className="amb-floating-actions">
-            <span className={`amb-live-pill ${activeOperations.length > 0 ? "running" : "idle"}`}>
+            <span className={`amb-live-pill ${isLiveBusy ? "running" : "idle"}`}>
               <i />
-              {activeOperations.length > 0 ? `运行中 ${activeOperations.length}` : "待命"}
+              {leadLiveStream
+                ? `${livePhaseLabel}${activeLiveStreams.length > 1 ? ` ×${activeLiveStreams.length}` : ""}`
+                : activeOperations.length > 0
+                  ? `运行中 ${activeOperations.length}`
+                  : "待命"}
             </span>
             {onToggleAutoRefresh && (
               <button
@@ -394,7 +421,7 @@ export function AmbientMonitorView({
                 onClick={onToggleAutoRefresh}
                 title="切换实时流自动更新"
               >
-                <RefreshCw className={autoRefresh ? "spin-slow" : ""} size={12} />
+                <RefreshCw size={12} />
                 <span>实时</span>
               </button>
             )}
@@ -414,13 +441,13 @@ export function AmbientMonitorView({
           <canvas
             ref={staticCanvasRef}
             className="amb-canvas-layer amb-canvas-static"
-            style={{ width: `${stageSize.w}px`, height: `${stageSize.h}px` }}
+            style={{ width: "100%", height: "100%" }}
             aria-hidden="true"
           />
           <canvas
             ref={dynamicCanvasRef}
             className={`amb-canvas-layer amb-canvas-dynamic ${hoveredHit?.operationId ? "is-clickable" : ""}`}
-            style={{ width: `${stageSize.w}px`, height: `${stageSize.h}px` }}
+            style={{ width: "100%", height: "100%" }}
             role="img"
             aria-label={
               view === "optical-bench"
@@ -522,25 +549,23 @@ export function AmbientMonitorView({
           </article>
 
           {/* Card 3: Real Model Throughput & Live Stream Telemetry */}
-          <article className="amb-dock-card amb-token-speed-card">
+          <article className={`amb-dock-card amb-token-speed-card ${leadLiveStream ? "is-streaming" : "is-idle"}`}>
             <header>
               <span>· 模型与 Token 流速</span>
-              <small>
+              <small className={leadLiveStream ? `amb-phase-chip phase-${leadLiveStream.phase}` : ""}>
                 {leadLiveStream
-                  ? `${leadLiveStream.phase.toUpperCase()}`
+                  ? `${livePhaseLabel}${activeLiveStreams.length > 1 ? ` ×${activeLiveStreams.length}` : ""}`
                   : metrics.modelCalls.p50Ms > 0
                     ? `P50 ${formatDurationCompact(metrics.modelCalls.p50Ms)}`
                     : "待命"}
               </small>
             </header>
             <div className="amb-speed-readout">
-              <strong>
+              <strong className={leadLiveStream ? "is-live" : "is-zero"}>
                 {world.currentTokPerSec.toFixed(1)} <em>tok/s</em>
               </strong>
-              <small>
-                {leadLiveStream
-                  ? `${leadLiveStream.model} · 思考 ${leadLiveStream.reasoningChars} / 输出 ${leadLiveStream.outputChars} 字`
-                  : `总计 ${formatTokenCount(metrics.tokens.total)} · 思考占比 ${metrics.tokens.reasoningRatio}%`}
+              <small title={liveSpeedSummary}>
+                {liveSpeedSummary}
               </small>
             </div>
           </article>

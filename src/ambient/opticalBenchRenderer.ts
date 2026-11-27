@@ -1,5 +1,6 @@
 import {
   PHASE_ARC_SLOTS,
+  formatLiveStreamPhaseLabel,
   type AmbientWorldSnapshot,
   type ChoreographyBeat,
   type OpticalChamberId
@@ -510,6 +511,23 @@ export function renderOpticalBenchStatic(ctx: CanvasRenderingContext2D, w: numbe
   ctx.restore();
 }
 
+function livePhaseBeamColor(world: AmbientWorldSnapshot, fallback: string): string {
+  if (world.activeChamber === "arbiter") return METROLOGY_PALETTE.signalAmber;
+  if (world.activeChamber === "error") return METROLOGY_PALETTE.signalCrimson;
+  switch (world.livePhase) {
+    case "connecting":
+      return "#64748b";
+    case "headers":
+      return "#0ea5e9";
+    case "thinking":
+      return METROLOGY_PALETTE.signalCobalt;
+    case "streaming":
+      return METROLOGY_PALETTE.signalEmerald;
+    default:
+      return fallback;
+  }
+}
+
 function chamberColor(chamber: OpticalChamberId): string {
   switch (chamber) {
     case "preflight":
@@ -830,7 +848,7 @@ export function renderOpticalBenchDynamic(
   const hits: InteractiveHitRegion[] = [];
   ctx.clearRect(0, 0, w, h);
 
-  const primaryColor = chamberColor(activeBeat?.chamber ?? world.activeChamber);
+  const primaryColor = livePhaseBeamColor(world, chamberColor(activeBeat?.chamber ?? world.activeChamber));
 
   // 1. Active arc highlight & critically-damped vernier pointer on monumental left dial
   ctx.save();
@@ -1045,10 +1063,20 @@ export function renderOpticalBenchDynamic(
     }
 
     ctx.font = `700 9.5px ${MONO_FONT}`;
-    ctx.fillStyle = chamber.eventCount > 0 ? METROLOGY_PALETTE.inkSecondary : METROLOGY_PALETTE.inkSubtle;
+    ctx.fillStyle = chamber.activeStreamCount > 0
+      ? accent
+      : chamber.eventCount > 0
+        ? METROLOGY_PALETTE.inkSecondary
+        : METROLOGY_PALETTE.inkSubtle;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
-    ctx.fillText(`×${chamber.eventCount}`, box.x + box.w - 18, box.y + 22);
+    ctx.fillText(
+      chamber.activeStreamCount > 1
+        ? `×${chamber.activeStreamCount} 流`
+        : `×${chamber.eventCount}`,
+      box.x + box.w - 18,
+      box.y + 22
+    );
 
     if (isLit) {
       roundRectPath(ctx, box.x + 1, box.y + 1, box.w - 2, box.h - 2, 8.5);
@@ -1066,20 +1094,22 @@ export function renderOpticalBenchDynamic(
     ctx.textBaseline = "top";
     if (chamber.liveStream) {
       const st = chamber.liveStream;
+      const ttfb = st.ttfbMs ?? st.headersMs;
       const phaseText =
         st.phase === "connecting"
-          ? "建立连接…"
+          ? `连接中 · ${(st.elapsedMs / 1000).toFixed(1)}s`
           : st.phase === "headers"
-            ? `首包 ${st.headersMs ?? 0}ms`
+            ? `首包 ${ttfb ?? 0}ms`
             : st.phase === "thinking"
               ? `深度思考 ${st.reasoningChars} 字`
-              : `流式输出 ${st.outputChars} 字`;
+              : `流式生成 ${st.outputChars} 字`;
       ctx.font = `700 10px ${MONO_FONT}`;
       ctx.fillStyle = accent;
       ctx.fillText(fitText(ctx, phaseText, winMaxW), winX, winY + 1);
       ctx.font = `500 9px ${MONO_FONT}`;
       ctx.fillStyle = METROLOGY_PALETTE.inkMuted;
-      ctx.fillText(fitText(ctx, `${st.model} · ${st.charsPerSec} c/s`, winMaxW), winX, winY + 14);
+      const rateSuffix = st.charsPerSec > 0 ? `${st.charsPerSec} 字/秒` : ttfb !== undefined ? `TTFB ${ttfb}ms` : `${st.elapsedMs}ms`;
+      ctx.fillText(fitText(ctx, `${rateSuffix} · ${st.model}`, winMaxW), winX, winY + 14);
     } else if (chamber.lastStepLabel) {
       ctx.font = `600 10px ${SANS_FONT}`;
       ctx.fillStyle = METROLOGY_PALETTE.inkPrimary;
@@ -1111,7 +1141,7 @@ export function renderOpticalBenchDynamic(
       h: box.h,
       tooltipTitle: `${chamber.code} · ${chamber.title}`,
       tooltipBody: chamber.liveStream
-        ? `实时调用 ${chamber.liveStream.model}（${chamber.liveStream.phase}，已接收 ${chamber.liveStream.reasoningChars + chamber.liveStream.outputChars} 字符）`
+        ? `实时调用 ${chamber.liveStream.model}（${formatLiveStreamPhaseLabel(chamber.liveStream.phase)}，已收 ${chamber.liveStream.receivedChars ?? (chamber.liveStream.reasoningChars + chamber.liveStream.outputChars)} 字 · ${chamber.liveStream.charsPerSec} 字/秒）`
         : chamber.eventCount > 0
           ? `累计经过 ${chamber.eventCount} 次真实事件 · 最近：${chamber.lastStepLabel ?? "已完成"}`
           : "当前无运行中任务，等待真实阅卷事件进入"
@@ -1128,7 +1158,29 @@ export function renderOpticalBenchDynamic(
   ctx.fillStyle = arbiterLit ? METROLOGY_PALETTE.signalAmber : METROLOGY_PALETTE.inkMuted;
   ctx.textAlign = "right";
   ctx.textBaseline = "top";
-  ctx.fillText(`×${world.chambers.arbiter.eventCount}`, L.prism.boxX + L.prism.boxW - 14, L.prism.boxY + 12);
+  const arbiterLive = world.chambers.arbiter.liveStream;
+  ctx.fillText(
+    arbiterLive
+      ? `${formatLiveStreamPhaseLabel(arbiterLive.phase)} · ${arbiterLive.charsPerSec > 0 ? `${arbiterLive.charsPerSec} 字/秒` : `${arbiterLive.elapsedMs}ms`}`
+      : `×${world.chambers.arbiter.eventCount}`,
+    L.prism.boxX + L.prism.boxW - 14,
+    L.prism.boxY + 12
+  );
+  if (arbiterLive) {
+    ctx.font = `600 9px ${MONO_FONT}`;
+    ctx.fillStyle = METROLOGY_PALETTE.signalAmber;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(
+      fitText(
+        ctx,
+        `思考 ${arbiterLive.reasoningChars} / 输出 ${arbiterLive.outputChars} 字`,
+        L.prism.boxW - 72
+      ),
+      L.prism.boxX + L.prism.boxW - 14,
+      L.prism.boxY + L.prism.boxH - 10
+    );
+  }
   ctx.restore();
   hits.push({
     id: "chamber-arbiter",
@@ -1137,8 +1189,9 @@ export function renderOpticalBenchDynamic(
     w: L.prism.boxW,
     h: L.prism.boxH,
     tooltipTitle: "反洗白冲突仲裁旁路（Prism）",
-    tooltipBody:
-      world.chambers.arbiter.eventCount > 0
+    tooltipBody: arbiterLive
+      ? `实时仲裁 ${arbiterLive.model}（${formatLiveStreamPhaseLabel(arbiterLive.phase)}，思考 ${arbiterLive.reasoningChars} / 输出 ${arbiterLive.outputChars} 字，${arbiterLive.charsPerSec} 字/秒）`
+      : world.chambers.arbiter.eventCount > 0
         ? `累计触发 ${world.chambers.arbiter.eventCount} 次独立仲裁/复审（盲读与判分冲突、涂改或存疑项）`
         : "尚未触发冲突仲裁；仅在真实发生先验反转或高风险涂改时偏折激活"
   });
@@ -1292,15 +1345,33 @@ export function renderOpticalBenchDynamic(
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.font = `700 8.5px ${MONO_FONT}`;
-  ctx.fillStyle = world.liveStreamConnected ? METROLOGY_PALETTE.signalEmerald : METROLOGY_PALETTE.inkMuted;
-  ctx.fillText(world.liveStreamConnected ? "SSE · 实时直连" : "SNAPSHOT", L.calBay.x + 22, plateY + 9);
+  ctx.fillStyle = world.liveModelStreams.length > 0
+    ? primaryColor
+    : world.liveStreamConnected
+      ? METROLOGY_PALETTE.signalEmerald
+      : METROLOGY_PALETTE.inkMuted;
+  ctx.fillText(
+    world.liveModelStreams.length > 0 && world.livePhase
+      ? `LIVE · ${formatLiveStreamPhaseLabel(world.livePhase)}${world.liveModelStreams.length > 1 ? ` ×${world.liveModelStreams.length}` : ""}`
+      : world.liveStreamConnected
+        ? "SSE · 实时直连"
+        : "SNAPSHOT",
+    L.calBay.x + 22,
+    plateY + 9
+  );
   ctx.font = `700 10.5px ${MONO_FONT}`;
   ctx.fillStyle = METROLOGY_PALETTE.inkPrimary;
   ctx.fillText(fitText(ctx, world.activeModelName || "待命模型", plateMaxW), L.calBay.x + 22, plateY + 23);
   ctx.font = `600 9.5px ${MONO_FONT}`;
   ctx.fillStyle = world.currentTokPerSec > 0 ? METROLOGY_PALETTE.signalCobalt : METROLOGY_PALETTE.inkSubtle;
   ctx.fillText(
-    fitText(ctx, `流速 ${world.currentTokPerSec.toFixed(1)} tok/s · 队列 ${backlogCount}`, plateMaxW),
+    fitText(
+      ctx,
+      world.liveModelStreams.length > 0
+        ? `${world.currentTokPerSec.toFixed(1)} tok/s · ${world.liveCharsPerSec} 字/s`
+        : `流速 0.0 tok/s · 队列 ${backlogCount}`,
+      plateMaxW
+    ),
     L.calBay.x + 22,
     plateY + 39
   );

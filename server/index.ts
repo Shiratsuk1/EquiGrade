@@ -81,11 +81,10 @@ import {
   completeOperation,
   failOperation,
   forceStopOperation,
-  getActiveModelStreams,
   getLogSnapshot,
   isOperationCancelled,
   releaseOperationModelCalls,
-  subscribeSystemLogStream
+  serveSystemLogSse
 } from "./systemLog.js";
 
 const app = express();
@@ -363,37 +362,7 @@ app.get("/api/logs", (req, res) => {
 
 app.get("/api/logs/stream", (req, res) => {
   const limit = Math.max(1, Math.min(1000, Number(req.query.limit ?? 400) || 400));
-  res.status(200);
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
-
-  const sendEvent = (payload: unknown) => {
-    if (res.writableEnded || res.destroyed) return;
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  sendEvent({
-    kind: "snapshot",
-    snapshot: getLogSnapshot(limit),
-    liveModelStreams: getActiveModelStreams()
-  });
-
-  const unsubscribe = subscribeSystemLogStream((event) => {
-    sendEvent(event);
-  });
-
-  const keepalive = setInterval(() => {
-    if (res.writableEnded || res.destroyed) return;
-    res.write(": keepalive\n\n");
-  }, 25_000);
-
-  req.on("close", () => {
-    clearInterval(keepalive);
-    unsubscribe();
-  });
+  serveSystemLogSse(req, res, limit);
 });
 
 app.delete("/api/logs", (_req, res) => {

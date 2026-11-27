@@ -1,15 +1,16 @@
 import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type {
-  ActiveOperation,
-  LiveModelStreamTelemetry,
-  ModelCallHistoryEntry,
-  SystemLogEntry,
-  SystemLogLevel,
-  SystemLogSnapshot,
-  SystemLogStatus,
-  SystemLogStreamEvent
+import {
+  isTerminalModelStreamPhase,
+  type ActiveOperation,
+  type LiveModelStreamTelemetry,
+  type ModelCallHistoryEntry,
+  type SystemLogEntry,
+  type SystemLogLevel,
+  type SystemLogSnapshot,
+  type SystemLogStatus,
+  type SystemLogStreamEvent
 } from "../shared/types.js";
 import { atomicRenameWithRetry } from "./jsonFileCache.js";
 import { redactSecrets, redactSecretsDeep } from "./secretRedaction.js";
@@ -66,22 +67,159 @@ export function subscribeSystemLogStream(listener: (event: SystemLogStreamEvent)
   };
 }
 
+export function getSystemLogStreamListenerCount(): number {
+  return streamListeners.size;
+}
+
 export function publishModelStreamTelemetry(telemetry: LiveModelStreamTelemetry): void {
-  const snapshot = { ...telemetry };
-  if (snapshot.phase === "completed" || snapshot.phase === "failed") {
+  const ttfbMs = telemetry.ttfbMs ?? telemetry.headersMs;
+  const reasoningChars = Math.max(0, Math.round(telemetry.reasoningChars));
+  const outputChars = Math.max(0, Math.round(telemetry.outputChars));
+  const receivedChars = telemetry.receivedChars !== undefined
+    ? Math.max(0, Math.round(telemetry.receivedChars))
+    : reasoningChars + outputChars;
+  const snapshot: LiveModelStreamTelemetry = {
+    ...telemetry,
+    model: redactSecrets(telemetry.model),
+    schemaName: redactSecrets(telemetry.schemaName),
+    elapsedMs: Math.max(0, Math.round(telemetry.elapsedMs)),
+    ...(ttfbMs !== undefined ? { ttfbMs: Math.max(0, Math.round(ttfbMs)), headersMs: Math.max(0, Math.round(ttfbMs)) } : {}),
+    ...(telemetry.firstContentMs !== undefined ? { firstContentMs: Math.max(0, Math.round(telemetry.firstContentMs)) } : {}),
+    receivedChars,
+    reasoningChars,
+    outputChars,
+    charsPerSec: Math.max(0, Math.round(telemetry.charsPerSec))
+  };
+  if (isTerminalModelStreamPhase(snapshot.phase)) {
     activeModelStreams.delete(snapshot.callId);
   } else {
     activeModelStreams.set(snapshot.callId, snapshot);
   }
   broadcastStreamEvent({
     kind: "model_stream",
+    eventType: "model_stream_telemetry",
     telemetry: snapshot,
     serverTime: new Date().toISOString()
   });
 }
 
+export function clearActiveModelStreamsForOperation(operationId: string, terminalPhase: "done" | "error" = "error"): void {
+  if (!operationId) return;
+  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  for (const [callId, stream] of [...activeModelStreams.entries()]) {
+    if (stream.operationId !== operationId) continue;
+    activeModelStreams.delete(callId);
+    const startedMs = Date.parse(stream.startedAt);
+    const elapsedMs = Number.isFinite(startedMs) ? Math.max(stream.elapsedMs, nowMs - startedMs) : stream.elapsedMs;
+    broadcastStreamEvent({
+      kind: "model_stream",
+      eventType: "model_stream_telemetry",
+      telemetry: {
+        ...stream,
+        phase: terminalPhase,
+        updatedAt: nowIso,
+        elapsedMs,
+        charsPerSec: 0
+      },
+      serverTime: nowIso
+    });
+  }
+}
+
+export function clearActiveModelStreamsForTests(): void {
+  activeModelStreams.clear();
+}
+
 export function getActiveModelStreams(): LiveModelStreamTelemetry[] {
   return [...activeModelStreams.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+interface SseLikeRequest {
+  on(event: "close" | "aborted" | "error", listener: () => void): unknown;
+}
+
+interface SseLikeResponse {
+  readonly writableEnded: boolean;
+  readonly destroyed: boolean;
+  status(code: number): unknown;
+  setHeader(name: string, value: string): unknown;
+  flushHeaders?: () => void;
+  write(chunk: string): boolean;
+  on(event: "close" | "error" | "finish", listener: () => void): unknown;
+}
+
+/**
+ * Serve GET /api/logs/stream over Server-Sent Events with idempotent disconnect
+ * cleanup so listener sets and timers never leak when a client disconnects.
+ */
+export function serveSystemLogSse(req: SseLikeRequest, res: SseLikeResponse, limit = 400): () => void {
+  const safeLimit = Math.max(1, Math.min(maxEntries, Number(limit) || 400));
+  res.status(200);
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  let cleanedUp = false;
+  let unsubscribe: (() => void) | null = null;
+  let keepalive: ReturnType<typeof setInterval> | null = null;
+
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (keepalive !== null) {
+      clearInterval(keepalive);
+      keepalive = null;
+    }
+    if (unsubscribe) {
+      const fn = unsubscribe;
+      unsubscribe = null;
+      fn();
+    }
+  };
+
+  const writeFrame = (frame: string) => {
+    if (cleanedUp || res.writableEnded || res.destroyed) {
+      cleanup();
+      return;
+    }
+    try {
+      res.write(frame);
+    } catch {
+      cleanup();
+    }
+  };
+
+  const sendEvent = (payload: SystemLogStreamEvent) => {
+    writeFrame(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  sendEvent({
+    kind: "snapshot",
+    snapshot: getLogSnapshot(safeLimit),
+    liveModelStreams: getActiveModelStreams()
+  });
+
+  if (!cleanedUp) {
+    unsubscribe = subscribeSystemLogStream((event) => {
+      sendEvent(event);
+    });
+    keepalive = setInterval(() => {
+      writeFrame(": keepalive\n\n");
+    }, 25_000);
+    keepalive.unref?.();
+
+    req.on("close", cleanup);
+    req.on("aborted", cleanup);
+    req.on("error", cleanup);
+    res.on("close", cleanup);
+    res.on("error", cleanup);
+    res.on("finish", cleanup);
+  }
+
+  return cleanup;
 }
 
 export class OperationCancelledError extends Error {
@@ -243,6 +381,7 @@ export function completeOperation(
   rememberBoundedId(closedOperationIds, operationId);
   activeOperations.delete(operationId);
   operationControllers.delete(operationId);
+  clearActiveModelStreamsForOperation(operationId, "done");
   append({ id: crypto.randomUUID(), operationId, timestamp: now, level: "success", status: "completed", scope, step, message, details });
 }
 
@@ -261,6 +400,7 @@ export function failOperation(
   operationControllers.delete(operationId);
   const message = error instanceof Error ? error.message : String(error);
   controller?.abort(error instanceof Error ? error : new Error(message));
+  clearActiveModelStreamsForOperation(operationId, "error");
   append({ id: crypto.randomUUID(), operationId, timestamp: now, level: "error", status: "failed", scope, step, message, details });
 }
 
@@ -303,6 +443,7 @@ export function forceStopOperation(operationId: string): ActiveOperation | null 
   const controller = operationControllers.get(operationId);
   operationControllers.delete(operationId);
   controller?.abort(new OperationCancelledError());
+  clearActiveModelStreamsForOperation(operationId, "error");
   append({
     id: crypto.randomUUID(),
     operationId,

@@ -659,17 +659,21 @@ async function readSseResponse(
   let lastProgressAt = 0;
   let lastReportedReasoning = 0;
   let lastReportedOutput = 0;
+  let lastReportedPhase: LiveModelStreamPhase = "headers";
+  const STREAM_TELEMETRY_THROTTLE_MS = 150;
   const emitStreamProgress = (force = false) => {
     if (!onStreamProgress) return;
     const reasoningChars = state.reasoningContent.length;
     const outputChars = state.content.length;
-    if (!force && reasoningChars === lastReportedReasoning && outputChars === lastReportedOutput) return;
+    const phase: LiveModelStreamPhase = outputChars > 0 ? "streaming" : reasoningChars > 0 ? "thinking" : "headers";
+    const phaseChanged = phase !== lastReportedPhase;
+    if (!force && !phaseChanged && reasoningChars === lastReportedReasoning && outputChars === lastReportedOutput) return;
     const now = performance.now();
-    if (!force && now - lastProgressAt < 220) return;
+    if (!force && !phaseChanged && now - lastProgressAt < STREAM_TELEMETRY_THROTTLE_MS) return;
     lastProgressAt = now;
     lastReportedReasoning = reasoningChars;
     lastReportedOutput = outputChars;
-    const phase: LiveModelStreamPhase = outputChars > 0 ? "streaming" : reasoningChars > 0 ? "thinking" : "headers";
+    lastReportedPhase = phase;
     onStreamProgress({
       phase,
       ...(state.firstContentAt !== undefined ? { firstContentMs: Math.round(state.firstContentAt - requestStartedAt) } : {}),
@@ -755,9 +759,21 @@ async function readModelResponseBody(
   onStreamProgress?: ModelStreamProgressCallback
 ): Promise<ModelResponseBody> {
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-  return contentType.includes("text/event-stream")
-    ? readSseResponse(response, requestStartedAt, deadline, onStreamProgress)
-    : { raw: await readModelResponseText(response, deadline.signal) };
+  if (contentType.includes("text/event-stream")) {
+    return readSseResponse(response, requestStartedAt, deadline, onStreamProgress);
+  }
+  const raw = await readModelResponseText(response, deadline.signal);
+  const outputChars = contentFromRaw(raw)?.length ?? raw.length;
+  const reasoningChars = reasoningFromRaw(raw)?.length ?? 0;
+  if (onStreamProgress && (outputChars > 0 || reasoningChars > 0)) {
+    onStreamProgress({
+      phase: outputChars > 0 ? "streaming" : "thinking",
+      firstContentMs: Math.round(performance.now() - requestStartedAt),
+      reasoningChars,
+      outputChars
+    });
+  }
+  return { raw };
 }
 
 function imageLogMetadata(image: { mimeType: string; base64: string; label?: string }) {
@@ -1111,26 +1127,30 @@ export async function callStructured<T>(
       deadline = createModelRequestDeadline(config.timeoutMs, operationSignal, !protectedInput.singleHttpRequest);
       const attemptStartedAt = performance.now();
       const attemptStartedIso = new Date().toISOString();
-      const liveCallId = protectedInput.operationId ? crypto.randomUUID() : undefined;
+      const liveCallId = crypto.randomUUID();
       let liveHeadersMs: number | undefined;
       let liveFirstContentMs: number | undefined;
       let liveReasoningChars = 0;
       let liveOutputChars = 0;
+      let telemetrySettled = false;
       const emitLiveTelemetry = (
         phase: LiveModelStreamPhase,
         update?: { headersMs?: number; firstContentMs?: number; reasoningChars?: number; outputChars?: number }
       ) => {
-        if (!liveCallId || !protectedInput.operationId) return;
+        if (telemetrySettled) return;
+        if (phase === "done" || phase === "error" || phase === "completed" || phase === "failed") {
+          telemetrySettled = true;
+        }
         if (update?.headersMs !== undefined) liveHeadersMs = update.headersMs;
         if (update?.firstContentMs !== undefined) liveFirstContentMs = update.firstContentMs;
         if (update?.reasoningChars !== undefined) liveReasoningChars = update.reasoningChars;
         if (update?.outputChars !== undefined) liveOutputChars = update.outputChars;
         const elapsedMs = Math.max(0, Math.round(performance.now() - attemptStartedAt));
-        const activeChars = liveReasoningChars + liveOutputChars;
+        const receivedChars = liveReasoningChars + liveOutputChars;
         const activeWindowMs = liveHeadersMs !== undefined ? Math.max(100, elapsedMs - liveHeadersMs) : Math.max(100, elapsedMs);
         publishModelStreamTelemetry({
           callId: liveCallId,
-          operationId: protectedInput.operationId,
+          operationId: protectedInput.operationId ?? "",
           model: protectedInput.model,
           ...(protectedInput.routeKey ? { routeKey: protectedInput.routeKey } : {}),
           schemaName: protectedInput.schemaName,
@@ -1140,12 +1160,14 @@ export async function callStructured<T>(
           startedAt: attemptStartedIso,
           updatedAt: new Date().toISOString(),
           elapsedMs,
-          ...(liveHeadersMs !== undefined ? { headersMs: liveHeadersMs } : {}),
+          ...(liveHeadersMs !== undefined ? { ttfbMs: liveHeadersMs, headersMs: liveHeadersMs } : {}),
           ...(liveFirstContentMs !== undefined ? { firstContentMs: liveFirstContentMs } : {}),
+          receivedChars,
           reasoningChars: liveReasoningChars,
           outputChars: liveOutputChars,
-          charsPerSec: activeChars > 0 ? Math.round((activeChars / activeWindowMs) * 1000) : 0,
-          imagesCount: totalImageCount
+          charsPerSec: receivedChars > 0 ? Math.round((receivedChars / activeWindowMs) * 1000) : 0,
+          imagesCount: totalImageCount,
+          transport: isAgyCli ? "agy_acp" : "chat_completions"
         });
       };
       emitLiveTelemetry("connecting");
@@ -1157,6 +1179,7 @@ export async function callStructured<T>(
         throwIfOperationCancelled(protectedInput.operationId);
         if (isAgyCli) {
           await assertSafeModelBaseUrl(config.baseUrl);
+          let lastAcpProgressAt = 0;
           const acpResult = await callAgyAcpStructuredAttempt({
             model: protectedInput.model,
             reasoningEffort,
@@ -1169,7 +1192,18 @@ export async function callStructured<T>(
             schemaName: protectedInput.schemaName,
             schema: protectedInput.schema,
             signal: deadline.signal,
-            ...(!protectedInput.singleHttpRequest ? { onProgress: deadline.progress } : {}),
+            ...(!protectedInput.singleHttpRequest ? {
+              onProgress: () => {
+                deadline!.progress();
+                const now = performance.now();
+                if (now - lastAcpProgressAt >= 150) {
+                  lastAcpProgressAt = now;
+                  emitLiveTelemetry("streaming", {
+                    headersMs: liveHeadersMs ?? Math.round(now - attemptStartedAt)
+                  });
+                }
+              }
+            } : {}),
             timeoutMs: config.timeoutMs
           });
           const rawEnvelope = JSON.stringify({
@@ -1198,6 +1232,7 @@ export async function callStructured<T>(
             outputChars: acpResult.content.length,
             ...(acpResult.usage ? { usage: acpResult.usage } : {})
           };
+          if (acpResult.reasoningContent) liveReasoningChars = acpResult.reasoningContent.length;
         } else {
           const body: Record<string, unknown> = {
             model: protectedInput.model,
@@ -1252,7 +1287,7 @@ export async function callStructured<T>(
           }
         }
         const data = validateStructuredData(protectedInput, parsedJson);
-        emitLiveTelemetry("completed", {
+        emitLiveTelemetry("done", {
           headersMs: httpResult.responseHeadersMs,
           firstContentMs: httpResult.firstContentMs,
           outputChars: httpResult.outputChars ?? modelChoice.content.length
@@ -1275,7 +1310,7 @@ export async function callStructured<T>(
           outputMode: mode
         };
       } catch (error) {
-        emitLiveTelemetry("failed", {
+        emitLiveTelemetry("error", {
           headersMs: httpResult?.responseHeadersMs,
           firstContentMs: httpResult?.firstContentMs,
           outputChars: httpResult?.outputChars
@@ -1321,6 +1356,14 @@ export async function callStructured<T>(
           retryDelayMs
         );
         if (retryDelayMs === undefined) throw lastError;
+      } finally {
+        if (!telemetrySettled) {
+          emitLiveTelemetry("error", {
+            headersMs: httpResult?.responseHeadersMs,
+            firstContentMs: httpResult?.firstContentMs,
+            outputChars: httpResult?.outputChars
+          });
+        }
       }
     } finally {
       deadline?.dispose();

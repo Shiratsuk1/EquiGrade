@@ -1,4 +1,4 @@
-import type { AmbientWorldSnapshot } from "./ambientWorldModel";
+import { formatLiveStreamPhaseLabel, type AmbientWorldSnapshot } from "./ambientWorldModel";
 import type { InteractiveHitRegion } from "./opticalBenchRenderer";
 import {
   METROLOGY_PALETTE,
@@ -258,10 +258,20 @@ export function renderMetrologyStripDynamic(
         cursorY -= hThink;
       }
       // Streaming (emerald)
-      ctx.fillStyle = b.failed ? "#f87171" : METROLOGY_PALETTE.signalEmerald;
-      ctx.fillRect(bx, cursorY - hStream, barW, hStream);
+      if (hStream > 0 && (!b.isLive || b.streamMs > 0 || (b.headersMs === 0 && b.thinkingMs === 0))) {
+        ctx.fillStyle = b.failed ? "#f87171" : METROLOGY_PALETTE.signalEmerald;
+        ctx.fillRect(bx, cursorY - hStream, barW, hStream);
+      }
 
-      if (hovered) {
+      if (b.isLive) {
+        ctx.strokeStyle = METROLOGY_PALETTE.signalCobalt;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(bx - 1, t2BaseY - totalH - 1, barW + 2, totalH + 2);
+        ctx.fillStyle = METROLOGY_PALETTE.signalCobalt;
+        ctx.beginPath();
+        ctx.arc(bx + barW / 2, Math.max(trLatency.y + 22, t2BaseY - totalH - 5), 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (hovered) {
         ctx.strokeStyle = METROLOGY_PALETTE.inkPrimary;
         ctx.lineWidth = 1.2;
         ctx.strokeRect(bx - 1, t2BaseY - totalH - 1, barW + 2, totalH + 2);
@@ -273,9 +283,11 @@ export function renderMetrologyStripDynamic(
         y: trLatency.y + 18,
         w: barW + 4,
         h: trLatency.h - 22,
-        operationId: b.operationId,
-        tooltipTitle: `${b.routeLabel} · ${b.model}`,
-        tooltipBody: `总计 ${(b.totalMs / 1000).toFixed(2)}s（响应头 ${b.headersMs}ms / 思考 ${b.thinkingMs}ms / 流式 ${b.streamMs}ms）${b.failed ? " · 失败" : ""}`
+        operationId: b.operationId || undefined,
+        tooltipTitle: b.isLive ? `进行中 · ${b.routeLabel} · ${b.model}` : `${b.routeLabel} · ${b.model}`,
+        tooltipBody: b.isLive
+          ? `阶段 ${b.livePhase ? formatLiveStreamPhaseLabel(b.livePhase) : "流式"} · 已耗时 ${(b.totalMs / 1000).toFixed(2)}s（响应头 ${b.headersMs}ms / 思考 ${b.thinkingMs}ms / 流式 ${b.streamMs}ms）· 已收 ${b.receivedChars ?? 0} 字 · ${b.charsPerSec ?? 0} 字/秒`
+          : `总计 ${(b.totalMs / 1000).toFixed(2)}s（响应头 ${b.headersMs}ms / 思考 ${b.thinkingMs}ms / 流式 ${b.streamMs}ms）${b.failed ? " · 失败" : ""}`
       });
     });
   }
@@ -285,12 +297,21 @@ export function renderMetrologyStripDynamic(
   const rates = world.tokenRatePoints;
   ctx.save();
   const peakTok = Math.max(10, ...rates.map((r) => r.tokPerSec));
+  const scaleMaxTok = peakTok * 1.18;
   ctx.font = `700 9px ${MONO_FONT}`;
-  ctx.fillStyle = rates.length > 0 ? METROLOGY_PALETTE.signalEmerald : METROLOGY_PALETTE.inkSubtle;
+  ctx.fillStyle = world.currentTokPerSec > 0
+    ? METROLOGY_PALETTE.signalCobalt
+    : rates.length > 0
+      ? METROLOGY_PALETTE.signalEmerald
+      : METROLOGY_PALETTE.inkSubtle;
   ctx.textAlign = "right";
   ctx.textBaseline = "top";
   ctx.fillText(
-    rates.length > 0 ? `峰值 ${peakTok.toFixed(1)} tok/s · 实时 ${world.currentTokPerSec.toFixed(1)} tok/s` : "0.0 tok/s",
+    world.liveModelStreams.length > 0
+      ? `实时 ${world.currentTokPerSec.toFixed(1)} tok/s（${world.liveCharsPerSec} 字/秒）· 峰值 ${peakTok.toFixed(1)} tok/s`
+      : rates.length > 0
+        ? `峰值 ${peakTok.toFixed(1)} tok/s · 实时 0.0 tok/s`
+        : "实时 0.0 tok/s · 空闲归零",
     trTokens.x + trTokens.w - 10,
     trTokens.y + 6
   );
@@ -318,21 +339,31 @@ export function renderMetrologyStripDynamic(
     const spanW = trTokens.w - pad * 2;
     const pts = rates.map((r, i) => ({
       x: trTokens.x + pad + (rates.length === 1 ? spanW : (i / (rates.length - 1)) * spanW),
-      y: t3BaseY - Math.round((r.tokPerSec / peakTok) * t3PlotH),
+      y: t3BaseY - Math.round((r.tokPerSec / scaleMaxTok) * t3PlotH),
       rate: r
     }));
 
     // Step-envelope shaded area
+    const leadX = trTokens.x + pad;
+    const singleStartX = Math.max(leadX, pts[0].x - Math.min(180, spanW * 0.22));
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, t3BaseY);
-    ctx.lineTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i += 1) {
-      const midX = (pts[i - 1].x + pts[i].x) / 2;
-      ctx.lineTo(midX, pts[i - 1].y);
-      ctx.lineTo(midX, pts[i].y);
-      ctx.lineTo(pts[i].x, pts[i].y);
+    if (pts.length === 1) {
+      ctx.moveTo(leadX, t3BaseY);
+      ctx.lineTo(singleStartX, t3BaseY);
+      ctx.lineTo(singleStartX, pts[0].y);
+      ctx.lineTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[0].x, t3BaseY);
+    } else {
+      ctx.moveTo(pts[0].x, t3BaseY);
+      ctx.lineTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        const midX = (pts[i - 1].x + pts[i].x) / 2;
+        ctx.lineTo(midX, pts[i - 1].y);
+        ctx.lineTo(midX, pts[i].y);
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.lineTo(pts[pts.length - 1].x, t3BaseY);
     }
-    ctx.lineTo(pts[pts.length - 1].x, t3BaseY);
     ctx.closePath();
     const fillGrad = ctx.createLinearGradient(0, trTokens.y + 18, 0, t3BaseY);
     fillGrad.addColorStop(0, "rgba(12, 166, 120, 0.22)");
@@ -342,14 +373,21 @@ export function renderMetrologyStripDynamic(
 
     // Crisp recorder ink line
     ctx.beginPath();
-    ctx.moveTo(pts[0].x, pts[0].y);
-    for (let i = 1; i < pts.length; i += 1) {
-      const midX = (pts[i - 1].x + pts[i].x) / 2;
-      ctx.lineTo(midX, pts[i - 1].y);
-      ctx.lineTo(midX, pts[i].y);
-      ctx.lineTo(pts[i].x, pts[i].y);
+    if (pts.length === 1) {
+      ctx.moveTo(leadX, t3BaseY);
+      ctx.lineTo(singleStartX, t3BaseY);
+      ctx.lineTo(singleStartX, pts[0].y);
+      ctx.lineTo(pts[0].x, pts[0].y);
+    } else {
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i += 1) {
+        const midX = (pts[i - 1].x + pts[i].x) / 2;
+        ctx.lineTo(midX, pts[i - 1].y);
+        ctx.lineTo(midX, pts[i].y);
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
     }
-    ctx.strokeStyle = METROLOGY_PALETTE.signalEmerald;
+    ctx.strokeStyle = pts.length === 1 && pts[0].rate.isLive ? METROLOGY_PALETTE.signalCobalt : METROLOGY_PALETTE.signalEmerald;
     ctx.lineWidth = 1.9;
     ctx.stroke();
 
