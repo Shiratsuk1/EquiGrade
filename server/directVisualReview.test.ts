@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import type { PaddleOcrAudit, Rubric } from "../shared/types.js";
-import { createDirectBlockReviewImage } from "./directVisualReview.js";
+import { createDirectBlockReviewImage, createDirectOcrBlockIndexImage } from "./directVisualReview.js";
 
 describe("createDirectBlockReviewImage", () => {
   async function createTestImage(width: number, height: number): Promise<Buffer> {
@@ -42,7 +42,7 @@ describe("createDirectBlockReviewImage", () => {
 
     const image = await createDirectBlockReviewImage(buffer, dummyOcr, block, "test-point-1");
     expect(image).not.toBeNull();
-    expect(image?.mimeType).toBe("image/png");
+    expect(image?.mimeType).toBe("image/webp");
     expect(image?.label).toContain("block-01");
   });
 
@@ -61,10 +61,40 @@ describe("createDirectBlockReviewImage", () => {
 
     const image = await createDirectBlockReviewImage(buffer, dummyOcr, macroBlock, "review-point-2");
     expect(image).not.toBeNull();
+    expect(image?.mimeType).toBe("image/webp");
     const metadata = await sharp(Buffer.from(image!.base64, "base64")).metadata();
-    // With clamped padding, scaled image should not exceed max boundary of 2400
-    expect(metadata.width).toBeLessThanOrEqual(2400);
-    expect(metadata.height).toBeLessThanOrEqual(2400);
+    expect(metadata.format).toBe("webp");
+    // With clamped padding, scaled image should not exceed max boundary of 1800
+    expect(metadata.width).toBeLessThanOrEqual(1800);
+    expect(metadata.height).toBeLessThanOrEqual(1800);
+  });
+
+  it("createDirectOcrBlockIndexImage 输出不超过 1400px 的 WebP 索引图", async () => {
+    const buffer = await createTestImage(2200, 2800);
+    const ocrWithBlock: PaddleOcrAudit = {
+      ...dummyOcr,
+      imageWidth: 2200,
+      imageHeight: 2800,
+      layoutBlocks: [
+        {
+          blockId: "block-01",
+          pageIndex: 0,
+          label: "text",
+          score: 1,
+          coordinate: [100, 200, 900, 600],
+          polygonPoints: [[100, 200], [900, 200], [900, 600], [100, 600]],
+          order: 0
+        }
+      ]
+    };
+
+    const indexImage = await createDirectOcrBlockIndexImage(buffer, ocrWithBlock);
+    expect(indexImage).not.toBeNull();
+    expect(indexImage?.mimeType).toBe("image/webp");
+    const metadata = await sharp(Buffer.from(indexImage!.base64, "base64")).metadata();
+    expect(metadata.format).toBe("webp");
+    expect(metadata.width).toBeLessThanOrEqual(1400);
+    expect(metadata.height).toBeLessThanOrEqual(1400);
   });
 
   it("针对 auto-final-answer 在高大区块上自动聚焦在下半段作答区", async () => {

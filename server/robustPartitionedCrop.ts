@@ -212,8 +212,8 @@ export async function robustPartitionedCrop(
       let finalRight: number;
 
       if (!hasHandwriting) {
-        // 留白防借调
-        const blankPadX = Math.max(20, Math.round(cur.pxWidth * 0.15));
+        // 留白防借调：仅保留极小安全边距，避免冗余白边膨胀
+        const blankPadX = Math.min(16, Math.max(8, Math.round(cur.pxWidth * 0.05)));
         finalLeft = Math.max(slotLeft, cur.pxLeft - blankPadX);
         finalRight = Math.min(slotRight, cur.pxRight + blankPadX);
       } else {
@@ -230,11 +230,11 @@ export async function robustPartitionedCrop(
         const inkW = Math.max(1, inkMaxX - inkMinX);
         const inkCenterX = (inkMinX + inkMaxX) / 2;
 
-        const padX = Math.round(Math.max(lineH * 0.35, Math.min(lineH * 0.75, inkW * 0.30)));
+        const padX = Math.round(Math.max(lineH * 0.25, Math.min(lineH * 0.50, inkW * 0.22)));
         let wantLeft = Math.round(inkCenterX - (inkW / 2 + padX));
         let wantRight = Math.round(inkCenterX + (inkW / 2 + padX));
 
-        const minSafeMargin = Math.max(16, Math.round(lineH * 0.20));
+        const minSafeMargin = Math.max(12, Math.round(lineH * 0.16));
         wantLeft = Math.min(wantLeft, inkMinX - minSafeMargin);
         wantRight = Math.max(wantRight, inkMaxX + minSafeMargin);
 

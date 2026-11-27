@@ -908,4 +908,51 @@ describe("NextGen visualComposer", () => {
     const box2 = adjBundle.crops.get("2")!.cropAudit.pixelBox;
     expect(box1.left + box1.width).toBeLessThanOrEqual(box2.left);
   });
+
+  it("crops medium-margin sheets (areaRatio ~0.78 <= 0.86) as WebP q90 and caps oversized anchor map to 1600px", async () => {
+    // 1000x800 sheet with content occupying x=60..840, y=50..680 -> ~0.76 areaRatio after padding
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800">
+      <rect width="1000" height="800" fill="#ffffff" />
+      <rect x="60" y="50" width="60" height="26" fill="#111111" />
+      <rect x="780" y="50" width="60" height="26" fill="#111111" />
+      <rect x="60" y="654" width="60" height="26" fill="#111111" />
+      <rect x="780" y="654" width="60" height="26" fill="#111111" />
+    </svg>`;
+    const mediumBuf = await sharp(Buffer.from(svg)).png().toBuffer();
+    const viewport = await prepareStage1ContentViewport(mediumBuf, {
+      mimeType: "image/png",
+      base64: mediumBuf.toString("base64"),
+      label: "full"
+    });
+    expect(viewport.applied).toBe(true);
+    expect(viewport.image.mimeType).toBe("image/webp");
+
+    // 2400x3200 page -> anchorMapBuffer should be capped to <= 1600px
+    const largeBuf = await createSyntheticImage(2400, 3200);
+    const largeBundle = await composeNextGenVisuals({
+      imageBuffer: largeBuf,
+      rubric: threeBlankRubric,
+      blindPerception: {
+        isSheetEntirelyBlank: false,
+        regions: [
+          {
+            subquestionId: "1",
+            printedSlotBox: [100, 100, 300, 200],
+            hasHandwrittenInk: true,
+            inkBoundingBox: [120, 120, 280, 180],
+            presence: "confirmed_answer",
+            inkSegments: [],
+            structureSlots: makeEmptySlots(),
+            effectiveTranscription: "A",
+            ambiguousCandidates: [],
+            visualClarity: "crystal_clear",
+            confidence: 0.95
+          }
+        ]
+      }
+    });
+    const anchorMeta = await sharp(largeBundle.anchorMapBuffer).metadata();
+    expect(anchorMeta.format).toBe("webp");
+    expect(Math.max(anchorMeta.width ?? 0, anchorMeta.height ?? 0)).toBeLessThanOrEqual(1600);
+  });
 });

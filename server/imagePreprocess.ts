@@ -7,8 +7,20 @@ import type {
 } from "../shared/types.js";
 
 const PREPROCESS_ENV = "HENGZHUN_STUDENT_IMAGE_PREPROCESSING";
+const STUDENT_MAX_DIM_ENV = "HENGZHUN_STUDENT_IMAGE_MAX_DIM";
+const RESPONSES_MAX_DIM_ENV = "HENGZHUN_RESPONSES_IMAGE_MAX_DIM";
 const DEFAULT_MODE: StudentAnswerImagePreprocessMode = "enhanced";
 const WEBP_MAX_DIMENSION = 16383;
+const DEFAULT_STUDENT_MAX_DIMENSION = 2400;
+const DEFAULT_RESPONSES_MAX_DIMENSION = 2048;
+
+function resolveMaxDimension(envName: string, defaultValue: number): number {
+  const raw = process.env[envName]?.trim();
+  if (!raw) return defaultValue;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 512) return defaultValue;
+  return Math.min(WEBP_MAX_DIMENSION, Math.round(parsed));
+}
 
 export interface StudentAnswerImagePreparation {
   buffer: Buffer;
@@ -78,10 +90,31 @@ export async function preprocessStudentAnswerImage(input: {
       return fallbackPreparation(input.imageBuffer, mimeType, mode, "无法读取图片尺寸");
     }
 
-    const { data: baseRaw, info: baseInfo } = await sharp(input.imageBuffer)
+    const maxDimension = resolveMaxDimension(STUDENT_MAX_DIM_ENV, DEFAULT_STUDENT_MAX_DIMENSION);
+    const orientedWidth = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8
+      ? metadata.height
+      : metadata.width;
+    const orientedHeight = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8
+      ? metadata.width
+      : metadata.height;
+    const exceedsMaxDim = orientedWidth > maxDimension || orientedHeight > maxDimension;
+
+    const operations = ["flatten_white_background"];
+    let baseBuilder = sharp(input.imageBuffer)
       .rotate()
       .toColorspace("srgb")
-      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .flatten({ background: { r: 255, g: 255, b: 255 } });
+    if (exceedsMaxDim) {
+      baseBuilder = baseBuilder.resize({
+        width: maxDimension,
+        height: maxDimension,
+        fit: "inside",
+        withoutEnlargement: true
+      });
+      operations.push("resize_max_dim");
+    }
+
+    const { data: baseRaw, info: baseInfo } = await baseBuilder
       .raw()
       .toBuffer({ resolveWithObject: true });
 
@@ -94,7 +127,6 @@ export async function preprocessStudentAnswerImage(input: {
       : 255;
     const shouldNormalize = darkestPixel <= 160;
 
-    const operations = ["flatten_white_background"];
     let builder = sharp(baseRaw, {
       raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
     });
@@ -145,7 +177,7 @@ export async function preprocessStudentAnswerImage(input: {
         outputBytes: outputBuffer.length,
         width: enhancedInfo.width,
         height: enhancedInfo.height,
-        geometryPreserved: true,
+        geometryPreserved: !exceedsMaxDim,
         operations
       }
     };
@@ -172,23 +204,24 @@ export async function preprocessResponsesAgentImage(input: {
   const metadata = await sharp(input.imageBuffer).metadata();
   if (!metadata.width || !metadata.height) throw new Error("Responses Agent 无法读取图片尺寸");
 
+  const maxDimension = resolveMaxDimension(RESPONSES_MAX_DIM_ENV, DEFAULT_RESPONSES_MAX_DIMENSION);
   const orientedWidth = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8
     ? metadata.height
     : metadata.width;
   const orientedHeight = metadata.orientation && metadata.orientation >= 5 && metadata.orientation <= 8
     ? metadata.width
     : metadata.height;
-  const exceedsWebpLimit = orientedWidth > WEBP_MAX_DIMENSION || orientedHeight > WEBP_MAX_DIMENSION;
+  const exceedsMaxDim = orientedWidth > maxDimension || orientedHeight > maxDimension;
 
   const operations = ["flatten_white_background"];
   let baseBuilder = sharp(input.imageBuffer)
     .rotate()
     .toColorspace("srgb")
     .flatten({ background: { r: 255, g: 255, b: 255 } });
-  if (exceedsWebpLimit) {
+  if (exceedsMaxDim) {
     baseBuilder = baseBuilder.resize({
-      width: WEBP_MAX_DIMENSION,
-      height: WEBP_MAX_DIMENSION,
+      width: maxDimension,
+      height: maxDimension,
       fit: "inside",
       withoutEnlargement: true
     });
@@ -238,7 +271,7 @@ export async function preprocessResponsesAgentImage(input: {
       height: baseInfo.height,
       quality: 90,
       grayscale: input.grayscale,
-      geometryPreserved: !exceedsWebpLimit,
+      geometryPreserved: !exceedsMaxDim,
       operations
     }
   };
