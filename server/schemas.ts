@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { FINAL_ANSWER_PRECISION_POLICIES, FINAL_ANSWER_SIGN_POLICIES } from "../shared/types.js";
+import {
+  FINAL_ANSWER_PRECISION_POLICIES,
+  FINAL_ANSWER_SIGN_POLICIES,
+  GRADE_LEVELS,
+  GRADING_PARADIGMS,
+  SCORE_POINT_KINDS,
+  SCORING_AGGREGATIONS,
+  SUBJECT_IDS
+} from "../shared/types.js";
 import type { Rubric } from "../shared/types.js";
 
 const MEANINGLESS_OPTIONAL_PLACEHOLDERS = new Set([
@@ -34,7 +42,11 @@ const scorePointSchema = z.object({
   expected: z.string(),
   commonResponses: z.array(z.string()).default([]),
   alternativeMethods: z.array(z.string()).default([]),
-  acceptedEquivalents: z.array(z.string()).default([])
+  acceptedEquivalents: z.array(z.string()).default([]),
+  pointKind: z.enum(SCORE_POINT_KINDS).optional(),
+  pathId: z.string().trim().min(1).optional(),
+  requiredPremises: z.array(z.string()).optional(),
+  requiredModuleScope: z.string().trim().min(1).optional()
 });
 
 const generationScorePointSchema = scorePointSchema.extend({
@@ -68,6 +80,29 @@ const finalAnswerRuleSchema = z.object({
   signConvention: optionalSemanticStringSchema
 });
 
+const alternativeSolutionPathSchema = z.object({
+  pathId: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  scorePointIds: z.array(z.string().trim().min(1)).min(1)
+});
+
+const bandDefinitionSchema = z.object({
+  bandId: z.string().trim().min(1),
+  label: z.string().trim().min(1),
+  minScore: z.number().nonnegative(),
+  maxScore: z.number().nonnegative(),
+  criteriaSummary: z.string(),
+  anchorDescriptors: z.array(z.string()).optional()
+});
+
+const globalDeductionRuleSchema = z.object({
+  id: z.string().trim().min(1),
+  kind: z.enum(["word_count_shortfall", "missing_title", "typo_per_char", "off_topic_cap", "custom"]),
+  description: z.string(),
+  params: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).optional(),
+  maxDeduct: z.number().nonnegative().optional()
+});
+
 export const rubricSchema = z.object({
   title: z.string().trim().min(1),
   recognizedQuestionText: z.string().default(""),
@@ -75,6 +110,9 @@ export const rubricSchema = z.object({
   version: z.number().int().positive().default(1),
   status: z.enum(["draft", "saved", "locked"]).default("draft"),
   questionType: z.enum(["large", "small"]).default("large"),
+  subject: z.enum(SUBJECT_IDS).optional(),
+  gradeLevel: z.enum(GRADE_LEVELS).optional(),
+  gradingParadigm: z.enum(GRADING_PARADIGMS).optional(),
   totalScore: z.number().nonnegative(),
   subquestions: z.array(z.object({
     id: z.string().trim().min(1),
@@ -88,7 +126,16 @@ export const rubricSchema = z.object({
       reason: z.string(),
       deduct: z.number().nonnegative(),
       exclusiveGroup: z.string().trim().min(1)
-    })).default([])
+    })).default([]),
+    scoringAggregation: z.enum(SCORING_AGGREGATIONS).optional(),
+    pointCapCount: z.number().int().positive().optional(),
+    alternativePaths: z.array(alternativeSolutionPathSchema).optional(),
+    bandDefinitions: z.array(bandDefinitionSchema).optional(),
+    globalDeductions: z.array(globalDeductionRuleSchema).optional(),
+    literalMatchPolicy: z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"]).optional(),
+    choiceDomainPattern: z.string().trim().min(1).optional(),
+    mathAnswerKind: z.enum(["scalar", "interval", "set", "tuple", "inequality"]).optional(),
+    requiredModuleScope: z.string().trim().min(1).optional()
   })),
   warnings: z.array(z.string()).default([])
 });
@@ -622,6 +669,56 @@ export const localNumericAnswerReviewJsonSchema = {
   }
 } as const;
 
+function checkSubquestionPointTotals(subquestion: {
+  title: string;
+  maxScore: number;
+  scoringAggregation?: string;
+  pointCapCount?: number;
+  alternativePaths?: Array<{ pathId: string; title: string; scorePointIds: string[] }>;
+  scorePoints: Array<{ id: string; score: number; pathId?: string }>;
+}): string | null {
+  const aggregation = subquestion.scoringAggregation ?? "sum_points";
+  const pointTotal = subquestion.scorePoints.reduce((sum, item) => sum + item.score, 0);
+
+  if (aggregation === "any_k_cap") {
+    if (pointTotal + 1e-9 < subquestion.maxScore) {
+      return `${subquestion.title}采用任答封顶计分，但评分点池合计 ${pointTotal} 分低于小题满分 ${subquestion.maxScore} 分`;
+    }
+    return null;
+  }
+
+  if (aggregation === "best_of_paths") {
+    const pointById = new Map(subquestion.scorePoints.map((p) => [p.id, p]));
+    const pathDefs = subquestion.alternativePaths && subquestion.alternativePaths.length > 0
+      ? subquestion.alternativePaths
+      : [...new Map(
+          subquestion.scorePoints
+            .filter((p) => Boolean(p.pathId))
+            .map((p) => [p.pathId!, subquestion.scorePoints.filter((c) => c.pathId === p.pathId).map((c) => c.id)])
+        ).entries()].map(([pathId, scorePointIds]) => ({ pathId, title: pathId, scorePointIds }));
+
+    if (pathDefs.length > 0) {
+      const pathPointIds = new Set(pathDefs.flatMap((p) => p.scorePointIds));
+      const sharedTotal = subquestion.scorePoints
+        .filter((p) => !pathPointIds.has(p.id))
+        .reduce((sum, p) => sum + p.score, 0);
+      const pathTotals = pathDefs.map((pathDef) =>
+        pathDef.scorePointIds.reduce((sum, pid) => sum + (pointById.get(pid)?.score ?? 0), 0)
+      );
+      const maxPathTotal = Math.max(...pathTotals);
+      if (Math.abs(sharedTotal + maxPathTotal - subquestion.maxScore) > 1e-9) {
+        return `${subquestion.title}采用多解法取高分，但最高路径与公共点合计 ${sharedTotal + maxPathTotal} 分，与小题满分 ${subquestion.maxScore} 分不一致`;
+      }
+      return null;
+    }
+  }
+
+  if (Math.abs(pointTotal - subquestion.maxScore) > 1e-9) {
+    return `${subquestion.title}的评分点合计 ${pointTotal} 分，与小题满分 ${subquestion.maxScore} 分不一致`;
+  }
+  return null;
+}
+
 export function validateRubricTotals<T extends z.infer<typeof rubricSchema>>(rubric: T): T {
   const warnings = [...rubric.warnings];
   const subquestionTotal = rubric.subquestions.reduce((sum, item) => sum + item.maxScore, 0);
@@ -629,9 +726,9 @@ export function validateRubricTotals<T extends z.infer<typeof rubricSchema>>(rub
     warnings.push(`小问满分合计 ${subquestionTotal} 分，与总分 ${rubric.totalScore} 分不一致`);
   }
   for (const subquestion of rubric.subquestions) {
-    const pointTotal = subquestion.scorePoints.reduce((sum, item) => sum + item.score, 0);
-    if (Math.abs(pointTotal - subquestion.maxScore) > 1e-9) {
-      warnings.push(`${subquestion.title}的评分点合计 ${pointTotal} 分，与小问满分 ${subquestion.maxScore} 分不一致`);
+    const mismatch = checkSubquestionPointTotals(subquestion);
+    if (mismatch) {
+      warnings.push(mismatch.replace("小题满分", "小问满分"));
     }
   }
   return { ...rubric, warnings };
@@ -659,9 +756,9 @@ export function assertRubricIntegrity(rubric: Rubric): void {
     subquestionIds.add(subquestion.id);
 
     const pointIds = new Set<string>();
-    const pointTotal = subquestion.scorePoints.reduce((sum, item) => sum + item.score, 0);
-    if (Math.abs(pointTotal - subquestion.maxScore) > 1e-9) {
-      errors.push(`${subquestion.title}的评分点合计 ${pointTotal} 分，与小题满分 ${subquestion.maxScore} 分不一致`);
+    const totalMismatch = checkSubquestionPointTotals(subquestion);
+    if (totalMismatch) {
+      errors.push(totalMismatch);
     }
     if (subquestion.maxScore > 0 && subquestion.scorePoints.length === 0) {
       errors.push(`${subquestion.title}没有评分点，但小题满分大于0`);
@@ -671,6 +768,15 @@ export function assertRubricIntegrity(rubric: Rubric): void {
         errors.push(`${subquestion.title}的评分点ID重复：${point.id}`);
       }
       pointIds.add(point.id);
+    }
+    if (subquestion.alternativePaths) {
+      for (const pathDef of subquestion.alternativePaths) {
+        for (const pid of pathDef.scorePointIds) {
+          if (!pointIds.has(pid)) {
+            errors.push(`${subquestion.title}的解法路径 ${pathDef.pathId} 引用了不存在的评分点ID：${pid}`);
+          }
+        }
+      }
     }
 
     const deductionIds = new Set<string>();
@@ -767,7 +873,7 @@ export const rubricJsonSchema = {
         required: ["id", "title", "maxScore", "finalAnswerPolicy", "finalAnswers", "scorePoints", "deductions"],
         properties: {
           ...rubricSubquestionItemJsonProperties,
-          finalAnswerPolicy: { type: "string", enum: ["full_credit"] }
+          finalAnswerPolicy: { type: "string", enum: ["full_credit", "process_required"] }
         }
       }
     }

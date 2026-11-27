@@ -1185,6 +1185,17 @@ export function parseSymbolicPhysicsExpression(
   };
 }
 
+/**
+ * Evaluates a constant (zero-variable) parsed symbolic expression to a finite number.
+ * Returns null if the expression cannot be parsed or still contains unresolved variables.
+ */
+export function evaluateConstantSymbolicExpression(raw: string): number | null {
+  const parsed = parseSymbolicPhysicsExpression(raw, false);
+  if (!parsed || parsed.activeVars.size > 0) return null;
+  const value = evaluateAst(parsed.ast, new Map());
+  return Number.isFinite(value) ? value : null;
+}
+
 const REQUIRED_PROBES = 6;
 const MAX_PROBE_SEEDS = 24;
 const ADAPTIVE_PROBE_SEEDS = 12;

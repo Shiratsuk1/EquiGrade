@@ -174,13 +174,25 @@ export function detectSubquestionConflicts(params: {
   }
 
   // 4b. Unconditional Stroke-Alteration Audit (independent of Stage 1 reporting struck_out):
-  //     a) Choice-set domain violation (e.g. "&", "/", "\" instead of [A-F] due to strike-through visual illusion)
+  //     a) Choice-set domain violation (e.g. "&", "/", "\" instead of [A-F] / custom choice domain)
   //     b) Deterministic local pixel diagonal strike-through / dense scribble detection
+  const choiceRuleRegex = (() => {
+    if (subquestion.choiceDomainPattern) {
+      try {
+        return new RegExp(subquestion.choiceDomainPattern, "i");
+      } catch {
+        // Fallback to default physics choice pattern
+      }
+    }
+    return /^[A-F]{1,6}$/i;
+  })();
   const isChoiceDomain =
     subquestion.finalAnswers.length > 0
-    && subquestion.finalAnswers.every((rule) => /^[A-F]{1,6}$/i.test(rule.expression.trim()));
+    && subquestion.finalAnswers.every((rule) => choiceRuleRegex.test(rule.expression.trim()));
   if (isChoiceDomain) {
-    const choiceTokenPattern = /^[A-Fa-f\s,，、.;；]+$/;
+    const choiceTokenPattern = subquestion.choiceDomainPattern
+      ? /^[A-Ga-gTtFf\s,，、.;；]+$/
+      : /^[A-Fa-f\s,，、.;；]+$/;
     const blindText = stage1Region.effectiveTranscription.trim();
     const judgeText = stage2Eval.cropObservedAnswer.trim();
     if (
@@ -286,11 +298,23 @@ export function detectDirectModeEscalations(params: {
     triggers.add("prior_anchor_flip");
   }
 
+  const directChoiceRegex = (() => {
+    if (subquestion.choiceDomainPattern) {
+      try {
+        return new RegExp(subquestion.choiceDomainPattern, "i");
+      } catch {
+        // Fallback to default physics choice pattern
+      }
+    }
+    return /^[A-F]{1,6}$/i;
+  })();
   const isChoiceDomain =
     subquestion.finalAnswers.length > 0
-    && subquestion.finalAnswers.every((rule) => /^[A-F]{1,6}$/i.test(rule.expression.trim()));
+    && subquestion.finalAnswers.every((rule) => directChoiceRegex.test(rule.expression.trim()));
   if (isChoiceDomain && observedText !== "") {
-    const choiceTokenPattern = /^[A-Fa-f\s,，、.;；]+$/;
+    const choiceTokenPattern = subquestion.choiceDomainPattern
+      ? /^[A-Ga-gTtFf\s,，、.;；]+$/
+      : /^[A-Fa-f\s,，、.;；]+$/;
     if (!choiceTokenPattern.test(observedText)) {
       triggers.add("stroke_alteration_audit");
     }
