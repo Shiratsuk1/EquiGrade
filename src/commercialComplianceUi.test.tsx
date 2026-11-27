@@ -60,22 +60,25 @@ describe("commercial compliance UI rendering", () => {
 
   it("renders StandaloneCommercialWorkbench without third-party browser or auto-submit controls", () => {
     const html = renderToStaticMarkup(<StandaloneCommercialWorkbench productMode={commercialLocked} />);
-    expect(html).toContain(COMMERCIAL_COMPLIANCE_BANNER);
-    expect(html).toContain("衡准对外商业独立合规工作台");
+    expect(html).toContain("standalone_commercial");
     expect(html).toContain("开始本地 AI 证据级预判分");
     expect(html).toContain("待教师终审");
     expect(html).not.toContain("开始批改");
     expect(html).not.toContain("正在连接内嵌浏览器窗口");
     expect(html).not.toContain("返回智学网网页");
+    expect(html).not.toContain("E_COMMERCIAL_COMPLIANCE_BLOCKED");
   });
 
-  it("renders ProductModeSettingsCard with env lock indicator when forced by environment variable", () => {
+  it("renders ProductModeSettingsCard with env lock indicator and zero machine jargon", () => {
     const lockedHtml = renderToStaticMarkup(
       <ProductModeSettingsCard productMode={commercialLocked} onProductModeChanged={() => undefined} />
     );
     expect(lockedHtml).toContain("环境变量锁定 (HENGZHUN_COMMERCIAL_MODE)");
-    expect(lockedHtml).toContain("已物理禁用");
-    expect(lockedHtml).toContain("E_COMMERCIAL_COMPLIANCE_BLOCKED");
+    expect(lockedHtml).toContain("已物理隔离");
+    expect(lockedHtml).toContain("已全面禁用");
+    expect(lockedHtml).not.toContain("E_COMMERCIAL_COMPLIANCE_BLOCKED");
+    expect(lockedHtml).not.toContain("IPC");
+    expect(lockedHtml).not.toContain("DOM 注入");
 
     const unlockedHtml = renderToStaticMarkup(
       <ProductModeSettingsCard productMode={internalDefault} onProductModeChanged={() => undefined} />

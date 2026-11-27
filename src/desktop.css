@@ -7561,7 +7561,7 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-radius: 12px;
   border: 1px solid var(--desktop-line);
   background: var(--desktop-paper);
@@ -7569,27 +7569,30 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
 
 .commercial-upload-controls {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .commercial-template-select {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 320px;
-  min-width: 240px;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 300px;
+  min-width: 220px;
 }
 
 .commercial-template-select span {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 700;
   color: var(--desktop-muted);
+  white-space: nowrap;
 }
 
 .commercial-template-select select {
+  flex: 1 1 auto;
+  min-width: 0;
   height: 36px;
   padding: 0 10px;
   border-radius: 8px;
@@ -7602,6 +7605,140 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.commercial-quicklink {
+  text-decoration: none;
+}
+
+.commercial-workbench .desktop-browser-pane.evidence-mode .desktop-answer-loading .desktop-secondary-action {
+  background: rgba(255, 255, 255, 0.14);
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+}
+
+.commercial-workbench .desktop-browser-pane.evidence-mode .desktop-answer-loading .desktop-secondary-action:hover {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.52);
+  color: #ffffff !important;
+}
+
+.commercial-workbench .desktop-inspector-empty a.desktop-save-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 0 16px;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.commercial-workbench .desktop-inspector-empty a.desktop-save-button svg {
+  color: #ffffff;
+  opacity: 1;
+}
+
+/* Commercial Report Export Modal (Diagnosis Sheet & Class Deck) */
+.commercial-export-modal {
+  width: min(560px, calc(100vw - 32px));
+  background: var(--desktop-paper, #ffffff);
+  color: var(--desktop-ink, #0f172a);
+  border-radius: 14px;
+  border: 1px solid var(--desktop-line-strong, rgba(15, 23, 42, 0.14));
+  box-shadow: 0 22px 52px rgba(15, 23, 42, 0.28);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.commercial-export-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.commercial-export-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.commercial-export-modal-title strong {
+  font-size: 16px;
+  color: var(--desktop-ink);
+}
+
+.commercial-export-close {
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.commercial-export-modal-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--desktop-muted);
+  line-height: 1.6;
+}
+
+.commercial-export-error {
+  margin: 0;
+}
+
+.commercial-export-form {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.commercial-export-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--desktop-ink);
+}
+
+.commercial-export-field input,
+.commercial-export-field select,
+.commercial-export-field textarea {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--desktop-line-strong);
+  background: var(--desktop-soft, #f6f8fc);
+  color: var(--desktop-ink);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.commercial-export-field textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.commercial-export-hint {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--desktop-muted);
+  line-height: 1.45;
+}
+
+.commercial-export-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  flex-wrap: wrap;
 }
 
 .commercial-mode-summary {

@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { fork, type ChildProcess } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -22,6 +22,7 @@ import type {
   PluginResponse,
   PluginStatus,
   PluginUiPreferences,
+  ReportHtmlPreviewRequest,
   WindowMaterial
 } from "../shared/electron.js";
 import { resolveProductMode, type ResolvedProductMode } from "../shared/productMode.js";
@@ -865,17 +866,17 @@ ipcMain.on("plugin:response", (event, payload: PluginResponse) => {
 
 ipcMain.handle("browser:get-state", (event) => {
   requireHostSender(event);
-  if (!shouldMountEmbeddedBrowser(activeProductMode)) {
+  if (!shouldMountEmbeddedBrowser(activeProductMode) || !browserSession) {
     return createBlockedEmbeddedBrowserState(activeProductMode);
   }
-  return requireBrowserSession().getState();
+  return browserSession.getState();
 });
 ipcMain.handle("browser:session-health", (event) => {
   requireHostSender(event);
-  if (!shouldMountEmbeddedBrowser(activeProductMode)) {
+  if (!shouldMountEmbeddedBrowser(activeProductMode) || !browserSession) {
     return createBlockedBrowserSessionHealth(app.getPath("userData"));
   }
-  return requireBrowserSession().getSessionHealth();
+  return browserSession.getSessionHealth();
 });
 ipcMain.handle("browser:navigate", (event, url: string) => {
   requireHostSender(event);
@@ -1025,14 +1026,70 @@ ipcMain.handle("analytics:reveal-exported-pdf", (event, filePath: string) => {
   return analyticsPdfExporter.revealExportedPdf(filePath);
 });
 
+const MAX_REPORT_PREVIEW_HTML_BYTES = 64 * 1024 * 1024;
+const openReportPreviewWindows = new Set<BrowserWindow>();
+
+ipcMain.handle("report:open-html-preview", async (event, request: ReportHtmlPreviewRequest) => {
+  requireHostSender(event);
+  const html = typeof request?.html === "string" ? request.html : "";
+  if (!html.trim()) {
+    throw new Error("待预览的报告 HTML 内容为空");
+  }
+  if (Buffer.byteLength(html, "utf8") > MAX_REPORT_PREVIEW_HTML_BYTES) {
+    throw new Error("报告 HTML 体积超出桌面预览安全上限（64 MB），请改为下载离线文件后使用浏览器打开");
+  }
+
+  const previewDir = path.join(app.getPath("temp"), "hengzhun-report-previews");
+  await mkdir(previewDir, { recursive: true });
+  const filePath = path.join(previewDir, `report-${randomUUID()}.html`);
+  await writeFile(filePath, html, "utf8");
+
+  const previewWindow = new BrowserWindow({
+    show: !uiInspection,
+    skipTaskbar: Boolean(uiInspection),
+    width: request?.fullscreenPreferred ? 1360 : 1080,
+    height: request?.fullscreenPreferred ? 840 : 860,
+    minWidth: 900,
+    minHeight: 640,
+    backgroundColor: request?.fullscreenPreferred ? "#0b1120" : "#f1f5f9",
+    title: (request?.title?.trim() || "衡准学情报告预览").slice(0, 120),
+    autoHideMenuBar: true,
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true
+    }
+  });
+  openReportPreviewWindows.add(previewWindow);
+
+  previewWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  previewWindow.webContents.on("will-navigate", (navEvent, targetUrl) => {
+    if (!targetUrl.startsWith("file://")) navEvent.preventDefault();
+  });
+  previewWindow.on("closed", () => {
+    openReportPreviewWindows.delete(previewWindow);
+    void unlink(filePath).catch(() => undefined);
+  });
+
+  await previewWindow.loadFile(filePath);
+  if (uiInspection) {
+    // Keep inspection runs clean and non-intrusive; close ephemeral preview window on next tick after verifying load.
+    setTimeout(() => {
+      if (!previewWindow.isDestroyed()) previewWindow.close();
+    }, 800);
+  }
+  return { ok: true, path: filePath };
+});
+
 ipcMain.on("browser:set-surface", (event, bounds: BrowserSurfaceBounds) => {
-  if (!isTrustedHostSender(event) || !shouldMountEmbeddedBrowser(activeProductMode)) return;
-  requireBrowserSession().setSurface(bounds);
+  if (!isTrustedHostSender(event) || !shouldMountEmbeddedBrowser(activeProductMode) || !browserSession) return;
+  browserSession.setSurface(bounds);
 });
 
 ipcMain.on("browser:set-visible", (event, visible: boolean) => {
-  if (!isTrustedHostSender(event) || !shouldMountEmbeddedBrowser(activeProductMode)) return;
-  requireBrowserSession().setVisible(Boolean(visible));
+  if (!isTrustedHostSender(event) || !shouldMountEmbeddedBrowser(activeProductMode) || !browserSession) return;
+  browserSession.setVisible(Boolean(visible));
 });
 
 app.whenReady().then(async () => {
@@ -1048,7 +1105,7 @@ app.whenReady().then(async () => {
   await syncProductModeFromServer();
   createWindow();
   if (uiInspection && hostWindow) {
-    await startUiInspection(uiInspection, hostWindow, () => browserSession?.view, () => app.quit());
+    await startUiInspection(uiInspection, hostWindow, () => browserSession?.view ?? null, () => app.quit());
   }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

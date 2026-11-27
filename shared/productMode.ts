@@ -8,7 +8,7 @@ export const COMMERCIAL_MODE_BLOCKED_CODE = "E_COMMERCIAL_COMPLIANCE_BLOCKED" as
 
 export const COMMERCIAL_COMPLIANCE_BANNER = "AI 证据级预判分 · 教师终审放行";
 export const COMMERCIAL_COMPLIANCE_SUBTITLE =
-  "对外独立商业合规模式：已物理隔离第三方网阅 DOM 注入、自动写分与自动点击提交，全部预判分与风险分流均由教师本地终审放行。";
+  "对外独立商业合规模式：已物理隔离第三方网阅网页注入、自动写分与自动点击提交，全部预判分与风险分流均由教师本地终审放行。";
 
 export const COMMERCIAL_MODE_ENV_VARS = {
   commercialMode: "HENGZHUN_COMMERCIAL_MODE",

@@ -89,7 +89,7 @@ export async function createUiInspectionServer(options: UiInspectionOptions, exe
   return server;
 }
 
-export async function startUiInspection(options: UiInspectionOptions, window: BrowserWindow, getView: () => WebContentsView | undefined, close: () => void) {
+export async function startUiInspection(options: UiInspectionOptions, window: BrowserWindow, getView: () => WebContentsView | null | undefined, close: () => void) {
   const screenshots = path.join(options.directory, "screenshots");
   await mkdir(screenshots, { recursive: true });
   let deviceScaleFactor = 1;
@@ -101,14 +101,21 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
     }
   }
 
-  function getLiveView() {
-    const view = getView();
-    return view && !view.webContents.isDestroyed() ? view : undefined;
+  function getOptionalLiveView(): WebContentsView | null {
+    try {
+      const view = getView();
+      if (!view || view.webContents.isDestroyed()) return null;
+      return view;
+    } catch {
+      return null;
+    }
   }
 
-  function requireLiveView() {
-    const view = getLiveView();
-    if (!view) throw new Error("后台界面检查目标网页已关闭");
+  function requireLiveView(): WebContentsView {
+    const view = getOptionalLiveView();
+    if (!view) {
+      throw new Error("后台界面检查目标网页已关闭或当前处于商业独立合规模式");
+    }
     return view;
   }
 
@@ -136,7 +143,7 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
   async function syncTargetViewport() {
     assertHostAlive();
     deviceScaleFactor = await window.webContents.executeJavaScript("window.devicePixelRatio") as number;
-    const view = getLiveView();
+    const view = getOptionalLiveView();
     if (!view) return;
     const bounds = view.getBounds();
     if (!view.webContents.isOffscreen() || bounds.width < 2 || bounds.height < 2) return;
@@ -162,7 +169,7 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
   }
   const status = async () => {
     assertHostAlive();
-    const view = getLiveView();
+    const view = getOptionalLiveView();
     return {
       pid: process.pid,
       visible: window.isVisible(),
@@ -206,7 +213,7 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
         assertHostAlive();
         const hostPath = path.join(screenshots, `${command.name}.host.png`);
         const targetPath = path.join(screenshots, `${command.name}.target.png`);
-        const view = command.target === "target" ? requireLiveView() : getLiveView();
+        const view = command.target === "target" ? requireLiveView() : getOptionalLiveView();
         const targetView = view && (command.target === "target" || (command.target === "composite" && window.contentView.children.includes(view))) ? view : undefined;
         if (command.target !== "target") {
           await writeFile(hostPath, await capture(window.webContents));
@@ -218,7 +225,10 @@ export async function startUiInspection(options: UiInspectionOptions, window: Br
         return {
           hostPath: command.target === "target" ? undefined : hostPath,
           targetPath: targetView ? targetPath : undefined,
-          bounds: view?.getBounds(), contentSize: window.getContentSize(), visible: window.isVisible(), focused: window.isFocused()
+          bounds: view?.getBounds(),
+          contentSize: window.getContentSize(),
+          visible: window.isVisible(),
+          focused: window.isFocused()
         };
       }
       case "close":

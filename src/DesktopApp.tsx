@@ -991,7 +991,7 @@ function DesktopTelemetryBar({
               {productMode.displayName}
             </span>
             <span>{productMode.complianceBannerText}</span>
-            <span>零第三方网阅 DOM 注入 · 零自动提交</span>
+            <span>零第三方网页注入 · 零自动提交</span>
           </>
         ) : (
           <>
@@ -5804,7 +5804,7 @@ function SettingsPage({
         <div className="desktop-setting-hint">仅在“答卷需存疑复核”、“流水线安全暂停/阻断”、“处理失败”以及“整批答卷批改完成”等关键节点发出提示，普通正常批改不打扰。</div>
       </div>
     </section>}
-    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>异常策略</span><h2>流水线保护</h2></div></div><div className="desktop-policy-list"><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div><div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听回环地址，并在启动时分配受保护端口</strong></div></div></section>}
+    {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>{uiCapabilities.isCommercialStandalone ? "运行与数据安全" : "异常策略"}</span><h2>{uiCapabilities.isCommercialStandalone ? "本地安全边界" : "流水线保护"}</h2></div></div><div className="desktop-policy-list">{uiCapabilities.isCommercialStandalone ? (<><div><span>成绩裁定边界</span><strong>AI 仅作证据级预判分与风险分流，最终成绩由教师本地终审放行</strong></div><div><span>异常卷保护</span><strong>涂抹不清或存疑答卷自动进入待教师终审队列，不自动越权定分</strong></div></>) : (<><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div></>)}<div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听本机回环地址，并在启动时分配受保护端口</strong></div></div></section>}
     {(prefSavedNotice || urlSaveState === "saved") && (
       <div className="cred-autosave-toast-slot">
         <div className="cred-banner-notice cred-autosave-toast ok" role="status">
