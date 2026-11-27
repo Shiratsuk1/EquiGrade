@@ -82,7 +82,16 @@ interface SessionAccumulator {
   onProgress?: () => void;
 }
 
-const AGY_ACP_ARGS = ["acp", "--stdio", "--dangerously-skip-permissions", "--disable-telemetry"];
+const AGY_ACP_ARGS = [
+  "acp",
+  "--stdio",
+  "--dangerously-skip-permissions",
+  "--disable-telemetry",
+  "--include-default-customizations=false",
+  // Grading only needs its own prompts and images, without the interactive AGY profile.
+  "--gemini-dir",
+  path.join(os.homedir(), ".hengzhun-agy")
+];
 const INITIALIZE_TIMEOUT_MS = 20_000;
 const SESSION_CLOSE_TIMEOUT_MS = 2_000;
 

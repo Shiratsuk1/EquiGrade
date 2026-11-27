@@ -1,4 +1,6 @@
 import { EventEmitter } from "node:events";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
@@ -158,7 +160,7 @@ describe("agyAcpClient resident daemon", () => {
       }
     });
 
-    const spawner: AgyAcpSpawner = () => proc;
+    const spawner = vi.fn<AgyAcpSpawner>(() => proc);
     setAgyAcpSpawnerForTests(spawner);
 
     const result = await callAgyAcpStructuredAttempt({
@@ -177,6 +179,15 @@ describe("agyAcpClient resident daemon", () => {
       timeoutMs: 5_000
     });
 
+    expect(spawner).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.arrayContaining([
+        "--include-default-customizations=false",
+        "--gemini-dir",
+        path.join(os.homedir(), ".hengzhun-agy")
+      ]),
+      expect.any(Object)
+    );
     expect(methodsOrder).toEqual([
       "initialize",
       "session/new",

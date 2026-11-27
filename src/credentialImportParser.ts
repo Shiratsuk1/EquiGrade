@@ -25,6 +25,16 @@ export interface ProviderPreset {
   tone: ProviderBrandMeta["tone"];
 }
 
+export const AGY_ACP_PROVIDER_PRESET: ProviderPreset = {
+  id: "agy-cli",
+  name: "本机 AGY（ACP）",
+  badge: "AG",
+  baseUrl: AGY_CLI_BASE_URL,
+  defaultModel: "gemini-4-neon-low",
+  keyHint: "使用本机 AGY 的登录状态，无需填写 API Key",
+  tone: "emerald"
+};
+
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   {
     id: "gemini",
@@ -71,15 +81,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     keyHint: "本地免密服务可留空",
     tone: "amber"
   },
-  {
-    id: "agy-cli",
-    name: "AGY CLI 本地常驻 (Neon)",
-    badge: "AG",
-    baseUrl: AGY_CLI_BASE_URL,
-    defaultModel: "gemini-4-neon-low",
-    keyHint: "本机已登录 agy.exe，免填密钥（随服务常驻免冷启动）",
-    tone: "emerald"
-  }
+  AGY_ACP_PROVIDER_PRESET
 ] as const;
 
 export function normalizeImportedBaseUrl(rawUrl: string): string {
@@ -110,8 +112,8 @@ export function inferProviderMeta(baseUrl: string, name?: string): ProviderBrand
   if (isAgyCliBaseUrl(baseUrl) || combined.includes("agy-cli") || combined.includes("agy cli")) {
     return {
       code: "AG",
-      label: "AGY CLI 常驻",
-      shortHost: "agy-cli://local",
+      label: AGY_ACP_PROVIDER_PRESET.name,
+      shortHost: isAgyCliBaseUrl(baseUrl) ? baseUrl.trim() : AGY_CLI_BASE_URL,
       tone: "emerald",
       suggestedModels: [
         "gemini-4-neon-low",

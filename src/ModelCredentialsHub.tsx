@@ -42,6 +42,7 @@ import type {
 } from "../shared/types";
 import { api } from "./api";
 import {
+  AGY_ACP_PROVIDER_PRESET,
   inferProviderMeta,
   parseCredentialImportText,
   PROVIDER_PRESETS,
@@ -438,12 +439,16 @@ export function ModelCredentialsHub({
   };
 
   const handlePresetClick = (preset: ProviderPreset) => {
-    const primaryEmpty = !form.baseUrl.trim() && !(form.apiKey?.trim() || current?.hasApiKey);
+    const isLocalAgy = isAgyCliBaseUrl(preset.baseUrl);
+    const primaryEmpty = !(form.apiKey?.trim() || current?.hasApiKey) && (
+      !form.baseUrl.trim() ||
+      (isLocalAgy && !current && !form.visionModel.trim() && !form.textModel.trim())
+    );
     if (primaryEmpty) {
       update("name", preset.name, { immediate: true });
       update("baseUrl", preset.baseUrl, { immediate: true });
-      if (!form.visionModel.trim()) update("visionModel", preset.defaultModel, { immediate: true });
-      if (!form.textModel.trim()) update("textModel", preset.defaultModel, { immediate: true });
+      if (isLocalAgy || !form.visionModel.trim()) update("visionModel", preset.defaultModel, { immediate: true });
+      if (isLocalAgy || !form.textModel.trim()) update("textModel", preset.defaultModel, { immediate: true });
       setEditingPrimary(true);
       setImportOpen(false);
       showBanner({ tone: "ok", text: `已套用「${preset.name}」预设，修改后将自动保存。` }, 2800);
@@ -466,7 +471,7 @@ export function ModelCredentialsHub({
     setImportOpen(false);
     showBanner({
       tone: "ok",
-      text: isAgyCliBaseUrl(preset.baseUrl)
+      text: isLocalAgy
         ? `已向凭据池添加「${preset.name}」并自动保存，可直接设为主凭据或分阶段调用。`
         : `已向凭据池添加「${preset.name}」并自动保存，填入密钥后将自动加密更新。`
     }, 3000);
@@ -507,6 +512,7 @@ export function ModelCredentialsHub({
   };
 
   const patchEndpoint = (id: string, patch: Partial<FormCustomEndpoint>, immediate = false) => {
+    clearCardTest(id);
     const next = customEndpoints.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep));
     update("customEndpoints", next, immediate ? { immediate: true } : undefined);
   };
@@ -527,6 +533,32 @@ export function ModelCredentialsHub({
     }
   };
 
+  const clearCardTest = (id: string) => {
+    setCardTests((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const updatePrimaryCredential = (
+    key: "name" | "baseUrl" | "apiKey" | "visionModel" | "textModel",
+    value: string,
+    options?: { immediate?: boolean }
+  ) => {
+    clearCardTest("primary");
+    update(key, value, options);
+  };
+
+  const startCardTest = (id: string) => {
+    const running: CardTestState = { status: "testing", text: "正在测速验证…" };
+    setCardTests((prev) => ({ ...prev, [id]: running }));
+    return (result: CardTestState) => {
+      setCardTests((prev) => prev[id] === running ? { ...prev, [id]: result } : prev);
+    };
+  };
+
   const testPrimaryCard = async () => {
     if (!isValidModelEndpointUrl(form.baseUrl)) {
       setEditingPrimary(true);
@@ -536,7 +568,7 @@ export function ModelCredentialsHub({
       }));
       return;
     }
-    setCardTests((prev) => ({ ...prev, primary: { status: "testing", text: "正在测速验证…" } }));
+    const finishTest = startCardTest("primary");
     setBannerNotice(null);
     try {
       const primaryChanged =
@@ -555,18 +587,12 @@ export function ModelCredentialsHub({
         body: JSON.stringify({ mode: "vision" })
       });
       const ms = res.durationMs !== undefined ? ` · ${res.durationMs} ms` : "";
-      setCardTests((prev) => ({
-        ...prev,
-        primary: {
-          status: res.ok ? "ok" : "error",
-          text: res.ok ? `连通正常（${res.model || form.visionModel}${ms}）` : res.message
-        }
-      }));
+      finishTest({
+        status: res.ok ? "ok" : "error",
+        text: res.ok ? `连通正常（${res.model || form.visionModel}${ms}）` : res.message
+      });
     } catch (reason) {
-      setCardTests((prev) => ({
-        ...prev,
-        primary: { status: "error", text: humanizeModelApiError(reason, "连接测试失败") }
-      }));
+      finishTest({ status: "error", text: humanizeModelApiError(reason, "连接测试失败") });
     }
   };
 
@@ -579,7 +605,7 @@ export function ModelCredentialsHub({
       }));
       return;
     }
-    setCardTests((prev) => ({ ...prev, [ep.id]: { status: "testing", text: "正在测速验证…" } }));
+    const finishTest = startCardTest(ep.id);
     setBannerNotice(null);
     try {
       const savedMatch = current?.customEndpoints?.find((saved) => saved.id === ep.id);
@@ -596,23 +622,17 @@ export function ModelCredentialsHub({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           customEndpointId: ep.id,
-          mode: "text",
+          mode: isAgyCliBaseUrl(ep.baseUrl) ? "vision" : "text",
           ...(ep.defaultModel?.trim() ? { model: ep.defaultModel.trim() } : {})
         })
       });
       const ms = res.durationMs !== undefined ? ` · ${res.durationMs} ms` : "";
-      setCardTests((prev) => ({
-        ...prev,
-        [ep.id]: {
-          status: res.ok ? "ok" : "error",
-          text: res.ok ? `连通正常（${res.model || ep.defaultModel || "默认模型"}${ms}）` : res.message
-        }
-      }));
+      finishTest({
+        status: res.ok ? "ok" : "error",
+        text: res.ok ? `连通正常（${res.model || ep.defaultModel || "默认模型"}${ms}）` : res.message
+      });
     } catch (reason) {
-      setCardTests((prev) => ({
-        ...prev,
-        [ep.id]: { status: "error", text: humanizeModelApiError(reason, "连接测试失败") }
-      }));
+      finishTest({ status: "error", text: humanizeModelApiError(reason, "连接测试失败") });
     }
   };
 
@@ -734,6 +754,17 @@ export function ModelCredentialsHub({
           >
             <Upload size={14} />
             智能导入凭据
+          </button>
+
+          <button
+            type="button"
+            className="desktop-secondary-action cred-btn"
+            disabled={customEndpoints.length >= 20}
+            onClick={() => handlePresetClick(AGY_ACP_PROVIDER_PRESET)}
+            title={AGY_ACP_PROVIDER_PRESET.keyHint}
+          >
+            <Server size={14} />
+            添加{AGY_ACP_PROVIDER_PRESET.name}
           </button>
 
           <button
@@ -922,7 +953,7 @@ export function ModelCredentialsHub({
                 <span>密钥状态</span>
                 <b className={primaryKeyReady ? "key-ok" : "key-empty"}>
                   {primaryKeyUnsaved
-                    ? "已填新密钥（自动保存中）"
+                    ? saving ? "正在保存新密钥…" : "新密钥尚未保存"
                     : current?.hasApiKey
                       ? (isAgyCliBaseUrl(form.baseUrl) ? current.apiKeyMasked : `已加密 ${current.apiKeyMasked}`)
                       : isAgyCliBaseUrl(form.baseUrl)
@@ -952,7 +983,7 @@ export function ModelCredentialsHub({
                     <span>凭据名称</span>
                     <input
                       value={form.name}
-                      onChange={(e) => update("name", e.target.value)}
+                      onChange={(e) => updatePrimaryCredential("name", e.target.value)}
                       onBlur={() => void onFlushSave()}
                       placeholder="如：OpenCode Go / Google Gemini 官方"
                     />
@@ -961,7 +992,7 @@ export function ModelCredentialsHub({
                     <span>接口 Base URL</span>
                     <input
                       value={form.baseUrl}
-                      onChange={(e) => update("baseUrl", e.target.value)}
+                      onChange={(e) => updatePrimaryCredential("baseUrl", e.target.value)}
                       onBlur={() => {
                         const normalized = normalizeModelUrlScheme(form.baseUrl);
                         if (normalized !== form.baseUrl) update("baseUrl", normalized);
@@ -970,14 +1001,16 @@ export function ModelCredentialsHub({
                       placeholder="https://api.openai.com/v1"
                     />
                   </label>
-                  <label className="span-2">
+                  {isAgyCliBaseUrl(form.baseUrl) ? (
+                    <small className="span-2 cred-host-line">{AGY_ACP_PROVIDER_PRESET.keyHint}</small>
+                  ) : <label className="span-2">
                     <span>API Key（留空自动保留已存加密密钥）</span>
                     <div className="cred-secret-field">
                       <input
                         type={revealedKeys.has("primary") ? "text" : "password"}
                         value={form.apiKey ?? ""}
                         onFocus={() => onKeyFieldFocus("primary")}
-                        onChange={(e) => update("apiKey", e.target.value)}
+                        onChange={(e) => updatePrimaryCredential("apiKey", e.target.value)}
                         onBlur={() => onKeyFieldBlur("primary")}
                         placeholder={
                           current?.hasApiKey
@@ -997,12 +1030,12 @@ export function ModelCredentialsHub({
                         </button>
                       )}
                     </div>
-                  </label>
+                  </label>}
                   <label>
                     <span>默认视觉模型</span>
                     <input
                       value={form.visionModel}
-                      onChange={(e) => update("visionModel", e.target.value)}
+                      onChange={(e) => updatePrimaryCredential("visionModel", e.target.value)}
                       onBlur={() => void onFlushSave()}
                       placeholder="如：gemini-4-hydrogen"
                     />
@@ -1013,7 +1046,7 @@ export function ModelCredentialsHub({
                       {form.visionModel.trim() && form.textModel !== form.visionModel && (
                         <button
                           type="button"
-                          onClick={() => update("textModel", form.visionModel, { immediate: true })}
+                          onClick={() => updatePrimaryCredential("textModel", form.visionModel, { immediate: true })}
                         >
                           同视觉模型
                         </button>
@@ -1021,7 +1054,7 @@ export function ModelCredentialsHub({
                     </div>
                     <input
                       value={form.textModel}
-                      onChange={(e) => update("textModel", e.target.value)}
+                      onChange={(e) => updatePrimaryCredential("textModel", e.target.value)}
                       onBlur={() => void onFlushSave()}
                       placeholder="如：deepseek-v4.1-flash"
                     />
@@ -1036,8 +1069,8 @@ export function ModelCredentialsHub({
                         key={m}
                         type="button"
                         onClick={() => {
-                          update("visionModel", m, { immediate: true });
-                          update("textModel", m, { immediate: true });
+                          updatePrimaryCredential("visionModel", m, { immediate: true });
+                          updatePrimaryCredential("textModel", m, { immediate: true });
                         }}
                       >
                         {m}
@@ -1132,7 +1165,7 @@ export function ModelCredentialsHub({
                     <span>密钥状态</span>
                     <b className={hasKey ? "key-ok" : "key-muted"}>
                       {epKeyUnsaved
-                        ? "已填新密钥（自动保存中）"
+                        ? saving ? "正在保存新密钥…" : "新密钥尚未保存"
                         : ep.hasApiKey
                           ? (isAgyCliBaseUrl(ep.baseUrl) ? (ep.apiKeyMasked || "本地 AGY 常驻免密") : `已加密 ${ep.apiKeyMasked || ""}`)
                           : isAgyCliBaseUrl(ep.baseUrl)
@@ -1191,7 +1224,9 @@ export function ModelCredentialsHub({
                           placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
                         />
                       </label>
-                      <label className="span-2">
+                      {isAgyCliBaseUrl(ep.baseUrl) ? (
+                        <small className="span-2 cred-host-line">{AGY_ACP_PROVIDER_PRESET.keyHint}</small>
+                      ) : <label className="span-2">
                         <span>API Key</span>
                         <div className="cred-secret-field">
                           <input
@@ -1217,7 +1252,7 @@ export function ModelCredentialsHub({
                             </button>
                           )}
                         </div>
-                      </label>
+                      </label>}
                     </div>
 
                     {meta.suggestedModels.length > 0 && (

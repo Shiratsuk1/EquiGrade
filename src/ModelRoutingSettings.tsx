@@ -3,7 +3,6 @@ import { ChevronDown, KeyRound, Plus, Server, ShieldCheck, Trash2 } from "lucide
 import { ACTIVE_MODEL_ROUTE_DEFINITIONS } from "../shared/modelRouting";
 import { getBuiltInSystemPrompt, getBuiltInSystemPromptVariants } from "../shared/modelPrompts";
 import {
-  AGY_CLI_BASE_URL,
   DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
   DEFAULT_RESPONSES_AGENT_MAX_REGIONS,
   DEFAULT_RESPONSES_AGENT_REASONING_EFFORT,
@@ -13,6 +12,7 @@ import {
   MODEL_SYSTEM_PROMPT_MODES,
   TEACHER_REASONING_EFFORTS
 } from "../shared/types";
+import { AGY_ACP_PROVIDER_PRESET } from "./credentialImportParser";
 import type {
   ModelConfigInput,
   ModelRouteConfig,
@@ -71,7 +71,7 @@ const MODEL_ROUTE_GROUPS: ReadonlyArray<{
   {
     key: "nextgen",
     label: "新一代零先验分层引擎（大题 / 小题统一底座）",
-    description: "首轮无参考答案卷面墨迹识别 → 高清放大特写与公式代值预检 → 双视野细则判分 → 涂改争议复查",
+    description: "首轮无参考答案卷面墨迹识别 → 高清局部特写 → 教师模型细则判分 → 按教师模型报告的风险复查",
     routeKeys: ["nextgen_blind_perception", "nextgen_rubric_judge", "nextgen_conflict_arbiter"]
   },
   {
@@ -377,9 +377,9 @@ export function CustomEndpointPoolCard({
       ...endpoints,
       {
         id: generateCustomEndpointId(),
-        name: "AGY CLI 本地常驻 (Neon)",
-        baseUrl: AGY_CLI_BASE_URL,
-        defaultModel: "gemini-4-neon-low",
+        name: AGY_ACP_PROVIDER_PRESET.name,
+        baseUrl: AGY_ACP_PROVIDER_PRESET.baseUrl,
+        defaultModel: AGY_ACP_PROVIDER_PRESET.defaultModel,
         apiKey: ""
       }
     ];
@@ -440,7 +440,7 @@ export function CustomEndpointPoolCard({
             onClick={addAgyCliEndpoint}
           >
             <Plus size={14} />
-            添加 AGY CLI (Neon)
+            添加{AGY_ACP_PROVIDER_PRESET.name}
           </button>
           <button
             type="button"
@@ -873,7 +873,7 @@ export function ModelRoutingSettings({ form, update, variant }: { form: ModelCon
             >
               <span className="workflow-option-kicker">新一代推荐</span>
               <strong>NextGen 零先验分层引擎</strong>
-              <small>无先验墨迹分层识别 → 超清局部特写与公式代值预检 → 细则核对与涂改复查</small>
+              <small>无先验墨迹分层识别 → 超清局部特写 → 教师模型判分及按需复查</small>
               <em>{isNextGen ? "当前选用" : "点击切换"}</em>
             </button>
           </div>
@@ -887,7 +887,7 @@ export function ModelRoutingSettings({ form, update, variant }: { form: ModelCon
         <strong>{isNextGen ? "当前生效引擎：NextGen v2.0 零先验墨迹分层引擎" : "当前生效引擎：稳定分阶段视觉批改引擎"}</strong>
         <span>
           {isNextGen
-            ? "首轮在不看参考答案的前提下识别有效作答与划改作废笔迹，字迹清晰且完全匹配的小题一步核准满分；其余答卷自动截取超清局部特写并执行多变量公式代值校验与细则判分，存在涂改重叠时自动扩视野深度复查。"
+            ? "首轮独立识别有效作答与划改笔迹，再由教师模型对照超清局部特写和评分标准判分。教师模型报告判分不确定或卷面风险时，才进行局部复查。"
             : "大题由多模态视觉定位作答区域，首轮核对最终答案后按需局部复核与过程评分；小题由整卷定位结合局部高清切片进行独立双路核查。最终总分一律由本地计分引擎重算。"}
         </span>
       </div>
