@@ -1,4 +1,5 @@
 import { deflateRawSync } from "node:zlib";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { extractDocumentContent } from "./documentExtractor.js";
 
@@ -88,44 +89,80 @@ function makeFile(originalname: string, mimetype: string, buffer: Buffer): Expre
   } as Express.Multer.File;
 }
 
-describe("documentExtractor", () => {
-  it("detects OMML math and embedded media inside deflate-compressed DOCX archives", async () => {
-    const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
+function wordFile(body: string, relationships = "", media: Array<{ name: string; content: Buffer }> = []) {
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
   <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>`;
-    const rootRels = `<?xml version="1.0" encoding="UTF-8"?>
+  const rootRels = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
-    const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
-  <w:body>
-    <w:p>
-      <w:r><w:t>12. 如图求小球在最低点的速度</w:t></w:r>
-      <m:oMath><m:r><m:t>v=sqrt(2gR)</m:t></m:r></m:oMath>
-    </w:p>
-  </w:body>
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+  xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:body>${body}</w:body>
 </w:document>`;
+  const documentRels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships}</Relationships>`;
+  const zipBuf = buildZip([
+    { name: "[Content_Types].xml", content: Buffer.from(contentTypes) },
+    { name: "_rels/.rels", content: Buffer.from(rootRels) },
+    { name: "word/document.xml", content: Buffer.from(documentXml) },
+    { name: "word/_rels/document.xml.rels", content: Buffer.from(documentRels) },
+    ...media
+  ].map((entry) => ({ ...entry, deflate: true })));
+  return makeFile("physics.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", zipBuf);
+}
 
-    const zipBuf = buildZip([
-      { name: "[Content_Types].xml", content: Buffer.from(contentTypes, "utf8"), deflate: true },
-      { name: "_rels/.rels", content: Buffer.from(rootRels, "utf8"), deflate: true },
-      { name: "word/document.xml", content: Buffer.from(documentXml, "utf8"), deflate: true },
-      { name: "word/media/image1.png", content: Buffer.from([0x89, 0x50, 0x4e, 0x47]), deflate: true }
+describe("documentExtractor", () => {
+  it("keeps inline math, nested display math and embedded pictures in document order", async () => {
+    const makePng = async (background: string) => sharp({
+      create: { width: 8, height: 6, channels: 3, background }
+    }).png().toBuffer();
+    const [red, blue] = await Promise.all([makePng("red"), makePng("blue")]);
+    const file = wordFile(`
+      <w:p><w:r><w:t xml:space="preserve">12. 小球速度 </w:t></w:r>
+        <m:oMath><m:sSub><m:e><m:r><m:t>v</m:t></m:r></m:e><m:sub><m:r><m:t>0</m:t></m:r></m:sub></m:sSub></m:oMath>
+        <w:r><w:t> 如图</w:t><w:drawing><a:blip r:embed="rId2"/></w:drawing></w:r>
+      </w:p>
+      <w:tbl><w:tr><w:tc><w:p><w:r><w:t>（2 分）</w:t></w:r>
+        <m:oMathPara><m:oMath><m:f>
+          <m:num><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e><m:r><m:t>2gR</m:t></m:r></m:e></m:rad></m:num>
+          <m:den><m:sSup><m:e><m:r><m:t>t</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:den>
+        </m:f></m:oMath></m:oMathPara>
+        <w:r><w:pict><v:imagedata r:id="rId1"/></w:pict></w:r>
+      </w:p></w:tc></w:tr></w:tbl>`,
+      `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/red.png"/>
+       <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/blue.png"/>`,
+      [{ name: "word/media/red.png", content: red }, { name: "word/media/blue.png", content: blue }]);
+    const extracted = await extractDocumentContent(file);
+    expect(extracted.text).toContain("12. 小球速度 ${v}_{0}$");
+    expect(extracted.text).toMatch(/文档图 1\.png[\s\S]+（2 分）[\s\S]+\$\$\\frac\{\\sqrt\{2gR\}\}\{\{t\}\^\{2\}\}\$\$[\s\S]+文档图 2\.png/);
+    expect(extracted.images.map(({ mimeType, base64 }) => [mimeType, base64])).toEqual([
+      ["image/png", blue.toString("base64")], ["image/png", red.toString("base64")]
     ]);
+    expect(extracted.warnings).toEqual([]);
+  });
 
-    // Confirm raw archive does not contain plaintext m:oMath due to deflate compression
-    expect(zipBuf.toString("latin1")).not.toContain("m:oMath");
-
-    const extracted = await extractDocumentContent(
-      makeFile("physics-q12.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", zipBuf)
-    );
-    expect(extracted.text).toContain("12. 如图求小球在最低点的速度");
-    expect(extracted.warnings.some((w) => w.includes("OMML"))).toBe(true);
-    expect(extracted.warnings.some((w) => w.includes("内嵌配图"))).toBe(true);
+  it("keeps formula-only documents and marks unsupported objects at their positions", async () => {
+    const formula = '<m:oMath><m:r><m:t>F=ma</m:t></m:r></m:oMath>';
+    await expect(extractDocumentContent(wordFile(`<w:p>${formula}</w:p>`))).resolves.toEqual({
+      text: "$F=ma$", warnings: [], images: []
+    });
+    const file = wordFile(`<w:p>${formula}
+      <m:oMath><m:unknown/></m:oMath>
+      <w:r><w:drawing><a:blip r:link="rId1"/></w:drawing></w:r>
+      </w:p>`, '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://example.invalid/test.png" TargetMode="External"/>');
+    const extracted = await extractDocumentContent(file);
+    expect(extracted.text).toBe("$F=ma$〔第 2 处公式未导入〕〔第 1 张图未导入〕");
+    expect(extracted.images).toEqual([]);
+    expect(extracted.warnings).toHaveLength(2);
   });
 
   it("reports a clear Chinese error for encrypted DOCX files", async () => {

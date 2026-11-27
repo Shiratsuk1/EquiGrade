@@ -1,3 +1,5 @@
+import type { ExtractedDocumentResult } from "../shared/types";
+
 function authenticatedOptions(options?: RequestInit): RequestInit | undefined {
   const apiToken = (window as Window & { electronHost?: { apiToken?: string } }).electronHost?.apiToken;
   if (!apiToken) return options;
@@ -17,7 +19,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export async function uploadDocument(file: File): Promise<{ fileName: string; text: string; warnings?: string[] }> {
+export async function uploadDocument(file: File): Promise<ExtractedDocumentResult & { fileName: string }> {
   const data = new FormData();
   data.append("file", file);
   return api("/api/documents/extract", { method: "POST", body: data });

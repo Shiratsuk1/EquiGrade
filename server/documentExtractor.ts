@@ -1,11 +1,13 @@
 import { inflateRawSync } from "node:zlib";
+import { posix } from "node:path";
+import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
+import JSZip from "jszip";
 import mammoth from "mammoth";
 import pdf from "pdf-parse";
-
-export interface ExtractedDocumentResult {
-  text: string;
-  warnings: string[];
-}
+import sharp from "sharp";
+import type { ExtractedDocumentImage, ExtractedDocumentResult } from "../shared/types.js";
+import { MAX_IMAGE_BYTES, MAX_RUBRIC_MATERIAL_IMAGES } from "../shared/uiConstants.js";
+import { childElements, isWordMath, namespacedAttribute, wordMathToLatex } from "./wordMath.js";
 
 const ZIP_LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const ZIP_CENTRAL_DIR_HEADER_SIG = 0x02014b50;
@@ -93,7 +95,7 @@ function readZipEntriesFromLocalHeaders(buffer: Buffer): ZipEntrySummary[] {
   return entries;
 }
 
-function extractZipEntryText(buffer: Buffer, entry: ZipEntrySummary): string | null {
+function extractZipEntry(buffer: Buffer, entry: ZipEntrySummary, maxBytes: number): Buffer | null {
   const headerOffset = entry.localHeaderOffset;
   if (headerOffset + 30 > buffer.length) return null;
   if (buffer.readUInt32LE(headerOffset) !== ZIP_LOCAL_FILE_HEADER_SIG) return null;
@@ -105,70 +107,156 @@ function extractZipEntryText(buffer: Buffer, entry: ZipEntrySummary): string | n
 
   const slice = buffer.subarray(dataStart, dataEnd);
   if (entry.compressionMethod === 0) {
-    if (slice.length > MAX_XML_UNCOMPRESSED_BYTES) return null;
-    return slice.toString("utf8");
+    return slice.length <= maxBytes ? slice : null;
   }
   if (entry.compressionMethod === 8) {
-    const inflated = inflateRawSync(slice, { maxOutputLength: MAX_XML_UNCOMPRESSED_BYTES });
-    return inflated.toString("utf8");
+    return inflateRawSync(slice, { maxOutputLength: maxBytes });
   }
   return null;
 }
 
-function inspectDocxRichObjects(buffer: Buffer): { warnings: string[]; isEncrypted: boolean } {
+const WORD_NAMESPACE = /^https?:\/\/(?:schemas\.openxmlformats\.org\/wordprocessingml\/2006\/main|purl\.oclc\.org\/ooxml\/wordprocessingml\/main)$/;
+const REL_NAMESPACE = /^https?:\/\/(?:schemas\.openxmlformats\.org\/officeDocument\/2006|purl\.oclc\.org\/ooxml\/officeDocument)\/relationships$/;
+const DRAWING_NAMESPACE = /^https?:\/\/(?:schemas\.openxmlformats\.org\/drawingml\/2006|purl\.oclc\.org\/ooxml\/drawingml)\/main$/;
+const PACKAGE_REL_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships";
+const COMPATIBILITY_NAMESPACE = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+function relationshipTarget(part: string, target: string): string {
+  const decoded = decodeURIComponent(target);
+  return decoded.startsWith("/") ? posix.normalize(decoded).slice(1) : posix.join(posix.dirname(part), decoded);
+}
+
+async function extractWordContent(buffer: Buffer, entries: ZipEntrySummary[]): Promise<ExtractedDocumentResult> {
+  const entryMap = new Map(entries.map((entry) => [entry.fileName, entry]));
+  const read = (name: string, maxBytes: number) => {
+    const entry = entryMap.get(name);
+    return entry ? extractZipEntry(buffer, entry, maxBytes) : null;
+  };
+  const readXml = (name: string) => {
+    const xml = read(name, MAX_XML_UNCOMPRESSED_BYTES);
+    if (!xml) return undefined;
+    const parser = new DOMParser({
+      errorHandler: { warning() {}, error(message) { throw new Error(message); }, fatalError(message) { throw new Error(message); } }
+    });
+    return parser.parseFromString(new TextDecoder().decode(xml), "application/xml");
+  };
+  const relationships = (name: string) => Array.from(readXml(name)?.getElementsByTagNameNS(PACKAGE_REL_NAMESPACE, "Relationship") ?? [])
+    .filter((entry) => entry.getAttribute("TargetMode") !== "External");
+  const officeDocument = relationships("_rels/.rels").find((entry) => entry.getAttribute("Type")?.endsWith("/officeDocument"));
+  const part = relationshipTarget("", officeDocument?.getAttribute("Target") || "word/document.xml");
+  const doc = readXml(part);
+  if (!doc?.documentElement || !WORD_NAMESPACE.test(doc.documentElement.namespaceURI ?? "")) throw new Error("Invalid Word document");
+  const relPart = posix.join(posix.dirname(part), "_rels", `${posix.basename(part)}.rels`);
+  const pictureTargets = new Map(relationships(relPart)
+    .filter((entry) => entry.getAttribute("Type")?.endsWith("/image"))
+    .map((entry) => [entry.getAttribute("Id"), entry.getAttribute("Target")]));
   const warnings: string[] = [];
-  if (buffer.length >= OLE2_COMPOUND_HEADER.length && buffer.subarray(0, 8).equals(OLE2_COMPOUND_HEADER)) {
-    return { warnings, isEncrypted: true };
-  }
-
-  let hasOmmlMath = false;
-  let hasEmbeddedMedia = false;
-  let isEncrypted = false;
-
-  const entries = readZipEntriesFromCentralDirectory(buffer) ?? readZipEntriesFromLocalHeaders(buffer);
-  for (const entry of entries) {
-    if (entry.isEncrypted) {
-      isEncrypted = true;
+  const images: ExtractedDocumentImage[] = [];
+  let imageBytes = 0;
+  let pictureNumber = 0;
+  let formulaNumber = 0;
+  let modified = false;
+  const wordNs = doc.documentElement.namespaceURI!;
+  const replace = (element: Element, value: string) => {
+    const text = doc.createElementNS(wordNs, "w:t");
+    text.setAttribute("xml:space", "preserve");
+    text.appendChild(doc.createTextNode(value));
+    const parent = element.parentNode as Element;
+    let replacement: Element = text;
+    if (parent.localName !== "r" || !WORD_NAMESPACE.test(parent.namespaceURI ?? "")) {
+      replacement = doc.createElementNS(wordNs, "w:r");
+      replacement.appendChild(text);
     }
-    const lowerName = entry.fileName.toLowerCase();
-    if (lowerName.startsWith("word/media/")) {
-      hasEmbeddedMedia = true;
-    }
-    if (
-      !hasOmmlMath
-      && !entry.isEncrypted
-      && (lowerName === "word/document.xml"
-        || /^word\/(?:header|footer|footnotes|endnotes)\d*\.xml$/.test(lowerName))
-    ) {
-      try {
-        const xmlText = extractZipEntryText(buffer, entry);
-        if (xmlText && (xmlText.includes("m:oMath") || xmlText.includes("oMathPara"))) {
-          hasOmmlMath = true;
-        }
-      } catch {
-        // Ignore single entry inflate failure; mammoth will perform authoritative DOCX parsing.
+    parent.replaceChild(replacement, element);
+    modified = true;
+  };
+
+  async function importPicture(id: string | undefined, number: number): Promise<string> {
+    const target = id && pictureTargets.get(id);
+    try {
+      if (!target) throw new Error("Missing embedded image");
+      if (images.length >= MAX_RUBRIC_MATERIAL_IMAGES) {
+        warnings.push(`第 ${number} 张图超出单栏 ${MAX_RUBRIC_MATERIAL_IMAGES} 张的上限。可将文档按题拆分后重新导入。`);
+        return `〔第 ${number} 张图未导入〕`;
       }
+      const name = relationshipTarget(part, target);
+      if (!/\.(png|jpe?g|webp|gif|tiff?|avif|heic)$/i.test(name)) throw new Error("Unsupported image format");
+      const input = read(name, MAX_IMAGE_BYTES);
+      if (!input) throw new Error("Missing image data");
+      const image = sharp(input, { limitInputPixels: 40_000_000, failOn: "error" });
+      const { format } = await image.metadata();
+      if (!format || !["png", "jpeg", "webp", "gif", "tiff", "heif"].includes(format)) throw new Error("Unsupported image data");
+      const isOriginal = format === "png" || format === "jpeg" || format === "webp";
+      const mimeType = isOriginal ? `image/${format}` : "image/png";
+      const data = isOriginal ? input : await image.autoOrient().png().toBuffer();
+      if (imageBytes + data.length > MAX_IMAGE_BYTES) throw new Error("Image budget exceeded");
+      imageBytes += data.length;
+      const fileName = `文档图 ${number}.${mimeType === "image/jpeg" ? "jpg" : mimeType.slice(6)}`;
+      images.push({ fileName, mimeType, base64: data.toString("base64") });
+      return `〔图见附件 ${fileName}〕`;
+    } catch {
+      warnings.push(`第 ${number} 张图或对象无法读取，请从 Word 截图粘贴到对应图片区。`);
+      return `〔第 ${number} 张图未导入〕`;
     }
   }
 
-  // Fallback raw ASCII scan for non-compressed segments if ZIP index was incomplete
-  if (!hasOmmlMath || !hasEmbeddedMedia) {
-    const asciiView = buffer.toString("latin1");
-    if (!hasOmmlMath && (asciiView.includes("m:oMath") || asciiView.includes("oMathPara"))) {
-      hasOmmlMath = true;
+  async function visit(element: Element): Promise<void> {
+    const { localName, namespaceURI } = element;
+    if (isWordMath(element) && (localName === "oMath" || localName === "oMathPara")) {
+      const formulas = localName === "oMath" ? [element] : childElements(element).filter((child) => isWordMath(child) && child.localName === "oMath");
+      const content = formulas.map((formula) => {
+        formulaNumber += 1;
+        try {
+          return localName === "oMath" ? `$${wordMathToLatex(formula)}$` : `\n$$${wordMathToLatex(formula)}$$\n`;
+        } catch {
+          warnings.push(`第 ${formulaNumber} 处公式无法读取，请在标记处补充公式或粘贴截图。`);
+          return `〔第 ${formulaNumber} 处公式未导入〕`;
+        }
+      });
+      replace(element, content.join(" "));
+      return;
     }
-    if (!hasEmbeddedMedia && asciiView.includes("word/media/")) {
-      hasEmbeddedMedia = true;
+    if (namespaceURI === COMPATIBILITY_NAMESPACE && localName === "AlternateContent") {
+      const alternatives = childElements(element);
+      const choice = alternatives.find((child) => child.localName === "Choice" &&
+        Array.from(child.getElementsByTagNameNS("*", "blip")).some((node) => DRAWING_NAMESPACE.test(node.namespaceURI ?? "") && namespacedAttribute(node, REL_NAMESPACE, "embed")));
+      const selected = choice ?? alternatives.find((child) => child.localName === "Fallback") ?? alternatives[0];
+      if (selected && element.parentNode) {
+        for (const child of childElements(selected)) {
+          element.parentNode.insertBefore(child, element);
+          await visit(child);
+        }
+        element.parentNode.removeChild(element);
+        modified = true;
+      }
+      return;
     }
+    if (WORD_NAMESPACE.test(namespaceURI ?? "") && ["drawing", "pict", "object"].includes(localName ?? "")) {
+      const blips = Array.from(element.getElementsByTagNameNS("*", "blip")).filter((node) => DRAWING_NAMESPACE.test(node.namespaceURI ?? ""));
+      const legacyPictures = Array.from(element.getElementsByTagNameNS("urn:schemas-microsoft-com:vml", "imagedata"));
+      const ids = [
+        ...blips.map((node) => namespacedAttribute(node, REL_NAMESPACE, "embed")),
+        ...legacyPictures.map((node) => namespacedAttribute(node, REL_NAMESPACE, "id"))
+      ];
+      const markers = [];
+      for (const id of ids.length ? ids : [undefined]) {
+        markers.push(await importPicture(id, ++pictureNumber));
+      }
+      replace(element, markers.join(" "));
+      return;
+    }
+    if (WORD_NAMESPACE.test(namespaceURI ?? "") && (localName === "del" || localName === "moveFrom")) return;
+    for (const child of childElements(element)) await visit(child);
   }
 
-  if (hasOmmlMath) {
-    warnings.push("检测到 Word 文档包含原生公式对象（OMML），纯文本导入可能丢失部分上下标或分式结构，建议直接截图粘贴题目与参考答案以完整保留公式。");
+  await visit(doc.documentElement);
+  if (modified) {
+    const archive = await JSZip.loadAsync(buffer);
+    archive.file(part, new XMLSerializer().serializeToString(doc));
+    buffer = await archive.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
   }
-  if (hasEmbeddedMedia) {
-    warnings.push("检测到 Word 文档包含内嵌配图，请将关键物理装置图或坐标图像截图粘贴至下方图片区。");
-  }
-  return { warnings, isEncrypted };
+  const result = await mammoth.extractRawText({ buffer });
+  return { text: result.value.trim(), warnings, images };
 }
 
 function isEncryptedError(error: unknown): boolean {
@@ -178,28 +266,22 @@ function isEncryptedError(error: unknown): boolean {
 
 export async function extractDocumentContent(file: Express.Multer.File): Promise<ExtractedDocumentResult> {
   const extension = file.originalname.split(".").pop()?.toLowerCase();
-  if (extension === "txt" || extension === "md" || file.mimetype.startsWith("text/")) {
-    return { text: file.buffer.toString("utf8").trim(), warnings: [] };
+  if (extension === "txt" || extension === "md" || (extension !== "docx" && file.mimetype.startsWith("text/"))) {
+    return { text: file.buffer.toString("utf8").trim(), warnings: [], images: [] };
   }
   if (extension === "docx") {
-    const { warnings, isEncrypted } = inspectDocxRichObjects(file.buffer);
-    if (isEncrypted) {
+    const entries = readZipEntriesFromCentralDirectory(file.buffer) ?? readZipEntriesFromLocalHeaders(file.buffer);
+    if (file.buffer.subarray(0, 8).equals(OLE2_COMPOUND_HEADER) || entries.some((entry) => entry.isEncrypted)) {
       throw new Error("该 Word 文档已加密或受密码保护，无法直接提取文字，请先解除保护后重试或直接截图粘贴至图片区");
     }
-    let text: string;
     try {
-      const result = await mammoth.extractRawText({ buffer: file.buffer });
-      text = result.value.trim();
+      return await extractWordContent(file.buffer, entries);
     } catch (error) {
       if (isEncryptedError(error)) {
         throw new Error("该 Word 文档已加密或受密码保护，无法直接提取文字，请先解除保护后重试或直接截图粘贴至图片区");
       }
       throw new Error("Word 文档（DOCX）解析失败，文件可能已损坏或不是有效的 DOCX 压缩包，请确认文件完整后重试或直接截图粘贴至图片区");
     }
-    if (!text && warnings.length > 0) {
-      throw new Error("该 Word 文档主要由公式对象或图片组成，未提取到普通文字，请直接截图粘贴至图片区");
-    }
-    return { text, warnings };
   }
   if (extension === "pdf") {
     let text: string;
@@ -215,7 +297,7 @@ export async function extractDocumentContent(file: Express.Multer.File): Promise
     if (!text) {
       throw new Error("PDF 中未提取到文字（可能是扫描件或纯图片卷），请直接截图按 Ctrl+V 粘贴至图片区");
     }
-    return { text, warnings: [] };
+    return { text, warnings: [], images: [] };
   }
   throw new Error("暂不支持该文档格式，请上传 TXT、MD、DOCX、文本型 PDF 或直接粘贴截图");
 }

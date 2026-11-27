@@ -26,7 +26,9 @@
     "benchmark:nextgen:large": "node scripts/benchmark-nextgen-large.mjs"
   },
   "dependencies": {
+    "@xmldom/xmldom": "^0.8.15",
     "express": "^5.1.0",
+    "jszip": "^3.10.2",
     "katex": "^0.18.1",
     "mammoth": "^1.10.0",
     "multer": "^2.0.2",

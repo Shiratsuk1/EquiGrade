@@ -15,6 +15,7 @@ import type {
 import { isPlaceholderMaterialText } from "../shared/rubricTitle";
 import { resolveCommercialUiCapabilities, resolveProductMode, type ResolvedProductMode } from "../shared/productMode";
 import { api, uploadDocument } from "./api";
+import { importedMaterialImages, materialImageFromBase64 } from "./materialImages";
 import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
 import {
   extractNextGenSubquestionEvidence,
@@ -29,7 +30,7 @@ import {
   IMAGE_VIEWER_MAX_SCALE, calculateImageFitScale, clampImageOffset, clampImageScale,
   imageOffsetAfterZoom, type ViewerPoint, type ViewerSize
 } from "./answerImageViewer";
-import { MathText } from "./Formula";
+import { MaterialFormulaPreview, MathText } from "./Formula";
 import { formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
 import { directionFromPopState, replaceRoute, runRouteTransition } from "./navigation";
 import { ScorePointGuidance } from "./ScorePointGuidance";
@@ -44,19 +45,7 @@ type MaterialImage = { id: string; file: File; preview: string; source: "paste" 
 type ActivityLog = { id: string; time: string; message: string; status: "done" | "active" | "error" };
 
 function extractedFigureToMaterial(figure: ExtractedQuestionFigure): MaterialImage {
-  const binary = atob(figure.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const mimeType = figure.mimeType || "image/webp";
-  const file = new File([bytes], figure.fileName || "题图.webp", { type: mimeType });
-  return {
-    id: figure.id,
-    file,
-    preview: URL.createObjectURL(file),
-    source: "extracted"
-  };
+  return materialImageFromBase64({ ...figure, mimeType: figure.mimeType || "image/webp", fileName: figure.fileName || "题图.webp" }, figure.id);
 }
 type ResponsesAgentFormConfig = NonNullable<ModelConfigInput["responsesAgent"]> & { backendGuardrailsEnabled?: boolean };
 
@@ -647,7 +636,16 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
     setBusy("document"); setError("");
     try {
       const result = await uploadDocument(file);
-      if (target === "question") setQuestionText(result.text); else setReferenceText(result.text);
+      const images = target === "question" ? questionImages : referenceImages;
+      const imported = importedMaterialImages(result.images, images.length);
+      if (target === "question") {
+        setQuestionText(result.text);
+        if (imported.length) setQuestionImages([...images, ...imported]);
+      } else {
+        setReferenceText(result.text);
+        if (imported.length) setReferenceImages([...images, ...imported]);
+      }
+      if (result.warnings.length) setError(result.warnings.join(" "));
       setRubric(null); setResults([]); setAnswerImageUrls({}); setArtifactsByResultId({}); setTemplateId(null);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "文档读取失败"); }
     finally { setBusy(null); }
@@ -1066,6 +1064,7 @@ function DocumentBox({ title, icon, text, images, onText, onImages, onUpload, pl
   return <div className="document-box" onPaste={handlePaste}>
     <div className="document-box-header"><div>{icon}<strong>{title}</strong></div><div className="document-actions"><button className="text-button" onClick={() => imageInput.current?.click()}><ImagePlus size={14} />添加图片</button><button className="text-button" onClick={onUpload}><Upload size={14} />上传文档</button></div></div>
     <textarea value={text} onChange={(event) => onText(event.target.value)} placeholder={placeholder} />
+    <MaterialFormulaPreview text={text} />
     <input ref={imageInput} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => appendImages(Array.from(event.target.files ?? []), "upload")} />
     {images.length > 0 && <div className="material-image-grid">{images.map((image) => <div className="material-image" key={image.id}><img src={image.preview} alt={`${title}附图`} /><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板粘贴" : "本地上传"}</span></div><button className="icon-button" title="删除这张图片" onClick={() => removeImage(image.id)}><Trash2 size={15} /></button></div>)}</div>}
     <div className="document-footer"><span>{text.length ? `${text.length} 个字符` : "等待输入"}</span><span className="paste-hint"><ImagePlus size={12} />在输入框按 Ctrl+V 粘贴截图</span></div>

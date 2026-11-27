@@ -9,6 +9,7 @@ import type { SystemLogEntry } from "./types.js";
 
 /** 答卷图片安全上限（字节）。主进程、渲染进程与流水线读图路径共用。 */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+export const MAX_RUBRIC_MATERIAL_IMAGES = 10;
 
 /** Teacher workspace hierarchy; semantic colors remain independent of the chosen accent. */
 export const teacherUiTokens = {

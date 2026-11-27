@@ -147,3 +147,11 @@ export function MathText({ value, className = "", formulaByDefault = false, subj
     return <span className="math-text-copy" key={index}>{part.value}</span>;
   })}</span>;
 }
+
+export function MaterialFormulaPreview({ text }: { text: string }) {
+  if (!text.includes("$") || !splitFormulaTextBlocks(text).some((block) => block.type === "math")) return null;
+  return <details className="material-formula-preview">
+    <summary>查看公式排版</summary>
+    <MathText value={text} />
+  </details>;
+}

@@ -351,12 +351,21 @@ export interface Rubric {
   warnings: string[];
 }
 
-export interface ExtractedQuestionFigure {
-  id: string;
+export interface ExtractedDocumentImage {
   fileName: string;
   mimeType: string;
-  label: string;
   base64: string;
+}
+
+export interface ExtractedDocumentResult {
+  text: string;
+  warnings: string[];
+  images: ExtractedDocumentImage[];
+}
+
+export interface ExtractedQuestionFigure extends ExtractedDocumentImage {
+  id: string;
+  label: string;
   sourceImageIndex: number;
   box: [number, number, number, number];
 }
@@ -509,6 +518,7 @@ export interface DirectVisualReviewResult {
   reviewId: string;
   result: string;
   certainty: "clear" | "uncertain" | "insufficient_visual_evidence";
+  finalAnswerStatus?: FinalAnswerStatus;
   reason: string;
 }
 

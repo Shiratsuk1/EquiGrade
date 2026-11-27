@@ -290,6 +290,10 @@ input:focus, textarea:focus, select:focus { border-color: #62a486; box-shadow: 0
 .formula-fallback-label { flex: 0 0 auto; color: #55637a; font: 11px/1.6 "Segoe UI Variable Text", "Noto Sans SC", sans-serif; }
 .math-text { color: #334155; font-size: 13px; line-height: 1.72; overflow-wrap: break-word; word-break: normal; }
 .math-text-copy { white-space: pre-wrap; }
+.material-formula-preview { min-width: 0; max-width: 100%; color: var(--ink, #334155); font-size: 12px; line-height: 1.65; }
+.material-formula-preview > summary { cursor: pointer; width: fit-content; padding-block: 5px; }
+.material-formula-preview > .math-text { display: block; max-height: 18rem; overflow: auto; padding: 6px 0; overflow-wrap: anywhere; }
+.desktop-template-material > .material-formula-preview { padding: 3px 14px; border-top: 1px solid var(--desktop-line); }
 .math-text .formula-rendered { margin: 0 2px; color: #1e293b; font-size: 13px; }
 .math-text .formula-rendered.display { margin: 6px 0; }
 .rubric-table-head, .rubric-table-row { display: grid; grid-template-columns: 190px 1fr 56px; align-items: center; }

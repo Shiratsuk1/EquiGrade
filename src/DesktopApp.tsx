@@ -28,10 +28,9 @@ import {
 } from "../shared/productMode";
 import { buildPipelineScoreAlignment, parseQuestionNumber, verifyQuestionAlignment } from "../shared/pipelineSetup";
 import { composeCanonicalRubricTitle, isCanonicalRubricTitle, isPlaceholderMaterialText, parseLooseQuestionNumber } from "../shared/rubricTitle";
-import { MAX_IMAGE_BYTES, pluginFontStacks, pluginMonoFontStacks, teacherUiTokens } from "../shared/uiConstants";
+import { MAX_IMAGE_BYTES, MAX_RUBRIC_MATERIAL_IMAGES, pluginFontStacks, pluginMonoFontStacks, teacherUiTokens } from "../shared/uiConstants";
 import {
-  DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE, DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
-  DEFAULT_RESPONSES_AGENT_MAX_REGIONS, DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSES_AGENT_TIMEOUT_MS,
+  DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE,
   DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD,
   isTerminalModelStreamPhase
 } from "../shared/types";
@@ -42,6 +41,7 @@ import type {
   SavedAsset, StructuredRubricResult, SystemLogEntry, SystemLogSnapshot, SystemLogStreamEvent
 } from "../shared/types";
 import { api, subscribeAuthorizedSse, uploadDocument } from "./api";
+import { importedMaterialImages, materialImageFromBase64 } from "./materialImages";
 import emptyRecordsIllustration from "./assets/illustrations/empty-records.svg";
 import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
 import reviewAllClearIllustration from "./assets/illustrations/review-all-clear.svg";
@@ -54,7 +54,7 @@ import { LogsObservatory } from "./LogsObservatory";
 import { WorkbenchPageBoundary } from "./WorkbenchPageBoundary";
 import { AmbientMonitorView } from "./AmbientMonitorView";
 import { buildLogsObservatoryModel } from "./logsObservatoryModel";
-import { MathText } from "./Formula";
+import { MaterialFormulaPreview, MathText } from "./Formula";
 import { formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
 import { ScorePointGuidance } from "./ScorePointGuidance";
 import { directionFromPopState, pushRoute, replaceRoute, runRouteTransition } from "./navigation";
@@ -160,19 +160,7 @@ type TemplateMaterialImage = {
 };
 
 function extractedFigureToMaterialImage(figure: ExtractedQuestionFigure): TemplateMaterialImage {
-  const binary = atob(figure.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const mimeType = figure.mimeType || "image/webp";
-  const file = new File([bytes], figure.fileName || "题图.webp", { type: mimeType });
-  return {
-    id: figure.id,
-    file,
-    preview: URL.createObjectURL(file),
-    source: "extracted"
-  };
+  return materialImageFromBase64({ ...figure, mimeType: figure.mimeType || "image/webp", fileName: figure.fileName || "题图.webp" }, figure.id);
 }
 
 function questionTypeLabel(questionType: QuestionType | undefined): string {
@@ -588,23 +576,6 @@ const defaultBrowserState: EmbeddedBrowserState = {
 
 type ResponsesAgentFormConfig = NonNullable<ModelConfigInput["responsesAgent"]> & { backendGuardrailsEnabled?: boolean };
 
-const defaultResponsesAgentConfig: ResponsesAgentFormConfig = {
-  baseUrl: "https://api.openai.com/v1",
-  apiKey: "",
-  model: "",
-  reasoningEffort: "low",
-  timeoutMs: DEFAULT_RESPONSES_AGENT_TIMEOUT_MS,
-  maxOutputTokens: DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS,
-  maxToolRounds: DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS,
-  maxRegions: DEFAULT_RESPONSES_AGENT_MAX_REGIONS,
-  backendGuardrailsEnabled: true,
-  independentVerifierEnabled: false,
-  verifierBaseUrl: "",
-  verifierApiKey: "",
-  verifierModel: "",
-  verifierReasoningEffort: "low"
-};
-
 function normalizeResponsesAgentFormConfig(value: NonNullable<ModelConfigInput["responsesAgent"]>): ResponsesAgentFormConfig {
   const config = value as ResponsesAgentFormConfig;
   return {
@@ -632,7 +603,6 @@ const defaultModelConfig: ModelConfigInput = {
   gradingWorkflowVersion: "stable",
   largeQuestionWorkflow: "staged",
   stagedLayoutEngine: "model_native",
-  responsesAgent: defaultResponsesAgentConfig,
   smallQuestionBlindReviewEnabled: true,
   nextgenBlindPerceptionEnabled: true,
   teacherReasoningEffort: DEFAULT_TEACHER_REASONING_EFFORT,
@@ -1046,13 +1016,13 @@ function RecentEvents({ events, limit = 8 }: { events: PipelineEvent[]; limit?: 
 }
 
 function useTemplateContext() {
-  const [template, setTemplate] = useState<TemplateContext | null>(null);
+  const [template, setTemplate] = useState<TemplateContext | null>();
   const [error, setError] = useState("");
   const reload = useCallback(() => {
     setError("");
     const host = getHost();
     const request = host?.getTemplateContext() ?? api<TemplateContext>("/api/pipeline/fixture");
-    void request.then((value) => setTemplate(value as TemplateContext)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "模板读取失败"));
+    void request.then(setTemplate).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "模板读取失败"));
   }, []);
   const bind = useCallback(async (templateId: string) => {
     const host = getHost();
@@ -1093,7 +1063,7 @@ function useTemplateContext() {
     return context;
   }, []);
   useEffect(reload, [reload]);
-  return { template, error, reload, bind, enterTest };
+  return { template: template ?? null, loading: template === undefined && !error, error, reload, bind, enterTest };
 }
 
 function BrowserSurface({ className = "", visible = true }: { className?: string; visible?: boolean }) {
@@ -2150,13 +2120,13 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
       onNotice?.(`图片“${oversized.name}”超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB 上限，请压缩或裁剪后重试`);
       return;
     }
-    const available = Math.max(0, 10 - images.length);
+    const available = Math.max(0, MAX_RUBRIC_MATERIAL_IMAGES - images.length);
     if (available <= 0) {
-      onNotice?.(`${title}最多添加 10 张图片`);
+      onNotice?.(`${title}最多添加 ${MAX_RUBRIC_MATERIAL_IMAGES} 张图片`);
       return;
     }
     if (imageFiles.length > available) {
-      onNotice?.(`${title}最多支持 10 张图片，已自动保留前 ${available} 张`);
+      onNotice?.(`${title}最多支持 ${MAX_RUBRIC_MATERIAL_IMAGES} 张图片，已自动保留前 ${available} 张`);
     }
     const next = imageFiles.slice(0, available).map((rawFile) => {
       let file = rawFile;
@@ -2214,10 +2184,11 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
   >
     <header><div>{icon}<strong>{title}</strong></div><div><button type="button" title={`为${title}添加图片`} onClick={() => imageInput.current?.click()}><ImagePlus size={15} />添加图片</button><button type="button" title={`导入${title}文档`} disabled={busy} onClick={() => documentInput.current?.click()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}导入文档</button></div></header>
     <textarea value={text} onChange={(event) => onText(event.target.value)} placeholder={placeholder} />
+    <MaterialFormulaPreview text={text} />
     <input ref={imageInput} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { appendImages(Array.from(event.target.files || []), "upload"); event.currentTarget.value = ""; }} />
     <input ref={documentInput} hidden type="file" accept=".txt,.md,.docx,.pdf,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => { const file = event.target.files?.[0]; if (file) onDocument(file); event.currentTarget.value = ""; }} />
     {images.length > 0 && <div className="desktop-template-image-list">{images.map((image) => <article key={image.id}><button type="button" className="desktop-template-thumb-btn" title="点击放大核对截图" onClick={() => setPreviewLightbox({ url: image.preview, name: image.file.name })}><img src={image.preview} alt={`${title}附图`} /></button><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板截图 · 点击缩略图放大" : "本地图片 · 点击缩略图放大"}</span></div><button type="button" className="desktop-template-remove-img" title="移除图片" onClick={() => removeImage(image.id)}><Trash2 size={14} /></button></article>)}</div>}
-    <footer><span>{text.length ? `${text.length} 个字符` : "可留空（传图即可）"}</span><span>{images.length} / 10 张图片</span><span><ImagePlus size={12} />支持拖拽文件或 Ctrl+V 粘贴截图</span></footer>
+    <footer><span>{text.length ? `${text.length} 个字符` : "可留空（传图即可）"}</span><span>{images.length} / {MAX_RUBRIC_MATERIAL_IMAGES} 张图片</span><span><ImagePlus size={12} />支持拖拽文件或 Ctrl+V 粘贴截图</span></footer>
     {previewLightbox && createPortal(
       <div className="desktop-material-lightbox" role="dialog" aria-modal="true" aria-label="素材原图预览" onClick={() => setPreviewLightbox(null)}>
         <div className="desktop-material-lightbox-card" onClick={(event) => event.stopPropagation()}>
@@ -2510,11 +2481,18 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
     setError("");
     try {
       const result = await uploadDocument(file);
-      if (result.warnings?.length) {
-        setDocWarnings((prev) => [...new Set([...prev, ...result.warnings!])]);
+      const images = target === "question" ? questionImages : referenceImages;
+      const imported = importedMaterialImages(result.images, images.length);
+      if (result.warnings.length) {
+        setDocWarnings((prev) => [...new Set([...prev, ...result.warnings])]);
       }
-      if (target === "question") updateQuestionText(questionText.trim() ? `${questionText.trim()}\n\n${result.text}` : result.text);
-      else updateReferenceText(referenceText.trim() ? `${referenceText.trim()}\n\n${result.text}` : result.text);
+      if (target === "question") {
+        if (result.text) updateQuestionText([questionText.trim(), result.text].filter(Boolean).join("\n\n"));
+        if (imported.length) updateQuestionImages([...images, ...imported]);
+      } else {
+        if (result.text) updateReferenceText([referenceText.trim(), result.text].filter(Boolean).join("\n\n"));
+        if (imported.length) updateReferenceImages([...images, ...imported]);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "文档内容提取失败");
     } finally {
@@ -5136,7 +5114,8 @@ function ModelsPage() {
       return result;
     }
 
-    const run = (async (): Promise<PublicModelConfig | null> => {
+    // Register the save before validation can return and release it.
+    const run = Promise.resolve().then(async (): Promise<PublicModelConfig | null> => {
       let lastSaved: PublicModelConfig | null = null;
       if (mountedRef.current) {
         setSaving(true);
@@ -5245,7 +5224,7 @@ function ModelsPage() {
           setSaving(false);
         }
       }
-    })();
+    });
 
     inFlightRef.current = run;
     return run;
@@ -5905,7 +5884,7 @@ export default function DesktopApp() {
   const startupNavigationStarted = useRef(false);
   const systemReducedMotion = useSystemReducedMotion();
   const { browser, summary } = useElectronState();
-  const { template, error: templateError, bind: bindTemplate } = useTemplateContext();
+  const { template, loading: templateLoading, error: templateError, bind: bindTemplate } = useTemplateContext();
   useEffect(() => {
     let active = true;
     const host = getHost();
@@ -5939,12 +5918,17 @@ export default function DesktopApp() {
     if (cleaned) replaceRoute(cleaned);
   }, [route.id]);
   useEffect(() => {
-    if (startupNavigationStarted.current) return;
+    if (startupNavigationStarted.current || templateLoading) return;
     startupNavigationStarted.current = true;
     if (!uiCapabilities.showEmbeddedBrowser) return;
     const startUrl = readStartUrl(localStorage);
     const host = getHost();
     if (!preferences.autoOpenStartUrl || !host) return;
+    if (template?.ready) {
+      // 恢复批改任务时，主进程已打开该任务的阅卷页。
+      pushRoute("/jobs/current?electron=1");
+      return;
+    }
     void host.getBrowserState().then((state) => {
       const alreadyThere = state.url && state.url !== "about:blank" && state.url === startUrl;
       const navigate = alreadyThere ? Promise.resolve(state) : host.navigateBrowser(startUrl);
@@ -5953,7 +5937,7 @@ export default function DesktopApp() {
         pushRoute("/jobs/current?electron=1");
       });
     }).catch(() => undefined);
-  }, [preferences.autoOpenStartUrl, uiCapabilities.showEmbeddedBrowser]);
+  }, [preferences.autoOpenStartUrl, template, templateLoading, uiCapabilities.showEmbeddedBrowser]);
   useEffect(() => {
     if (!uiCapabilities.showExternalWebConnector) return;
     const pluginPreferences: PluginUiPreferences = {

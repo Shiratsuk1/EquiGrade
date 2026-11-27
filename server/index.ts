@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD, MAX_MODEL_SYSTEM_PROMPT_LENGTH, MODEL_ROUTE_KEYS, TEACHER_REASONING_EFFORTS } from "../shared/types.js";
 import type { ModelConfigInput, Rubric } from "../shared/types.js";
-import { MAX_IMAGE_BYTES } from "../shared/uiConstants.js";
+import { MAX_IMAGE_BYTES, MAX_RUBRIC_MATERIAL_IMAGES } from "../shared/uiConstants.js";
 import { normalizeUserEditedRubricTitle } from "../shared/rubricTitle.js";
 import { COMMERCIAL_MODE_BLOCKED_CODE, isCommercialComplianceError, PRODUCT_MODES } from "../shared/productMode.js";
 import { guardServerPipelineGrade, guardServerSiteSubmission } from "./complianceGuard.js";
@@ -574,13 +574,14 @@ app.post("/api/documents/extract", upload.single("file"), asyncRoute(async (req,
   res.json({
     fileName: normalizeUploadedFileName(req.file.originalname),
     text: extracted.text,
-    warnings: extracted.warnings
+    warnings: extracted.warnings,
+    images: extracted.images
   });
 }));
 
 app.post("/api/rubrics/structure", upload.fields([
-  { name: "questionImages", maxCount: 10 },
-  { name: "referenceImages", maxCount: 10 },
+  { name: "questionImages", maxCount: MAX_RUBRIC_MATERIAL_IMAGES },
+  { name: "referenceImages", maxCount: MAX_RUBRIC_MATERIAL_IMAGES },
   { name: "figureImages", maxCount: 10 }
 ]), asyncRoute(async (req, res) => {
   const rawExpectedScore = typeof req.body.expectedTotalScore === "string" && req.body.expectedTotalScore.trim()
