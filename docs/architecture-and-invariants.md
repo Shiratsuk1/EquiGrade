@@ -9,18 +9,17 @@
 ### 1.1 NextGen 零先验墨迹分层统一引擎（`gradingWorkflowVersion="nextgen"`，`nextgen_v2`）
 - **代码位置**：独立于 `server/nextgenGrading/`，统一覆盖大题与小题（产物标记 `nextgen_large` / `nextgen_small`），默认采用 `low` → `low` → `high` 思考梯度。
 - **Stage 1（`nextgen_blind_perception`，由 `nextgenBlindPerceptionEnabled` 控制是否启用，默认开启）**：进入模型前经 `prepareStage1ContentViewport` 自动裁除大面积纯白外缘（无损映射坐标回原图）以放大有效手写像素；物理隔离参考答案与题干具体数值，采用命名轴对象 `{xmin, ymin, xmax, ymax}` 定位 `printedSlotBox` / `inkBoundingBox`（杜绝数组轴序漂移），逐区清点五层空间墨迹（`active` / `struck_out` / `overwritten` / `marginal_draft` / `printed_artifact`）并执行 `Tree-CoT` 公式结构拆槽；所有模式公理统一强制**独立穿透删除线剥离**与**同分早停不得跳过涂改剥离/全空划除清空**，严禁将穿透斜线与底层笔画机械拼合或保留全划除作废笔迹为错答；大题与小题均免除子片段 `inkSegments[].box` 像素坐标心算（固定 `[0,0,0,0]`），纯白卷 1 次调用直接 `0` 分极速结卷。
-- **高效一轮直评路径（`nextgenBlindPerceptionEnabled = false`）**：适用于强推理多模态模型（如 `Gemini 4 Neon`）：跳过 Stage 1 独立盲审，直接将题目、参考答案、锁定评分标准与预处理答卷整图送入首轮直评（复用 `nextgen_rubric_judge` 路由及 `Direct-First` 提示词），一轮完成定位、空间墨迹分层与判分；后端在本地合成定位图、超清切片与符号预检后，通过 `detectDirectModeEscalations` 仅针对置信度 `< 0.85`、显式风险或涂改违例单空按需切出 4x 微距图拉起 Stage 3 复审（高置信度卷仅需 1 次模型调用，`nextgenAudit.blindPerceptionBypassed = true`）。
-- **确定性双视野制图、空切自救、像素斜线初筛与多变量探针恒等预检（`visualComposer.ts` / `symbolicPrecheck.ts` / `symbolicEvaluator.ts`）**：本地 `sharp` 构建前景墨迹掩码 `inkMask`，大题自动按密度波谷外扩纠偏并提取 `inkRowBands`；全题型对切片执行真实前景墨迹核验与三段自救（单框转置试探 → 批次中位数先验 → 小题印刷横线槽位匹配），仍为空切时由代码直接写入 `cropEmptyOrMisaligned`；对选择题切片执行纯本地确定性斜线穿透/涂黑初筛（`analyzeChoiceCropStrikeThrough`）；合成全局锚点图与 `Lanczos3` 自适应超分局部切片；本地并行完成有效数字精度、科学计数法、根式有理化及零外部依赖多变量物理公式无理点采样恒等预检。仅当零涂改（含零 `suspectedStrikeThrough`）、零空切、`crystal_clear`（`confidence >= 0.90`）、零模糊候选且确定性预检精确命中时，非作图小题才可走 `stage1_exact_match_fast_exit` 1 步满分结卷（`fastFullCreditExit: true`）。
-- **Stage 2（`nextgen_rubric_judge`）与去锚定同卷校准仲裁（`inkReconciler.ts`）**：双视野准则判分（支持大题等价物理建模、换元给分与得分不变性早停）。视觉共识时正常 2 步直结；凡复活 `struck_out` 作废笔迹、盲读非标答被改判 `correct`、存在得分敏感候选分歧、`heavy_alteration` 且盲读低置信度（`< 0.70`）未定、程序检出空切 `cropEmptyOrMisaligned`、或触发不依赖前序报 `struck_out` 的 `stroke_alteration_audit`（选择题出现非 `[A-F]` 异常字符或本地像素穿透斜线命中）时，自动按 `1.85x` 外扩切片并为小题非作图空位额外生成无损 PNG 最近邻像素微距 + 同卷他空笔迹校准拼版（`composeStrokeCalibrationCollage`），进入 **Stage 3（`nextgen_conflict_arbiter`）** 高思考预算终审（仲裁提示词仅传入脱敏观测值，Schema 强制先输出 `characterForensics` 逐字几何分解再生成 `resolvedExpression`）。
+- **一轮直评（`nextgenBlindPerceptionEnabled = false`）**：教师模型对照预处理答卷、题面与锁定评分标准，直接判分。明确判分且没有报告卷面风险时直接结卷。
+- **双视野制图（`visualComposer.ts`）**：本地生成整页锚点和小问超清切片，修正空切及边界，保存可回放证据。切图检测用于改善图像和记录诊断。
+- **Stage 2 与 Stage 3**：非空小问由教师模型依据卷面和评分标准独立判分。只有教师模型明确判为不确定、报告卷面风险，或标出影响过程评分的不可读证据，才对该小问请求扩视野复查。符号等价、有效数字和物理语义由教师模型判定。
 
 ### 1.2 稳定分阶段大题链路（默认 `largeQuestionGrading.ts`）
 - **兼容字段说明**：`DEFAULT_GRADING_MODE` 与历史配置中的 `vision_direct` 为兼容字段名，当前大题默认分支实际调用 `gradeLargeQuestionStaged`，**严禁**因字段名误改回旧版单次整题视觉直批。
 - **双定位引擎切换（`stagedLayoutEngine`）**：支持 `paddleocr`（默认，整页 bbox 分块）与 `model_native`（多模态大模型原生视觉版面分析输出 `layoutBlocks` 并生成首轮定位索引图，免除外部 PaddleOCR 与 Bos Token）。
-- **两轮按需审验**：核验区块前先区分有效学生作答、扫描阴影/伪影与图像不可用（仅存在连续书写结构时才允许进入 `uncertain/unreadable`；确认无有效作答返回 `missing + no_effective_answer`，评分点仅保留 `synthetic_missing` 审计占位并跳过局部复核，直接 `0` 分完结）；全小问最终答案首轮均正确时走满分快速通道（免二轮调用）；若小问已绑定手写区块，即使未得出最终结论也必须推入评分点审验评定过程分。
-- **局部数值审验子集不变量（`workflows.ts` `reviewNumericFinalAnswers`）**：对比判定必须是**子集**——教师读出的数字 token 全部出现在审验结果中即放行，**严禁改回“完全相等”**（2026-08-15 历史教训：完全相等会因审验多读过程数字而误判冲突、误扣过程分）。
+- **两轮按需审验**：核验区块前先区分有效学生作答、扫描阴影/伪影与图像不可用（仅存在连续书写结构时才允许进入 `uncertain/unreadable`；确认无有效作答返回 `missing + no_effective_answer`，评分点仅保留 `synthetic_missing` 审计占位并跳过局部复核，直接 `0` 分完结）；全小问最终答案首轮均正确时走满分快速通道（免二轮调用）；若小问已绑定手写区块，即使未得出最终结论也必须推入评分点审验评定过程分；局部视觉复核（`directVisualReview.ts`）由教师模型直接返回 `final_answer_status`，不再由本地符号规则代判。
 
 ### 1.3 原生切片双路小题链路（`workflows.ts` / `smallQuestionGrading`）
-- 原生分空定位与局部高清切片（免 PaddleOCR） → **盲审 A**（纯客观字符转录，不透露参考答案）与 **挑刺 B**（对照参考答案严查漏洞、有效数字与涂改）正交双路并发核验 → 本地物理等价与有效数字硬校验；各空全对走满分快速通道，初检分歧或疑点按需调起深度终审模型（High Reasoning Effort）。
+- 原生分空定位与局部高清切片（免 PaddleOCR） → **盲审 A**（纯客观字符转录，不透露参考答案）与 **挑刺 B**（对照参考答案审验等价性、有效数字与涂改）正交双路并发核验；初检全对且无风险走满分快速通道，仅在教师模型判定存在分歧、不确定或明确报告卷面风险时调起深度终审模型（High Reasoning Effort）。
 
 ### 1.4 大题无 OCR Responses Agent 链路（手动启用 `responsesAgentGrading.ts`）
 - **适用边界**：仅用于手动启用的大题链路，Agent v1 只运行单一主 Agent，不派生子 Agent。

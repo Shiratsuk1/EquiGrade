@@ -174,12 +174,12 @@ describe("large vs small presets & jargon hygiene", () => {
     expect(directLarge.scenarios.fast_pass.totalScoreLabel).toBe("12 / 12 分");
   });
 
-  it("models small-question nextgen_blind fast_pass as full-credit 6/6 with valley-aligned super-res & deterministic symbol/precision precheck in Stage 2", () => {
+  it("models small-question nextgen_blind fast_pass as full-credit 6/6 with valley-aligned super-res cropping", () => {
     const blindSmall = getGradingFlowPreset("nextgen_blind", "small");
     expect(blindSmall.scenarios.fast_pass.totalScoreLabel).toBe("6 / 6 分");
     expect(blindSmall.scenarios.fast_pass.slot3Answered).toBe(true);
     expect(blindSmall.scenarios.fast_pass.skipStageIndices).toEqual([2]);
     expect(blindSmall.stages[1].caption).toContain("波谷对齐超分");
-    expect(blindSmall.stages[1].caption).toContain("确定性符号/精度预检");
+    expect(blindSmall.stages[1].caption).not.toContain("符号/精度预检");
   });
 });

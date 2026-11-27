@@ -13,7 +13,6 @@ import type {
   RubricDecision
 } from "../shared/types.js";
 import { directVisualReviewJsonSchema, directVisualReviewSchema } from "./schemas.js";
-import { answerMatchesAnyFinalAnswer } from "./physicsAnswerEquivalence.js";
 import { callStructured } from "./modelClient.js";
 import { resolveModelRoute } from "./modelRouting.js";
 import { isOperationCancelled, logProgress, throwIfOperationCancelled } from "./systemLog.js";
@@ -297,14 +296,6 @@ function uncertainResult(reviewId: string, reason: string): DirectVisualReviewRe
   return { reviewId, result: "uncertain", certainty: "uncertain", reason };
 }
 
-function isMissingVisualReviewResult(value: string): boolean {
-  const normalized = normalizeVisualReviewToken(value).toLowerCase();
-  return normalized === "missing"
-    || normalized === "未写出最终答案"
-    || normalized === "未发现最终答案"
-    || normalized === "没有最终答案";
-}
-
 export async function runDirectVisualReview(
   config: ModelConfigInput,
   input: DirectVisualReviewInput,
@@ -430,13 +421,14 @@ export async function runDirectVisualReview(
           system: getBuiltInSystemPrompt(reviewRoute.routeKey),
           prompt: "请根据所附局部放大图、PaddleOCR bbox 定位索引图和预处理后的学生答卷整页图核验指定内容。\n\n"
             + "复核目标（包含首轮初读或参考答案作为候选提示，候选集合顺序不代表倾向，不能限制你的视觉独立判断）：\n"
-            + JSON.stringify(reviewableItems.map((item) => ({ review_id: item.reviewId, block_id: item.blockId, target: item.target, candidates: item.candidates }))) + "\n\n"
+            + JSON.stringify(reviewableItems.map((item) => ({ review_id: item.reviewId, block_id: item.blockId, target: item.target, candidates: item.candidates, final_answers: finalAnswerMap.get(item.criterionId)?.finalAnswers }))) + "\n\n"
             + "核验规则：\n"
             + "1. 先通读整页图与定位索引图，再结合局部放大图独立辨识卷面上学生实际写出的字符、数值或公式片段，不要受候选集合先验诱导。\n"
             + "2. 特别防范笔画与符号粘连错觉：例如根号顶部的横线与数字2、3、7顶部圆弧粘连时极易被粗看误认为数字5，请仔细核对笔迹转折、下部平横与起收笔结构。\n"
             + "3. 若卷面上字迹清晰，但学生实际写出的内容与 candidates 中的任何一项都不一致，result 直接原样返回学生实际书写的真实字符串（不要勉强套用候选）；\n"
             + "4. 若卷面真实笔迹确实与 candidates 中的某项一致，result 原样返回该候选字符串；\n"
-            + "5. 若字迹严重模糊、重度涂改涂抹或无法可靠辨识，result 返回 uncertain，并将 certainty 返回 uncertain 或 insufficient_visual_evidence。",
+            + "5. 若字迹严重模糊、重度涂改涂抹或无法可靠辨识，result 返回 uncertain，并将 certainty 返回 uncertain 或 insufficient_visual_evidence。\n"
+            + "6. 含 final_answers 的复核项由你按物理意义、单位及方向约定独立判 final_answer_status。未作答填 missing，无法辨识填 uncertain。评分点复核填 null。",
           images: reviewImagesWithContext,
           schemaName: "direct_visual_review",
           schema: directVisualReviewJsonSchema,
@@ -450,7 +442,7 @@ export async function runDirectVisualReview(
         for (const item of parsed.reviews) {
           if (!reviewableItems.some((target) => target.reviewId === item.review_id) || seen.has(item.review_id)) continue;
           seen.add(item.review_id);
-          results.push({ reviewId: item.review_id, result: item.result, certainty: item.certainty, reason: item.reason });
+          results.push({ reviewId: item.review_id, result: item.result, certainty: item.certainty, reason: item.reason, ...(item.final_answer_status ? { finalAnswerStatus: item.final_answer_status } : {}) });
         }
         for (const item of reviewableItems) {
           if (!seen.has(item.reviewId)) {
@@ -480,26 +472,14 @@ export async function runDirectVisualReview(
     const point = pointMap.get(item.criterionId);
     const finalAnswer = finalAnswerMap.get(item.criterionId);
     const effectEntry = Object.entries(item.scoreEffect).find(([key]) => normalizeVisualReviewToken(key) === normalizeVisualReviewToken(reviewResult?.result ?? ""));
-    let dynamicFinalAnswerScore: number | undefined;
-    if (finalAnswer && !effectEntry && reviewResult?.certainty === "clear" && reviewResult.result.trim() && reviewResult.result.trim().toLowerCase() !== "uncertain") {
-      const isMissing = isMissingVisualReviewResult(reviewResult.result);
-      if (isMissing) {
-        dynamicFinalAnswerScore = 0;
-      } else {
-        const isMatch = answerMatchesAnyFinalAnswer(reviewResult.result, finalAnswer);
-        dynamicFinalAnswerScore = isMatch ? finalAnswer.maxScore : 0;
-      }
-    }
-    if (reviewResult?.certainty === "clear" && reviewResult.result.trim().toLowerCase() !== "uncertain" && (point || finalAnswer) && (effectEntry || dynamicFinalAnswerScore !== undefined)) {
-      if (finalAnswer) {
-        const finalAnswerScore = dynamicFinalAnswerScore !== undefined ? dynamicFinalAnswerScore : effectEntry![1];
-        const finalAnswerStatus = isMissingVisualReviewResult(reviewResult.result)
-          ? "missing"
-          : finalAnswerScore >= finalAnswer.maxScore ? "correct" : "incorrect";
+    const hasClearResult = reviewResult?.certainty === "clear" && reviewResult.result.trim().toLowerCase() !== "uncertain";
+    const finalAnswerStatus = reviewResult?.finalAnswerStatus;
+    if (hasClearResult && ((finalAnswer && finalAnswerStatus && finalAnswerStatus !== "uncertain") || (point && effectEntry))) {
+      if (finalAnswer && finalAnswerStatus) {
         nextFinalAnswerJudgements = nextFinalAnswerJudgements.map((judgement) => judgement.subquestionId === finalAnswer.id ? {
           ...judgement,
           status: finalAnswerStatus,
-          studentAnswer: reviewResult.result,
+          studentAnswer: finalAnswerStatus === "missing" ? "" : reviewResult.result,
           reason: finalAnswerReviewReason(judgement, reviewResult),
           confidence: 0.99,
           decisionSource: "visual_local_review" as const

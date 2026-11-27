@@ -227,9 +227,9 @@ describe("server/smallQuestionGrading", () => {
         data: { extractedAnswer: "3.86", confidence: 0.90, visualNotes: "末位似6" },
         durationMs: 50
       } as any)
-      // 3. 挑刺 B 迎合答案读出 "3.80"，但指出有涂改疑点
+      // 3. 挑刺 B 迎合答案读出 "3.80"，但明确报告严重涂改风险点
       .mockResolvedValueOnce({
-        data: { extractedAnswer: "3.80", status: "correct", confidence: 0.85, issues: ["末位数字有涂改加粗"], reason: "基本符合" },
+        data: { extractedAnswer: "3.80", status: "correct", confidence: 0.85, riskPoints: ["严重涂改"], issues: ["末位数字有涂改加粗"], reason: "基本符合" },
         durationMs: 50
       } as any)
       // 4. 分歧触发 C 级终审 (High Reasoning Effort)
@@ -238,6 +238,7 @@ describe("server/smallQuestionGrading", () => {
           finalExtractedAnswer: "3.86",
           status: "incorrect",
           confidence: 0.97,
+          riskPoints: ["无"],
           visualAnalysis: "末位数字为清晰带有右上起笔向左下内勾的6，不是闭合的0",
           resolutionReason: "微观分析确认学生书写为3.86，不符合参考答案3.80"
         },
@@ -409,8 +410,7 @@ describe("server/smallQuestionGrading", () => {
         riskPoints: ["无"],
         issues: []
       },
-      numericWithUnitSubquestion,
-      "numeric"
+      numericWithUnitSubquestion
     );
 
     expect(res.pass).toBe(true);
@@ -482,18 +482,18 @@ describe("server/smallQuestionGrading", () => {
 
     const result = await gradeSmallQuestionStaged(dummyConfig, input, "op-targeted", prepared);
 
-    // 关键验证：总调用次数为 4 次（初检1 + sq-2的A和B共2 + sq-2的C共1 = 4），sq-1 与 sq-3 免除了 4 次重复调用！
-    expect(callStructured).toHaveBeenCalledTimes(4);
+    // 初检加 A、B，B 已明确判分且未报告风险。
+    expect(callStructured).toHaveBeenCalledTimes(3);
     expect(result.score).toBe(6);
     expect(result.maxScore).toBe(6);
     expect(result.status).toBe("completed");
     expect(result.subquestions.find((sq) => sq.id === "sq-1")?.finalAnswerStatus).toBe("correct");
     expect(result.subquestions.find((sq) => sq.id === "sq-2")?.finalAnswerStatus).toBe("correct");
     expect(result.subquestions.find((sq) => sq.id === "sq-3")?.finalAnswerStatus).toBe("correct");
-    // sq-2 记录了完整的 escalatedReview 审计
+    // 采纳 B 的判分。
     const rec2 = result.smallQuestionAudit?.recognitions.find((r) => r.subquestionId === "sq-2");
-    expect(rec2?.decisionSource).toBe("escalated_review_c");
-    expect(rec2?.escalatedReview?.finalExtractedAnswer).toBe("A");
+    expect(rec2?.decisionSource).toBe("consensus_ab");
+    expect(rec2?.finalAnswer).toBe("A");
   });
 
   it("correctly identifies substantive vs benign handwriting issues via filterSubstantiveIssues", async () => {
@@ -581,7 +581,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: []
-    }, sqChoice, "choice_letter").pass).toBe(true);
+    }, sqChoice).pass).toBe(true);
 
     // 选择题良性草写描述放行
     expect(validateFastPassBlank({
@@ -591,7 +591,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: ["草写大写字母A，尖顶连笔略长"]
-    }, sqChoice, "choice_letter").pass).toBe(true);
+    }, sqChoice).pass).toBe(true);
 
     // 选择题带实质性 issues 拒绝放行
     expect(validateFastPassBlank({
@@ -601,7 +601,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: ["疑似涂改"]
-    }, sqChoice, "choice_letter").pass).toBe(false);
+    }, sqChoice).pass).toBe(false);
 
     // 选择题低置信度拒绝放行
     expect(validateFastPassBlank({
@@ -611,7 +611,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.85,
       issues: []
-    }, sqChoice, "choice_letter").pass).toBe(false);
+    }, sqChoice).pass).toBe(true);
 
     // 数值题严格保留2位小数(3.80)通过
     expect(validateFastPassBlank({
@@ -621,9 +621,9 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: []
-    }, sqNumeric, "numeric").pass).toBe(true);
+    }, sqNumeric).pass).toBe(true);
 
-    // 数值题少写了末尾0 (写了3.8)，硬校验拦截，拒绝放行
+    // 数值题少写了末尾0 (写了3.8)，由教师模型评定精度
     expect(validateFastPassBlank({
       subquestionId: "sq-1",
       hasAnswer: true,
@@ -631,7 +631,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: []
-    }, sqNumeric, "numeric").pass).toBe(false);
+    }, sqNumeric).pass).toBe(true);
 
     // 多选题作答（如 "BD"）与参考答案 "BD" 匹配放行
     const sqMultiChoice = {
@@ -645,9 +645,9 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: []
-    }, sqMultiChoice, "choice_letter").pass).toBe(true);
+    }, sqMultiChoice).pass).toBe(true);
 
-    // 多选题作答（如 "D"）与多选参考答案 "BD" 不匹配拒绝放行
+    // 多选题作答（如 "D"）交给教师模型判定
     expect(validateFastPassBlank({
       subquestionId: "sq-2",
       hasAnswer: true,
@@ -655,7 +655,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.95,
       issues: []
-    }, sqMultiChoice, "choice_letter").pass).toBe(false);
+    }, sqMultiChoice).pass).toBe(true);
 
     // 复合多空/公式小题（如 "4, 4\sqrt{2}"）与参考答案 "$v_0 = 4\mathrm{m/s}$, $v = 4\sqrt{2}\mathrm{m/s}$" 匹配放行
     const sqComposite = {
@@ -669,7 +669,7 @@ describe("server/smallQuestionGrading", () => {
       status: "correct",
       confidence: 0.98,
       issues: []
-    }, sqComposite, "formula").pass).toBe(true);
+    }, sqComposite).pass).toBe(true);
   });
 
   it("bypasses blind transcription A and escalated review C when smallQuestionBlindReviewEnabled is false, adopting skeptic B directly", async () => {
@@ -759,7 +759,7 @@ describe("server/smallQuestionGrading", () => {
     expect(normalBox.top + normalBox.height).toBeGreaterThan(400);
   });
 
-  it("detectInitialVsSkepticDiscrepancy correctly flags status conflicts, answer mismatch and truncation", () => {
+  it("detectInitialVsSkepticDiscrepancy correctly flags model verdict conflicts and truncation", () => {
     // 1. 初审正确 vs B 存疑
     const conflict1 = detectInitialVsSkepticDiscrepancy(
       { subquestionId: "sq-1", hasAnswer: true, extractedAnswer: "C", status: "correct", confidence: 0.95, issues: [] },
@@ -780,7 +780,7 @@ describe("server/smallQuestionGrading", () => {
       { subquestionId: "sq-1", hasAnswer: true, extractedAnswer: "A", status: "uncertain", confidence: 0.7, issues: [] },
       { extractedAnswer: "B", status: "correct", confidence: 0.9, issues: [], reason: "学生写了B" }
     );
-    expect(conflict3.isDiscrepant).toBe(true);
+    expect(conflict3.isDiscrepant).toBe(false);
 
     // 4. B 指出切片截断
     const conflict4 = detectInitialVsSkepticDiscrepancy(
@@ -805,7 +805,7 @@ describe("server/smallQuestionGrading", () => {
     };
 
     vi.mocked(callStructured)
-      // 1. 初检：第1空与第3空通过，第2空初检全图判定为 correct ("A")，但置信度稍低(0.85)未达硬放行门禁
+      // 1. 初检：第1空与第3空通过，第2空初检全图判定为 correct ("A")，同时报告笔迹风险
       .mockResolvedValueOnce({
         data: {
           blanks: [
@@ -826,7 +826,7 @@ describe("server/smallQuestionGrading", () => {
               extractedAnswer: "A",
               status: "correct",
               confidence: 0.85,
-              issues: [],
+              issues: ["笔迹存在实质涂改，需复查"],
               reason: "初检全图识别为大写字母A"
             },
             {
@@ -1367,16 +1367,16 @@ describe("server/smallQuestionGrading", () => {
 
       const result = await gradeSmallQuestionStaged(dummyConfig, { ...input, rubric: singleRubric }, "op-ab-consensus-incorrect", prepared);
 
-      // 验证：终审 C 确认判错，共调用 4 次
-      expect(callStructured).toHaveBeenCalledTimes(4);
+      // 验证：教师模型已确认判错，共调用 3 次
+      expect(callStructured).toHaveBeenCalledTimes(3);
 
       expect(result.score).toBe(0);
       expect(result.maxScore).toBe(2);
-      expect(result.status).toBe("completed"); // 双方与终审清晰无误判定为错误，否定陈述清洗生效，绝不误报 needs_review！
+      expect(result.status).toBe("completed"); // 教师模型清晰判为错误，否定陈述清洗生效，绝不误报 needs_review！
       expect(result.reviewReasons).toHaveLength(0);
 
       const rec = result.smallQuestionAudit?.recognitions.find((r) => r.subquestionId === "sq-1");
-      expect(rec?.decisionSource).toBe("escalated_review_c");
+      expect(rec?.decisionSource).toBe("consensus_ab");
       expect(rec?.finalStatus).toBe("incorrect");
       expect(rec?.finalAnswer).toBe("B");
     });
@@ -1464,7 +1464,7 @@ describe("server/smallQuestionGrading", () => {
       });
 
       expect(result.isConsistent).toBe(false);
-      expect(result.reason).toContain("三者识别作答内容不一致");
+      expect(result.reason).toContain("教师模型判定存在分歧");
     });
 
     it("checkThreeWayConsensus reaches consensus without calling C when initial, A, and B all agree on correct answer", () => {
@@ -1478,6 +1478,24 @@ describe("server/smallQuestionGrading", () => {
         },
         resA: { extractedAnswer: "3.80", confidence: 0.98 },
         resB: { extractedAnswer: "3.80", status: "correct", confidence: 0.99, issues: [], reason: "符合3.80" },
+        finalAnswers: [{ expression: "3.80" }]
+      });
+
+      expect(result.isConsistent).toBe(true);
+      expect(result.reason).toBe("");
+    });
+
+    it("checkThreeWayConsensus does not escalate solely on confidence < 0.92 when models agree on incorrect without riskPoints", () => {
+      const result = checkThreeWayConsensus({
+        layoutBlank: {
+          subquestionId: "sq-1",
+          hasAnswer: true,
+          extractedAnswer: "3.8",
+          status: "incorrect",
+          confidence: 0.88
+        },
+        resA: { extractedAnswer: "3.8", confidence: 0.9 },
+        resB: { extractedAnswer: "3.8", status: "incorrect", confidence: 0.88, issues: ["有效数字位数不足"], riskPoints: ["无"], reason: "有效数字不符" },
         finalAnswers: [{ expression: "3.80" }]
       });
 
@@ -1734,8 +1752,8 @@ describe("server/smallQuestionGrading", () => {
       expect(callAImages?.[0]?.mimeType).toBe("image/png");
     });
 
-    it("guards computeSafeCropBox edge clamping, multi-row buildBlankLayoutContextMap, composite substring anti-bypass, and scientific-notation decimals", async () => {
-      const { matchCompositeOrFormulaAnswer, validateFastPassBlank } = await import("./smallQuestionGrading.js");
+    it("guards computeSafeCropBox edge clamping, multi-row buildBlankLayoutContextMap, and fast-pass blank acceptance", async () => {
+      const { validateFastPassBlank } = await import("./smallQuestionGrading.js");
 
       // 1. computeSafeCropBox 贴右/下边缘与极小图绝不越界
       const edgeBox = computeSafeCropBox([998, 998, 1000, 1000], 500, 400);
@@ -1762,12 +1780,7 @@ describe("server/smallQuestionGrading", () => {
       expect(multiRowCtx.get("r2_only")?.prevBlankNormalizedX).toBeNull();
       expect(multiRowCtx.get("r2_only")?.nextBlankNormalizedX).toBeNull();
 
-      // 3. matchCompositeOrFormulaAnswer 禁用裸 includes 子串误放行
-      expect(matchCompositeOrFormulaAnswer("1", [{ expression: "12" }])).toBe(false);
-      expect(matchCompositeOrFormulaAnswer("4", [{ expression: "$v_0 = 4\\mathrm{m/s}$, $v = 4\\sqrt{2}\\mathrm{m/s}$" }])).toBe(false);
-      expect(matchCompositeOrFormulaAnswer("4, 4\\sqrt{2}", [{ expression: "$v_0 = 4\\mathrm{m/s}$, $v = 4\\sqrt{2}\\mathrm{m/s}$" }])).toBe(true);
-
-      // 4. 科学计数法尾数小数位与多候选 some 判定
+      // 3. 科学计数法与多候选均交给教师模型判定，validateFastPassBlank 放行无风险正确判定
       const sciSubq = {
         ...rubric.subquestions[0]!,
         finalAnswers: [{ expression: "1.50×10^-3" }]
@@ -1779,7 +1792,7 @@ describe("server/smallQuestionGrading", () => {
         status: "correct",
         confidence: 0.96,
         issues: []
-      }, sciSubq, "numeric").pass).toBe(true);
+      }, sciSubq).pass).toBe(true);
       expect(validateFastPassBlank({
         subquestionId: "sq-1",
         hasAnswer: true,
@@ -1787,7 +1800,7 @@ describe("server/smallQuestionGrading", () => {
         status: "correct",
         confidence: 0.96,
         issues: []
-      }, sciSubq, "numeric").pass).toBe(false);
+      }, sciSubq).pass).toBe(true);
 
       const multiCandSubq = {
         ...rubric.subquestions[0]!,
@@ -1800,7 +1813,7 @@ describe("server/smallQuestionGrading", () => {
         status: "correct",
         confidence: 0.96,
         issues: []
-      }, multiCandSubq, "numeric").pass).toBe(true);
+      }, multiCandSubq).pass).toBe(true);
     });
   });
 });

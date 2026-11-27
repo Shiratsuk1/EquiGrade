@@ -33,8 +33,6 @@ import { rubricSchema } from "./schemas.js";
 import {
   calibrateRubricFromSamples,
   gradeStudentAnswer,
-  isNumericTokenSubset,
-  numericAnswerTokens,
   refineRubric,
   structureRubric
 } from "./workflows.js";
@@ -806,13 +804,14 @@ describe("small-question staged vision grading pipeline", () => {
 
   function mockSkepticAssessmentResponse(
     extractedAnswer = "x=2",
-    status: "correct" | "incorrect" = "correct",
+    status: "correct" | "incorrect" | "missing" | "uncertain" = "correct",
     issues: string[] = [],
     reason = "符合参考答案",
-    confidence = 0.98
+    confidence = 0.98,
+    riskPoints: string[] = ["无"]
   ) {
     return {
-      data: { extractedAnswer, status, confidence, issues, reason },
+      data: { extractedAnswer, status, confidence, riskPoints, issues, reason },
       durationMs: 12,
       outputMode: "json_schema" as const
     };
@@ -931,11 +930,11 @@ describe("small-question staged vision grading pipeline", () => {
     expect(result.status).toBe("completed");
   });
 
-  it("escalates to Request C when skeptic assessor marks incorrect and respects escalated review decision", async () => {
+  it("escalates to Request C when skeptic assessor requests review and respects escalated review decision", async () => {
     vi.mocked(callStructured)
       .mockResolvedValueOnce(mockLayoutResponse())
       .mockResolvedValueOnce(mockBlindTranscriptionResponse("x=2.0"))
-      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2.0", "incorrect", [], "与字符串x=2不符"))
+      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2.0", "uncertain", [], "最终写法需复查"))
       .mockResolvedValueOnce(mockEscalatedReviewResponse("x=2.0", "correct", 0.98, "微观审阅与物理规则确认x=2.0与x=2等价", "终审判定为正确"));
 
     const answerBytes = await createTestImageBuffer();
@@ -954,7 +953,7 @@ describe("small-question staged vision grading pipeline", () => {
     vi.mocked(callStructured)
       .mockResolvedValueOnce(mockLayoutResponse())
       .mockResolvedValueOnce(mockBlindTranscriptionResponse("x=3", 0.85, "字迹有轻微涂改"))
-      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2", "correct", ["字迹有涂改疑点"], "可能是2", 0.8))
+      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2", "correct", ["字迹有涂改疑点"], "可能是2", 0.8, ["严重涂改"]))
       .mockResolvedValueOnce(mockEscalatedReviewResponse("x=2", "correct", 0.98, "微观分析确认学生书写为x=2", "终审判定为正确"));
 
     const answerBytes = await createTestImageBuffer();
@@ -993,7 +992,7 @@ describe("small-question staged vision grading pipeline", () => {
     vi.mocked(callStructured)
       .mockResolvedValueOnce(mockLayoutResponse())
       .mockResolvedValueOnce(mockBlindTranscriptionResponse("x=?", 0.4, "关键数字严重涂改"))
-      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2", "correct", ["严重涂改"], "存疑", 0.6))
+      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2", "correct", ["严重涂改"], "存疑", 0.6, ["严重涂改"]))
       .mockResolvedValueOnce(mockEscalatedReviewResponse("x=?", "uncertain", 0.5, "笔画完全重叠无法辨识", "字迹无法确认"));
 
     const answerBytes = await createTestImageBuffer();
@@ -1022,7 +1021,7 @@ describe("small-question staged vision grading pipeline", () => {
     vi.mocked(callStructured)
       .mockResolvedValueOnce(mockLayoutResponse())
       .mockResolvedValueOnce(mockBlindTranscriptionResponse("x=3"))
-      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2", "correct"))
+      .mockResolvedValueOnce(mockSkepticAssessmentResponse("x=2", "uncertain"))
       .mockRejectedValueOnce(new Error("终审模型响应超时"));
 
     const answerBytes = await createTestImageBuffer();
@@ -1132,7 +1131,8 @@ describe("large-question staged answer triage and conditional reviews", () => {
 
   function localReviewResponse(
     result: string,
-    certainty: "clear" | "uncertain" | "insufficient_visual_evidence" = "clear"
+    certainty: "clear" | "uncertain" | "insufficient_visual_evidence" = "clear",
+    finalAnswerStatus: "correct" | "incorrect" | "missing" | "uncertain" = "correct"
   ) {
     return {
       data: {
@@ -1140,6 +1140,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
           review_id: "auto-final-answer-Q1",
           result,
           certainty,
+          final_answer_status: finalAnswerStatus,
           reason: certainty === "clear" ? "局部原图已确认" : "局部原图仍无法可靠区分"
         }]
       },
@@ -1299,7 +1300,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
 
     expect(result.score).toBe(3);
     expect(result.subquestions[0].finalAnswerStatus).toBe("correct");
-    expect(result.reviewReasons.join("\n")).toContain("符号约定");
+    expect(result.reviewReasons).toEqual([]);
   });
 
   it("缓存 OCR 回放走完整大题链路但不重新请求 PaddleOCR", async () => {
@@ -1389,7 +1390,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
     const unlistedRealAnswer = "v_1=\\frac{\\sqrt{2}}3 m/s";
     installStagedResponses({
       triage: triageResponse("incorrect", wrongFinalAnswer),
-      local: localReviewResponse(unlistedRealAnswer),
+      local: localReviewResponse(unlistedRealAnswer, "clear", "incorrect"),
       point: pointReviewResponse()
     });
 
@@ -1480,7 +1481,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
   it("局部视觉复核不确定时只添加人工复核标记，不阻断并返回当前分数", async () => {
     installStagedResponses({
       triage: triageResponse("incorrect", wrongFinalAnswer),
-      local: localReviewResponse("uncertain", "insufficient_visual_evidence"),
+      local: localReviewResponse("uncertain", "insufficient_visual_evidence", "uncertain"),
       point: pointReviewResponse()
     });
 
@@ -1523,7 +1524,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
   it("局部复核确认确实没有最终答案时，结果为缺失而不是伪造的普通错误", async () => {
     installStagedResponses({
       triage: triageResponse("missing", "", ["block-01"]),
-      local: localReviewResponse("未写出最终答案"),
+      local: localReviewResponse("未写出最终答案", "clear", "missing"),
       point: pointReviewResponse()
     });
 
@@ -1546,7 +1547,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
     }
     installStagedResponses({
       triage: triageResponse("missing", "", ["block-01"]),
-      local: localReviewResponse("未写出最终答案"),
+      local: localReviewResponse("未写出最终答案", "clear", "missing"),
       point: unauditedPointReview
     });
 
@@ -1565,7 +1566,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
     }
     installStagedResponses({
       triage: triageResponse("missing", "", ["block-01"]),
-      local: localReviewResponse("未写出最终答案"),
+      local: localReviewResponse("未写出最终答案", "clear", "missing"),
       point: normalMissingPointReview
     });
 
@@ -1617,7 +1618,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
     };
     installStagedResponses({
       triage: triageResponse("incorrect", wrongFinalAnswer),
-      local: localReviewResponse(wrongFinalAnswer),
+      local: localReviewResponse(wrongFinalAnswer, "clear", "incorrect"),
       point: forgedPointReview
     });
 
@@ -1644,7 +1645,7 @@ describe("large-question staged answer triage and conditional reviews", () => {
     }
     installStagedResponses({
       triage: triageResponse("missing", "", ["block-01"]),
-      local: localReviewResponse("未写出最终答案"),
+      local: localReviewResponse("未写出最终答案", "clear", "missing"),
       point: invalidBlockMissing
     });
 
@@ -1811,16 +1812,8 @@ describe("structureRubric unified text and figure extraction", () => {
   });
 });
 
-describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardening", () => {
+describe("evidence_pipeline hardening", () => {
   beforeEach(() => vi.mocked(callStructured).mockReset());
-
-  it("normalizes Unicode minus signs and enforces frequency-aware multiset subset invariant", () => {
-    expect(numericAnswerTokens("a = −2.5 m/s, b = －10, c = ﹣3.5")).toEqual(["-10", "-2.5", "-3.5"]);
-    expect(isNumericTokenSubset(["-2.5", "10"], ["-2.5", "10", "9.8"])).toBe(true);
-    expect(isNumericTokenSubset(["2", "2"], ["2", "2", "5"])).toBe(true);
-    expect(isNumericTokenSubset(["2", "2"], ["2", "5"])).toBe(false);
-    expect(isNumericTokenSubset([], ["2"])).toBe(false);
-  });
 
   it("clears awardedScore and marks synthetic_missing for lockedMissingSubquestions, and reports routed modelName", async () => {
     const routedConfig: ModelConfigInput = {
@@ -1885,7 +1878,7 @@ describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardenin
     ))).toBe(true);
   });
 
-  it("allows reviewNumericFinalAnswers when review tokens are a superset of teacher tokens (multiset subset)", async () => {
+  it("preserves the teacher verdict without a numeric-token review request", async () => {
     const img = await createTestAnswerImage();
     const numericConfig: ModelConfigInput = {
       ...config,
@@ -1929,20 +1922,6 @@ describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardenin
         },
         durationMs: 10,
         outputMode: "json_schema"
-      })
-      .mockResolvedValueOnce({
-        data: {
-          reviews: [{
-            subquestionId: "Q1",
-            observedAnswer: "由(1)得 x = -2 m/s",
-            numericTokens: ["1", "-2"],
-            status: "readable",
-            confidence: 0.98,
-            reason: "数字清晰"
-          }]
-        },
-        durationMs: 10,
-        outputMode: "json_schema"
       });
 
     const { result } = await gradeStudentAnswer(numericConfig, {
@@ -1954,6 +1933,8 @@ describe("reviewNumericFinalAnswers multiset subset & evidence_pipeline hardenin
       rubric
     });
 
+    expect(callStructured).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(callStructured).mock.calls.some(([, request]) => request.schemaName === "local_numeric_answer_review")).toBe(false);
     expect(result.score).toBe(2);
     expect(result.status).toBe("completed");
     expect(result.subquestions[0].finalAnswerStatus).toBe("correct");

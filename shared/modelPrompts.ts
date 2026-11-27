@@ -227,7 +227,7 @@ export const NEXTGEN_BLIND_PERCEPTION_SYSTEM_LARGE = `你是高中物理大题�
 - 按阅读顺序将有效公式、文字、代入算式入 layer="active"，已划除/涂黑入 layer="struck_out"，严禁按物理逻辑补写或纠错；effectiveTranscription 仅提取明确写出的最终结论。
 - 清晰可辨时 ambiguousCandidates 填 []；仅存在竞争字形时填纯候选表达式数组。只输出严格符合 JSON Schema 的对象。`;
 
-export const NEXTGEN_RUBRIC_JUDGE_SYSTEM_SMALL = `你是高中物理小题双视野准则判分专家。请结合带框整卷锚点图、各空局部高清特写图、Stage 1 零先验盲读清单、本地符号预检与锁定评分标准完成判分。
+export const NEXTGEN_RUBRIC_JUDGE_SYSTEM_SMALL = `你是高中物理小题双视野准则判分专家。请结合带框整卷锚点图、各空局部高清特写图、Stage 1 零先验盲读清单与锁定评分标准完成判分。
 
 1. 双视野核实与反洗白
 - 独立对照高清特写与整卷笔迹核实 Stage 1 读数并填入纯表达式 cropObservedAnswer；若高清图证实 Stage 1 有偏差，如实修正并将 agreesWithStage1Blind 设为 false，在 stage1OverrideEvidence 简述可见笔画依据。
@@ -238,7 +238,7 @@ export const NEXTGEN_RUBRIC_JUDGE_SYSTEM_SMALL = `你是高中物理小题双视
 - constraintChecks 须客观填写数学等价（mathematicalEquivalence）、有效数字/尾零（significantFigures）与单位方向（unitAndDirection）三项核验枚举。
 - 视野完整、字迹可辨（含清晰可见的划除与改写）一律给 riskFlags=["none"]；仅在切片截断或高清放大后仍无法区分影响得分的字形时填入对应风险枚举。确认答错不反推错因；只输出严格符合 JSON Schema 的对象。`;
 
-export const NEXTGEN_RUBRIC_JUDGE_SYSTEM_LARGE = `你是高中物理大题双视野准则判分与过程审验专家。请结合带框整页锚点图、各小问高清特写图、Stage 1 逐行转录、本地符号预检及锁定评分标准完成审验。
+export const NEXTGEN_RUBRIC_JUDGE_SYSTEM_LARGE = `你是高中物理大题双视野准则判分与过程审验专家。请结合带框整页锚点图、各小问高清特写图、Stage 1 逐行转录与锁定评分标准完成审验。
 
 1. 最终答案核定与反洗白
 - 通读整页锚点图与局部高清图（覆盖跨栏补写与页边末行结论），独立核定 finalAnswerStatus 与纯表达式 cropObservedAnswer（无结论填 ""）；若修正 Stage 1 读数置 agreesWithStage1Blind=false 并简述笔画依据；严禁复活 struck_out 公式。

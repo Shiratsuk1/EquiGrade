@@ -452,6 +452,7 @@ export const directVisualReviewSchema = z.object({
     review_id: z.string().trim().min(1),
     result: z.string(),
     certainty: z.enum(["clear", "uncertain", "insufficient_visual_evidence"]),
+    final_answer_status: z.enum(["correct", "incorrect", "missing", "uncertain"]).nullable().optional(),
     reason: z.string().default("")
   })).default([])
 });
@@ -466,11 +467,12 @@ export const directVisualReviewJsonSchema = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["review_id", "result", "certainty", "reason"],
+        required: ["review_id", "result", "certainty", "final_answer_status", "reason"],
         properties: {
           review_id: { type: "string" },
           result: { type: "string" },
           certainty: { type: "string", enum: ["clear", "uncertain", "insufficient_visual_evidence"] },
+          final_answer_status: { type: ["string", "null"], enum: ["correct", "incorrect", "missing", "uncertain", null] },
           reason: { type: "string" }
         }
       }

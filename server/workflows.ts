@@ -31,8 +31,6 @@ import {
   directVisionGradeCoreSchema,
   finalAnswerJudgementsJsonSchema,
   finalAnswerJudgementsSchema,
-  localNumericAnswerReviewJsonSchema,
-  localNumericAnswerReviewSchema,
   processJudgementWithCommentaryJsonSchema,
   processJudgementWithCommentarySchema,
   unreadableLocalReviewJsonSchema,
@@ -59,7 +57,7 @@ import {
   parseLooseQuestionNumber
 } from "../shared/rubricTitle.js";
 import { runPaddleOcr } from "./paddleOcr.js";
-import { comparePhysicsAnswer, PHYSICS_SIGN_POLICY_GUIDANCE } from "./physicsAnswerEquivalence.js";
+import { PHYSICS_SIGN_POLICY_GUIDANCE } from "./physicsAnswerEquivalence.js";
 import { normalizeDirectVisualReviewPlan, runDirectVisualReview, type DirectVisualReviewPayloadItem } from "./directVisualReview.js";
 import { gradeLargeQuestionStaged } from "./largeQuestionGrading.js";
 import { gradeSmallQuestionStaged } from "./smallQuestionGrading.js";
@@ -1619,11 +1617,6 @@ function finalAnswerValuesMatch(left: string, right: string): boolean {
   return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
 }
 
-function answerMatchesAnyFinalAnswer(value: string, subquestion: Rubric["subquestions"][number]): boolean {
-  return finalAnswerTexts(subquestion).some((expected) => finalAnswerValuesMatch(value, expected))
-    || comparePhysicsAnswer(value, subquestion.finalAnswers).status === "equivalent";
-}
-
 function automaticFinalAnswerReviewItems(
   ocr: PaddleOcrAudit,
   rubric: Rubric,
@@ -1659,15 +1652,10 @@ function automaticFinalAnswerReviewItems(
     const ocrLine = ocrLineWithMatchingAnswer ?? currentOcrLine;
     const reviewBlockId = ocrLineWithMatchingAnswer?.blockId ?? blockId;
     if (reviewBlockId !== blockId && !(ocr.layoutBlocks ?? []).some((block) => block.blockId === reviewBlockId)) return [];
-    const evidenceAlternativeMatchesExpected = evidenceLine.alternatives?.some((candidate) => answerMatchesAnyFinalAnswer(candidate, subquestion)) ?? false;
-    const ocrAlternativeMatchesExpected = evidenceAlternativeMatchesExpected
-      || (ocrLine?.alternatives?.some((candidate) => answerMatchesAnyFinalAnswer(candidate, subquestion)) ?? false);
-    const teacherMatchesExpected = answerMatchesAnyFinalAnswer(teacherAnswer, subquestion);
-    const conflictingOcrAlternative = ocrAlternativeMatchesExpected && !teacherMatchesExpected;
     const uncertainVisualEvidence = evidenceLine.status === "uncertain" || ocrLine?.status === "uncertain";
     const reviewBlock = (ocr.layoutBlocks ?? []).find((block) => block.blockId === reviewBlockId);
     const lowConfidenceOcrBlock = (reviewBlock?.score ?? 1) < REVIEW_CONFIDENCE_THRESHOLD;
-    const needsVisualReview = isIncorrectOrUncertain && (lowConfidence || conflictingOcrAlternative || uncertainVisualEvidence || lowConfidenceOcrBlock);
+    const needsVisualReview = isIncorrectOrUncertain && (lowConfidence || uncertainVisualEvidence || lowConfidenceOcrBlock);
     if (!needsVisualReview) return [];
     const recognized = teacherAnswer || "uncertain";
     const reviewRecognized = recognized;
@@ -1679,16 +1667,14 @@ function automaticFinalAnswerReviewItems(
       target: `${subquestion.title}的最终数值答案`,
       recognized: reviewRecognized,
       candidates,
-      reason: conflictingOcrAlternative
-        ? "教师最终答案判定与同一 OCR 区块保留的标准答案候选冲突，必须独立核对预处理答卷图"
-        : uncertainVisualEvidence
+      reason: uncertainVisualEvidence
           ? "最终答案对应的卷面证据或 OCR 区块被标记为无法确定，必须独立核对预处理答卷图"
         : lowConfidenceOcrBlock
           ? "最终答案对应的 PaddleOCR 区块置信度低，必须独立核对预处理答卷图"
         : "教师模型对最终答案的判定置信度低且结果为错误或不确定，必须独立核对预处理答卷图",
       score_effect: candidates.map((candidate) => ({
         candidate,
-        score: answerMatchesAnyFinalAnswer(candidate, subquestion) ? subquestion.maxScore : 0
+        score: expectedAnswers.includes(candidate) ? subquestion.maxScore : 0
       }))
     }];
   });
@@ -1892,183 +1878,6 @@ const superscriptDigits: Record<string, string> = {
   "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
   "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9"
 };
-
-export function numericAnswerTokens(value: string): string[] {
-  const normalized = value
-    .replace(/[−﹣－]/g, "-")
-    .replace(/\\mathrm\{([^}]*)\}/g, "$1")
-    .replace(/\\times|\\cdot|×|·/g, "x")
-    .replace(/([A-Za-z])_?\{?\d+\}?/g, "$1")
-    .replace(/[₀₁₂₃₄₅₆₇₈₉]/g, "")
-    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (digits) => `^${[...digits].map((digit) => superscriptDigits[digit] ?? "").join("")}`)
-    .replace(/,/g, ".");
-  return (normalized.match(/[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:\s*(?:x|\*)\s*10\s*\^?\s*[-+]?\d+)?/gi) ?? [])
-    .map((token) => token.replace(/\s+/g, "").toLowerCase())
-    .sort();
-}
-
-export function isNumericTokenSubset(teacherTokens: string[], reviewTokens: string[]): boolean {
-  if (teacherTokens.length === 0) return false;
-  const counts = new Map<string, number>();
-  for (const token of reviewTokens) {
-    counts.set(token, (counts.get(token) ?? 0) + 1);
-  }
-  for (const token of teacherTokens) {
-    const remaining = counts.get(token) ?? 0;
-    if (remaining <= 0) return false;
-    counts.set(token, remaining - 1);
-  }
-  return true;
-}
-
-async function reviewNumericFinalAnswers(
-  config: ModelConfigInput,
-  input: StudentAnswerGradingInput,
-  operationId: string,
-  imageBuffer: Buffer,
-  evidence: AnswerEvidence,
-  finalAnswerJudgements: FinalAnswerJudgement[]
-): Promise<{ finalAnswerJudgements: FinalAnswerJudgement[]; durationMs: number }> {
-  const reviewModel = config.modelRoutes?.legacy_numeric_review?.model?.trim() || config.reviewModel?.trim();
-  if (!reviewModel) return { finalAnswerJudgements, durationMs: 0 };
-
-  const targets = finalAnswerJudgements.flatMap((judgement): Array<LocalReviewTarget & { teacherTokens: string[] }> => {
-    if (judgement.status !== "correct" && judgement.status !== "incorrect") return [];
-    const teacherTokens = numericAnswerTokens(judgement.studentAnswer);
-    if (!teacherTokens.length) return [];
-    const subquestion = input.rubric.subquestions.find((item) => item.id === judgement.subquestionId);
-    return subquestion ? [{
-      subquestionId: judgement.subquestionId,
-      title: `${subquestion.title}数值答案`,
-      score: subquestion.maxScore,
-      evidenceLineIds: judgement.evidenceLineIds,
-      teacherTokens
-    }] : [];
-  });
-  if (!targets.length) return { finalAnswerJudgements, durationMs: 0 };
-
-  const markUncertain = (judgements: FinalAnswerJudgement[], subquestionId: string, reason: string, confidence = 0) => judgements.map((judgement) => judgement.subquestionId === subquestionId ? {
-    ...judgement,
-    status: "uncertain" as const,
-    reason,
-    confidence,
-    decisionSource: "local_numeric_review" as const
-  } : judgement);
-
-  let reviewRoute: ReturnType<typeof resolveModelRoute>;
-  try {
-    reviewRoute = resolveModelRoute(config, "legacy_numeric_review");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    logProgress(operationId, "grading", "local_numeric_review_config_missing", "局部数值审验模型凭据不完整，相关小问已转人工复核", {
-      model: reviewModel,
-      error: message,
-      targetSubquestions: targets.map((target) => target.subquestionId)
-    }, "warning");
-    return {
-      finalAnswerJudgements: targets.reduce(
-        (judgements, target) => markUncertain(judgements, target.subquestionId, `${message}。已阻止自动放行。`),
-        finalAnswerJudgements
-      ),
-      durationMs: 0
-    };
-  }
-
-  const reviewImages: GradingImage[] = [];
-  const reviewableTargets: typeof targets = [];
-  const unavailableIds = new Set<string>();
-  for (const target of targets) {
-    try {
-      const targetImage = await createLocalReviewImage(imageBuffer, [target], evidence, "数值答案审验");
-      if (!targetImage) {
-        unavailableIds.add(target.subquestionId);
-        continue;
-      }
-      reviewImages.push({ ...targetImage, label: `[${target.subquestionId}:final] ${targetImage.label}` });
-      reviewableTargets.push(target);
-    } catch (error) {
-      unavailableIds.add(target.subquestionId);
-      logProgress(operationId, "grading", "local_numeric_review_crop_failed", "无法生成数值答案局部审验图", {
-        subquestionId: target.subquestionId,
-        error: error instanceof Error ? error.message : String(error)
-      }, "warning");
-    }
-  }
-
-  let nextJudgements = finalAnswerJudgements;
-  for (const subquestionId of unavailableIds) {
-    nextJudgements = markUncertain(nextJudgements, subquestionId, "已启用局部数值审验，但当前最终答案缺少可定位的证据框，已阻止自动放行。请人工核对卷面。");
-  }
-  if (!reviewableTargets.length) return { finalAnswerJudgements: nextJudgements, durationMs: 0 };
-
-  logProgress(operationId, "model", "local_numeric_answer_review", "正在使用审验模型独立读取数值答案局部图", {
-    model: reviewRoute.model,
-    routeKey: reviewRoute.routeKey,
-    reasoningEffort: reviewRoute.reasoningEffort ?? "low",
-    targetSubquestions: reviewableTargets.map((target) => target.subquestionId)
-  });
-  try {
-    const response = await callStructured<unknown>(reviewRoute.config, {
-      model: reviewRoute.model,
-      routeKey: reviewRoute.routeKey,
-      system: `你是答卷局部数值审验模型。每张图只包含某一小问最终答案附近的学生笔迹。你的唯一任务是独立、忠实地重读图中实际写出的数值答案，不得评分，不得查看或推测参考答案，也不得根据物理计算补写模糊字符。
-
-对每个目标返回 observedAnswer 和按出现顺序列出的 numericTokens。numericTokens 只收录学生明确写出的数值，包括正负号、小数、分数和科学计数法；变量下标、题号和单位中的数字不属于答案数值。看不清任何关键数字时返回 unreadable，禁止猜测。`,
-      prompt: `请独立读取所附局部图中的最终数值答案。
-
-必须覆盖的小问：${reviewableTargets.map((target) => target.subquestionId).join("、")}
-图片标签中的 subquestionId 是唯一映射依据。不要输出参考答案或判分结论。`,
-      images: reviewImages,
-      schemaName: "local_numeric_answer_review",
-      schema: localNumericAnswerReviewJsonSchema,
-      validate: (value) => localNumericAnswerReviewSchema.parse(value),
-      reasoningEffort: reviewRoute.reasoningEffort ?? "low",
-      operationId
-    });
-    throwIfOperationCancelled(operationId);
-    const parsed = localNumericAnswerReviewSchema.parse(response.data);
-    const reviews = new Map(parsed.reviews.map((review) => [review.subquestionId, review]));
-    const results: Array<Record<string, unknown>> = [];
-    for (const target of reviewableTargets) {
-      const review = reviews.get(target.subquestionId);
-      if (!review || review.status === "unreadable") {
-        const reason = review?.reason || "审验模型没有返回该小问的局部读取结果";
-        nextJudgements = markUncertain(nextJudgements, target.subquestionId, `局部数值审验无法确认：${reason}`, review?.confidence ?? 0);
-        results.push({ subquestionId: target.subquestionId, status: "unreadable", reason });
-        continue;
-      }
-      const reviewTokens = numericAnswerTokens(review.observedAnswer).length
-        ? numericAnswerTokens(review.observedAnswer)
-        : review.numericTokens.flatMap(numericAnswerTokens).sort();
-      if (!isNumericTokenSubset(target.teacherTokens, reviewTokens)) {
-        const teacherAnswer = finalAnswerJudgements.find((item) => item.subquestionId === target.subquestionId)?.studentAnswer ?? "";
-        nextJudgements = markUncertain(nextJudgements, target.subquestionId,
-          `教师模型与局部审验模型读取冲突：教师模型为“${teacherAnswer}”，审验模型为“${review.observedAnswer}”。已阻止自动放行，请人工核对证据框。`,
-          review.confidence);
-        results.push({ subquestionId: target.subquestionId, status: "conflict", teacherTokens: target.teacherTokens, reviewTokens, observedAnswer: review.observedAnswer });
-        continue;
-      }
-      results.push({ subquestionId: target.subquestionId, status: "confirmed", numericTokens: reviewTokens, observedAnswer: review.observedAnswer });
-    }
-    logProgress(operationId, "grading", "local_numeric_answer_review_ready", "局部数值答案审验完成", {
-      model: reviewModel,
-      results
-    }, results.some((item) => item.status !== "confirmed") ? "warning" : "success");
-    return { finalAnswerJudgements: nextJudgements, durationMs: response.durationMs };
-  } catch (error) {
-    if (isOperationCancelled(error)) throw error;
-    const message = error instanceof Error ? error.message : String(error);
-    for (const target of reviewableTargets) {
-      nextJudgements = markUncertain(nextJudgements, target.subquestionId, `局部数值审验调用失败：${message}。已阻止自动放行。`);
-    }
-    logProgress(operationId, "grading", "local_numeric_answer_review_failed", "局部数值审验失败，相关小问已转人工复核", {
-      model: reviewModel,
-      error: message,
-      targetSubquestions: reviewableTargets.map((target) => target.subquestionId)
-    }, "error");
-    return { finalAnswerJudgements: nextJudgements, durationMs: 0 };
-  }
-}
 
 function finalizeTeacherCommentary(
   draft: TeacherCommentaryDraft | undefined,
@@ -2274,7 +2083,6 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
   // and therefore uses the new block-driven path below.
   if (!Array.isArray(ocr.layoutBlocks)) {
     const legacyLocalReview = await reviewUnreadablePoints(config, input, operationId, preparedStudentAnswer.preparation.buffer, preparedStudentAnswer.studentImage, evidence, decisions, finalAnswerJudgements);
-    const legacyNumericReview = await reviewNumericFinalAnswers(config, input, operationId, preparedStudentAnswer.preparation.buffer, evidence, legacyLocalReview.finalAnswerJudgements);
     throwIfOperationCancelled(operationId);
     const legacyResult = calculateGrade({
       id: input.id,
@@ -2282,13 +2090,13 @@ ${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, b
       fileName: input.fileName,
       rubric: input.rubric,
       evidence,
-      finalAnswerJudgements: legacyNumericReview.finalAnswerJudgements,
+      finalAnswerJudgements: legacyLocalReview.finalAnswerJudgements,
       decisions: legacyLocalReview.decisions,
       appliedDeductions,
       modelName: route.model,
       gradingMode: "vision_direct",
       evidenceValidationMode: "direct_visual",
-      durationMs: ocr.durationMs + response.durationMs + legacyLocalReview.durationMs + legacyNumericReview.durationMs,
+      durationMs: ocr.durationMs + response.durationMs + legacyLocalReview.durationMs,
       unreadableReviewThreshold: config.unreadableReviewThreshold,
       operationId,
       previousResultId: input.previousResultId,
@@ -2630,28 +2438,19 @@ ${JSON.stringify(evidence)}`,
 
     const localReview = await reviewUnreadablePoints(config, input, operationId, preparedStudentAnswer.preparation.buffer, preparedStudentAnswer.studentImage, evidence, decisions, finalAnswerJudgements);
     throwIfOperationCancelled(operationId);
-    const numericReview = await reviewNumericFinalAnswers(
-      config,
-      input,
-      operationId,
-      preparedStudentAnswer.preparation.buffer,
-      evidence,
-      localReview.finalAnswerJudgements
-    );
-    throwIfOperationCancelled(operationId);
     const result = calculateGrade({
       id: input.id,
       studentId: input.studentId,
       fileName: input.fileName,
       rubric: input.rubric,
       evidence,
-      finalAnswerJudgements: numericReview.finalAnswerJudgements,
+      finalAnswerJudgements: localReview.finalAnswerJudgements,
       decisions: localReview.decisions,
       appliedDeductions,
       modelName: finalAnswerRoute.model,
       gradingMode: "evidence_pipeline",
       evidenceValidationMode: "extracted_text",
-      durationMs: extraction.durationMs + finalAnswerResponse.durationMs + processDurationMs + localReview.durationMs + numericReview.durationMs,
+      durationMs: extraction.durationMs + finalAnswerResponse.durationMs + processDurationMs + localReview.durationMs,
       unreadableReviewThreshold: config.unreadableReviewThreshold,
       operationId,
       previousResultId: input.previousResultId,

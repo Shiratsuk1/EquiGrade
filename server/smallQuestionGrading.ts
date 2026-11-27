@@ -17,7 +17,6 @@ import type {
 import { getBuiltInSystemPrompt } from "../shared/modelPrompts.js";
 import { callStructured } from "./modelClient.js";
 import { resolveModelRoute } from "./modelRouting.js";
-import { comparePhysicsAnswer } from "./physicsAnswerEquivalence.js";
 import { calculateGrade, createFallbackTeacherCommentary, normalizeEvidenceReferences } from "./gradingEngine.js";
 import type { GradingArtifactSource } from "./gradingArtifactStore.js";
 import type { StudentAnswerImagePreparation } from "./imagePreprocess.js";
@@ -463,111 +462,6 @@ export function detectBlankHighRiskSignals(options: {
   };
 }
 
-function splitCompositeAnswerParts(raw: string): string[] {
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const normalized = trimmed
-    .replace(/\\(?:qquad|quad)\b/g, ",")
-    .replace(/\$\s*[,，;；、]\s*\$/g, ",")
-    .replace(/\$\s+\$/g, ",");
-  const parts = normalized
-    .split(/[,，;；、]+/)
-    .map((segment) => segment.replace(/^\$+/, "").replace(/\$+$/, "").trim())
-    .filter(Boolean);
-  return parts;
-}
-
-function stripCompositeAtomDecorations(segment: string): string {
-  let cleaned = segment.trim()
-    .replace(/^\$+/, "")
-    .replace(/\$+$/, "")
-    .replace(/\\(?:mathrm|text|textrm)\s*\{([^{}]*)\}/g, "$1")
-    .trim();
-  const eqIndex = cleaned.lastIndexOf("=");
-  if (eqIndex >= 0) {
-    cleaned = cleaned.slice(eqIndex + 1).trim();
-  }
-  cleaned = cleaned
-    .replace(/\s*(?:m\/s\^2|m\/s|m·s\^[-−]?[12]|m\*s\^[-−]?[12]|kg|cm|mm|km|Pa|Hz|Ω|mA|kV|mV|μC|nC|N|J|W|V|A|C|T|s|m)\s*$/u, "")
-    .trim();
-  return normalizeAnswerString(cleaned);
-}
-
-function compositeAtomsMatch(studentPart: string, refPart: string): boolean {
-  const studentClean = normalizeAnswerString(studentPart.replace(/^\$+/, "").replace(/\$+$/, ""));
-  const refClean = normalizeAnswerString(refPart.replace(/^\$+/, "").replace(/\$+$/, ""));
-  if (!studentClean || !refClean) return false;
-  if (studentClean === refClean) return true;
-
-  const directEquiv = comparePhysicsAnswer(studentPart, [{ expression: refPart }]);
-  if (directEquiv.status === "equivalent") return true;
-  if (directEquiv.status === "contradictory") return false;
-
-  const studentAtom = stripCompositeAtomDecorations(studentPart);
-  const refAtom = stripCompositeAtomDecorations(refPart);
-  if (!studentAtom || !refAtom) return false;
-  if (studentAtom === refAtom) return true;
-
-  const atomEquiv = comparePhysicsAnswer(studentAtom, [{ expression: refAtom }]);
-  return atomEquiv.status === "equivalent";
-}
-
-function extractNumericMantissa(cleanNumeric: string): string {
-  return cleanNumeric.replace(/(?:[eE][+-]?\d+|[*x]10\^?\{?[+-]?\d+\}?)$/, "");
-}
-
-function parseScientificNumericValue(cleanNumeric: string): number | null {
-  const std = cleanNumeric
-    .replace(/[*x]10\^?\{?([+-]?\d+)\}?$/i, "e$1")
-    .trim();
-  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(std)) {
-    return null;
-  }
-  const value = Number(std);
-  return Number.isFinite(value) ? value : null;
-}
-
-function countDecimalPlaces(mantissa: string): number | null {
-  const dotIdx = mantissa.indexOf(".");
-  if (dotIdx === -1) return null;
-  const fracMatch = mantissa.slice(dotIdx + 1).match(/^\d+/);
-  return fracMatch ? fracMatch[0].length : 0;
-}
-
-/**
- * 辅助检查学生作答是否与参考答案（含复合多空或公式）匹配
- */
-export function matchCompositeOrFormulaAnswer(
-  studentAnswer: string,
-  finalAnswers: readonly FinalAnswerRule[]
-): boolean {
-  if (!studentAnswer || !finalAnswers.length) return false;
-
-  // 1. 代数等价检查
-  const equiv = comparePhysicsAnswer(studentAnswer, finalAnswers);
-  if (equiv.status === "equivalent") return true;
-  if (equiv.status === "contradictory") return false; // 存在明确物理符号或数值矛盾，严格拦截
-
-  // 2. 归一化字符串精确匹配
-  const cleanStudent = normalizeAnswerString(studentAnswer);
-  if (finalAnswers.some((f) => normalizeAnswerString(f.expression) === cleanStudent)) {
-    return true;
-  }
-
-  // 3. 多空/复合答题严格分段比对（如学生作答 "4, 4\sqrt{2}" 对照 "$v_0 = 4\mathrm{m/s}$, $v = 4\sqrt{2}\mathrm{m/s}$"）
-  // 禁用裸 .includes() 子串匹配，必须针对单个参考候选满足段数一致且逐段严格等价/精确相等。
-  const studentParts = splitCompositeAnswerParts(studentAnswer);
-  if (studentParts.length === 0) return false;
-
-  return finalAnswers.some((refRule) => {
-    const refParts = splitCompositeAnswerParts(refRule.expression);
-    if (refParts.length === 0 || refParts.length !== studentParts.length) {
-      return false;
-    }
-    return studentParts.every((part, index) => compositeAtomsMatch(part, refParts[index]!));
-  });
-}
-
 /**
  * 校验某空是否满足满分快速放行的本地防御性硬规则门禁
  */
@@ -582,17 +476,13 @@ export function validateFastPassBlank(
     issues: string[];
     reason?: string;
   },
-  subquestion: Rubric["subquestions"][number],
-  domain: BlankSemanticDomain
+  subquestion: Rubric["subquestions"][number]
 ): { pass: boolean; reason?: string } {
   if (!blank.hasAnswer) {
     return { pass: false, reason: "该空无有效作答笔迹" };
   }
   if (blank.status !== "correct") {
     return { pass: false, reason: `初检状态为 ${blank.status}，非 correct` };
-  }
-  if (blank.confidence < 0.90) {
-    return { pass: false, reason: `初检置信度 ${blank.confidence} 低于快速放行门禁阈值 0.90` };
   }
   const activeRisks = extractActiveRiskPoints(blank.riskPoints);
   if (activeRisks.length > 0) {
@@ -611,114 +501,6 @@ export function validateFastPassBlank(
   const finalAnswers = subquestion.finalAnswers ?? [];
   if (!finalAnswers.length) {
     return { pass: false, reason: "缺少明确参考答案规则" };
-  }
-
-  // 针对不同语义域的硬校验
-  if (domain === "choice_letter") {
-    const upper = cleanExtracted.toUpperCase().replace(/[^A-G]/g, "");
-    if (!upper || upper.length > 7) {
-      return { pass: false, reason: `选择题作答 ${cleanExtracted} 超出合法选项集合 [A-G]` };
-    }
-    const matched = finalAnswers.some((f) => {
-      const refUpper = normalizeAnswerString(f.expression).toUpperCase().replace(/[^A-G]/g, "");
-      if (refUpper === upper) return true;
-      // 多选题支持乱序无序匹配，如 "BD" vs "DB"
-      return Array.from(refUpper).sort().join("") === Array.from(upper).sort().join("");
-    });
-    if (!matched) {
-      return { pass: false, reason: `选择题作答 ${cleanExtracted} 与参考答案不匹配` };
-    }
-    return { pass: true };
-  }
-
-  if (domain === "numeric") {
-    const isNum = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(cleanExtracted) ||
-      /^[+-]?(?:\d+\.?\d*|\.\d+)\s*[×x*]\s*10\^?\{?[+-]?\d+\}?$/.test(cleanExtracted);
-    if (!isNum) {
-      // 允许包含多个数值或代数式的多空小题
-      const matched = matchCompositeOrFormulaAnswer(blank.extractedAnswer, finalAnswers);
-      if (!matched) {
-        return { pass: false, reason: `数值题作答 ${cleanExtracted} 不符合规范数字格式` };
-      }
-      return { pass: true };
-    }
-
-    const studentMantissa = extractNumericMantissa(cleanExtracted);
-    const studentDecimals = countDecimalPlaces(studentMantissa) ?? 0;
-
-    // 多候选答案采用 some 语义：只要满足任一候选的数值等价且尾数小数位数符合该候选要求即放行
-    let valueMatchedButDecimalsMismatch: { expectedDecimals: number; actualDecimals: number } | null = null;
-    let lastEquivReason = "";
-
-    const matchedAnyCandidate = finalAnswers.some((candidate) => {
-      const refClean = normalizeAnswerString(candidate.expression);
-      const refMantissa = extractNumericMantissa(refClean);
-      const expectedDecimals = countDecimalPlaces(refMantissa);
-
-      const isValueEqual = (() => {
-        if (refClean === cleanExtracted) return true;
-        const studentNum = parseScientificNumericValue(cleanExtracted);
-        const refNum = parseScientificNumericValue(refClean);
-        if (studentNum !== null && refNum !== null) {
-          const tol = Math.max(1e-12, Math.abs(refNum) * 1e-9);
-          if (Math.abs(studentNum - refNum) <= tol) {
-            return true;
-          }
-        }
-        const directEquiv = comparePhysicsAnswer(cleanExtracted, [candidate]);
-        if (directEquiv.status === "equivalent") return true;
-        if (candidate.unit) {
-          const strippedEquiv = comparePhysicsAnswer(cleanExtracted, [{ ...candidate, unit: "" }]);
-          if (strippedEquiv.status === "equivalent") return true;
-        }
-        lastEquivReason = directEquiv.reason;
-        return false;
-      })();
-
-      if (!isValueEqual) return false;
-
-      if (expectedDecimals !== null && studentDecimals !== expectedDecimals) {
-        valueMatchedButDecimalsMismatch = { expectedDecimals, actualDecimals: studentDecimals };
-        return false;
-      }
-      return true;
-    });
-
-    if (matchedAnyCandidate) {
-      return { pass: true };
-    }
-
-    if (valueMatchedButDecimalsMismatch) {
-      const mismatch = valueMatchedButDecimalsMismatch as { expectedDecimals: number; actualDecimals: number };
-      return {
-        pass: false,
-        reason: `有效数字小数位数不符：参考答案期望 ${mismatch.expectedDecimals} 位，实际写了 ${mismatch.actualDecimals} 位`
-      };
-    }
-
-    return { pass: false, reason: `数值比对不相等: ${lastEquivReason || "未匹配任何参考答案候选"}` };
-  }
-
-  if (domain === "chinese_text") {
-    const matched = finalAnswers.some((f) => normalizeAnswerString(f.expression) === cleanExtracted);
-    if (!matched) {
-      return { pass: false, reason: `汉字作答 ${cleanExtracted} 与参考答案不一致` };
-    }
-    return { pass: true };
-  }
-
-  if (domain === "formula") {
-    const matched = matchCompositeOrFormulaAnswer(blank.extractedAnswer, finalAnswers);
-    if (!matched) {
-      const equiv = comparePhysicsAnswer(blank.extractedAnswer, finalAnswers);
-      return { pass: false, reason: `公式代数不等价: ${equiv.reason || "作答与参考答案不匹配"}` };
-    }
-    return { pass: true };
-  }
-
-  const matched = matchCompositeOrFormulaAnswer(blank.extractedAnswer, finalAnswers);
-  if (!matched) {
-    return { pass: false, reason: `作答与参考答案不匹配` };
   }
 
   return { pass: true };
@@ -979,17 +761,6 @@ export function detectInitialVsSkepticDiscrepancy(
     };
   }
 
-  // 5. 提取作答内容实质不一致
-  if (cleanInit && cleanB && cleanInit !== cleanB) {
-    const equiv = comparePhysicsAnswer(layoutBlank.extractedAnswer, [{ expression: resB.extractedAnswer }]);
-    if (equiv.status !== "equivalent") {
-      return {
-        isDiscrepant: true,
-        reason: `初检提取内容("${layoutBlank.extractedAnswer}")与切片审查内容("${resB.extractedAnswer}")实质不一致`
-      };
-    }
-  }
-
   // 6. B 明确报告切片存在截断或视野残缺
   const activeRisksB = extractActiveRiskPoints(resB.riskPoints);
   const isNegatedTruncation = (text: string) =>
@@ -1030,16 +801,10 @@ export function checkThreeWayConsensus(options: CheckThreeWayConsensusOptions): 
   isConsistent: boolean;
   reason: string;
 } {
-  const { layoutBlank, resA, resB, finalAnswers } = options;
+  const { layoutBlank, resA, resB } = options;
   const cleanInit = normalizeAnswerString(layoutBlank?.extractedAnswer || "");
   const cleanA = normalizeAnswerString(resA.extractedAnswer || "");
   const cleanB = normalizeAnswerString(resB.extractedAnswer || "");
-
-  const areEquivalent = (ans1: string, ans2: string): boolean => {
-    if (ans1 === ans2) return true;
-    if (!ans1 || !ans2) return false;
-    return comparePhysicsAnswer(ans1, [{ expression: ans2 }]).status === "equivalent";
-  };
 
   const activeRisksB = extractActiveRiskPoints(resB.riskPoints);
   const isNegatedTruncation = (text: string) =>
@@ -1090,42 +855,10 @@ export function checkThreeWayConsensus(options: CheckThreeWayConsensusOptions): 
     };
   }
 
-  // 4. 内容一致性对比：三者提取内容是否均一致
-  if (cleanInit) {
-    const initVsA = areEquivalent(cleanInit, cleanA);
-    const aVsB = areEquivalent(cleanA, cleanB);
-    const initVsB = areEquivalent(cleanInit, cleanB);
-
-    if (!initVsA || !aVsB || !initVsB) {
-      return {
-        isConsistent: false,
-        reason: `首评("${layoutBlank?.extractedAnswer}")、盲审A("${resA.extractedAnswer}")与挑刺B("${resB.extractedAnswer}")三者识别作答内容不一致`
-      };
-    }
-  } else {
-    // 若 cleanInit 为空但 initHasAnswer 为 true 的边缘情况：至少 A 与 B 必须一致
-    if (!areEquivalent(cleanA, cleanB)) {
-      return {
-        isConsistent: false,
-        reason: `盲审转录(${resA.extractedAnswer})与挑刺审查(${resB.extractedAnswer})字符不一致`
-      };
-    }
-  }
-
-  // 5. 挑刺审查员质疑或存疑
-  if (resB.status !== "correct" && resB.status !== "missing") {
-    return {
-      isConsistent: false,
-      reason: `挑刺审查员判定状态为 ${resB.status}，存在质疑: ${resB.reason}`
-    };
-  }
-
-  // 6. 挑刺审查员指出实质瑕疵且置信度不足
-  if (resB.issues.length > 0 && resB.confidence < 0.92) {
-    return {
-      isConsistent: false,
-      reason: `挑刺审查员指出潜在疑点且置信度偏低(${resB.confidence}): ${resB.issues.join("; ")}`
-    };
+  if (resB.status === "uncertain"
+    || (layoutBlank?.status === "correct" && resB.status === "incorrect")
+    || (layoutBlank?.status === "incorrect" && resB.status === "correct")) {
+    return { isConsistent: false, reason: `教师模型判定存在分歧或不确定: ${resB.reason}` };
   }
 
   return {
@@ -1435,16 +1168,15 @@ ${subquestionsList}
   }
 
   // ----------------------------------------------------
-  // 快速通道门禁 2：全卷满分快速通道 (全对且通过本地硬规则门禁直接满分结卷)
+  // 快速通道门禁 2：全卷满分快速通道 (教师模型确认全对且未报告风险则直接结卷)
   // ----------------------------------------------------
   const fastPassValidationResults = new Map<string, { pass: boolean; reason?: string }>();
   for (const sq of input.rubric.subquestions) {
     const b = layout.blanks.find((x) => x.subquestionId === sq.id);
-    const domain = detectBlankDomain(sq.finalAnswers);
     if (!b) {
       fastPassValidationResults.set(sq.id, { pass: false, reason: "版面初检未定位到该空" });
     } else {
-      fastPassValidationResults.set(sq.id, validateFastPassBlank(b, sq, domain));
+      fastPassValidationResults.set(sq.id, validateFastPassBlank(b, sq));
     }
   }
 
@@ -1452,7 +1184,7 @@ ${subquestionsList}
     input.rubric.subquestions.every((sq) => fastPassValidationResults.get(sq.id)?.pass === true);
 
   if (allFastPass) {
-    logProgress(operationId, "grading", "small_question_all_correct_fast_path", `全卷各空初检均判定正确且通过本地硬校验，成功触发满分快速放行通道（耗时 ${layoutDurationMs}ms）`, {
+    logProgress(operationId, "grading", "small_question_all_correct_fast_path", `全卷各空初检均判定正确且未报告风险，成功触发满分快速放行通道（耗时 ${layoutDurationMs}ms）`, {
       subquestionsCount: input.rubric.subquestions.length,
       durationMs: layoutDurationMs
     }, "success");
@@ -1518,7 +1250,7 @@ ${subquestionsList}
         evidenceLineIds: [],
         studentAnswer: b.extractedAnswer,
         referenceAnswer: formatFinalAnswers(sq.finalAnswers),
-        reason: `整卷初检确认正确并通过本地硬校验: ${b.reason || b.extractedAnswer}`,
+        reason: `整卷初检确认正确且未报告风险: ${b.reason || b.extractedAnswer}`,
         confidence: b.confidence,
         decisionSource: "teacher_model"
       });
@@ -1531,7 +1263,7 @@ ${subquestionsList}
           status: "correct",
           confidence: b.confidence,
           issues: [],
-          reason: b.reason || "初检正确并通过本地硬校验"
+          reason: b.reason || "初检正确且未报告风险"
         },
         comparisonStatus: "consensus",
         finalStatus: "correct",
@@ -1548,7 +1280,7 @@ ${subquestionsList}
         status: "satisfied" as const,
         evidenceLineIds: [],
         evidenceQuote: layout.blanks.find((x) => x.subquestionId === sq.id)?.extractedAnswer ?? "",
-        reason: "整卷初检确认正确并通过本地硬校验",
+        reason: "整卷初检确认正确且未报告风险",
         confidence: layout.blanks.find((x) => x.subquestionId === sq.id)?.confidence ?? 1,
         requiresReview: false
       }))
@@ -1767,7 +1499,7 @@ ${subquestionsList}
 
       const validation = fastPassValidationResults.get(crop.subquestionId);
       if (validation?.pass) {
-        logProgress(operationId, "grading", "small_question_blank_accepted_from_triage", `${crop.title}初检确认正确并通过本地硬校验，已直接采信放行（免除二次切片复验）`, {
+        logProgress(operationId, "grading", "small_question_blank_accepted_from_triage", `${crop.title}初检确认正确且未报告风险，已直接采信放行（免除二次切片复验）`, {
           subquestionId: crop.subquestionId,
           studentAnswer: layoutBlank?.extractedAnswer || "",
           confidence: layoutBlank?.confidence || 1
@@ -1780,7 +1512,7 @@ ${subquestionsList}
             evidenceLineIds: [],
             studentAnswer: layoutBlank?.extractedAnswer || "",
             referenceAnswer: formatFinalAnswers(crop.finalAnswers),
-            reason: `初检确认正确并通过本地硬校验: ${layoutBlank?.reason || layoutBlank?.extractedAnswer || ""}`,
+            reason: `初检确认正确且未报告风险: ${layoutBlank?.reason || layoutBlank?.extractedAnswer || ""}`,
             confidence: layoutBlank?.confidence || 1,
             decisionSource: "teacher_model" as const
           },
@@ -1792,7 +1524,7 @@ ${subquestionsList}
               status: "correct" as const,
               confidence: layoutBlank?.confidence || 1,
               issues: [],
-              reason: layoutBlank?.reason || "初检正确并通过本地硬校验"
+              reason: layoutBlank?.reason || "初检正确且未报告风险"
             },
             comparisonStatus: "consensus" as const,
             finalStatus: "correct" as FinalAnswerStatus,
@@ -2075,7 +1807,7 @@ ${crop.criteriaGuidance ? `评分规则与特殊要求：${crop.criteriaGuidance
       const resB = smallQuestionSkepticAssessorSchema.parse(responseB.data);
 
       // ----------------------------------------------------
-      // 本地比对与一致性校验：首评、A、B 三者识别到的内容均一致才达成共识结案，否则调起 C
+      // 本地比对与一致性校验：按模型返回的判定和卷面风险决定是否复查
       // ----------------------------------------------------
       const consensus = checkThreeWayConsensus({
         layoutBlank,

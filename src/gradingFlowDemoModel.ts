@@ -171,7 +171,7 @@ const SMALL_PRESETS: Record<GradingFlowEngineMode, GradingFlowPreset> = {
     stage3InspectorBadge: "4× 微距仲裁",
     stage3VerdictChips: ["字形剥离 ✓", "同卷笔迹 ✓", "本空满分"],
     fastPassSealTitle: "全空答对 · 一步核准满分",
-    fastPassSealSub: "全部非作图空字迹清晰且通过本地预检 · 免二次细则判分",
+    fastPassSealSub: "全部非作图空首轮判分明确且无风险 · 免二次细则判分",
     stages: [
       {
         index: 0,
@@ -184,9 +184,9 @@ const SMALL_PRESETS: Record<GradingFlowEngineMode, GradingFlowPreset> = {
       {
         index: 1,
         code: "02",
-        title: "波谷超分与本地预检",
-        tag: "波谷对齐超分 · 符号精度预检",
-        caption: "本地波谷对齐超分裁切并执行确定性符号/精度预检；全空答对直接满分，存疑空送判",
+        title: "波谷超分切图",
+        tag: "波谷对齐超分 · 空白锁定",
+        caption: "本地波谷对齐超分裁切并锁定纯空白空位；有作答空位交由教师模型判分",
         icon: "crop"
       },
       {
@@ -230,7 +230,7 @@ const SMALL_PRESETS: Record<GradingFlowEngineMode, GradingFlowPreset> = {
         slot3AnswerText: "AC",
         slot3ScoreLabel: "(3) 2 分",
         isFastPass: true,
-        bypassBannerText: "极速通道已激活：全部非作图空清晰答对并通过本地符号/精度预检，跨过第 03 步复核 → 直达第 04 步满分回写",
+        bypassBannerText: "极速通道已激活：教师模型已确认答对且未报告风险 → 直接满分回写",
         bypassBannerTone: "emerald"
       }
     }

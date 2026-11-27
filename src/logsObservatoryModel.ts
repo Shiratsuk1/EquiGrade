@@ -275,7 +275,7 @@ const MODEL_ROUTE_LABELS: Record<string, string> = {
   history_annotation_synthesis: "典型错因聚类",
   nextgen_blind_perception: "独立读卷与去噪",
   nextgen_rubric_judge: "双视野细则判分",
-  nextgen_conflict_arbiter: "涂改争议复查",
+  nextgen_conflict_arbiter: "教师判分复查",
   large_question_layout_detection: "大题卷面分块定位",
   large_question_answer_triage: "大题答案核验",
   large_question_responses_agent: "大题视觉批改",

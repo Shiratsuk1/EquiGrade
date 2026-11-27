@@ -18,13 +18,9 @@ import { resolveModelRoute } from "../modelRouting.js";
 import { completeOperation, logProgress, throwIfOperationCancelled } from "../systemLog.js";
 import {
   buildBlankFastExitArtifacts,
-  buildExactMatchFastExitArtifacts,
-  detectDirectModeEscalations,
-  detectSubquestionConflicts,
+  detectTeacherReviewTriggers,
   isSheetConfirmedBlankByStage1,
-  isSheetConfirmedExactFullCreditByStage1,
-  isSubquestionConfirmedExactByStage1,
-  isSubquestionDeterministicallyLockedByStage1,
+  buildStage1BlankEvaluation,
   reconcileNextGenGrading
 } from "./inkReconciler.js";
 import {
@@ -42,14 +38,12 @@ import {
   type NextGenDirectEvaluation,
   type NextGenSubquestionEvaluation
 } from "./schemas.js";
-import { runSymbolicPrecheckForSubquestion } from "./symbolicPrecheck.js";
 import type {
   ComposedVisualBundle,
   NextGenAblationOptions,
   NextGenImageAsset,
   NextGenPreparedStudentAnswer,
-  NextGenStudentGradingInput,
-  SymbolicPrecheckSummary
+  NextGenStudentGradingInput
 } from "./types.js";
 import {
   composeExpandedArbiterCrop,
@@ -254,16 +248,12 @@ function buildStage2JudgePrompt(params: {
   targetSubquestions: readonly SubquestionRubric[];
   lockedSummaries?: readonly { subquestionId: string; status: string; answer: string }[];
   blindRegionsSummary: unknown;
-  precheckDigests: string[];
-  exactMatchedSubquestionIds?: readonly string[];
 }): string {
   const {
     questionType,
     targetSubquestions,
     lockedSummaries = [],
-    blindRegionsSummary,
-    precheckDigests,
-    exactMatchedSubquestionIds = []
+    blindRegionsSummary
   } = params;
   const targetIds = targetSubquestions.map((s) => s.id);
   const sections: string[] = [
@@ -272,24 +262,11 @@ function buildStage2JudgePrompt(params: {
 
   if (lockedSummaries.length > 0) {
     sections.push(
-      `【已由 Stage 1 零先验与本地符号预检确定性锁定（无需重审）】\n${lockedSummaries.map((l) => `- ${l.subquestionId}: ${l.status} (${l.answer || "空白"})`).join("\n")}`
+      `【已由 Stage 1 确认未作答】\n${lockedSummaries.map((l) => `- ${l.subquestionId}: ${l.status} (${l.answer || "空白"})`).join("\n")}`
     );
   }
 
   sections.push(`【Stage 1 零先验空间墨迹分层盲读记录（待审项）】\n${JSON.stringify(blindRegionsSummary, null, 2)}`);
-  sections.push(`【本地确定性符号与有效数字预检报告】\n${precheckDigests.join("\n")}`);
-
-  if (questionType === "large" && exactMatchedSubquestionIds.length > 0) {
-    sections.push(
-      exactMatchedSubquestionIds
-        .map(
-          (sqId) =>
-            `【本地确定性满分预检提示：小问 ${sqId} 的零先验盲读表达式已与参考答案精确恒等，核对切图确认无涂改截断后可直接判 finalAnswerStatus="correct" 且 pointDecisions 填 []，无需耗费算力推演中间过程分】`
-        )
-        .join("\n")
-    );
-  }
-
   return sections.join("\n\n");
 }
 
@@ -305,7 +282,7 @@ function buildDirectFirstJudgePrompt(params: {
 
 const STAGE3_TRIGGER_EXPLANATIONS: Record<NextGenConflictTrigger, string> = {
   anti_washout: "anti_washout：前序对划除/作废图层是否仍被引用存在分歧",
-  prior_anchor_flip: "prior_anchor_flip：前序观测与局部观测或符号预检存在矛盾",
+  prior_anchor_flip: "prior_anchor_flip：前序观测与局部观测存在矛盾",
   score_sensitive_ambiguity: "score_sensitive_ambiguity：候选字形中同时存在匹配与不匹配标答项",
   crop_truncation: "crop_truncation：此前局部切片偏空或贴边疑似截断",
   judge_uncertain_or_risk: "judge_uncertain_or_risk：前序显式标定结果不确定或存在视觉风险",
@@ -653,7 +630,7 @@ async function runNextGenStage3Arbiter(params: {
   const expandedCrops = arbiterImageGroups.flat();
   throwIfOperationCancelled(operationId);
 
-  logProgress(operationId, "model", "nextgen_conflict_arbiter", `NextGen 阶段3：检测到 ${conflictedSubquestions.length} 项${directFirstMode ? "低置信度/涂改" : "先验/涂改/字形冲突"}复审触发，启动深度仲裁（${stage3Route.model}）`, {
+  logProgress(operationId, "model", "nextgen_conflict_arbiter", `NextGen 阶段3：检测到 ${conflictedSubquestions.length} 项教师模型标定的风险/存疑复审触发，启动深度仲裁（${stage3Route.model}）`, {
     model: stage3Route.model,
     routeKey: stage3Route.routeKey,
     conflictedSubquestions: conflictedSubquestions.map((s) => s.id),
@@ -892,7 +869,7 @@ async function gradeWithNextGenDirectPipeline(
   }
 
   // =========================================================================
-  // DETERMINISTIC VISUAL EVIDENCE + SYMBOLIC PRECHECK
+  // DETERMINISTIC VISUAL EVIDENCE
   // =========================================================================
   const visuals = await composeNextGenVisuals({
     imageBuffer: preparedStudentAnswer.preparation.buffer,
@@ -912,36 +889,13 @@ async function gradeWithNextGenDirectPipeline(
     });
   }
 
-  const prechecks = new Map<string, SymbolicPrecheckSummary>();
-  const regionBySubquestion = new Map(fullBlindPerception.regions.map((r) => [r.subquestionId, r]));
-  for (const sq of input.rubric.subquestions) {
-    const r = regionBySubquestion.get(sq.id);
-    prechecks.set(
-      sq.id,
-      runSymbolicPrecheckForSubquestion({
-        subquestion: sq,
-        effectiveExpression: r?.effectiveTranscription ?? "",
-        ambiguousCandidates: r?.ambiguousCandidates ?? []
-      })
-    );
-  }
-
-  // =========================================================================
-  // CONFIDENCE & ANTI-WASHOUT ESCALATION -> ON-DEMAND STAGE 3 ARBITER
-  // =========================================================================
   const bypassDirectGuards = Boolean(input.ablation?.singlePassDirect || input.ablation?.disableReconcilerAndSymbolic);
   const conflictsBySubquestion = new Map<string, NextGenConflictTrigger[]>();
   const conflictedSubquestions: SubquestionRubric[] = [];
   for (const sq of input.rubric.subquestions) {
     const triggers = bypassDirectGuards
       ? []
-      : detectDirectModeEscalations({
-          subquestion: sq,
-          questionType,
-          directEval: directEvalById.get(sq.id),
-          precheck: prechecks.get(sq.id)!,
-          cropAudit: visuals.crops.get(sq.id)?.cropAudit
-        });
+      : detectTeacherReviewTriggers(directEvalById.get(sq.id), questionType);
     conflictsBySubquestion.set(sq.id, triggers);
     if (triggers.length > 0) {
       conflictedSubquestions.push(sq);
@@ -976,13 +930,11 @@ async function gradeWithNextGenDirectPipeline(
     imageWidth: visuals.imageWidth,
     imageHeight: visuals.imageHeight,
     blindPerception: fullBlindPerception,
-    prechecks,
     crops: visuals.crops,
     stage2Map: projected.stage2Map,
     conflictsBySubquestion,
     stage3Map,
     directFirstMode: true,
-    disableSymbolicOverride: bypassDirectGuards
   });
 
   const totalDurationMs = Math.round(performance.now() - pipelineStart);
@@ -1224,7 +1176,7 @@ export async function gradeWithNextGenPipeline(
   }
 
   // =========================================================================
-  // DETERMINISTIC DUAL-VIEW COMPOSER + SYMBOLIC PRECHECK
+  // DETERMINISTIC DUAL-VIEW COMPOSER
   // =========================================================================
   const visuals = await composeNextGenVisuals({
     imageBuffer: preparedStudentAnswer.preparation.buffer,
@@ -1245,121 +1197,16 @@ export async function gradeWithNextGenPipeline(
   }
 
   const regionBySubquestion = new Map(blindPerception.regions.map((r) => [r.subquestionId, r]));
-  const prechecks = new Map<string, SymbolicPrecheckSummary>();
-  for (const sq of input.rubric.subquestions) {
-    const r = regionBySubquestion.get(sq.id);
-    prechecks.set(
-      sq.id,
-      runSymbolicPrecheckForSubquestion({
-        subquestion: sq,
-        effectiveExpression: r?.effectiveTranscription ?? "",
-        ambiguousCandidates: r?.ambiguousCandidates ?? []
-      })
-    );
-  }
-
-  // =========================================================================
-  // FAST-EXIT GATE 2: Crystal-Clear Zero-Prior Exact Match (1 Model Call Total)
-  // =========================================================================
-  if (!disableReconcilerAndSymbolic && isSheetConfirmedExactFullCreditByStage1(input.rubric, blindPerception, prechecks, visuals.crops)) {
-    const exactReconciled = buildExactMatchFastExitArtifacts({
-      rubric: input.rubric,
-      imageWidth: visuals.imageWidth,
-      imageHeight: visuals.imageHeight,
-      blindPerception,
-      prechecks,
-      crops: visuals.crops
-    });
-
-    const totalDurationMs = Math.round(performance.now() - pipelineStart);
-    const result = calculateGrade({
-      id: input.id,
-      studentId: input.studentId,
-      fileName: input.fileName,
-      rubric: input.rubric,
-      evidence: exactReconciled.evidence,
-      finalAnswerJudgements: exactReconciled.finalAnswerJudgements,
-      decisions: exactReconciled.decisions,
-      appliedDeductions: [],
-      modelName: stage1Route.model,
-      gradingMode: "vision_direct",
-      evidenceValidationMode: "direct_visual",
-      durationMs: totalDurationMs,
-      unreadableReviewThreshold: config.unreadableReviewThreshold,
-      operationId,
-      previousResultId: input.previousResultId,
-      regradedAt: input.regradedAt,
-      regradeReason: input.regradeReason,
-      teacherJudgementVersion: "nextgen-sota-v2"
-    });
-
-    result.gradingPipeline = pipelineTag;
-    result.imagePreprocessAudit = preparedStudentAnswer.preparation.audit;
-    result.nextgenAudit = {
-      engineVersion: "nextgen_v2",
-      questionType,
-      anchorMapArtifactFileName: visuals.anchorMapFileName,
-      stage1DurationMs: stage1Response.durationMs,
-      visualComposeDurationMs: visuals.durationMs,
-      stage2DurationMs: 0,
-      stage3DurationMs: 0,
-      stage1Model: stage1Route.model,
-      fastBlankExit: false,
-      fastFullCreditExit: true,
-      arbiterSubquestionIds: [],
-      crops: [...visuals.crops.values()].map((c) => c.cropAudit),
-      subquestions: exactReconciled.subquestionAudits
-    };
-    result.teacherCommentary = createFallbackTeacherCommentary(result);
-
-    artifactSource.agentArtifacts = [
-      ...(artifactSource.agentArtifacts ?? []),
-      {
-        fileName: visuals.anchorMapFileName,
-        mimeType: "image/webp",
-        category: "agent_region",
-        buffer: visuals.anchorMapBuffer
-      },
-      {
-        fileName: "nextgen-audit.json",
-        mimeType: "application/json",
-        category: "result",
-        buffer: Buffer.from(JSON.stringify(result.nextgenAudit, null, 2), "utf8")
-      }
-    ];
-
-    const subSummary = result.subquestions.map((sub) => `(${sub.id}) ${sub.score}/${sub.maxScore}分`).join("，");
-    completeOperation(operationId, "grading", "grading_completed", `${input.studentId} NextGen 零先验精确满分快通结卷：${result.score}/${result.maxScore}分 (${subSummary})`, {
-      status: result.status,
-      gradingPipeline: pipelineTag,
-      fastFullCreditExit: true,
-      reviewReasons: result.reviewReasons.length,
-      scoreResolved: result.scoreResolved,
-      durationMs: totalDurationMs
-    });
-    return result;
-  }
-
-  const exactMatchedSubquestionIds = (!disableReconcilerAndSymbolic && questionType === "large")
-    ? input.rubric.subquestions
-        .filter((sq) => isSubquestionConfirmedExactByStage1(sq, regionBySubquestion.get(sq.id), prechecks.get(sq.id), visuals.crops.get(sq.id)))
-        .map((sq) => sq.id)
-    : [];
-
-  // =========================================================================
-  // STAGE 2: Differential Dual-View Rubric & Symbolic Judge (Skip Locked Slots)
-  // =========================================================================
   const lockedStage2Map = new Map<string, NextGenSubquestionEvaluation>();
   const pendingStage2Subquestions: SubquestionRubric[] = [];
 
   for (const sq of input.rubric.subquestions) {
     const lockedEval = disableReconcilerAndSymbolic
       ? null
-      : isSubquestionDeterministicallyLockedByStage1({
+      : buildStage1BlankEvaluation({
           subquestion: sq,
           questionType,
           region: regionBySubquestion.get(sq.id),
-          precheck: prechecks.get(sq.id),
           crop: visuals.crops.get(sq.id)
         });
     if (lockedEval) {
@@ -1425,13 +1272,7 @@ export async function gradeWithNextGenPipeline(
           lockedSummaries,
           blindRegionsSummary: blindPerception.regions
             .filter((r) => pendingIdSet.has(r.subquestionId))
-            .map(({ structureSlots: _omitSlots, ...rest }) => rest),
-          precheckDigests: disableReconcilerAndSymbolic
-            ? ["（消融实验 A3：已禁用本地符号与有效数字预检）"]
-            : pendingStage2Subquestions
-                .map((sq) => prechecks.get(sq.id)?.promptDigest)
-                .filter((d): d is string => Boolean(d)),
-          exactMatchedSubquestionIds
+            .map(({ structureSlots: _omitSlots, ...rest }) => rest)
         }),
         images: stage2Images,
         schemaName: "nextgen_rubric_evaluation",
@@ -1464,7 +1305,7 @@ export async function gradeWithNextGenPipeline(
   }
 
   // =========================================================================
-  // DETERMINISTIC RECONCILIATION GATE -> OPTIONAL STAGE 3 ARBITER
+  // TEACHER RISK GATE -> OPTIONAL STAGE 3 ARBITER
   // =========================================================================
   const conflictsBySubquestion = new Map<string, NextGenConflictTrigger[]>();
   const conflictedSubquestions: SubquestionRubric[] = [];
@@ -1472,14 +1313,7 @@ export async function gradeWithNextGenPipeline(
   for (const sq of input.rubric.subquestions) {
     const triggers = disableReconcilerAndSymbolic
       ? []
-      : detectSubquestionConflicts({
-          subquestion: sq,
-          questionType,
-          stage1Region: regionBySubquestion.get(sq.id),
-          precheck: prechecks.get(sq.id)!,
-          stage2Eval: stage2Map.get(sq.id),
-          cropAudit: visuals.crops.get(sq.id)?.cropAudit
-        });
+      : detectTeacherReviewTriggers(stage2Map.get(sq.id), questionType);
     conflictsBySubquestion.set(sq.id, triggers);
     if (triggers.length > 0) {
       conflictedSubquestions.push(sq);
@@ -1513,12 +1347,10 @@ export async function gradeWithNextGenPipeline(
     imageWidth: visuals.imageWidth,
     imageHeight: visuals.imageHeight,
     blindPerception,
-    prechecks,
     crops: visuals.crops,
     stage2Map,
     conflictsBySubquestion,
     stage3Map,
-    disableSymbolicOverride: disableReconcilerAndSymbolic
   });
 
   const totalDurationMs = Math.round(performance.now() - pipelineStart);
@@ -1558,11 +1390,7 @@ export async function gradeWithNextGenPipeline(
     ...(stage2ModelUsed ? { stage2Model: stage2ModelUsed } : {}),
     ...(stage3ModelUsed ? { stage3Model: stage3ModelUsed } : {}),
     fastBlankExit: false,
-    fastFullCreditExit:
-      pendingStage2Subquestions.length === 0
-      && conflictedSubquestions.length === 0
-      && result.maxScore > 0
-      && result.score >= result.maxScore,
+    fastFullCreditExit: false,
     arbiterSubquestionIds: conflictedSubquestions.map((s) => s.id),
     crops: [...visuals.crops.values()].map((c) => c.cropAudit),
     subquestions: reconciled.subquestionAudits

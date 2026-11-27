@@ -35,7 +35,6 @@ import {
 } from "./directVisualReview.js";
 import { runPaddleOcr } from "./paddleOcr.js";
 import { detectModelNativeLayout } from "./modelNativeLayout.js";
-import { comparePhysicsAnswer } from "./physicsAnswerEquivalence.js";
 import { normalizeFinalAnswerJudgement } from "./finalAnswerNormalization.js";
 import { combineFinalAnswerExpression } from "../shared/finalAnswer.js";
 import {
@@ -210,35 +209,6 @@ export function isTriageReviewReason(issue: string): boolean {
 }
 
 
-function normalizeFinalAnswerValue(value: string): string {
-  let normalized = value.trim().toLowerCase()
-    .replace(/\\left|\\right/g, "")
-    .replace(/\\(?:d?frac)\s*\{\\sqrt\s*\{([^{}]*)\}\}\s*(?:\{([^{}]*)\}|([a-z0-9.+−-]+))/g, (_, numerator: string, bracedDenominator: string | undefined, plainDenominator: string | undefined) => `sqrt(${numerator})/(${bracedDenominator ?? plainDenominator ?? ""})`)
-    .replace(/\\sqrt\s*\{([^{}]*)\}/g, "sqrt($1)")
-    .replace(/\\(?:d?frac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)")
-    .replace(/\\(?:mathrm|text|textrm)\s*\{([^{}]*)\}/g, "$1")
-    .replace(/√\s*\{([^{}]*)\}/g, "sqrt($1)")
-    .replace(/√\s*\(([^()]*)\)/g, "sqrt($1)")
-    .replace(/√\s*([a-z0-9.+−-]+)/g, "sqrt($1)");
-  const equalIndex = normalized.lastIndexOf("=");
-  if (equalIndex >= 0) normalized = normalized.slice(equalIndex + 1);
-  return normalized
-    .replace(/\b(?:m\s*\/\s*s|m\s*s\^[-−]?1)\b/g, "")
-    .replace(/[{}\s()]/g, "")
-    .replace(/\\/g, "");
-}
-
-function finalAnswerValuesMatch(left: string, right: string): boolean {
-  const normalizedLeft = normalizeFinalAnswerValue(left);
-  const normalizedRight = normalizeFinalAnswerValue(right);
-  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
-}
-
-function answerMatchesAnyFinalAnswer(value: string, subquestion: Rubric["subquestions"][number]): boolean {
-  return finalAnswerTexts(subquestion).some((expected) => finalAnswerValuesMatch(value, expected))
-    || comparePhysicsAnswer(value, subquestion.finalAnswers).status === "equivalent";
-}
-
 export function normalizeLargeQuestionAnswerTriage(
   value: unknown,
   rubric: Rubric,
@@ -293,14 +263,6 @@ export function normalizeLargeQuestionAnswerTriage(
     } else if ((status === "correct" || status === "incorrect") && blockIds.length === 0) {
       status = "uncertain";
       issues.push(`${subquestion.title}首轮最终答案没有绑定有效 OCR 区块，已降为不确定并加入复核。`);
-    }
-    if ((status === "incorrect" || status === "missing") && studentAnswer && subquestion.finalAnswers.length) {
-      const comparison = comparePhysicsAnswer(studentAnswer, subquestion.finalAnswers);
-      if (answerMatchesAnyFinalAnswer(studentAnswer, subquestion) || comparison.status === "convention_unclear") {
-        status = "uncertain";
-        reason = `${reason}；本地物理语义审计结果为 ${comparison.status}，不允许仅因符号、正方向、作用主体或等价答案差异直接判错。`;
-        issues.push(`${subquestion.title}的最终答案存在物理语义等价或符号约定不明，已从 ${raw.status} 降为不确定并进入复核。`);
-      }
     }
     if (blockIds.length > 0 && answerPresence === "no_effective_answer") {
       answerPresence = status === "uncertain" ? "unreadable_answer" : "confirmed_answer";
@@ -465,7 +427,7 @@ export function normalizeLargeQuestionAnswerTriage(
       recognized,
       candidates,
       reason: `首轮最终答案判定为${answer.status}，必须结合对应 OCR 区块独立核对预处理后的答卷图。`,
-      score_effect: candidates.map((candidate) => ({ candidate, score: answerMatchesAnyFinalAnswer(candidate, target.subquestion) ? target.subquestion.maxScore : 0 }))
+      score_effect: candidates.map((candidate) => ({ candidate, score: expectedAnswers.includes(candidate) ? target.subquestion.maxScore : 0 }))
     }];
   });
   return { answers, finalAnswerJudgements, evidence, ocrTranscription, pointReviewTargets, reviewItems, issues };
