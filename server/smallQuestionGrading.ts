@@ -264,7 +264,6 @@ export function areAnswersLocallyEquivalent(ans1: string, ans2: string): boolean
   const clean2 = normalizeAnswerString(ans2);
   if (clean1 === clean2) return true;
   if (!clean1 || !clean2) return false;
-  if (comparePhysicsAnswer(ans1, [{ expression: ans2 }]).status === "equivalent") return true;
   return evaluateSingleExpressionAgainstRules(
     ans1,
     [{ expression: ans2 }]

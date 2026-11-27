@@ -1810,6 +1810,10 @@ describe("server/smallQuestionGrading", () => {
       expect(areAnswersLocallyEquivalent("1.5e-3", "1.5 \\times 10^{-3}")).toBe(true);
       expect(areAnswersLocallyEquivalent("2.50e2", "2.50 \\times 10^{2}")).toBe(true);
       expect(areAnswersLocallyEquivalent("1.5e-3", "2.5e-3")).toBe(false);
+      expect(areAnswersLocallyEquivalent("1.5", "1.50")).toBe(false);
+      expect(areAnswersLocallyEquivalent("2", "2.0")).toBe(false);
+      expect(areAnswersLocallyEquivalent("3.80", "3.8")).toBe(false);
+      expect(areAnswersLocallyEquivalent("Mg", "mg")).toBe(false);
 
       const eqConsensus = checkThreeWayConsensus({
         layoutBlank: { subquestionId: "sq-1", hasAnswer: true, status: "correct", extractedAnswer: "1.5e-3", confidence: 0.85 },

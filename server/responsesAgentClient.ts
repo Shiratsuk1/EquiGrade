@@ -835,6 +835,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
     });
     const concurrencyKey = endpointConcurrencyKey(input.baseUrl, input.model);
     let httpResponse: Response;
+    let httpErrorThrown = false;
     try {
       httpResponse = await fetch(endpoint, buildRequestInit(body));
       httpStatus = httpResponse.status;
@@ -848,6 +849,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
         } else {
           rawErrorBody = probeError;
           retryAfter = httpResponse.headers.get("retry-after");
+          httpErrorThrown = true;
           throw new Error(modelError(httpResponse.status, rawErrorBody));
         }
       }
@@ -855,7 +857,7 @@ async function requestResponses<T>(input: ResponsesAgentCallInput<T>, attempt: n
       emitLiveTelemetry("headers", { headersMs: responseHeadersMs });
     } catch (error) {
       deadline.signal.throwIfAborted();
-      if (rawErrorBody && httpStatus >= 400) throw error;
+      if (httpErrorThrown) throw error;
       throw new Error(`Responses Agent URL ${redactSecrets(endpoint)} 请求失败：${redactSecrets(error instanceof Error ? error.message : String(error))}`);
     }
     if (httpResponse.status === 429 || httpResponse.status === 529) {
