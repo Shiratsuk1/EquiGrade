@@ -6,11 +6,27 @@ import { createPortal } from "react-dom";
 import {
   AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bell, BookOpenCheck, Bot,
   Camera, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePause, CirclePlay,
-  Code2, Compass, Eye, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus,
-  LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen,
+  Code2, Command, Compass, Eye, FileCheck2, FileClock, FileText, Globe2, History, Home, ImageDown, ImagePlus,
+  LayoutDashboard, Link2, ListChecks, LoaderCircle, Lock, Monitor, Moon, PanelLeftClose, PanelLeftOpen,
   Plug, Plus, RefreshCw, RotateCcw, Save, Search, Settings, ShieldCheck, SkipForward,
-  SlidersHorizontal, Sparkles, Square, Star, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, X, XCircle
+  SlidersHorizontal, Sparkles, Square, Star, Sun, TerminalSquare, Trash2, Unplug, Upload, Volume2, Wifi, X, XCircle
 } from "lucide-react";
+import {
+  GlassControl,
+  GlassNavBar,
+  GlassPopover,
+  GlassProvider,
+  GlassSheet,
+  GlassSurface,
+  GlassToolbar,
+  ScrollEdgeVeil,
+  getScrollMaskStyle,
+  useGlassContext,
+  useScrollEdgeState,
+  type GlassThemeMode,
+  type PopoverRect
+} from "./design-system";
+import { DesktopCommandPalette } from "./DesktopCommandPalette";
 import type {
   BrowserAction, EmbeddedBrowserState, ElectronHostBridge, PipelineControl,
   ModelConnectionTestResult, ModelSetupStatus, PipelineDryRunResult,
@@ -308,22 +324,21 @@ function StartGradingConfirmModal({
   const totalScore = template?.rubric.totalScore;
 
   return createPortal(
-    <div
-      className="pipeline-start-modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !submitting) {
-          onClose();
-        }
-      }}
+    <GlassSheet
+      open={open}
+      onClose={submitting ? undefined : onClose}
+      placement="center"
+      scrim
+      closeOnEscape={!submitting}
+      closeOnScrimClick={!submitting}
+      scrimClassName="pipeline-start-modal-backdrop"
+      className="pipeline-start-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pipeline-start-modal-title"
+      debugLabel="StartGradingConfirmModal"
     >
-      <div
-        ref={dialogRef}
-        className="pipeline-start-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="pipeline-start-modal-title"
-        tabIndex={-1}
-      >
+      <div ref={dialogRef} className="pipeline-start-modal-inner" tabIndex={-1}>
         <header className="pipeline-start-modal-head">
           <div>
             <span className="pipeline-start-modal-eyebrow">
@@ -334,15 +349,17 @@ function StartGradingConfirmModal({
               {isPaused ? "选择继续批改方式" : "选择开始批改方式"}
             </h3>
           </div>
-          <button
-            type="button"
+          <GlassControl
+            as="button"
+            size="sm"
+            compact
             className="pipeline-start-modal-close"
             aria-label="关闭弹窗"
             disabled={submitting}
             onClick={onClose}
           >
             <X size={16} />
-          </button>
+          </GlassControl>
         </header>
 
         <div className="pipeline-start-modal-context">
@@ -422,7 +439,7 @@ function StartGradingConfirmModal({
           </button>
         </footer>
       </div>
-    </div>,
+    </GlassSheet>,
     portalTarget
   );
 }
@@ -439,6 +456,7 @@ const typographyDefaultsVersionKey = "hengzhun.typographyDefaultsVersion";
 const typographyDefaultsVersion = "platinum-optical-v2";
 
 type DesktopPreferences = PluginUiPreferences & {
+  themeMode: GlassThemeMode;
   fontSize: DesktopFontSize;
   density: DesktopDensity;
   fontFamily: UiFontFamily;
@@ -459,6 +477,7 @@ type DesktopPreferences = PluginUiPreferences & {
 };
 
 const defaultDesktopPreferences: DesktopPreferences = {
+  themeMode: "light",
   fontSize: "comfortable",
   density: "comfortable",
   fontFamily: "noto-sans-sc",
@@ -487,6 +506,10 @@ function readDesktopPreferences(): DesktopPreferences {
   const legacyFontSize = localStorage.getItem("hengzhun.desktopFontSize");
   try {
     const saved = JSON.parse(localStorage.getItem("hengzhun.desktopPreferences") || "{}") as Partial<DesktopPreferences>;
+    const themeModes: GlassThemeMode[] = ["light", "dark", "system"];
+    const urlThemeParam = typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("theme")
+      : null;
     const accents: PluginAccent[] = ["teal", "blue", "green", "graphite"];
     const positions: PluginPosition[] = ["bottom-right", "bottom-left"];
     const materials: WindowMaterial[] = ["solid", "mica", "acrylic"];
@@ -510,9 +533,15 @@ function readDesktopPreferences(): DesktopPreferences {
     const hasLegacyTealAccent = !hasOwn("accent") || saved.accent === "teal";
     const shouldMigrateThemeDefaults = localStorage.getItem(typographyDefaultsVersionKey) !== typographyDefaultsVersion
       && hasLegacyTealAccent;
+    const resolvedThemeMode: GlassThemeMode = themeModes.includes(urlThemeParam as GlassThemeMode)
+      ? (urlThemeParam as GlassThemeMode)
+      : themeModes.includes(saved.themeMode as GlassThemeMode)
+      ? (saved.themeMode as GlassThemeMode)
+      : "light";
     const normalized: DesktopPreferences = {
       ...defaultDesktopPreferences,
       ...saved,
+      themeMode: resolvedThemeMode,
       fontSize: desktopFontSizes.includes((saved.fontSize || legacyFontSize) as DesktopFontSize) ? (saved.fontSize || legacyFontSize) as DesktopFontSize : "comfortable",
       density: saved.density === "compact" ? "compact" : "comfortable",
       fontFamily: shouldMigrateTypographyDefaults ? "noto-sans-sc" : fontFamilies.includes(saved.fontFamily as UiFontFamily) ? saved.fontFamily as UiFontFamily : "noto-sans-sc",
@@ -801,7 +830,11 @@ function TopNavLink({
   badge?: React.ReactNode;
 }) {
   return (
-    <a
+    <GlassControl
+      as="a"
+      active={active}
+      tone={active ? "accent" : "default"}
+      size="md"
       className={active ? "optical-top-tab active" : "optical-top-tab"}
       href={navigatePath(route)}
       aria-current={active ? "page" : undefined}
@@ -809,7 +842,7 @@ function TopNavLink({
       {icon}
       <span>{label}</span>
       {badge}
-    </a>
+    </GlassControl>
   );
 }
 
@@ -819,7 +852,12 @@ function DesktopTopChrome({
   productMode,
   pendingReviewCount,
   diagOpen,
-  onDiagOpenChange
+  onDiagOpenChange,
+  floating,
+  scrolled,
+  themeMode,
+  onToggleTheme,
+  onOpenCommandPalette
 }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
@@ -827,8 +865,16 @@ function DesktopTopChrome({
   pendingReviewCount: number;
   diagOpen: boolean;
   onDiagOpenChange: (next: boolean) => void;
+  floating: boolean;
+  scrolled: boolean;
+  themeMode: GlassThemeMode;
+  onToggleTheme: () => void;
+  onOpenCommandPalette: () => void;
 }) {
-  const diagRef = useRef<HTMLDivElement>(null);
+  const { resolvedTheme } = useGlassContext();
+  const diagTriggerRef = useRef<HTMLButtonElement>(null);
+  const diagPopoverRef = useRef<HTMLDivElement>(null);
+  const [diagAnchorRect, setDiagAnchorRect] = useState<PopoverRect | null>(null);
   const uiCapabilities = resolveCommercialUiCapabilities(productMode);
   const official = isOfficialAdapter(browser.plugin.adapterId);
   const isPipelineActive = Boolean(
@@ -848,19 +894,57 @@ function DesktopTopChrome({
 
   useEffect(() => {
     if (!diagOpen) return;
+    const syncRect = () => {
+      const rect = diagTriggerRef.current?.getBoundingClientRect();
+      if (rect) {
+        setDiagAnchorRect({
+          top: rect.top,
+          left: rect.left,
+          width: rect.width,
+          height: rect.height
+        });
+      }
+    };
+    syncRect();
     const onPointerDown = (event: MouseEvent) => {
-      if (!diagRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!diagTriggerRef.current?.contains(target) && !diagPopoverRef.current?.contains(target)) {
         onDiagOpenChange(false);
       }
     };
     document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
+    window.addEventListener("resize", syncRect);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("resize", syncRect);
+    };
   }, [diagOpen, onDiagOpenChange]);
 
+  const portalTarget = typeof document !== "undefined"
+    ? (document.querySelector(".desktop-shell") ?? document.body)
+    : null;
+  const wordmarkSrc = resolvedTheme === "dark"
+    ? "/brand/hengzhun-wordmark-dark.svg"
+    : "/brand/hengzhun-wordmark-light.svg";
+  const themeTooltip = themeMode === "system"
+    ? `当前主题：跟随系统（${resolvedTheme === "dark" ? "暗色" : "浅色"}），点击切换`
+    : resolvedTheme === "dark"
+    ? "当前主题：暗色 Obsidian Champagne，点击切回浅色"
+    : "当前主题：浅色 Platinum Pearl，点击切换暗色";
+
   return (
-    <header className="optical-top-chrome">
+    <GlassNavBar
+      as="header"
+      className="optical-top-chrome"
+      position={floating ? "fixed" : "relative"}
+      shape="capsule"
+      refraction="optical"
+      scrolled={scrolled}
+      sheen
+      debugLabel="DesktopTopChrome"
+    >
       <a className="optical-brand" href="/?electron=1">
-        <img src="/brand/hengzhun-wordmark-light.svg" width={120} height={28} alt="衡准 · EquiGrade" />
+        <img src={wordmarkSrc} width={114} height={26} alt="衡准 · EquiGrade" />
       </a>
 
       <nav className="optical-top-tabs" aria-label="主工作区导航">
@@ -914,57 +998,118 @@ function DesktopTopChrome({
           </span>
         )}
 
-        <a
+        <GlassControl
+          as="button"
+          size="sm"
+          compact
+          className="optical-cmd-trigger"
+          shortcut="Ctrl+K"
+          title="打开快速命令与跳转面板 (Ctrl+K)"
+          aria-label="打开快速命令面板"
+          onClick={onOpenCommandPalette}
+        >
+          <Command size={13} />
+          <span className="optical-cmd-label">命令</span>
+        </GlassControl>
+
+        <GlassControl
+          as="button"
+          size="sm"
+          compact
+          className="optical-theme-trigger"
+          title={themeTooltip}
+          aria-label={themeTooltip}
+          onClick={onToggleTheme}
+        >
+          {resolvedTheme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+        </GlassControl>
+
+        <GlassControl
+          as="a"
+          size="sm"
+          active={route.id === "ambient"}
+          tone={route.id === "ambient" ? "accent" : "default"}
           className={route.id === "ambient" ? "optical-ambient-trigger active" : "optical-ambient-trigger"}
           href={route.id === "ambient" ? "/logs?electron=1" : "/ambient?electron=1"}
           title={route.id === "ambient" ? "退出氛围工坊并返回运行日志" : "打开全屏氛围工坊（精密光学计量台）"}
         >
           <Compass size={14} />
-          <span>{route.id === "ambient" ? "退出氛围工坊" : "氛围工坊"}</span>
-        </a>
+          <span className="optical-ambient-label">{route.id === "ambient" ? "退出氛围工坊" : "氛围工坊"}</span>
+        </GlassControl>
 
-        <div className="optical-diag-menu" ref={diagRef}>
+        <div className="optical-diag-menu">
           <button
+            ref={diagTriggerRef}
             type="button"
-            className={diagActive || diagOpen ? "optical-diag-trigger active" : "optical-diag-trigger"}
+            className={diagActive || diagOpen ? "lg-control optical-diag-trigger active" : "lg-control optical-diag-trigger"}
+            data-lg-control="true"
+            data-active={diagActive || diagOpen ? "true" : "false"}
+            data-size="sm"
             onClick={() => onDiagOpenChange(!diagOpen)}
             aria-expanded={diagOpen}
           >
             <TerminalSquare size={14} />
-            <span>诊断与日志</span>
+            <span className="optical-diag-label">诊断与日志</span>
             <ChevronDown size={13} />
           </button>
-          {diagOpen && (
-            <div className="optical-diag-popover" role="menu">
-              <a href="/ambient?electron=1" role="menuitem"><Compass size={14} />氛围工坊（全屏仪表）</a>
-              <a href="/logs?electron=1" role="menuitem"><FileClock size={14} />运行日志</a>
-              {uiCapabilities.showBrowserDebugRoutes && (
-                <a href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</a>
-              )}
-              {uiCapabilities.showPluginDebugRoutes && (
-                <a href="/debug/plugins?electron=1" role="menuitem"><Plug size={14} />插件与能力矩阵</a>
-              )}
-
-            </div>
+          {diagOpen && portalTarget && createPortal(
+            <div ref={diagPopoverRef}>
+              <GlassPopover
+                open={diagOpen}
+                onClose={() => onDiagOpenChange(false)}
+                anchorRect={diagAnchorRect}
+                estimatedSize={{ width: 204, height: 176 }}
+                placement="bottom-end"
+                className="optical-diag-popover"
+                role="menu"
+                debugLabel="DiagPopover"
+              >
+                <GlassControl as="a" size="sm" className="optical-diag-item" href="/ambient?electron=1" role="menuitem"><Compass size={14} />氛围工坊（全屏仪表）</GlassControl>
+                <GlassControl as="a" size="sm" className="optical-diag-item" href="/logs?electron=1" role="menuitem"><FileClock size={14} />运行日志</GlassControl>
+                {uiCapabilities.showBrowserDebugRoutes && (
+                  <GlassControl as="a" size="sm" className="optical-diag-item" href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</GlassControl>
+                )}
+                {uiCapabilities.showPluginDebugRoutes && (
+                  <GlassControl as="a" size="sm" className="optical-diag-item" href="/debug/plugins?electron=1" role="menuitem"><Plug size={14} />插件与能力矩阵</GlassControl>
+                )}
+              </GlassPopover>
+            </div>,
+            portalTarget
           )}
         </div>
       </div>
-    </header>
+    </GlassNavBar>
   );
 }
 
 function DesktopTelemetryBar({
   browser,
   summary,
-  productMode
+  productMode,
+  floating,
+  scrolled,
+  onOpenCommandPalette
 }: {
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
   productMode: ResolvedProductMode;
+  floating: boolean;
+  scrolled: boolean;
+  onOpenCommandPalette: () => void;
 }) {
   const uiCapabilities = resolveCommercialUiCapabilities(productMode);
   return (
-    <footer className="optical-telemetry-bar" aria-label="系统运行状态栏">
+    <GlassToolbar
+      as="footer"
+      edge={floating ? "bottom" : "floating"}
+      shape="capsule"
+      refraction="vibrancy"
+      scrolled={scrolled}
+      compact
+      className="optical-telemetry-bar"
+      aria-label="系统运行状态栏"
+      debugLabel="DesktopTelemetryBar"
+    >
       <div className="optical-telemetry-left">
         {uiCapabilities.isCommercialStandalone ? (
           <>
@@ -989,10 +1134,11 @@ function DesktopTelemetryBar({
         )}
       </div>
       <div className="optical-telemetry-right">
-        <a href="/ambient?electron=1">氛围工坊</a>
-        <a href="/logs?electron=1">运行日志</a>
+        <GlassControl as="button" size="sm" compact className="optical-telemetry-action" onClick={onOpenCommandPalette}>快速跳转 Ctrl+K</GlassControl>
+        <GlassControl as="a" size="sm" compact className="optical-telemetry-action" href="/ambient?electron=1">氛围工坊</GlassControl>
+        <GlassControl as="a" size="sm" compact className="optical-telemetry-action" href="/logs?electron=1">运行日志</GlassControl>
       </div>
-    </footer>
+    </GlassToolbar>
   );
 }
 
@@ -1435,11 +1581,13 @@ function TemplateInspector({
   </aside>;
 }
 
-function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq = 0 }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; diagOpen: boolean; startRequestSeq?: number }) {
+function ActiveJobPage({ browser, summary, template, diagOpen, commandPaletteOpen = false, startRequestSeq = 0 }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; diagOpen: boolean; commandPaletteOpen?: boolean; startRequestSeq?: number }) {
   const [view, setView] = useState<"split" | "focus" | "inspector">("split");
   const [stageView, setStageView] = useState<"browser" | "evidence">("browser");
   const [inspectorTab, setInspectorTab] = useState<"rubric" | "review" | "capabilities">("rubric");
   const [railCollapsed, setRailCollapsed] = useState(false);
+  const railListRef = useRef<HTMLDivElement>(null);
+  const railEdge = useScrollEdgeState(railListRef);
   const [startModalOpen, setStartModalOpen] = useState(false);
   const [streamFilter, setStreamFilter] = useState<"all" | "pending_review">("all");
   const [streamRows, setStreamRows] = useState<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
@@ -1645,7 +1793,15 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
       </div>
     )}
     <div className="desktop-workbench optical-workbench-grid">
-      <aside className={railCollapsed ? "optical-stream-rail collapsed" : "optical-stream-rail"} aria-label="答卷任务与近期复核流">
+      <GlassSurface
+        as="aside"
+        shape="panel"
+        refraction="vibrancy"
+        elevation="float"
+        className={railCollapsed ? "optical-stream-rail collapsed" : "optical-stream-rail"}
+        aria-label="答卷任务与近期复核流"
+        debugLabel="OpticalStreamRail"
+      >
         <header className="optical-rail-header">
           {!railCollapsed && (
             <div>
@@ -1653,79 +1809,98 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
               <small>自动保存的最近 40 份答卷</small>
             </div>
           )}
-          <button
-            type="button"
+          <GlassControl
+            as="button"
+            size="sm"
+            compact
             className="optical-rail-collapse"
             title={railCollapsed ? "展开最近批改" : "收起最近批改"}
             onClick={() => setRailCollapsed((prev) => !prev)}
           >
             {railCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-          </button>
+          </GlassControl>
         </header>
         {!railCollapsed && (
           <>
             <div className="optical-rail-filters">
-              <button
-                type="button"
+              <GlassControl
+                as="button"
+                size="sm"
+                active={streamFilter === "all"}
+                tone={streamFilter === "all" ? "accent" : "default"}
                 className={streamFilter === "all" ? "active" : ""}
                 onClick={() => setStreamFilter("all")}
               >
                 全部 ({recentStreamRows.length})
-              </button>
-              <button
-                type="button"
+              </GlassControl>
+              <GlassControl
+                as="button"
+                size="sm"
+                active={streamFilter === "pending_review"}
+                tone={streamFilter === "pending_review" ? "accent" : "default"}
                 className={streamFilter === "pending_review" ? "active" : ""}
                 onClick={() => setStreamFilter("pending_review")}
               >
                 需人工复核 ({pendingCount})
-              </button>
+              </GlassControl>
             </div>
-            <div className="optical-rail-list">
-              {visibleStreamRows.length === 0 ? (
-                <div className="optical-rail-empty">
-                  <img className="brand-rail-illustration" src={streamFilter === "pending_review" ? reviewAllClearIllustration : emptyRecordsIllustration} width={140} height={84} alt="" />
-                  <span>{streamFilter === "pending_review" ? "近期答卷均已自动完成，无待处理异常" : "等待自动批改产生答卷记录"}</span>
-                </div>
-              ) : (
-                visibleStreamRows.map(({ record }, index) => {
-                  const seq = streamRows.length - streamRows.findIndex((r) => r.record.id === record.id);
-                  const clueLabel = formatRecordTaskLabel(record, seq);
-                  const siteBadge = siteSubmissionBadge(record);
-                  const revBadge = humanReviewBadge(record);
-                  const selected = selectedRecordId === record.id && stageView === "evidence";
-                  const showSiteTag = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
-                  const showReviewTag = revBadge.tone !== "auto";
-                  return (
-                    <button
-                      key={record.id}
-                      type="button"
-                      className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
-                      title={clueLabel.clue}
-                      onClick={() => void selectRecord(record.id)}
-                    >
-                      <div className="optical-stream-top">
-                        <strong>{cleanRecordDisplayTitle(clueLabel.title)}</strong>
-                        <b className="optical-stream-score" aria-label={`${record.result.score} 分，满分 ${record.result.maxScore}`}><span className="teacher-score-value">{record.result.score}</span><span className="teacher-score-max">/{record.result.maxScore}</span></b>
-                      </div>
-                      {stripRawFingerprintClue(clueLabel.clue) && (
-                        <small className="optical-stream-clue">{stripRawFingerprintClue(clueLabel.clue)}</small>
-                      )}
-                      {(clueLabel.isSimulated || showSiteTag || showReviewTag) && (
-                        <div className="optical-stream-tags">
-                          {clueLabel.isSimulated && <i className="sim">模拟</i>}
-                          {showSiteTag && <i className={`site-${siteBadge.tone}`}>{siteBadge.compactLabel}</i>}
-                          {showReviewTag && <i className={`rev-${revBadge.tone}`}>{revBadge.label}</i>}
+            <div className="optical-rail-list-wrap">
+              <div className="optical-rail-list" ref={railListRef}>
+                {visibleStreamRows.length === 0 ? (
+                  <div className="optical-rail-empty">
+                    <img className="brand-rail-illustration" src={streamFilter === "pending_review" ? reviewAllClearIllustration : emptyRecordsIllustration} width={140} height={84} alt="" />
+                    <span>{streamFilter === "pending_review" ? "近期答卷均已自动完成，无待处理异常" : "等待自动批改产生答卷记录"}</span>
+                  </div>
+                ) : (
+                  visibleStreamRows.map(({ record }, index) => {
+                    const seq = streamRows.length - streamRows.findIndex((r) => r.record.id === record.id);
+                    const clueLabel = formatRecordTaskLabel(record, seq);
+                    const siteBadge = siteSubmissionBadge(record);
+                    const revBadge = humanReviewBadge(record);
+                    const selected = selectedRecordId === record.id && stageView === "evidence";
+                    const showSiteTag = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
+                    const showReviewTag = revBadge.tone !== "auto";
+                    return (
+                      <button
+                        key={record.id}
+                        type="button"
+                        className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
+                        title={clueLabel.clue}
+                        onClick={() => void selectRecord(record.id)}
+                      >
+                        <div className="optical-stream-top">
+                          <strong>{cleanRecordDisplayTitle(clueLabel.title)}</strong>
+                          <b className="optical-stream-score" aria-label={`${record.result.score} 分，满分 ${record.result.maxScore}`}><span className="teacher-score-value">{record.result.score}</span><span className="teacher-score-max">/{record.result.maxScore}</span></b>
                         </div>
-                      )}
-                      <span className="optical-stream-time">{formatTime(record.createdAt)} · #{index + 1}</span>
-                    </button>
-                  );
-                })
-              )}
+                        {stripRawFingerprintClue(clueLabel.clue) && (
+                          <small className="optical-stream-clue">{stripRawFingerprintClue(clueLabel.clue)}</small>
+                        )}
+                        {(clueLabel.isSimulated || showSiteTag || showReviewTag) && (
+                          <div className="optical-stream-tags">
+                            {clueLabel.isSimulated && <i className="sim">模拟</i>}
+                            {showSiteTag && <i className={`site-${siteBadge.tone}`}>{siteBadge.compactLabel}</i>}
+                            {showReviewTag && <i className={`rev-${revBadge.tone}`}>{revBadge.label}</i>}
+                          </div>
+                        )}
+                        <span className="optical-stream-time">{formatTime(record.createdAt)} · #{index + 1}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              <ScrollEdgeVeil
+                edge="both"
+                placement="absolute"
+                mode="scrim"
+                activeStart={railEdge.scrolledTop}
+                activeEnd={railEdge.canScrollBottom}
+                size={20}
+                className="optical-rail-edge-veil"
+              />
             </div>
           </>
         )}
-      </aside>
+      </GlassSurface>
 
       <section
         id="workbench-browser-anchor"
@@ -1751,7 +1926,7 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
         )) : (
           <>
             <BrowserToolbar browser={browser} compact />
-            <BrowserSurface visible={!diagOpen && !startModalOpen && stageView === "browser"} />
+            <BrowserSurface visible={!diagOpen && !startModalOpen && !commandPaletteOpen && stageView === "browser"} />
           </>
         )}
         {stageView === "evidence" && detailLoading && showSwitchStatus && inspectedRow && <span className="desktop-answer-switch-status" role="status">正在切换答卷…</span>}
@@ -4324,6 +4499,8 @@ function HistoryPage({
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const cohortStripRef = useRef<HTMLDivElement>(null);
+  const cohortStripEdge = useScrollEdgeState(cohortStripRef);
 
   const {
     query,
@@ -4813,7 +4990,18 @@ function HistoryPage({
         </div>
 
         <div
+          ref={cohortStripRef}
           className={`analytics-cohort-strip ${showAllTemplates ? "is-expanded-grid" : ""}`}
+          style={
+            showAllTemplates
+              ? undefined
+              : getScrollMaskStyle({
+                  axis: "horizontal",
+                  sizePx: 28,
+                  fadeStart: cohortStripEdge.canScrollLeft,
+                  fadeEnd: cohortStripEdge.canScrollRight
+                })
+          }
           role="tablist"
           aria-label="按评分标准筛选批改记录"
         >
@@ -5289,7 +5477,7 @@ function HistoryPage({
       )}
 
       {/* 批量操作工具栏 */}
-      {selectedIds.size > 0 && <div className="desktop-bulk-toolbar">
+      {selectedIds.size > 0 && <GlassToolbar edge="floating" shape="capsule" refraction="optical" className="desktop-bulk-toolbar" debugLabel="HistoryBulkToolbar">
         <label>
           <input
             type="checkbox"
@@ -5300,27 +5488,28 @@ function HistoryPage({
           <span>本页全选 ({paginatedRows.length})</span>
         </label>
         {filtered.length > paginatedRows.length && (
-          <button
-            type="button"
+          <GlassControl
+            as="button"
+            size="sm"
             className="desktop-secondary-action"
-            style={{ fontSize: "12px", padding: "4px 8px", height: "auto" }}
             onClick={toggleAllFiltered}
           >
             {allFilteredSelected ? "取消跨页全选" : `全选所有匹配结果 (${filtered.length})`}
-          </button>
+          </GlassControl>
         )}
         <span>已选择 {selectedIds.size} 条</span>
-        <button
+        <GlassControl
+          as="button"
+          size="sm"
+          tone="danger"
           className="desktop-danger-action"
           disabled={!selectedIds.size || deleting}
           onClick={() => void removeSelected()}
         >
           {deleting ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}
           {deleting ? "正在删除" : "删除所选"}
-        </button>
-      </div>
-
-      }
+        </GlassControl>
+      </GlassToolbar>}
       <div className="desktop-table-wrap">
         <table className="desktop-table desktop-history-table">
           <thead>
@@ -5721,15 +5910,23 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         </div>
       </div>
     )}
-    <nav className="teacher-record-navigation" aria-label="答卷浏览">
-      <a className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={15} />返回批改记录</a>
+    <GlassToolbar
+      as="nav"
+      edge="floating"
+      shape="capsule"
+      refraction="vibrancy"
+      className="teacher-record-navigation"
+      aria-label="答卷浏览"
+      debugLabel="RecordNavigation"
+    >
+      <GlassControl as="a" size="sm" className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={15} />返回批改记录</GlassControl>
       <span>{recordIndex >= 0 ? `第 ${recordIndex + 1} / ${recordOrder.length} 份` : "自动批改结果"}</span>
       <div>
-        <button className="desktop-secondary-action" disabled={!previous} onClick={() => previous && pushRoute(`/history/${encodeURIComponent(previous.id)}?electron=1`)}><ChevronLeft size={15} />上一份</button>
-        <button className="desktop-secondary-action" disabled={!next} onClick={() => next && pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`)}>下一份<ChevronRight size={15} /></button>
-        {nextException && <button className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(`/history/${encodeURIComponent(nextException)}?electron=1`)}>下一份待复核</button>}
+        <GlassControl as="button" size="sm" className="desktop-secondary-action" disabled={!previous} onClick={() => previous && pushRoute(`/history/${encodeURIComponent(previous.id)}?electron=1`)}><ChevronLeft size={15} />上一份</GlassControl>
+        <GlassControl as="button" size="sm" className="desktop-secondary-action" disabled={!next} onClick={() => next && pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`)}>下一份<ChevronRight size={15} /></GlassControl>
+        {nextException && <GlassControl as="button" size="sm" tone="accent" className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(`/history/${encodeURIComponent(nextException)}?electron=1`)}>下一份待复核</GlassControl>}
       </div>
-    </nav>
+    </GlassToolbar>
     <div className="teacher-record-context"><strong>{templateTitle}</strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
     <div className="teacher-record-grid">
       <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
@@ -6712,10 +6909,15 @@ function SettingsPage({
     { value: "green", label: "松石绿", color: "#12b886" },
     { value: "graphite", label: "钛晶灰", color: "#334155" }
   ];
+  const themeOptions: Array<{ value: GlassThemeMode; label: string; description: string; icon: React.ReactNode }> = [
+    { value: "light", label: "浅色 · Platinum Pearl", description: "明亮冷铂金画布与纯净液态玻璃悬浮控制层", icon: <Sun size={14} /> },
+    { value: "dark", label: "暗色 · Obsidian Champagne", description: "低眩光深石墨画布与香槟金微高光控制层", icon: <Moon size={14} /> },
+    { value: "system", label: "跟随系统", description: "自动同步 Windows 系统的浅色或暗色主题偏好", icon: <Monitor size={14} /> }
+  ];
   const materialOptions: Array<{ value: WindowMaterial; label: string; description: string }> = [
-    { value: "solid", label: "纯色", description: "稳定、低占用的纯色回退" },
-    { value: "mica", label: "Mica", description: "Windows 11 推荐材质" },
-    { value: "acrylic", label: "Acrylic", description: "更通透的局部玻璃层" }
+    { value: "solid", label: "纯色降级", description: "关闭透明与折射，高对比不透明浮层" },
+    { value: "mica", label: "Liquid / Mica", description: "推荐光学折射与流畅 GPU 合成控制层" },
+    { value: "acrylic", label: "通透 Acrylic", description: "更高通透度与环境提亮的悬浮控制层" }
   ];
   const motionOptions: Array<{ value: MotionIntensity; label: string; description: string }> = [
     { value: "off", label: "关闭", description: "只保留必要的短淡入" },
@@ -6776,10 +6978,11 @@ function SettingsPage({
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => updatePreferences({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => updatePreferences({ position: "bottom-right" })}>右下角</button></div></div>
     </section>}
     {showAppearance && <section className="desktop-section"><div className="desktop-section-heading"><div><span>外观</span><h2>界面显示</h2></div><span className="desktop-status-label active">即时生效</span></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>外观主题</strong><span>支持浅色 Platinum Pearl 与暗色 Obsidian Champagne 双态，原卷、公式与得分数据始终保持高对比清晰可读。</span></div><div className="desktop-font-size-picker prism-theme-picker" role="group" aria-label="外观主题">{themeOptions.map((option) => <button key={option.value} className={preferences.themeMode === option.value ? "active" : ""} aria-pressed={preferences.themeMode === option.value} onClick={() => updatePreferences({ themeMode: option.value })}><strong><span className="prism-theme-option-head">{option.icon}{option.label}</span></strong><span>{option.description}</span></button>)}</div></div>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>强调色</strong><span>同步应用到工作台和目标阅卷页面内的阅卷插件。</span></div><div className="desktop-accent-picker" role="group" aria-label="界面强调色">{accentOptions.map((option) => <button key={option.value} className={preferences.accent === option.value ? "active" : ""} aria-pressed={preferences.accent === option.value} onClick={() => updatePreferences({ accent: option.value })}><i style={{ background: option.color }} /><span>{option.label}</span>{preferences.accent === option.value && <Check size={13} />}</button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>Windows 11 优先使用原生 Mica；不支持时自动保持不透明浅灰回退。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => updatePreferences({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>液态玻璃仅作用于顶部导航、悬浮工具栏、队列轨与弹窗（L2）；原卷暗井、公式与表格永不模糊。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => updatePreferences({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
       <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>动效强度</strong><span>动效集中在页面切换、状态变化和关键操作反馈，不改变控件尺寸。</span></div><div className="desktop-font-size-picker prism-motion-picker" role="group" aria-label="动效强度">{motionOptions.map((option) => <button key={option.value} className={preferences.motionIntensity === option.value ? "active" : ""} aria-pressed={preferences.motionIntensity === option.value} onClick={() => updatePreferences({ motionIntensity: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block prism-range-grid"><label><span>透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ surfaceOpacity: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.surfaceOpacity}%</output></label><label><span>模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ blurStrength: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色模式，透明与模糊不生效；切换为 Mica 或 Acrylic 后启用。</p> : <p className="desktop-setting-hint">透明度与模糊作用于整个页面（侧栏、页头、内容卡片与表格），向下拖动可透出背景光斑。</p>}</div>
+      <div className="desktop-setting-block prism-range-grid"><label><span>悬浮层不透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ surfaceOpacity: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.surfaceOpacity}%</output></label><label><span>悬浮层折射/模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ blurStrength: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色降级模式，悬浮层保持不透明高对比；切换为 Liquid / Mica 或 Acrylic 后启用液态玻璃。</p> : <p className="desktop-setting-hint">仅作用于悬浮导航、悬浮工具栏与浮层面板（L2），底层内容滚过时平滑穿底折射；原卷、公式与数据表始终保持 100% 高对比不透明。</p>}</div>
       <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体大小</strong><span>按屏幕尺寸和阅读习惯选择，不会缩放网页答卷。</span></div><div className="desktop-font-size-picker" role="group" aria-label="界面字体大小">{fontOptions.map((option) => <button key={option.value} className={preferences.fontSize === option.value ? "active" : ""} aria-pressed={preferences.fontSize === option.value} onClick={() => updatePreferences({ fontSize: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
       <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体族</strong><span>只使用本机已经安装的字体；未安装时会自动按字体栈回退，不会影响程序启动。</span></div><div className="desktop-font-family-picker" role="group" aria-label="界面字体族">{fontFamilyOptions.map((option) => <button key={option.value} className={preferences.fontFamily === option.value ? "active" : ""} aria-pressed={preferences.fontFamily === option.value} onClick={() => updatePreferences({ fontFamily: option.value })} style={{ fontFamily: fontFamilyStacks[option.value] }}><strong>{option.preview}</strong><span>{option.label} · {option.description}</span></button>)}</div></div>
       <div className="desktop-typography-grid">
@@ -6793,7 +6996,7 @@ function SettingsPage({
       <div className="desktop-form-actions desktop-typography-actions"><button className="desktop-secondary-action" onClick={() => updatePreferences({ fontFamily: "noto-sans-sc", monoFontFamily: "cascadia", fontWeight: 400, fontScale: 1, lineHeight: 1.5, letterSpacing: 0 })}><RotateCcw size={14} />恢复字体默认</button><span className="desktop-setting-hint">字体设置会同时作用于工作台和网页中的衡准控制插件；答卷网页自身的字体不被修改。</span></div>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>界面密度</strong><span>控制页面留白和列表行高，字体大小保持不变。</span></div><div className="desktop-segment-control" role="group" aria-label="界面密度"><button className={preferences.density === "comfortable" ? "active" : ""} aria-pressed={preferences.density === "comfortable"} onClick={() => updatePreferences({ density: "comfortable" })}>舒适</button><button className={preferences.density === "compact" ? "active" : ""} aria-pressed={preferences.density === "compact"} onClick={() => updatePreferences({ density: "compact" })}>紧凑</button></div></div>
       <label className="desktop-setting-switch"><div><strong>减少界面动效</strong><span>关闭状态脉冲和非必要过渡，适合长时间阅卷；也会自动跟随 Windows 的减少动态效果设置。</span></div><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => updatePreferences({ reduceMotion: event.target.checked })} /><i /></label>
-      <div className="prism-preview-card" data-material={preferences.materialMode} data-motion={preferences.motionIntensity}><div className="prism-preview-sheen" /><div><span>实时预览</span><strong>铂金光学检视台 · Prism Mica</strong><p>页面内容保持近乎不透明，导航与浮层保留适度材质层次。</p></div><div className="prism-preview-actions"><i /><i /><i /></div></div>
+      <GlassSurface shape="panel" refraction="vibrancy" sheen className="prism-preview-card" data-material={preferences.materialMode} data-motion={preferences.motionIntensity} debugLabel="SettingsPreviewCard"><div><span>实时预览</span><strong>铂金光学检视台 · Liquid Glass</strong><p>原卷、公式与数据表严守 100% 不透明高对比；顶部导航与悬浮工具层保留物理光学折射层次。</p></div><div className="prism-preview-actions"><i /><i /><i /></div></GlassSurface>
     </section>}
     {showNotifications && <section className="desktop-section"><div className="desktop-section-heading"><div><span>系统通知</span><h2>Windows 关键信息提示</h2></div><span className="desktop-status-label active">即时生效</span></div>
       <label className="desktop-setting-switch"><div><strong>启用 Windows 关键信息桌面通知</strong><span>在流水线需要人工复核、出现阻断暂停或整批完成等关键时刻，向 Windows 操作中心发送桌面通知横幅。</span></div><input type="checkbox" checked={preferences.windowsNotificationEnabled} onChange={(event) => updatePreferences({ windowsNotificationEnabled: event.target.checked })} /><i /></label>
@@ -6848,10 +7051,10 @@ function SettingsPage({
     {showWorkspace && <section className="desktop-section"><div className="desktop-section-heading"><div><span>{uiCapabilities.isCommercialStandalone ? "运行与数据安全" : "异常策略"}</span><h2>{uiCapabilities.isCommercialStandalone ? "本地安全边界" : "流水线保护"}</h2></div></div><div className="desktop-policy-list">{uiCapabilities.isCommercialStandalone ? (<><div><span>成绩裁定边界</span><strong>AI 仅作证据级预判分与风险分流，最终成绩由教师本地终审放行</strong></div><div><span>异常卷保护</span><strong>涂抹不清或存疑答卷自动进入待教师终审队列，不自动越权定分</strong></div></>) : (<><div><span>提交前失败</span><strong>记录原因；连续 3 次失败后自动暂停</strong></div><div><span>写分或提交后失败</span><strong>停留在当前答卷，等待人工核对</strong></div></>)}<div><span>本地数据</span><strong>模板、历史、日志与模型配置保存在本机</strong></div><div><span>本地服务</span><strong>仅监听本机回环地址，并在启动时分配受保护端口</strong></div></div></section>}
     {(prefSavedNotice || urlSaveState === "saved") && (
       <div className="cred-autosave-toast-slot">
-        <div className="cred-banner-notice cred-autosave-toast ok" role="status">
+        <GlassSurface shape="pill" refraction="optical" className="cred-banner-notice cred-autosave-toast ok" role="status" debugLabel="SettingsAutosaveToast">
           <Check size={15} />
           <span>修改成功，已自动保存</span>
-        </div>
+        </GlassSurface>
       </div>
     )}
 
@@ -6862,7 +7065,7 @@ function DesktopLoading({ label }: { label: string }) {
   return <div className="desktop-page-body"><div className="desktop-loading"><LoaderCircle className="spin" size={20} /><span>{label}</span></div></div>;
 }
 
-function DesktopPage({ route, browser, summary, template, preferences, productMode, diagOpen, startRequestSeq, historyFilters, onHistoryFiltersChange, onPreferencesChange, onProductModeChanged, onBindTemplate }: {
+function DesktopPage({ route, browser, summary, template, preferences, productMode, diagOpen, commandPaletteOpen, startRequestSeq, historyFilters, onHistoryFiltersChange, onPreferencesChange, onProductModeChanged, onBindTemplate }: {
   route: DesktopRoute;
   browser: EmbeddedBrowserState;
   summary: PipelineSummary;
@@ -6870,6 +7073,7 @@ function DesktopPage({ route, browser, summary, template, preferences, productMo
   preferences: DesktopPreferences;
   productMode: ResolvedProductMode;
   diagOpen: boolean;
+  commandPaletteOpen: boolean;
   startRequestSeq: number;
   historyFilters: HistoryFilterState;
   onHistoryFiltersChange: (updater: HistoryFilterState | ((current: HistoryFilterState) => HistoryFilterState)) => void;
@@ -6883,11 +7087,11 @@ function DesktopPage({ route, browser, summary, template, preferences, productMo
   switch (effectiveRoute.id) {
     case "dashboard":
       return uiCapabilities.showEmbeddedBrowser
-        ? <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />
+        ? <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} commandPaletteOpen={commandPaletteOpen} startRequestSeq={startRequestSeq} />
         : <StandaloneCommercialWorkbench productMode={productMode} />;
     case "jobs":
       return uiCapabilities.showEmbeddedBrowser
-        ? <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />
+        ? <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} commandPaletteOpen={commandPaletteOpen} startRequestSeq={startRequestSeq} />
         : <StandaloneCommercialWorkbench productMode={productMode} />;
     case "job":
       if (!uiCapabilities.showEmbeddedBrowser) {
@@ -6895,7 +7099,7 @@ function DesktopPage({ route, browser, summary, template, preferences, productMo
       }
       return effectiveRoute.parameter === "new"
         ? <GuidedSetupPage browser={browser} />
-        : <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} startRequestSeq={startRequestSeq} />;
+        : <ActiveJobPage browser={browser} summary={summary} template={template} diagOpen={diagOpen} commandPaletteOpen={commandPaletteOpen} startRequestSeq={startRequestSeq} />;
     case "templates":
       return <TemplatesPage template={template} onBindTemplate={onBindTemplate} commercialStandalone={uiCapabilities.isCommercialStandalone} />;
     case "template":
@@ -6922,6 +7126,206 @@ function DesktopPage({ route, browser, summary, template, preferences, productMo
   }
 }
 
+function DesktopAppShell({
+  route,
+  effectiveRoute,
+  browser,
+  summary,
+  template,
+  templateError,
+  preferences,
+  productMode,
+  uiCapabilities,
+  pendingReviewCount,
+  diagOpen,
+  onDiagOpenChange,
+  commandPaletteOpen,
+  onCommandPaletteOpenChange,
+  startRequestSeq,
+  historyFilters,
+  onHistoryFiltersChange,
+  onPreferencesChange,
+  onProductModeChanged,
+  onBindTemplate,
+  reduceMotion
+}: {
+  route: DesktopRoute;
+  effectiveRoute: DesktopRoute;
+  browser: EmbeddedBrowserState;
+  summary: PipelineSummary;
+  template: TemplateContext | null;
+  templateError: string;
+  preferences: DesktopPreferences;
+  productMode: ResolvedProductMode;
+  uiCapabilities: ReturnType<typeof resolveCommercialUiCapabilities>;
+  pendingReviewCount: number;
+  diagOpen: boolean;
+  onDiagOpenChange: (next: boolean) => void;
+  commandPaletteOpen: boolean;
+  onCommandPaletteOpenChange: (next: boolean) => void;
+  startRequestSeq: number;
+  historyFilters: HistoryFilterState;
+  onHistoryFiltersChange: (updater: HistoryFilterState | ((current: HistoryFilterState) => HistoryFilterState)) => void;
+  onPreferencesChange: (patch: Partial<DesktopPreferences>) => void;
+  onProductModeChanged: (next: ResolvedProductMode) => void;
+  onBindTemplate: (templateId: string) => Promise<TemplateContext>;
+  reduceMotion: boolean;
+}) {
+  const { resolvedTheme } = useGlassContext();
+  const mainRef = useRef<HTMLElement>(null);
+  const mainScrollEdge = useScrollEdgeState(mainRef);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [route.id, route.parameter]);
+
+  const workbenchPage = effectiveRoute.id === "dashboard" || effectiveRoute.id === "jobs" || (effectiveRoute.id === "job" && effectiveRoute.parameter !== "new");
+  const browserPage = uiCapabilities.showEmbeddedBrowser && (workbenchPage || effectiveRoute.id === "browser-debug");
+  const isAmbientFullscreen = route.id === "ambient";
+  const floatingChrome = !browserPage && !isAmbientFullscreen;
+  const motionFactor = preferences.motionIntensity === "off" ? 0 : preferences.motionIntensity === "lively" ? 0.85 : 1;
+
+  // Color tokens from teacherUiTokens are intentionally delegated to CSS [data-theme="light"|"dark"]
+  // so inline styles never override dark mode; only scale/dimension tokens remain inline.
+  const l2OpacityScale = Number((0.68 + ((preferences.surfaceOpacity - 50) / 50) * 0.32).toFixed(3));
+  const l2BlurScale = Number((preferences.blurStrength / 20).toFixed(3));
+  const prismStyle = {
+    "--teacher-score-xl": teacherUiTokens["--teacher-score-xl"],
+    "--teacher-score-md": teacherUiTokens["--teacher-score-md"],
+    "--teacher-score-list": teacherUiTokens["--teacher-score-list"],
+    "--teacher-task-title": teacherUiTokens["--teacher-task-title"],
+    "--teacher-control-height": teacherUiTokens["--teacher-control-height"],
+    "--lg-surface-opacity": String(l2OpacityScale),
+    "--lg-blur-scale": String(l2BlurScale),
+    "--prism-surface-opacity": String(preferences.surfaceOpacity / 100),
+    "--prism-blur": `${preferences.blurStrength}px`,
+    "--prism-motion-factor": String(motionFactor),
+    "--desktop-font-family": fontFamilyStacks[preferences.fontFamily],
+    "--desktop-mono-font-family": monoFontStacks[preferences.monoFontFamily],
+    "--desktop-font-weight": String(preferences.fontWeight),
+    "--desktop-font-scale": String(preferences.fontScale),
+    "--desktop-line-height": String(preferences.lineHeight),
+    "--desktop-letter-spacing": `${preferences.letterSpacing}em`
+  } as CSSProperties;
+
+  const toggleTheme = useCallback(() => {
+    const nextTheme: GlassThemeMode = resolvedTheme === "dark" ? "light" : "dark";
+    onPreferencesChange({ themeMode: nextTheme });
+  }, [resolvedTheme, onPreferencesChange]);
+
+  const shellClass = [
+    "desktop-shell",
+    browserPage ? "browser-active" : "",
+    floatingChrome ? "floating-chrome" : "",
+    isAmbientFullscreen ? "ambient-fullscreen" : ""
+  ].filter(Boolean).join(" ");
+
+  return (
+    <div
+      className={shellClass}
+      data-theme={resolvedTheme}
+      data-theme-mode={preferences.themeMode}
+      data-product-mode={productMode.mode}
+      data-font-size={preferences.fontSize}
+      data-density={preferences.density}
+      data-accent={preferences.accent}
+      data-material={preferences.materialMode}
+      data-motion={preferences.motionIntensity}
+      data-reduce-motion={reduceMotion ? "true" : "false"}
+      style={prismStyle}
+    >
+      <DesktopTopChrome
+        route={effectiveRoute}
+        browser={browser}
+        productMode={productMode}
+        pendingReviewCount={pendingReviewCount}
+        diagOpen={diagOpen}
+        onDiagOpenChange={onDiagOpenChange}
+        floating={floatingChrome}
+        scrolled={floatingChrome && mainScrollEdge.scrolledTop}
+        themeMode={preferences.themeMode}
+        onToggleTheme={toggleTheme}
+        onOpenCommandPalette={() => {
+          onDiagOpenChange(false);
+          onCommandPaletteOpenChange(true);
+        }}
+      />
+      {floatingChrome && (
+        <>
+          <ScrollEdgeVeil
+            edge="top"
+            placement="fixed"
+            mode="scrim"
+            active={mainScrollEdge.scrolledTop}
+            size={42}
+            className="desktop-shell-edge-veil-top"
+          />
+          <ScrollEdgeVeil
+            edge="bottom"
+            placement="fixed"
+            mode="scrim"
+            active={mainScrollEdge.canScrollBottom}
+            size={36}
+            className="desktop-shell-edge-veil-bottom"
+          />
+        </>
+      )}
+      <main ref={mainRef} className="desktop-main">
+        {!workbenchPage && effectiveRoute.id !== "history" && effectiveRoute.id !== "record" && !isAmbientFullscreen && (
+          <PageHeader route={effectiveRoute} browser={browser} />
+        )}
+        {templateError && uiCapabilities.showExternalWebConnector && !isAmbientFullscreen && (
+          <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>
+        )}
+        <div className="desktop-route-stage">
+          <WorkbenchPageBoundary pageKey={routePath(effectiveRoute)}>
+            <DesktopPage
+              route={effectiveRoute}
+              browser={browser}
+              summary={summary}
+              template={template}
+              preferences={preferences}
+              productMode={productMode}
+              diagOpen={diagOpen}
+              commandPaletteOpen={commandPaletteOpen}
+              startRequestSeq={startRequestSeq}
+              historyFilters={historyFilters}
+              onHistoryFiltersChange={onHistoryFiltersChange}
+              onPreferencesChange={onPreferencesChange}
+              onProductModeChanged={onProductModeChanged}
+              onBindTemplate={onBindTemplate}
+            />
+          </WorkbenchPageBoundary>
+        </div>
+      </main>
+      <DesktopTelemetryBar
+        browser={browser}
+        summary={summary}
+        productMode={productMode}
+        floating={floatingChrome}
+        scrolled={floatingChrome && mainScrollEdge.canScrollBottom}
+        onOpenCommandPalette={() => {
+          onDiagOpenChange(false);
+          onCommandPaletteOpenChange(true);
+        }}
+      />
+      <DesktopCommandPalette
+        open={commandPaletteOpen}
+        onClose={() => onCommandPaletteOpenChange(false)}
+        currentRouteId={effectiveRoute.id}
+        themeMode={preferences.themeMode}
+        materialMode={preferences.materialMode}
+        uiCapabilities={uiCapabilities}
+        onNavigate={(path) => pushRoute(path)}
+        onThemeChange={(mode) => onPreferencesChange({ themeMode: mode })}
+        onMaterialChange={(mode) => onPreferencesChange({ materialMode: mode })}
+      />
+    </div>
+  );
+}
+
 export default function DesktopApp() {
   const [route, setRoute] = useState(() => parseDesktopRoute(window.location.pathname));
   const [productMode, setProductMode] = useState<ResolvedProductMode>(
@@ -6937,11 +7341,23 @@ export default function DesktopApp() {
   });
   const [preferences, setPreferences] = useState<DesktopPreferences>(readDesktopPreferences);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [startRequestSeq, setStartRequestSeq] = useState(0);
   const startupNavigationStarted = useRef(false);
   const systemReducedMotion = useSystemReducedMotion();
   const { browser, summary } = useElectronState();
   const { template, loading: templateLoading, error: templateError, bind: bindTemplate } = useTemplateContext();
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setDiagOpen(false);
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   useEffect(() => {
     let active = true;
     const host = getHost();
@@ -7070,10 +7486,6 @@ export default function DesktopApp() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   useEffect(() => {
-    const main = document.querySelector(".desktop-main");
-    if (main) main.scrollTop = 0;
-  }, [route.id, route.parameter]);
-  useEffect(() => {
     const handler = (event: MouseEvent) => {
       const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
       if (!anchor || anchor.target || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -7098,21 +7510,6 @@ export default function DesktopApp() {
     });
   }, []);
   const effectiveRoute = resolveEffectiveDesktopRoute(route, productMode).route;
-  const workbenchPage = effectiveRoute.id === "dashboard" || effectiveRoute.id === "jobs" || (effectiveRoute.id === "job" && effectiveRoute.parameter !== "new");
-  const browserPage = uiCapabilities.showEmbeddedBrowser && (workbenchPage || effectiveRoute.id === "browser-debug");
-  const motionFactor = preferences.motionIntensity === "off" ? 0 : preferences.motionIntensity === "lively" ? 0.85 : 1;
-  const prismStyle = {
-    ...teacherUiTokens,
-    "--prism-surface-opacity": String(preferences.surfaceOpacity / 100),
-    "--prism-blur": `${preferences.blurStrength}px`,
-    "--prism-motion-factor": String(motionFactor),
-    "--desktop-font-family": fontFamilyStacks[preferences.fontFamily],
-    "--desktop-mono-font-family": monoFontStacks[preferences.monoFontFamily],
-    "--desktop-font-weight": String(preferences.fontWeight),
-    "--desktop-font-scale": String(preferences.fontScale),
-    "--desktop-line-height": String(preferences.lineHeight),
-    "--desktop-letter-spacing": `${preferences.letterSpacing}em`
-  } as CSSProperties;
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
   useEffect(() => {
     let active = true;
@@ -7144,23 +7541,36 @@ export default function DesktopApp() {
   }, [summary.processed]);
 
   const reduceMotion = preferences.reduceMotion || systemReducedMotion || preferences.motionIntensity === "off";
-  const isAmbientFullscreen = route.id === "ambient";
-  const shellClass = [
-    "desktop-shell",
-    browserPage ? "browser-active" : "",
-    isAmbientFullscreen ? "ambient-fullscreen" : ""
-  ].filter(Boolean).join(" ");
-  return <div className={shellClass} data-product-mode={productMode.mode} data-font-size={preferences.fontSize} data-density={preferences.density} data-accent={preferences.accent} data-material={preferences.materialMode} data-motion={preferences.motionIntensity} data-reduce-motion={reduceMotion ? "true" : "false"} style={prismStyle}>
-    <DesktopTopChrome route={effectiveRoute} browser={browser} productMode={productMode} pendingReviewCount={pendingReviewCount} diagOpen={diagOpen} onDiagOpenChange={setDiagOpen} />
-    <main className="desktop-main">
-      {!workbenchPage && effectiveRoute.id !== "history" && !isAmbientFullscreen && <PageHeader route={effectiveRoute} browser={browser} />}
-      {templateError && uiCapabilities.showExternalWebConnector && !isAmbientFullscreen && <div className="desktop-global-error"><AlertTriangle size={15} />评分模板读取失败：{templateError}</div>}
-      <div className="desktop-route-stage">
-        <WorkbenchPageBoundary pageKey={routePath(effectiveRoute)}>
-          <DesktopPage route={effectiveRoute} browser={browser} summary={summary} template={template} preferences={preferences} productMode={productMode} diagOpen={diagOpen} startRequestSeq={startRequestSeq} historyFilters={historyFilters} onHistoryFiltersChange={setHistoryFilters} onPreferencesChange={changePreferences} onProductModeChanged={setProductMode} onBindTemplate={bindTemplate} />
-        </WorkbenchPageBoundary>
-      </div>
-    </main>
-    <DesktopTelemetryBar browser={browser} summary={summary} productMode={productMode} />
-  </div>;
+
+  return (
+    <GlassProvider
+      theme={preferences.themeMode}
+      materialMode={preferences.materialMode}
+      motion={reduceMotion ? "off" : preferences.motionIntensity}
+    >
+      <DesktopAppShell
+        route={route}
+        effectiveRoute={effectiveRoute}
+        browser={browser}
+        summary={summary}
+        template={template}
+        templateError={templateError}
+        preferences={preferences}
+        productMode={productMode}
+        uiCapabilities={uiCapabilities}
+        pendingReviewCount={pendingReviewCount}
+        diagOpen={diagOpen}
+        onDiagOpenChange={setDiagOpen}
+        commandPaletteOpen={commandPaletteOpen}
+        onCommandPaletteOpenChange={setCommandPaletteOpen}
+        startRequestSeq={startRequestSeq}
+        historyFilters={historyFilters}
+        onHistoryFiltersChange={setHistoryFilters}
+        onPreferencesChange={changePreferences}
+        onProductModeChanged={setProductMode}
+        onBindTemplate={bindTemplate}
+        reduceMotion={reduceMotion}
+      />
+    </GlassProvider>
+  );
 }
