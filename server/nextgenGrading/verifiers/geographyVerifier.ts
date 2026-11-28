@@ -1116,8 +1116,8 @@ const DIAGRAM_CHECKLISTS: Readonly<Record<GeoDiagramSubtype, readonly GeoDiagram
     { id: "slope_curve", label: "坡度陡缓变化与平滑剖面曲线", patterns: [/坡度|陡|缓|平滑|曲线|起伏|走势/] }
   ],
   flow_arrow: [
-    { id: "arrow_direction", label: "风向/洋流流向箭头方向", patterns: [/箭头|方向|流向|风向|偏转|西北|东北|西南|东南|偏右|偏左|顺时针|逆时针/] },
-    { id: "position_legend", label: "箭头起止位置与寒暖流/高低压图例区分", patterns: [/高压|低压|寒流|暖流|实线|虚线|图例|位置|赤道|气压带/] }
+    { id: "arrow_direction", label: "风向/洋流流向箭头方向", patterns: [/箭头|方向|流向|风向|偏转|西北|东北|西南|东南|偏右|偏左|顺时针|逆时针|向上|向下|向左|向右|斜交/] },
+    { id: "position_legend", label: "箭头起止位置与寒暖流/高低压/受力图例区分", patterns: [/高压|低压|气压梯度|F1|F_1|寒流|暖流|实线|虚线|图例|位置|赤道|气压带|风带|等压线|等高线|山谷|河流|垂直|hPa|起点/] }
   ],
   terminator: [
     { id: "morning_evening", label: "晨线/昏线标识与倾斜方向", patterns: [/晨线|昏线|晨昏线|倾斜|切线/] },
@@ -1129,10 +1129,17 @@ const DIAGRAM_CHECKLISTS: Readonly<Record<GeoDiagramSubtype, readonly GeoDiagram
 };
 
 export function detectGeoDiagramSubtype(contextText: string): GeoDiagramSubtype {
-  if (/(?:等高线|等压线|等温线|等降水量线|等值线)/.test(contextText)) return "isoline";
+  // Prioritize explicit drawing targets over background base-map terms (e.g. "等压线分布图中画风向" -> flow_arrow,
+  // "等高线地形图中绘剖面图" -> profile, "补绘500米等高线" -> isoline).
+  if (/(?:补绘|绘制|画出|补全)[^。；;\n]{0,12}(?:等高线|等压线|等温线|等降水量线|等值线)/.test(contextText)) {
+    return "isoline";
+  }
   if (/(?:地形剖面|剖面图)/.test(contextText)) return "profile";
-  if (/(?:风向|洋流|环流|气旋|反气旋|风带|箭头)/.test(contextText)) return "flow_arrow";
   if (/(?:晨昏线|晨线|昏线|夜半球)/.test(contextText)) return "terminator";
+  if (/(?:风向|洋流|水平气压梯度力|气压梯度力|地转偏向力|热力环流|环流|气旋|反气旋|风带|流向|箭头)/.test(contextText)) {
+    return "flow_arrow";
+  }
+  if (/(?:等高线|等压线|等温线|等降水量线|等值线)/.test(contextText)) return "isoline";
   return "general";
 }
 

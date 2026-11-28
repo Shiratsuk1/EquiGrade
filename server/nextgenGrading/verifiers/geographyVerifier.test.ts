@@ -274,5 +274,31 @@ describe("GEOGRAPHY_SUBJECT_PACK & geographyVerifierPlugin", () => {
       expect(missingRes.findings.some((f) => f.kind === "diagram_feature_missing")).toBe(true);
       expect(missingRes.extraConflictTriggers).toContain("judge_uncertain_or_risk");
     });
+
+    it("Round 2 regression: classifies wind/force arrows on isobar base map as flow_arrow (not isoline) with zero false review", () => {
+      const windIsobarContext =
+        "下图为北半球近地面等压线分布图（上方等压线为 1020 hPa，下方等压线为 1010 hPa）。请在 A 点画出水平气压梯度力（虚线箭头 F1）与近地面风向（实线箭头）。";
+      const windAudit = auditGeographyDiagramChecklist({
+        contextText: windIsobarContext,
+        diagramObservationText:
+          "过 A 点画出了垂直等压线指向低压的虚线箭头 F1（竖直向下），并画出向右偏转的实线风向箭头（斜向左下方）。"
+      });
+      expect(windAudit.subtype).toBe("flow_arrow");
+      expect(windAudit.missingElements).toEqual([]);
+
+      const profileContourAudit = auditGeographyDiagramChecklist({
+        contextText: "根据等高线地形图绘制 AB 两点间的地形剖面图",
+        diagramObservationText: "起点终点高程准确，山峰鞍部极值位置正确，坡度陡缓平滑曲线自然。"
+      });
+      expect(profileContourAudit.subtype).toBe("profile");
+      expect(profileContourAudit.missingElements).toEqual([]);
+
+      const riverContourAudit = auditGeographyDiagramChecklist({
+        contextText: "在等高线地形图中画出山谷处的河流流向箭头",
+        diagramObservationText: "沿山谷线画出了指向低处的流向箭头。"
+      });
+      expect(riverContourAudit.subtype).toBe("flow_arrow");
+      expect(riverContourAudit.missingElements).toEqual([]);
+    });
   });
 });
