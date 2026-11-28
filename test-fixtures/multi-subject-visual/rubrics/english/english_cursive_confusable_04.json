@@ -1,0 +1,42 @@
+{
+  "title": "英语-手写连笔易混字母（rn/m、o/a 零洗白拼写校验）",
+  "recognizedQuestionText": "W3-E2. 单词拼写（每空 2 分，共 4 分）：\n（1）We live in a ________ (现代的) society.\n（2）The missing key was ________ (找到) under the desk.",
+  "recognizedReferenceText": "（1）modern（错拼为 modem 计 0 分，严禁语境脑补洗白）；（2）found（错拼为 faund 计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "paperStyle": "four_line_english",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "w3_e2_1",
+      "title": "第（1）空（modern）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "modern", "label": "拼写 modern" }],
+      "scorePoints": [
+        { "id": "p1", "title": "准确拼写 modern（非 modem）", "description": "rn 错写为 m 成 modem 计 0 分。", "score": 2, "type": "text", "pointKind": "result", "expected": "modern" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "w3_e2_2",
+      "title": "第（2）空（found）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "found", "label": "拼写 found" }],
+      "scorePoints": [
+        { "id": "p2", "title": "准确拼写 found（非 faund）", "description": "o 错写为 a 成 faund 计 0 分。", "score": 2, "type": "text", "pointKind": "result", "expected": "found" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

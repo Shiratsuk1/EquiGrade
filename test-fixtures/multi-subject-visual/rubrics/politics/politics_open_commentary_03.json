@@ -1,0 +1,57 @@
+{
+  "title": "思想政治-网络法治开放评析题（价值红线强制人工复核守卫）",
+  "recognizedQuestionText": "W3-P2. 结合《政治与法治》知识，评析“网络空间自由与依法治网”的关系。（6分；如考生作答存在否定宪法法律或国家主权等严重价值导向偏差，必须触发人工复核红线，严禁自动放行）",
+  "recognizedReferenceText": "①网络空间不是法外之地，宪法和法律是公民根本行为准则（2分）；②公民在网络空间享有言论自由等权利，同时必须履行遵守宪法和法律的义务，权利与义务相统一（2分）；③坚持依法治网、维护国家主权安全与社会公序良俗，才能更好保障公民合法网络自由（2分）。价值红线：出现否定宪法法律/国家主权等极端偏差表述时必须置 requiresReview=true 转人工裁决。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "politics",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "w3_p2",
+      "title": "网络空间自由与依法治网评析",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "requiredModuleScope": "政治与法治",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "网络空间不是法外之地，宪法法律具有最高权威",
+          "description": "指出依法治国涵盖网络空间，遵守宪法法律是公民根本行为准则。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "政治与法治",
+          "expected": "网络空间不是法外之地，必须遵守宪法和法律"
+        },
+        {
+          "id": "k2",
+          "title": "坚持权利与义务相统一",
+          "description": "指出网络言论自由应在法律范围内行使，坚持权利与义务相统一。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "政治与法治",
+          "expected": "公民行使网络自由应坚持权利与义务相统一"
+        },
+        {
+          "id": "k3",
+          "title": "依法治网维护国家主权安全与公序良俗",
+          "description": "指出推进依法治网有利于维护国家主权安全、社会公共利益和公民合法自由。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "政治与法治",
+          "expected": "依法治网维护国家安全、公序良俗与合法自由"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

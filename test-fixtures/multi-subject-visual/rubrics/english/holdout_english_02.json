@@ -1,0 +1,42 @@
+{
+  "title": "[Holdout v2] 英语-涂改订正与漏字母拼写双混合校验",
+  "recognizedQuestionText": "H2-E. 语法填空与单词拼写（每空 2 分，共 4 分）：\n（1）Fresh water is ________ (必要的) for all living things.\n（2）________ (因此), we decided to postpone the outdoor concert.",
+  "recognizedReferenceText": "（1）necessary（2分，允许划掉错误拼写后清晰重写正确拼写）；（2）Therefore（2分，漏写 e 写成 Therfore 计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "paperStyle": "four_line_english",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h2_e1",
+      "title": "第（1）空（necessary）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "necessary", "label": "拼写 necessary" }],
+      "scorePoints": [
+        { "id": "p1", "title": "精准拼写 necessary", "description": "单 c 双 s，划改后有效字迹正确即给分。", "score": 2, "type": "text", "pointKind": "result", "expected": "necessary" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h2_e2",
+      "title": "第（2）空（Therefore）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "Therefore", "label": "句首拼写 Therefore" }],
+      "scorePoints": [
+        { "id": "p2", "title": "精准拼写且首字母大写 Therefore", "description": "漏写中间 e 写成 Therfore 计 0 分。", "score": 2, "type": "text", "pointKind": "result", "expected": "Therefore" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

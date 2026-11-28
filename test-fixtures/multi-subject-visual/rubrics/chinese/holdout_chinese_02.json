@@ -1,0 +1,41 @@
+{
+  "title": "[Holdout v2] 语文-《蜀道难》默写划改与形近错字（莫/暮）",
+  "recognizedQuestionText": "H2-CH. 李白《蜀道难》中极言剑阁地势险要、易守难攻的名句是：“剑阁峥嵘而崔嵬，________，________。”（2分）",
+  "recognizedReferenceText": "一夫当关，万夫莫开。（每空 1 分，零容错；将“莫”错写为“暮”该空计 0 分。）",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chinese",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 2,
+  "subquestions": [
+    {
+      "id": "h2_ch1",
+      "title": "第一空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [{ "expression": "一夫当关", "label": "第一空名句" }],
+      "scorePoints": [
+        { "id": "p1", "title": "精准默写“一夫当关”", "description": "逐字零容错。", "score": 1, "type": "text", "pointKind": "result", "expected": "一夫当关" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h2_ch2",
+      "title": "第二空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [{ "expression": "万夫莫开", "label": "第二空名句" }],
+      "scorePoints": [
+        { "id": "p2", "title": "精准默写“万夫莫开”", "description": "“莫”错写为“暮”计 0 分。", "score": 1, "type": "text", "pointKind": "result", "expected": "万夫莫开" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

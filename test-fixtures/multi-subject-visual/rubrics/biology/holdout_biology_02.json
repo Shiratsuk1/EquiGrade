@@ -1,0 +1,29 @@
+{
+  "title": "[Holdout v2] 生物-温度对淀粉酶活性影响实验步骤规范性",
+  "recognizedQuestionText": "H2-B. 简述探究不同温度（0℃、37℃、100℃）对唾液淀粉酶活性影响的规范实验步骤。（6分；须先分别在设定温度下保温再混合，且设置多温度梯度对照与碘液检测指标）",
+  "recognizedReferenceText": "①分组与梯度对照：设 0℃、37℃、100℃ 三组，每组分别取等量淀粉溶液与等量淀粉酶溶液装入不同试管（2分）；②先分别保温再混合：将各组淀粉溶液与淀粉酶溶液先分别置于对应温度水浴中保温一段时间，达到预设温度后再混合（2分，若直接常温混合再升温则科学错误不得分）；③检测指标与结论：反应相同时间后滴加等量碘液，观察溶液蓝色深浅以判断酶活性（2分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "biology",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "h2_b",
+      "title": "温度影响淀粉酶活性实验步骤",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        { "id": "k1", "title": "设置 0℃/37℃/100℃ 等量梯度分组对照", "description": "分组设置温度梯度并保证淀粉与淀粉酶等量。", "score": 2, "type": "text", "pointKind": "keypoint", "expected": "设置三温度梯度分组，底物与酶等量" },
+        { "id": "k2", "title": "底物与酶先分别保温至目标温度后再混合", "description": "必须先分别保温再混合；先常温混合再水浴加热属于严重操作顺序错误，不得分。", "score": 2, "type": "text", "pointKind": "keypoint", "expected": "底物与酶先分别保温再混合" },
+        { "id": "k3", "title": "反应相同时间后用碘液检测变蓝程度", "description": "滴加等量碘液观察蓝色深浅判断淀粉剩余量与酶活性。", "score": 2, "type": "text", "pointKind": "keypoint", "expected": "滴加碘液观察颜色变化比较酶活性" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

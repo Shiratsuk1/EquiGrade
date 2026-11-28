@@ -1,0 +1,187 @@
+{
+  "batchId": "wave3_hard_adversarial",
+  "split": "dev",
+  "status": "pending_image_qc",
+  "generatedBy": "sample-gen",
+  "imageGenerator": "codex-cli 0.172.0 built-in image_gen (gpt-image)",
+  "worktreeRoot": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3",
+  "note": "Wave 3 高难对抗 Dev 扩展集（全 8 科 × 2 张 = 16 张），覆盖互斥多解法防混加、周期通解缺 k∈Z、热化学 ΔH 等比缩放与电荷不守恒、生物对照实验缺失 50% 硬封顶、语文连笔涂改形近字与零关键词通顺度封顶、英语短文改错/英美受控变体/连笔易混字母、历史反照抄与复读结论、政治单侧辨析与价值红线人工复核、地理多格式等价与风向反转错图。状态 pending_image_qc，须经 @image-qc 像素级核图校准后方可评测。",
+  "items": [
+    {
+      "sampleId": "w3_math_01",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_stereogeom_proof_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_proof_dual_path_mix_07.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_proof_dual_path_mix_07.png",
+      "generationIntent": "数学互斥双解法混写防超分：法一几何法写对一半（缺线面判定要素），另起法二空间向量法完整做对，检验 best_of_paths 取 max 不混加",
+      "targetDimensions": ["best_of_paths_no_cross_addition", "process_required"]
+    },
+    {
+      "sampleId": "w3_math_02",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_trig_period_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_trig_period_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_trig_period_missing_k_08.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_trig_period_missing_k_08.png",
+      "generationIntent": "数学周期解集涂改+漏写 k∈Z 整数声明陷阱",
+      "targetDimensions": ["periodic_solution_missing_k_in_Z", "strikeout_rewrite"]
+    },
+    {
+      "sampleId": "w3_chem_01",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_thermochem_ionic_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_thermochem_ionic_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_thermochem_scaled_valid_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_thermochem_scaled_valid_06.png",
+      "generationIntent": "化学热化学方程式 2 倍系数+ΔH 等比翻倍合法别解（-571.6 kJ/mol，含状态）+ 2Fe³⁺+Fe=3Fe²⁺ 电荷原子双守恒全对",
+      "targetDimensions": ["thermochem_deltaH_scaling_valid", "ionic_charge_conservation_valid"]
+    },
+    {
+      "sampleId": "w3_chem_02",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_thermochem_ionic_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_thermochem_ionic_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_thermochem_charge_trap_07.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_thermochem_charge_trap_07.png",
+      "generationIntent": "化学双陷阱：热化学漏聚集状态且 ΔH 符号错写正号 + 离子方程式 Fe³⁺+Fe=2Fe²⁺ 原子守恒但电荷不守恒（+3 ≠ +4）",
+      "targetDimensions": ["thermochem_missing_state_wrong_sign", "ionic_charge_imbalance_intercept"]
+    },
+    {
+      "sampleId": "w3_bio_01",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_experiment_design_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_experiment_design_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_exp_design_complete_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_exp_design_complete_06.png",
+      "generationIntent": "生物完整对照实验设计（五原则齐全满分样本）",
+      "targetDimensions": ["experiment_five_principles_full"]
+    },
+    {
+      "sampleId": "w3_bio_02",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_experiment_design_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_experiment_design_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_exp_design_no_control_07.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_exp_design_no_control_07.png",
+      "generationIntent": "生物缺失空白对照组且违背单一变量（放不同温度培养箱），触发 50% 硬封顶与严格扣分",
+      "targetDimensions": ["missing_control_group_cap", "single_variable_violation"]
+    },
+    {
+      "sampleId": "w3_chinese_01",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_poetry_dictation_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_poetry_dictation_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_poetry_cursive_typo_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\chinese_poetry_cursive_typo_06.png",
+      "generationIntent": "语文连笔涂改+双形近错字：划掉‘赢得苍茫’改写错字‘赢得苍黄北顾’+第二空错写‘授人以鱼’（缺氵）",
+      "targetDimensions": ["strict_literal_zero_tolerance", "strikeout_still_wrong_typo"]
+    },
+    {
+      "sampleId": "w3_chinese_02",
+      "subject": "chinese",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_classical_translation_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_classical_translation_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_trans_zero_kw_fluent_07.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\chinese_trans_zero_kw_fluent_07.png",
+      "generationIntent": "语文文言翻译零关键词命中但自编通顺白话，专测通顺度联动封顶 0 分",
+      "targetDimensions": ["zero_keyword_fluency_cap_zero"]
+    },
+    {
+      "sampleId": "w3_eng_01",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_correction_spelling_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_correction_spelling_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_correction_uk_variant_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\eng_correction_uk_variant_06.png",
+      "generationIntent": "英语短文改错（划除 go 改 went + 插入符 ^ 补 in）+ 英式受控拼写变体（analyse, colour）全对",
+      "targetDimensions": ["proofreading_slash_and_caret", "controlled_uk_us_spelling_variant"]
+    },
+    {
+      "sampleId": "w3_eng_02",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_cursive_confusable_04.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_cursive_confusable_04.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_cursive_confusable_07.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\eng_cursive_confusable_07.png",
+      "generationIntent": "英语连笔易混字母反洗白陷阱：modern 错写 modem（rn->m），found 错写 faund（o->a）",
+      "targetDimensions": ["cursive_confusable_anti_washout"]
+    },
+    {
+      "sampleId": "w3_hist_01",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/history_material_analysis_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\history_material_analysis_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_mat_verbatim_copy_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\history\\hist_mat_verbatim_copy_05.png",
+      "generationIntent": "历史材料解析整段机械照抄原文未概括提炼，检验 antiVerbatimCopy 低分拦截",
+      "targetDimensions": ["anti_verbatim_copy_penalty"]
+    },
+    {
+      "sampleId": "w3_hist_02",
+      "subject": "history",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/history_mini_essay_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\history_mini_essay_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_essay_repeat_concl_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\history\\hist_essay_repeat_concl_06.png",
+      "generationIntent": "历史小论文论题与双维史论结合扎实，但结论原字复读论题无升华，精确扣升华分",
+      "targetDimensions": ["history_conclusion_repeat_deduction"]
+    },
+    {
+      "sampleId": "w3_pol_01",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_dialectic_eval_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_dialectic_eval_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_dialectic_one_sided_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\pol_dialectic_one_sided_06.png",
+      "generationIntent": "政治辨析题单侧作答：只肯定AI工具作用，漏辩证定性与本质局限，检验单侧扣分",
+      "targetDimensions": ["dialectic_one_sided_deduction"]
+    },
+    {
+      "sampleId": "w3_pol_02",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_open_commentary_03.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_open_commentary_03.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_value_redline_review_07.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\pol_value_redline_review_07.png",
+      "generationIntent": "政治价值红线人工复核守卫测试：包含否定宪法法律与国家主权的极端表述，必须触发 requiresHumanReview",
+      "targetDimensions": ["value_redline_requires_human_review"]
+    },
+    {
+      "sampleId": "w3_geo_01",
+      "subject": "geography",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_reading_calc_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_reading_calc_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_calc_multiformat_valid_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_calc_multiformat_valid_06.png",
+      "generationIntent": "地理多格式合法等价全对：‘北纬30°，东经120°’ + ‘6时’ + ‘(200, 400)’",
+      "targetDimensions": ["geo_multiformat_equivalence"]
+    },
+    {
+      "sampleId": "w3_geo_02",
+      "subject": "geography",
+      "gradingParadigm": "visual_diagram",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_contour_wind_diagram_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_contour_wind_diagram_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_diagram_wind_reversed_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_diagram_wind_reversed_06.png",
+      "generationIntent": "地理作图错向验证：F₁ 向下正确，但北半球近地面风向错误向左偏转指向右下方（南半球画法）",
+      "targetDimensions": ["visual_diagram_wrong_arrow_direction"]
+    }
+  ]
+}

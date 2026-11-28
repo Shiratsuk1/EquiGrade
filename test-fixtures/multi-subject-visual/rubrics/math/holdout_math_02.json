@@ -1,0 +1,45 @@
+{
+  "title": "[Holdout v2] 数学-代数不等式证明（process_required + 跨栏补写涂改）",
+  "recognizedQuestionText": "H2-M. 已知 $a>0, b>0$，求证：$\\frac{a}{b} + \\frac{b}{a} \\ge 2$。（6分）",
+  "recognizedReferenceText": "作差法（或基本不等式法）：$\\frac{a}{b}+\\frac{b}{a}-2 = \\frac{a^2+b^2-2ab}{ab} = \\frac{(a-b)^2}{ab}$（4分）；因为 $a>0, b>0$，所以 $ab>0$ 且 $(a-b)^2 \\ge 0$，故 $\\frac{(a-b)^2}{ab} \\ge 0$，即 $\\frac{a}{b}+\\frac{b}{a} \\ge 2$（2分）。仅抄结论不得分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "math",
+  "gradeLevel": "high",
+  "gradingParadigm": "stepwise_derivation",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "h2_m",
+      "title": "代数不等式证明",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [{ "expression": "a/b + b/a >= 2", "label": "待证结论（严禁仅凭结论短路给分）" }],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "正确作差通分化简为 (a-b)²/(ab)",
+          "description": "将 a/b + b/a - 2 正确通分并配方为 (a-b)²/(ab)。",
+          "score": 4,
+          "type": "formula",
+          "pointKind": "proof_step",
+          "expected": "a/b + b/a - 2 = (a-b)^2 / (ab)"
+        },
+        {
+          "id": "p2",
+          "title": "利用 a>0, b>0 与完全平方非负性得出结论",
+          "description": "说明 ab>0 且 (a-b)²≥0，从而 (a-b)²/(ab)≥0，证得原不等式。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "proof_step",
+          "expected": "因 a>0, b>0 得 ab>0 且 (a-b)^2>=0，故原式>=2",
+          "requiredPremises": ["ab > 0", "(a-b)^2 >= 0"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

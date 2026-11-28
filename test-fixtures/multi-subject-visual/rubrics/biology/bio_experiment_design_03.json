@@ -1,0 +1,62 @@
+{
+  "title": "生物-生长素类似物促生根对照实验设计（五原则与缺失对照组 50% 硬封顶）",
+  "recognizedQuestionText": "W3-B. 请设计简要实验思路，验证适宜浓度的生长素类似物（NAA）对月季扦插枝条生根具有促进作用。（8分；须遵循实验设计五原则，缺失空白对照组总分封顶 4 分）",
+  "recognizedReferenceText": "①分组编号与无关变量控制：选取生长状况一致、数量相等的月季插条，随机均分为甲、乙两组（2分）；②空白对照设置：甲组用等量蒸馏水（空白对照）处理插条基部（2分）；③单一自变量与相同培养：乙组用等量适宜浓度 NAA 溶液处理，两组在相同且适宜的温度、光照等条件下培养（2分）；④观测因变量与结果结论：定期统计两组平均生根数或平均根长，若乙组显著大于甲组，则证明 NAA 具有促进生根作用（2分）。硬门槛：未设置空白对照组时总分最高不超过 4 分（50% 封顶）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "biology",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 8,
+  "subquestions": [
+    {
+      "id": "w3_b",
+      "title": "NAA 促生根实验设计思路",
+      "maxScore": 8,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "e1",
+          "title": "材料一致、随机均分与分组编号",
+          "description": "选取生长状况相同的插条，随机均分为至少两组并编号。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "选取生长状况一致的插条随机均分为甲、乙两组"
+        },
+        {
+          "id": "e2",
+          "title": "设置等量蒸馏水空白对照组",
+          "description": "明确设置等量蒸馏水/清水空白对照组（缺失空白对照组触发 50% 硬封顶）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "对照组用等量蒸馏水处理"
+        },
+        {
+          "id": "e3",
+          "title": "单一自变量处理与相同适宜条件培养",
+          "description": "实验组用等量适宜浓度 NAA 溶液处理，两组在相同且适宜的温度光照条件下培养（违背单一变量不得分）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "实验组用等量适宜浓度NAA处理，相同适宜条件培养"
+        },
+        {
+          "id": "e4",
+          "title": "明确因变量指标与对照预期结果结论",
+          "description": "统计平均生根数量或平均根长并比较实验组与对照组差异得出结论。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "统计平均生根数/根长，实验组高于对照组即得证"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}
