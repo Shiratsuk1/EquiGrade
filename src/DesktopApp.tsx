@@ -77,16 +77,38 @@ import { MAX_IMAGE_BYTES, MAX_RUBRIC_MATERIAL_IMAGES, pluginFontStacks, pluginMo
 import {
   DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE,
   DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD,
+  GRADING_PARADIGMS, PAPER_STYLES,
   isTerminalModelStreamPhase
 } from "../shared/types";
 import type {
   ExtractedQuestionFigure, FinalAnswerPrecisionPolicy, FinalAnswerRule, FinalAnswerSignPolicy,
-  GradingArtifact, GradingHistoryRecord, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
+  GradingArtifact, GradingHistoryRecord, GradingParadigm, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
   LiveModelStreamTelemetry, ModelConfigInput, ModelCallHistoryEntry,
-  PaperBatchImportItemOverride, PaperBatchImportResult, ParsedExamPaperQuestion, ParsedExamPaperResult,
+  PaperBatchImportItemOverride, PaperBatchImportResult, PaperStyle, ParsedExamPaperQuestion, ParsedExamPaperResult,
   PublicModelConfig, QuestionType, Rubric,
-  SavedAsset, StructuredRubricResult, SystemLogEntry, SystemLogSnapshot, SystemLogStreamEvent
+  SavedAsset, StructuredRubricResult, SubjectId, SystemLogEntry, SystemLogSnapshot, SystemLogStreamEvent
 } from "../shared/types";
+import {
+  HUMANITIES_SUBJECT_IDS,
+  PAPER_STYLE_UI_META,
+  PARADIGM_UI_META,
+  STEM_SUBJECT_IDS,
+  SUBJECT_UI_META,
+  filterTemplatesByCriteria,
+  getRecommendedPaperStyle,
+  getRecommendedParadigm,
+  getSupportedParadigmsForSubject,
+  shouldShowPaperStyleSelector,
+  type ParadigmSelection,
+  type SubjectSelection
+} from "../shared/multiSubjectHelpers";
+import {
+  PaperStyleBadge,
+  ParadigmBadge,
+  SubjectBadge,
+  SubjectParadigmSelector,
+  SubquestionPolicyBar
+} from "./MultiSubjectComponents";
 import { api, subscribeAuthorizedSse, uploadDocument } from "./api";
 import {
   formatRejectedClipboardHint,
@@ -265,9 +287,11 @@ function formatSignPolicyTag(
 
 function FinalAnswerRulesDisplay({
   finalAnswers,
+  subject,
   compact = false
 }: {
   finalAnswers: FinalAnswerRule[];
+  subject?: SubjectId;
   compact?: boolean;
 }) {
   if (!finalAnswers?.length) return null;
@@ -281,7 +305,7 @@ function FinalAnswerRulesDisplay({
           return (
             <div className="final-answer-rule-item" key={`${answer.expression}-${index}`}>
               <div className="final-answer-formula-surface">
-                <MathText value={formulaWithUnit(answer.expression, answer.unit)} formulaByDefault />
+                <MathText value={formulaWithUnit(answer.expression, answer.unit)} formulaByDefault subject={subject} />
               </div>
               {(precisionTag || signTag) && (
                 <div className="final-answer-policy-group">
@@ -2230,6 +2254,7 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone
 }) {
   const [query, setQuery] = useState("");
   const [questionType, setQuestionType] = useState<"all" | "large" | "small">("all");
+  const [subjectFilter, setSubjectFilter] = useState<"all" | SubjectId>("all");
   const [templates, setTemplates] = useState<GradingTemplateSummary[]>([]);
   const [error, setError] = useState("");
   const [pendingId, setPendingId] = useState("");
@@ -2255,14 +2280,12 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone
     catch (reason) { setError(reason instanceof Error ? reason.message : "评分标准绑定失败"); }
     finally { setPendingId(""); }
   };
-  const trimmedQuery = query.trim().toLowerCase();
-  const queriedQuestionNumber = parseLooseQuestionNumber(trimmedQuery);
-  const visibleTemplates = templates.filter((item) => {
-    if (questionType !== "all" && (item.questionType ?? "large") !== questionType) return false;
-    if (!trimmedQuery) return true;
-    if (item.title.toLowerCase().includes(trimmedQuery)) return true;
-    if (queriedQuestionNumber !== undefined && parseQuestionNumber(item.title) === queriedQuestionNumber) return true;
-    return false;
+  const visibleTemplates = filterTemplatesByCriteria(templates, {
+    query,
+    questionType,
+    subject: subjectFilter,
+    parseLooseQuestionNumber,
+    parseQuestionNumber
   });
   const selectableIds = visibleTemplates.filter((item) => item.id !== activeTemplateId).map((item) => item.id);
   const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id));
@@ -2294,12 +2317,25 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone
     }
   };
   return <>{error && <div className="desktop-error-state desktop-template-bind-error"><AlertTriangle size={18} />{error}</div>}
-    <div className="teacher-template-tools"><label><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="查找题目或评分标准" aria-label="搜索评分标准" /></label><select aria-label="按题型筛选评分标准" value={questionType} onChange={(event) => setQuestionType(event.target.value as "all" | "large" | "small")}><option value="all">全部题型</option><option value="large">大题</option><option value="small">小题</option></select><span>{visibleTemplates.length} 项评分标准</span></div>
+    <div className="teacher-template-tools">
+      <label><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="查找题目、学科或评分标准" aria-label="搜索评分标准" /></label>
+      <select aria-label="按学科筛选评分标准" value={subjectFilter} onChange={(event) => setSubjectFilter(event.target.value as "all" | SubjectId)}>
+        <option value="all">全部学科</option>
+        <optgroup label="理科">
+          {STEM_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+        </optgroup>
+        <optgroup label="文科">
+          {HUMANITIES_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+        </optgroup>
+      </select>
+      <select aria-label="按题型筛选评分标准" value={questionType} onChange={(event) => setQuestionType(event.target.value as "all" | "large" | "small")}><option value="all">全部题型</option><option value="large">大题</option><option value="small">小题</option></select>
+      <span>{visibleTemplates.length} 项评分标准</span>
+    </div>
     {selectedIds.size > 0 && <div className="desktop-bulk-toolbar"><label><input type="checkbox" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /><span>全选可删除项</span></label><span>已选择 {selectedIds.size} 项</span><button className="desktop-danger-action" disabled={!selectedIds.size || deleting} onClick={() => void removeSelected()}>{deleting ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}{deleting ? "正在删除" : "删除所选"}</button></div>}
-    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>状态</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th>{!commercialStandalone && <th>当前任务</th>}<th /></tr></thead><tbody>
+    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>学科 / 评分方式</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th>{!commercialStandalone && <th>当前任务</th>}<th /></tr></thead><tbody>
     {visibleTemplates.map((item) => {
       const active = !commercialStandalone && activeTemplateId === item.id;
-      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}><MathText value={item.title} detectUnwrappedLatex /></strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
+      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}><MathText value={item.title} detectUnwrappedLatex subject={item.subject} /></strong></td><td><div className="ms-template-meta-cell"><SubjectBadge subject={item.subject} size="compact" /><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span><ParadigmBadge paradigm={item.gradingParadigm} questionType={item.questionType} subject={item.subject} size="compact" /></div></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
     })}
     {!visibleTemplates.length && <tr><td colSpan={commercialStandalone ? 8 : 9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : (
       <div className="brand-table-empty">
@@ -2318,13 +2354,14 @@ function TemplatesPage({ template, onBindTemplate, commercialStandalone = false 
   return <div className="desktop-page-body"><section className="desktop-section"><div className="desktop-section-heading"><div><span>本地模板库</span><h2>已保存的评分标准</h2><p className="desktop-section-description">{commercialStandalone ? "在独立商业合规模式下，点击任意评分标准即可直接上传本地答卷执行 AI 证据级预判分。" : "评分标准可以继续修改；绑定后流水线固定使用当时选定的版本。"}</p></div><div className="desktop-heading-actions"><a className="desktop-secondary-action" href="/templates/new?electron=1&mode=paper"><FileText size={15} />整卷批量导入</a><a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={15} />新建评分标准</a></div></div><TemplateTable activeTemplateId={template?.templateId} onBind={onBindTemplate} commercialStandalone={commercialStandalone} /></section></div>;
 }
 
-function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, onText, onImages, onDocument, onNotice }: {
+function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, subject, onText, onImages, onDocument, onNotice }: {
   title: string;
   icon: React.ReactNode;
   text: string;
   images: TemplateMaterialImage[];
   placeholder: string;
   busy: boolean;
+  subject?: SubjectId;
   onText: (value: string) => void;
   onImages: (value: TemplateMaterialImage[]) => void;
   onDocument: (file: File) => void;
@@ -2447,7 +2484,7 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
   >
     <header><div>{icon}<strong>{title}</strong></div><div><button type="button" title={`为${title}添加图片`} onClick={() => imageInput.current?.click()}><ImagePlus size={15} />添加图片</button><button type="button" title={`导入${title}文档`} disabled={busy} onClick={() => documentInput.current?.click()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Upload size={15} />}导入文档</button></div></header>
     <textarea value={text} onChange={(event) => onText(event.target.value)} placeholder={placeholder} />
-    <MaterialFormulaPreview text={text} />
+    <MaterialFormulaPreview text={text} subject={subject} />
     <input ref={imageInput} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { appendImages(Array.from(event.target.files || []), "upload"); event.currentTarget.value = ""; }} />
     <input ref={documentInput} hidden type="file" accept=".txt,.md,.docx,.pdf,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => { const file = event.target.files?.[0]; if (file) onDocument(file); event.currentTarget.value = ""; }} />
     {images.length > 0 && <div className="desktop-template-image-list">{images.map((image) => <article key={image.id}><button type="button" className="desktop-template-thumb-btn" title="点击放大核对截图" onClick={() => setPreviewLightbox({ url: image.preview, name: image.file.name })}><img src={image.preview} alt={`${title}附图`} /></button><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板截图 · 点击缩略图放大" : "本地图片 · 点击缩略图放大"}</span></div><button type="button" className="desktop-template-remove-img" title="移除图片" onClick={() => removeImage(image.id)}><Trash2 size={14} /></button></article>)}</div>}
@@ -2732,6 +2769,9 @@ function isSupportedExamPaperFile(file: File): boolean {
 
 type PaperQuestionDraft = {
   questionType: QuestionType;
+  subject: SubjectId;
+  gradingParadigm: GradingParadigm;
+  paperStyle?: PaperStyle;
   expectedTotalScore: string;
   questionText: string;
   referenceText: string;
@@ -2744,6 +2784,7 @@ function ExamPaperBatchImportPanel() {
   const abortRef = useRef<AbortController | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [paperSubject, setPaperSubject] = useState<SubjectSelection>("physics");
   const [questionNumbers, setQuestionNumbers] = useState("");
   const [parsed, setParsed] = useState<ParsedExamPaperResult | null>(null);
   const [drafts, setDrafts] = useState<Record<number, PaperQuestionDraft>>({});
@@ -2847,6 +2888,7 @@ function ExamPaperBatchImportPanel() {
       const form = new FormData();
       form.append("file", file, file.name);
       form.append("questionNumbers", questionNumbers.trim());
+      if (paperSubject) form.append("subject", paperSubject);
       form.append("resolveFloatingFigures", "true");
       const result = await api<ParsedExamPaperResult>("/api/documents/parse-paper", {
         method: "POST",
@@ -2855,8 +2897,21 @@ function ExamPaperBatchImportPanel() {
       });
       const nextDrafts: Record<number, PaperQuestionDraft> = {};
       for (const question of result.questions) {
+        const resolvedSubject: SubjectId =
+          question.detectedSubject
+          ?? (paperSubject === "auto" ? (result.detectedSubject ?? "physics") : paperSubject);
+        const resolvedParadigm: GradingParadigm =
+          question.detectedParadigm
+          ?? getRecommendedParadigm(resolvedSubject, question.questionType);
+        const resolvedPaperStyle: PaperStyle | undefined =
+          shouldShowPaperStyleSelector(resolvedSubject, resolvedParadigm)
+            ? (question.detectedPaperStyle ?? getRecommendedPaperStyle(resolvedSubject, resolvedParadigm))
+            : undefined;
         nextDrafts[question.questionNumber] = {
           questionType: question.questionType,
+          subject: resolvedSubject,
+          gradingParadigm: resolvedParadigm,
+          paperStyle: resolvedPaperStyle,
           expectedTotalScore: question.inferredTotalScore !== undefined ? String(question.inferredTotalScore) : "",
           questionText: question.questionText,
           referenceText: question.referenceText,
@@ -2894,13 +2949,31 @@ function ExamPaperBatchImportPanel() {
     setBusy("import");
     setError("");
     try {
+      let hasExplicitMultiSubject = paperSubject !== "physics";
       const overrides: PaperBatchImportItemOverride[] = parsed.questions.map((question) => {
         const draft = drafts[question.questionNumber];
         const rawScore = draft?.expectedTotalScore.trim() ?? "";
         const numericScore = rawScore ? Number(rawScore) : undefined;
+        const effectiveType = draft?.questionType ?? question.questionType;
+        const effectiveSubject: SubjectId = draft?.subject ?? (paperSubject === "auto" ? (parsed.detectedSubject ?? "physics") : paperSubject);
+        const effectiveParadigm: GradingParadigm = draft?.gradingParadigm ?? getRecommendedParadigm(effectiveSubject, effectiveType);
+        const isDefaultPhysicsItem =
+          effectiveSubject === "physics"
+          && effectiveParadigm === getRecommendedParadigm("physics", effectiveType)
+          && !draft?.paperStyle;
+        if (!isDefaultPhysicsItem) {
+          hasExplicitMultiSubject = true;
+        }
         const override: PaperBatchImportItemOverride = {
           questionNumber: question.questionNumber,
-          questionType: draft?.questionType ?? question.questionType
+          questionType: effectiveType,
+          ...(!isDefaultPhysicsItem || paperSubject !== "physics"
+            ? {
+                subject: effectiveSubject,
+                gradingParadigm: effectiveParadigm,
+                ...(draft?.paperStyle ? { paperStyle: draft.paperStyle } : {})
+              }
+            : {})
         };
         if (numericScore !== undefined && Number.isFinite(numericScore) && numericScore > 0) {
           override.expectedTotalScore = roundRubricScore(numericScore);
@@ -2920,6 +2993,9 @@ function ExamPaperBatchImportPanel() {
         "questionNumbers",
         parsed.questions.map((item) => item.questionNumber).join("、")
       );
+      if (hasExplicitMultiSubject) {
+        form.append("subject", paperSubject);
+      }
       form.append("overrides", JSON.stringify(overrides));
       const result = await api<PaperBatchImportResult>("/api/templates/import-paper", {
         method: "POST",
@@ -3052,6 +3128,28 @@ function ExamPaperBatchImportPanel() {
           </div>
 
           <div className="paper-qnum-panel">
+            <div className="paper-subject-field">
+              <label className="paper-qnum-label" htmlFor="paper-import-subject">
+                <span>整卷所属学科</span>
+                <small>支持 9 科或自动识别</small>
+              </label>
+              <select
+                id="paper-import-subject"
+                className="paper-subject-select"
+                aria-label="选择整卷所属学科"
+                value={paperSubject}
+                disabled={busy !== null}
+                onChange={(event) => setPaperSubject(event.target.value as SubjectSelection)}
+              >
+                <option value="auto">自动识别学科（按试卷内容判定）</option>
+                <optgroup label="理科">
+                  {STEM_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+                </optgroup>
+                <optgroup label="文科">
+                  {HUMANITIES_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+                </optgroup>
+              </select>
+            </div>
             <label className="paper-qnum-label" htmlFor="paper-import-qnums">
               <span>目标题号</span>
               <small>支持多题与区间</small>
@@ -3161,19 +3259,28 @@ function ExamPaperBatchImportPanel() {
             <>
               <div className="paper-question-list">
                 {parsed.questions.map((question: ParsedExamPaperQuestion) => {
+                  const fallbackSubj: SubjectId = question.detectedSubject ?? (paperSubject === "auto" ? (parsed.detectedSubject ?? "physics") : paperSubject);
+                  const fallbackParadigm: GradingParadigm = question.detectedParadigm ?? getRecommendedParadigm(fallbackSubj, question.questionType);
                   const draft = drafts[question.questionNumber] ?? {
                     questionType: question.questionType,
+                    subject: fallbackSubj,
+                    gradingParadigm: fallbackParadigm,
+                    paperStyle: question.detectedPaperStyle,
                     expectedTotalScore: question.inferredTotalScore !== undefined ? String(question.inferredTotalScore) : "",
                     questionText: question.questionText,
                     referenceText: question.referenceText,
                     editingText: false,
                     expanded: true
                   };
+                  const supportedParadigms = getSupportedParadigmsForSubject(draft.subject);
+                  const extraParadigms = GRADING_PARADIGMS.filter((p) => !supportedParadigms.includes(p));
+                  const showPaperStyle = shouldShowPaperStyleSelector(draft.subject, draft.gradingParadigm);
                   return (
                     <article key={question.questionNumber} className="paper-question-card">
                       <header className="paper-question-card-header">
                         <div className="paper-question-card-title-group">
                           <span className="paper-qnum-badge">第 {question.questionNumber} 题</span>
+                          <SubjectBadge subject={draft.subject} size="compact" />
                           {question.sectionTitle && (
                             <span className="paper-meta-tag" title={question.sectionTitle}>
                               {question.sectionTitle}
@@ -3194,12 +3301,87 @@ function ExamPaperBatchImportPanel() {
                         </div>
 
                         <div className="paper-question-card-controls">
+                          <select
+                            className="paper-inline-select"
+                            aria-label={`第 ${question.questionNumber} 题所属学科`}
+                            value={draft.subject}
+                            disabled={busy !== null}
+                            onChange={(event) => {
+                              const nextSubject = event.target.value as SubjectId;
+                              const nextParadigm = getRecommendedParadigm(nextSubject, draft.questionType);
+                              const nextPaperStyle = shouldShowPaperStyleSelector(nextSubject, nextParadigm)
+                                ? getRecommendedPaperStyle(nextSubject, nextParadigm)
+                                : undefined;
+                              updateDraft(question.questionNumber, {
+                                subject: nextSubject,
+                                gradingParadigm: nextParadigm,
+                                paperStyle: nextPaperStyle
+                              });
+                            }}
+                          >
+                            <optgroup label="理科">
+                              {STEM_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+                            </optgroup>
+                            <optgroup label="文科">
+                              {HUMANITIES_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+                            </optgroup>
+                          </select>
+
+                          <select
+                            className="paper-inline-select"
+                            aria-label={`第 ${question.questionNumber} 题评分方式`}
+                            value={draft.gradingParadigm}
+                            disabled={busy !== null}
+                            onChange={(event) => {
+                              const nextParadigm = event.target.value as GradingParadigm;
+                              const nextPaperStyle = shouldShowPaperStyleSelector(draft.subject, nextParadigm)
+                                ? (draft.paperStyle ?? getRecommendedPaperStyle(draft.subject, nextParadigm))
+                                : undefined;
+                              updateDraft(question.questionNumber, {
+                                gradingParadigm: nextParadigm,
+                                paperStyle: nextPaperStyle
+                              });
+                            }}
+                          >
+                            <optgroup label={`${SUBJECT_UI_META[draft.subject].displayName}常用方式`}>
+                              {supportedParadigms.map((p) => <option key={p} value={p}>{PARADIGM_UI_META[p].label}</option>)}
+                            </optgroup>
+                            {extraParadigms.length > 0 && (
+                              <optgroup label="其他方式">
+                                {extraParadigms.map((p) => <option key={p} value={p}>{PARADIGM_UI_META[p].label}</option>)}
+                              </optgroup>
+                            )}
+                          </select>
+
+                          {showPaperStyle && (
+                            <select
+                              className="paper-inline-select"
+                              aria-label={`第 ${question.questionNumber} 题答题纸样式`}
+                              value={draft.paperStyle ?? getRecommendedPaperStyle(draft.subject, draft.gradingParadigm)}
+                              disabled={busy !== null}
+                              onChange={(event) => updateDraft(question.questionNumber, { paperStyle: event.target.value as PaperStyle })}
+                            >
+                              {PAPER_STYLES.map((style) => (
+                                <option key={style} value={style}>{PAPER_STYLE_UI_META[style].label}</option>
+                              ))}
+                            </select>
+                          )}
+
                           <div className="paper-type-toggle" role="group" aria-label={`第 ${question.questionNumber} 题题型`}>
                             <button
                               type="button"
                               className={draft.questionType === "small" ? "active" : ""}
                               disabled={busy !== null}
-                              onClick={() => updateDraft(question.questionNumber, { questionType: "small" })}
+                              onClick={() => {
+                                const nextParadigm = getRecommendedParadigm(draft.subject, "small");
+                                updateDraft(question.questionNumber, {
+                                  questionType: "small",
+                                  gradingParadigm: nextParadigm,
+                                  paperStyle: shouldShowPaperStyleSelector(draft.subject, nextParadigm)
+                                    ? getRecommendedPaperStyle(draft.subject, nextParadigm)
+                                    : undefined
+                                });
+                              }}
                             >
                               小题
                             </button>
@@ -3207,7 +3389,16 @@ function ExamPaperBatchImportPanel() {
                               type="button"
                               className={draft.questionType === "large" ? "active" : ""}
                               disabled={busy !== null}
-                              onClick={() => updateDraft(question.questionNumber, { questionType: "large" })}
+                              onClick={() => {
+                                const nextParadigm = getRecommendedParadigm(draft.subject, "large");
+                                updateDraft(question.questionNumber, {
+                                  questionType: "large",
+                                  gradingParadigm: nextParadigm,
+                                  paperStyle: shouldShowPaperStyleSelector(draft.subject, nextParadigm)
+                                    ? getRecommendedPaperStyle(draft.subject, nextParadigm)
+                                    : undefined
+                                });
+                              }}
                             >
                               大题
                             </button>
@@ -3274,11 +3465,11 @@ function ExamPaperBatchImportPanel() {
                                     placeholder="在此修正或补充题干文字（数学公式使用 $...$ 或 $$...$$）"
                                     onChange={(event) => updateDraft(question.questionNumber, { questionText: event.target.value })}
                                   />
-                                  <MaterialFormulaPreview text={draft.questionText} />
+                                  <MaterialFormulaPreview text={draft.questionText} subject={draft.subject} />
                                 </>
                               ) : (
                                 <div className={`paper-formula-surface ${draft.questionText.trim() ? "" : "is-empty"}`}>
-                                  <RichFormulaText value={draft.questionText.trim() || "（暂未提取到题干文字）"} />
+                                  <RichFormulaText value={draft.questionText.trim() || "（暂未提取到题干文字）"} subject={draft.subject} />
                                 </div>
                               )}
                             </div>
@@ -3295,11 +3486,11 @@ function ExamPaperBatchImportPanel() {
                                     placeholder="在此修正或补充参考答案与给分细则"
                                     onChange={(event) => updateDraft(question.questionNumber, { referenceText: event.target.value })}
                                   />
-                                  <MaterialFormulaPreview text={draft.referenceText} />
+                                  <MaterialFormulaPreview text={draft.referenceText} subject={draft.subject} />
                                 </>
                               ) : (
                                 <div className={`paper-formula-surface ${draft.referenceText.trim() ? "" : "is-empty"}`}>
-                                  <RichFormulaText value={draft.referenceText.trim() || "（未匹配到参考答案，可点击右上角“编辑文本”手动补充）"} />
+                                  <RichFormulaText value={draft.referenceText.trim() || "（未匹配到参考答案，可点击右上角“编辑文本”手动补充）"} subject={draft.subject} />
                                 </div>
                               )}
                             </div>
@@ -3430,11 +3621,13 @@ function ExamPaperBatchImportPanel() {
                   <div className="paper-result-item-body">
                     <strong>
                       {item.status === "imported" && item.template
-                        ? <MathText value={item.template.title} detectUnwrappedLatex />
+                        ? <MathText value={item.template.title} detectUnwrappedLatex subject={item.template.subject} />
                         : `第 ${item.questionNumber} 题导入失败`}
                     </strong>
                     {item.status === "imported" && item.template ? (
                       <div className="paper-result-item-meta">
+                        <SubjectBadge subject={item.template.subject} size="compact" />
+                        <ParadigmBadge paradigm={item.template.gradingParadigm} questionType={item.template.questionType} subject={item.template.subject} size="compact" />
                         <span>第 {item.questionNumber} 题</span>
                         <span>·</span>
                         <span>{questionTypeLabel(item.template.questionType)}</span>
@@ -3499,6 +3692,9 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
   const [questionText, setQuestionText] = useState("");
   const [referenceText, setReferenceText] = useState("");
   const [questionType, setQuestionType] = useState<QuestionType>(DEFAULT_QUESTION_TYPE);
+  const [subject, setSubject] = useState<SubjectSelection>("physics");
+  const [gradingParadigm, setGradingParadigm] = useState<ParadigmSelection>(() => getRecommendedParadigm("physics", DEFAULT_QUESTION_TYPE));
+  const [paperStyle, setPaperStyle] = useState<PaperStyle | undefined>(undefined);
   const [questionNumberHint, setQuestionNumberHint] = useState("");
   const [expectedScoreInput, setExpectedScoreInput] = useState("");
   const [questionImages, setQuestionImages] = useState<TemplateMaterialImage[]>([]);
@@ -3607,7 +3803,38 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
   const changeQuestionType = (next: QuestionType) => {
     if (next === questionType) return;
     setQuestionType(next);
+    if (subject !== "auto") {
+      const nextParadigm = getRecommendedParadigm(subject, next);
+      setGradingParadigm(nextParadigm);
+      setPaperStyle(
+        shouldShowPaperStyleSelector(subject, nextParadigm)
+          ? getRecommendedPaperStyle(subject, nextParadigm)
+          : undefined
+      );
+    }
     if (rubric) invalidateRubric();
+  };
+  const changeSubjectProfile = (next: {
+    subject: SubjectSelection;
+    gradingParadigm: ParadigmSelection;
+    paperStyle?: PaperStyle;
+  }) => {
+    setSubject(next.subject);
+    setGradingParadigm(next.gradingParadigm);
+    setPaperStyle(next.paperStyle);
+    if (rubric && next.subject !== "auto") {
+      const resolvedParadigm = next.gradingParadigm === "auto"
+        ? getRecommendedParadigm(next.subject, rubric.questionType)
+        : next.gradingParadigm;
+      const updatedRubric: Rubric = {
+        ...rubric,
+        subject: next.subject,
+        gradingParadigm: resolvedParadigm,
+        ...(next.paperStyle ? { paperStyle: next.paperStyle } : { paperStyle: undefined })
+      };
+      if (!next.paperStyle) delete updatedRubric.paperStyle;
+      syncDraftRubric(updatedRubric);
+    }
   };
   const updateQuestionText = (value: string) => { setQuestionText(value); if (rubric) invalidateRubric(); };
   const updateReferenceText = (value: string) => { setReferenceText(value); if (rubric) invalidateRubric(); };
@@ -3699,6 +3926,15 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
       form.append("questionText", questionText.trim());
       form.append("referenceText", referenceText.trim());
       form.append("questionType", questionType);
+      const isDefaultLegacyPhysics =
+        subject === "physics"
+        && gradingParadigm === getRecommendedParadigm("physics", questionType)
+        && !paperStyle;
+      if (!isDefaultLegacyPhysics) {
+        form.append("subject", subject);
+        form.append("gradingParadigm", gradingParadigm);
+        if (paperStyle) form.append("paperStyle", paperStyle);
+      }
       if (questionNumberHint.trim()) form.append("questionNumberHint", questionNumberHint.trim());
       if (pageQuestionLabel) form.append("pageQuestionLabel", pageQuestionLabel);
       if (expectedScoreInput.trim()) form.append("expectedTotalScore", expectedScoreInput.trim());
@@ -3711,6 +3947,9 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
         signal: controller.signal
       });
       const { extractedFigures = [], ...rubricOnly } = generated;
+      if (rubricOnly.subject) setSubject(rubricOnly.subject);
+      if (rubricOnly.gradingParadigm) setGradingParadigm(rubricOnly.gradingParadigm);
+      setPaperStyle(rubricOnly.paperStyle);
       syncDraftRubric(rubricOnly);
       const nextQuestionText = !isPlaceholderMaterialText(rubricOnly.recognizedQuestionText)
         ? rubricOnly.recognizedQuestionText!.trim()
@@ -3835,9 +4074,23 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
         || (!isPlaceholderMaterialText(questionText) ? questionText.trim() : "");
       const effectiveReferenceText = storedReferenceText.trim()
         || (!isPlaceholderMaterialText(referenceText) ? referenceText.trim() : "");
+      const isExplicitMultiSubject =
+        rubric.subject !== undefined
+        || rubric.gradingParadigm !== undefined
+        || rubric.paperStyle !== undefined
+        || (subject !== "auto" && subject !== "physics")
+        || (gradingParadigm !== "auto" && gradingParadigm !== getRecommendedParadigm("physics", questionType))
+        || Boolean(paperStyle);
       const savedRubric: Rubric = {
         ...rubric,
         questionType,
+        ...(isExplicitMultiSubject
+          ? {
+              subject: rubric.subject ?? (subject !== "auto" ? subject : "physics"),
+              gradingParadigm: rubric.gradingParadigm ?? (gradingParadigm !== "auto" ? gradingParadigm : getRecommendedParadigm(subject !== "auto" ? subject : "physics", questionType)),
+              ...(rubric.paperStyle ?? paperStyle ? { paperStyle: rubric.paperStyle ?? paperStyle } : {})
+            }
+          : {}),
         status: "saved",
         ...(effectiveQuestionText ? { recognizedQuestionText: effectiveQuestionText } : {}),
         ...(effectiveReferenceText ? { recognizedReferenceText: effectiveReferenceText } : {})
@@ -3905,7 +4158,17 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
     <section className="desktop-section desktop-template-import-section">
       <div className="desktop-section-heading"><div><span>步骤 1</span><h2>导入题目与评分依据</h2><p className="desktop-section-description">系统自动提取题号并生成规范名称（格式：<strong>题号.题目考察内容的简要总结</strong>，如 <code>11.悬绳摆动、传送带传动与平抛落圆弧综合问题</code>）。</p></div><span className="desktop-status-label">支持单张综合图 · 拖拽 · Ctrl+V 截图</span></div>
       <div className="desktop-template-meta-bar">
-        <fieldset className="desktop-question-type-picker"><legend>评分标准题型</legend><div className="desktop-question-type-options"><label className={questionType === "large" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "large"} onChange={() => changeQuestionType("large")} /><span><strong>大题（计算 / 解答）</strong><small>保留完整过程公式点、代入点与等价解法</small></span></label><label className={questionType === "small" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "small"} onChange={() => changeQuestionType("small")} /><span><strong>小题（选择 / 填空 / 实验）</strong><small>一空一问拆分，精准核对有效数字与符号</small></span></label></div></fieldset>
+        <fieldset className="desktop-question-type-picker"><legend>评分标准题型</legend><div className="desktop-question-type-options"><label className={questionType === "large" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "large"} onChange={() => changeQuestionType("large")} /><span><strong>大题（解答 / 推导 / 简答 / 作文）</strong><small>支持分步推导、材料采点、作图或分档作文评分</small></span></label><label className={questionType === "small" ? "selected" : ""}><input type="radio" name="template-question-type" checked={questionType === "small"} onChange={() => changeQuestionType("small")} /><span><strong>小题（选择 / 填空 / 实验 / 默写）</strong><small>一空一问原子拆分，精准核对字词、化学式与数值</small></span></label></div></fieldset>
+        <SubjectParadigmSelector
+          idPrefix="create-template-ms"
+          subject={subject}
+          gradingParadigm={gradingParadigm}
+          paperStyle={paperStyle}
+          questionType={questionType}
+          allowAuto
+          disabled={busy !== null}
+          onChange={changeSubjectProfile}
+        />
         <div className="desktop-template-context-hints">
           <div className="desktop-template-hint-field">
             <label htmlFor="rubric-qnum-hint">题号补充（选填）</label>
@@ -3930,8 +4193,8 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
         </div>
       </div>
       <div className="desktop-template-material-grid">
-        <TemplateMaterialInput title="题目原文" icon={<FileText size={18} />} text={questionText} images={questionImages} placeholder="粘贴题目文字或 Word/PDF 内容；若直接 Ctrl+V 粘贴整页题目截图或综合截图，生成标准时会自动转为统一文本并裁出纯题图，不保存整页截图。" busy={busy === "question-document"} onText={updateQuestionText} onImages={updateQuestionImages} onDocument={(file) => void extractDocument(file, "question")} onNotice={setError} />
-        <TemplateMaterialInput title="参考答案与评分标准" icon={<FileCheck2 size={18} />} text={referenceText} images={referenceImages} placeholder="粘贴参考答案与赋分细则文字；若直接 Ctrl+V 粘贴答案截图，生成标准时会自动转录为统一文本，不保存答案整图。" busy={busy === "reference-document"} onText={updateReferenceText} onImages={updateReferenceImages} onDocument={(file) => void extractDocument(file, "reference")} onNotice={setError} />
+        <TemplateMaterialInput title="题目原文" icon={<FileText size={18} />} text={questionText} images={questionImages} subject={subject === "auto" ? rubric?.subject : subject} placeholder="粘贴题目文字或 Word/PDF 内容；若直接 Ctrl+V 粘贴整页题目截图或综合截图，生成标准时会自动转为统一文本并裁出纯题图，不保存整页截图。" busy={busy === "question-document"} onText={updateQuestionText} onImages={updateQuestionImages} onDocument={(file) => void extractDocument(file, "question")} onNotice={setError} />
+        <TemplateMaterialInput title="参考答案与评分标准" icon={<FileCheck2 size={18} />} text={referenceText} images={referenceImages} subject={subject === "auto" ? rubric?.subject : subject} placeholder="粘贴参考答案与赋分细则文字；若直接 Ctrl+V 粘贴答案截图，生成标准时会自动转录为统一文本，不保存答案整图。" busy={busy === "reference-document"} onText={updateReferenceText} onImages={updateReferenceImages} onDocument={(file) => void extractDocument(file, "reference")} onNotice={setError} />
       </div>
       <QuestionFiguresStrip title="纯题图（可选，直接保存并供阅卷识图）" subtitle="可提前上传/粘贴已裁好的物理装置图、电路/光路或坐标图；若上方上传整页题目截图，生成标准时会自动裁出题图供下方核对。" images={figureImages} busy={busy !== null} onAddFiles={addFigureFiles} onRemoveImage={removeFigureImage} onNotice={setError} />
       <div className="desktop-template-generate-action">
@@ -3984,6 +4247,12 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
         <div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div>
         <div><span>评分点</span><strong>{rubric.subquestions.reduce((total, item) => total + item.scorePoints.length, 0)}</strong></div>
       </div>
+      <div className="ms-draft-badge-strip">
+        <SubjectBadge subject={rubric.subject} />
+        <ParadigmBadge paradigm={rubric.gradingParadigm} questionType={rubric.questionType} subject={rubric.subject} />
+        <PaperStyleBadge paperStyle={rubric.paperStyle} />
+        <span className="ms-draft-badge-note">如需调整学科、评分方式或答题纸样式，可在上方步骤 1 直接切换，无需手改 JSON。</span>
+      </div>
       <section className="desktop-stored-materials-card">
         <header className="desktop-stored-materials-header">
           <div>
@@ -4031,7 +4300,7 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
       </section>
       <details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求（支持自然语言改分值、拆空与增补解法）<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} allowStructureAdjustment message={busy === "refine" ? `正在按要求更新草稿 · 已用时 ${elapsedSeconds}s` : refinementMessage} onRefine={refine} /></details>
       {rubric.warnings.length > 0 && <div className="desktop-template-warning"><AlertTriangle size={17} /><div><strong>保存前请检查以下提示</strong>{rubric.warnings.map((warning) => <p key={warning}><MathText value={warning} detectUnwrappedLatex subject={rubric.subject} /></p>)}</div></div>}
-      {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={rubric.subject} /></strong>{point.description && <div className="rubric-point-desc"><RichFormulaText value={point.description} subject={rubric.subject} /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault subject={rubric.subject} /></div></div>}<ScorePointGuidance point={point} subject={rubric.subject} defaultOpen /></div>{quickScoreEdit ? <label className="desktop-inline-score-edit"><input type="number" min={0.5} max={200} step={0.5} aria-label={`${point.title}分值`} value={point.score} onChange={(event) => updatePointScore(subIdx, ptIdx, event.target.value)} /><span>分</span></label> : <b>{point.score} 分</b>}</article>)}</div>)}</div>}
+      {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} subject={rubric.subject} /><SubquestionPolicyBar subquestion={question} rubric={rubric} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={rubric.subject} /></strong>{point.description && <div className="rubric-point-desc"><RichFormulaText value={point.description} subject={rubric.subject} /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault subject={rubric.subject} /></div></div>}<ScorePointGuidance point={point} subject={rubric.subject} defaultOpen /></div>{quickScoreEdit ? <label className="desktop-inline-score-edit"><input type="number" min={0.5} max={200} step={0.5} aria-label={`${point.title}分值`} value={point.score} onChange={(event) => updatePointScore(subIdx, ptIdx, event.target.value)} /><span>分</span></label> : <b>{point.score} 分</b>}</article>)}</div>)}</div>}
     </section>}
     </>}
   </div>;
@@ -4382,6 +4651,9 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
       <div className="desktop-section-heading">
         <div className="desktop-template-detail-title-wrap">
           <div className="desktop-template-detail-eyebrow">
+            <SubjectBadge subject={rubric.subject} size="compact" />
+            <ParadigmBadge paradigm={rubric.gradingParadigm} questionType={rubric.questionType} subject={rubric.subject} size="compact" />
+            <PaperStyleBadge paperStyle={rubric.paperStyle} />
             <span>{questionTypeLabel(rubric.questionType)} · 评分标准 v{template.rubric.version}</span>
             {detailTitleCanonical ? (
               <em className="desktop-title-badge ok"><ShieldCheck size={12} />标准命名</em>
@@ -4406,6 +4678,32 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
         </div>
       </div>
       <div className="desktop-template-summary"><div><span>满分</span><strong style={sharedElementStyle(sharedElementName("prism-template-score", template.id))}>{rubric.totalScore} 分</strong></div><div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div><div><span>历史答卷</span><strong>{templateRecordCount}</strong></div><div><span>素材</span><strong>{template.imageStorageKind === "figures_only" || template.questionImageCount + template.referenceImageCount === 0 ? (template.questionImageCount > 0 ? `题图 ${template.questionImageCount} 张` : "纯文本") : `旧版图 ${template.questionImageCount + template.referenceImageCount} 张`}</strong></div></div>
+      <div className="ms-detail-editor-bar">
+        <SubjectParadigmSelector
+          idPrefix={`detail-ms-${template.id}`}
+          subject={rubric.subject ?? "physics"}
+          gradingParadigm={rubric.gradingParadigm ?? getRecommendedParadigm(rubric.subject ?? "physics", rubric.questionType)}
+          paperStyle={rubric.paperStyle}
+          questionType={rubric.questionType}
+          allowAuto={false}
+          compact
+          disabled={busy !== null || Boolean(template.builtIn)}
+          onChange={(next) => {
+            if (next.subject === "auto") return;
+            const nextParadigm = next.gradingParadigm === "auto"
+              ? getRecommendedParadigm(next.subject, rubric.questionType)
+              : next.gradingParadigm;
+            const updated: Rubric = {
+              ...rubric,
+              subject: next.subject,
+              gradingParadigm: nextParadigm,
+              ...(next.paperStyle ? { paperStyle: next.paperStyle } : {})
+            };
+            if (!next.paperStyle) delete updated.paperStyle;
+            applyRubric(updated, "已更新学科与评分方式，点击右上角保存为新版本后生效");
+          }}
+        />
+      </div>
       {changed && <div className="desktop-template-unsaved"><AlertTriangle size={14} />当前修改尚未保存；上传评分仍使用已保存的 v{template.rubric.version}。</div>}
       <ManualTemplateGrade templateId={template.id} disableWindowPaste={editingMaterials || editingJson} />
     </section>
@@ -4531,7 +4829,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
       );
     })()}
 
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>逐点给分</span><h2>评分标准</h2></div></div><details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} /></details>{editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={rubric.subject} /></strong>{point.description && <div className="rubric-point-desc"><RichFormulaText value={point.description} subject={rubric.subject} /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault subject={rubric.subject} /></div></div>}<ScorePointGuidance point={point} subject={rubric.subject} /></div><b>{point.score} 分</b></article>)}</div>)}</div>}</section>
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>逐点给分</span><h2>评分标准</h2></div></div><details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} /></details>{editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} subject={rubric.subject} /><SubquestionPolicyBar subquestion={question} rubric={rubric} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={rubric.subject} /></strong>{point.description && <div className="rubric-point-desc"><RichFormulaText value={point.description} subject={rubric.subject} /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault subject={rubric.subject} /></div></div>}<ScorePointGuidance point={point} subject={rubric.subject} /></div><b>{point.score} 分</b></article>)}</div>)}</div>}</section>
   </div>;
 }
 

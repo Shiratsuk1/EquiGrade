@@ -5,15 +5,25 @@ import { z } from "zod";
 import { normalizeUserEditedRubricTitle } from "../shared/rubricTitle.js";
 import type {
   ExtractedDocumentImage,
+  GradeLevel,
+  GradingParadigm,
   ModelConfigInput,
   PaperBatchImportItemOverride,
   PaperBatchImportItemResult,
   PaperBatchImportResult,
+  PaperStyle,
   ParsedExamPaperQuestion,
   ParsedExamPaperResult,
   QuestionType,
-  Rubric
+  Rubric,
+  SubjectId
 } from "../shared/types.js";
+import {
+  detectSubjectAndParadigm,
+  type ParadigmSelection,
+  type SubjectSelection
+} from "../shared/multiSubjectHelpers.js";
+import { resolveMultiSubjectRequestOptions } from "./multiSubjectRequest.js";
 import { readModelConfig } from "./configStore.js";
 import {
   extractDocumentContent,
@@ -60,8 +70,8 @@ const ANSWER_BOUNDARY_RE = /^(?:(?:高[一二三]|初[一二三]|[0-9一二三�
 
 const SECTION_HEADER_RE = /^\s*(?:([一二三四五六七八九十]+)\s*[、.．]|第\s*([一二三四五六七八九十]+)\s*部分\s*[：:、.\s]*)\s*(.+)$/;
 
-const LARGE_SECTION_RE = /(?:解答题|计算题|综合计算|论述题|证明题|简答题|问答题|分析计算|压轴题|应用题|主观题)/;
-const SMALL_SECTION_RE = /(?:单选题|单项选择题|多选题|多项选择题|选择题|填空题|实验题|实验探究|判断题|作图题|客观题)/;
+const LARGE_SECTION_RE = /(?:解答题|计算题|综合计算|论述题|证明题|简答题|问答题|分析计算|压轴题|应用题|主观题|写作|作文|书面表达|读后续写|现代文阅读|文言文阅读|古代诗歌阅读|材料分析题|综合题)/;
+const SMALL_SECTION_RE = /(?:单选题|单项选择题|多选题|多项选择题|选择题|填空题|实验题|实验探究|判断题|作图题|客观题|名篇名句默写|默写|语法填空|完形填空)/;
 const BLANK_INHERITING_SECTION_RE = /(?:实验题|实验探究|填空题|填空与实验)/;
 
 const TOP_LEVEL_QUESTION_START_RE = /^\s*([0-9０-９]{1,3})\s*(?:[．、]|\.(?!\d))([\s\S]*)$/;
@@ -685,6 +695,7 @@ export async function parseStructuredExamPaper(
   options: {
     fileName: string;
     questionNumbers: number[] | string;
+    subject?: SubjectSelection;
     resolveFloatingFigures?: boolean;
     config?: ModelConfigInput | null;
     parentOperationId?: string;
@@ -964,6 +975,24 @@ export async function parseStructuredExamPaper(
   }
 
   // 6. Assemble ParsedExamPaperQuestion list in requested order
+  const paperDetection = options.subject === "auto"
+    ? detectSubjectAndParadigm({
+        paperTitle,
+        fileName: options.fileName,
+        questionText: matchedRequestedNumbers
+          .slice(0, 6)
+          .map((qNum) => chunksByNumber.get(qNum)?.lines.join("\n") ?? "")
+          .join("\n"),
+        questionType: "large"
+      })
+    : undefined;
+  const effectivePaperSubject: SubjectId | undefined = options.subject === "auto"
+    ? paperDetection?.subject
+    : options.subject;
+  if (paperDetection?.warning) {
+    warnings.push(paperDetection.warning);
+  }
+
   const questions: ParsedExamPaperQuestion[] = [];
   for (const qNum of matchedRequestedNumbers) {
     const chunk = chunksByNumber.get(qNum)!;
@@ -1044,12 +1073,26 @@ export async function parseStructuredExamPaper(
       qWarnings.push(`第 ${qNum} 题题干提及图示，但当前未匹配到纯题图，建议检查原卷配图。`);
     }
 
+    const questionDetection = effectivePaperSubject
+      ? detectSubjectAndParadigm({
+          questionText,
+          referenceText: rawReference,
+          paperTitle,
+          sectionTitle: chunk.sectionTitle,
+          fileName: options.fileName,
+          questionType,
+          explicitSubject: effectivePaperSubject
+        })
+      : undefined;
+
     questions.push({
       questionNumber: qNum,
       ...(chunk.sectionTitle ? { sectionTitle: chunk.sectionTitle } : {}),
       questionType,
       ...(inferredTotalScore !== undefined ? { inferredTotalScore } : {}),
       ...(inferredPerBlankScore !== undefined ? { inferredPerBlankScore } : {}),
+      ...(questionDetection ? { detectedSubject: questionDetection.subject, detectedParadigm: questionDetection.gradingParadigm } : {}),
+      ...(questionDetection?.paperStyle ? { detectedPaperStyle: questionDetection.paperStyle } : {}),
       questionText,
       referenceText,
       hasReferenceAnswer,
@@ -1061,6 +1104,7 @@ export async function parseStructuredExamPaper(
   return {
     fileName: options.fileName,
     ...(paperTitle ? { paperTitle } : {}),
+    ...(effectivePaperSubject ? { detectedSubject: effectivePaperSubject } : {}),
     availableQuestionNumbers,
     requestedQuestionNumbers: effectiveRequested,
     missingQuestionNumbers,
@@ -1095,6 +1139,7 @@ export async function parseExamPaper(
   file: Express.Multer.File,
   options: {
     questionNumbers: number[] | string;
+    subject?: SubjectSelection;
     resolveFloatingFigures?: boolean;
     config?: ModelConfigInput | null;
     parentOperationId?: string;
@@ -1105,6 +1150,7 @@ export async function parseExamPaper(
   return parseStructuredExamPaper(doc, {
     fileName,
     questionNumbers: options.questionNumbers,
+    subject: options.subject,
     resolveFloatingFigures: options.resolveFloatingFigures,
     config: options.config,
     parentOperationId: options.parentOperationId
@@ -1138,6 +1184,10 @@ export async function importExamPaperTemplates(
   file: Express.Multer.File,
   options: {
     questionNumbers: number[] | string;
+    subject?: SubjectSelection;
+    gradeLevel?: GradeLevel;
+    gradingParadigm?: ParadigmSelection;
+    paperStyle?: PaperStyle;
     overrides?: PaperBatchImportItemOverride[];
     resolveFloatingFigures?: boolean;
     concurrency?: number;
@@ -1161,12 +1211,17 @@ export async function importExamPaperTemplates(
     "rubric",
     `开始批量导入整卷评分标准（${fileName} · ${requested.length} 题）`,
     "import_exam_paper",
-    { fileName, requestedQuestionNumbers: requested }
+    {
+      fileName,
+      requestedQuestionNumbers: requested,
+      ...(options.subject ? { subject: options.subject } : {})
+    }
   );
 
   try {
     const parsed = await parseExamPaper(file, {
       questionNumbers: requested,
+      subject: options.subject,
       resolveFloatingFigures: options.resolveFloatingFigures ?? true,
       config,
       parentOperationId: operationId
@@ -1197,6 +1252,29 @@ export async function importExamPaperTemplates(
         const expectedTotalScore = override?.expectedTotalScore ?? q.inferredTotalScore;
         const questionText = override?.questionText !== undefined ? override.questionText : q.questionText;
         const referenceText = override?.referenceText !== undefined ? override.referenceText : q.referenceText;
+        const effectiveSubjectSelection: SubjectSelection | undefined =
+          override?.subject
+          ?? (options.subject === "auto" ? (parsed.detectedSubject ?? "auto") : options.subject);
+        const effectiveParadigmSelection: ParadigmSelection | undefined =
+          override?.gradingParadigm
+          ?? options.gradingParadigm
+          ?? (effectiveSubjectSelection ? (q.detectedParadigm ?? "auto") : undefined);
+        const effectivePaperStyle: PaperStyle | undefined =
+          override?.paperStyle
+          ?? options.paperStyle
+          ?? (effectiveSubjectSelection ? q.detectedPaperStyle : undefined);
+        const resolvedMultiSubject = resolveMultiSubjectRequestOptions({
+          subject: effectiveSubjectSelection,
+          gradeLevel: options.gradeLevel,
+          gradingParadigm: effectiveParadigmSelection,
+          paperStyle: effectivePaperStyle,
+          questionType,
+          questionText,
+          referenceText,
+          paperTitle: parsed.paperTitle,
+          sectionTitle: q.sectionTitle,
+          fileName: parsed.fileName
+        });
         const figureFiles = q.figures
           .slice(0, MAX_FIGURES_PER_QUESTION)
           .map((fig, idx) => toMulterFigureFile(fig, q.questionNumber, idx));
@@ -1204,6 +1282,8 @@ export async function importExamPaperTemplates(
         logProgress(operationId, "rubric", "import_exam_paper_question", `正在为第 ${q.questionNumber} 题生成结构化评分标准`, {
           questionNumber: q.questionNumber,
           questionType,
+          ...(resolvedMultiSubject.subject ? { subject: resolvedMultiSubject.subject } : {}),
+          ...(resolvedMultiSubject.gradingParadigm ? { gradingParadigm: resolvedMultiSubject.gradingParadigm } : {}),
           expectedTotalScore,
           figureCount: figureFiles.length
         });
@@ -1219,6 +1299,10 @@ export async function importExamPaperTemplates(
             referenceImages: [],
             figureImages: figureFiles,
             questionType,
+            ...(resolvedMultiSubject.subject ? { subject: resolvedMultiSubject.subject } : {}),
+            ...(resolvedMultiSubject.gradeLevel ? { gradeLevel: resolvedMultiSubject.gradeLevel } : {}),
+            ...(resolvedMultiSubject.gradingParadigm ? { gradingParadigm: resolvedMultiSubject.gradingParadigm } : {}),
+            ...(resolvedMultiSubject.paperStyle ? { paperStyle: resolvedMultiSubject.paperStyle } : {}),
             questionNumberHint: String(q.questionNumber),
             ...(expectedTotalScore !== undefined ? { expectedTotalScore } : {})
           });
@@ -1243,6 +1327,7 @@ export async function importExamPaperTemplates(
             ...rubricCore,
             title: normalizedTitle || rubricCore.title,
             status: "saved",
+            warnings: [...new Set([...rubricCore.warnings, ...resolvedMultiSubject.warnings])],
             ...(resolvedText.questionText ? { recognizedQuestionText: resolvedText.questionText } : {}),
             ...(resolvedText.referenceText ? { recognizedReferenceText: resolvedText.referenceText } : {})
           };

@@ -1148,13 +1148,18 @@ ${JSON.stringify(original, null, 2)}`,
     const preservedRecognizedReferenceText = candidate.recognizedReferenceText?.trim()
       || original.recognizedReferenceText?.trim()
       || "";
+    const effectiveSubject = candidate.subject ?? original.subject;
+    const effectiveGradeLevel = candidate.gradeLevel ?? original.gradeLevel;
+    const effectiveGradingParadigm = candidate.gradingParadigm ?? original.gradingParadigm;
+    const effectivePaperStyle = candidate.paperStyle ?? original.paperStyle;
+    const effectiveAnchorSamples = candidate.anchorCalibrationSamples ?? original.anchorCalibrationSamples;
     const refined = validateRubricTotals({
-      ...(original.subject ? { subject: original.subject } : {}),
-      ...(original.gradeLevel ? { gradeLevel: original.gradeLevel } : {}),
-      ...(original.gradingParadigm ? { gradingParadigm: original.gradingParadigm } : {}),
-      ...(original.paperStyle ? { paperStyle: original.paperStyle } : {}),
-      ...(original.anchorCalibrationSamples ? { anchorCalibrationSamples: original.anchorCalibrationSamples } : {}),
       ...candidate,
+      ...(effectiveSubject ? { subject: effectiveSubject } : {}),
+      ...(effectiveGradeLevel ? { gradeLevel: effectiveGradeLevel } : {}),
+      ...(effectiveGradingParadigm ? { gradingParadigm: effectiveGradingParadigm } : {}),
+      ...(effectivePaperStyle ? { paperStyle: effectivePaperStyle } : {}),
+      ...(effectiveAnchorSamples ? { anchorCalibrationSamples: effectiveAnchorSamples } : {}),
       ...(preservedRecognizedReferenceText ? { recognizedReferenceText: preservedRecognizedReferenceText } : {}),
       title: canonicalTitle,
       version: original.version,

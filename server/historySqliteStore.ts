@@ -963,10 +963,25 @@ export class HistorySqliteStore {
   private templateRowToSummary(row: TemplateDbRow): GradingTemplateSummary {
     const questionImages = parseStoredAssets(row.question_images_json);
     const referenceImages = parseStoredAssets(row.reference_images_json);
+    const rubricMeta = (() => {
+      try {
+        const parsed = JSON.parse(row.rubric_json) as Partial<Pick<Rubric, "subject" | "gradingParadigm" | "paperStyle">>;
+        return {
+          subject: parsed.subject,
+          gradingParadigm: parsed.gradingParadigm,
+          paperStyle: parsed.paperStyle
+        };
+      } catch {
+        return {};
+      }
+    })();
     return toTemplateSummaryFromMeta({
       id: row.id,
       title: row.title,
       questionType: (row.question_type === "small" ? "small" : "large"),
+      subject: rubricMeta.subject,
+      gradingParadigm: rubricMeta.gradingParadigm,
+      paperStyle: rubricMeta.paperStyle,
       totalScore: row.total_score,
       builtIn: row.built_in === 1,
       createdAt: row.created_at,
@@ -1734,6 +1749,9 @@ export class HistorySqliteStore {
         id: input.id,
         title: input.title,
         questionType: migratedRubric.questionType,
+        subject: migratedRubric.subject,
+        gradingParadigm: migratedRubric.gradingParadigm,
+        paperStyle: migratedRubric.paperStyle,
         totalScore: input.totalScore,
         builtIn: input.builtIn,
         createdAt: input.createdAt,

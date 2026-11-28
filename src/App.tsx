@@ -8,10 +8,25 @@ import {
 } from "lucide-react";
 import { DEFAULT_MODEL_TIMEOUT_MS, DEFAULT_QUESTION_TYPE, DEFAULT_RESPONSES_AGENT_MAX_OUTPUT_TOKENS, DEFAULT_RESPONSES_AGENT_MAX_REGIONS, DEFAULT_RESPONSES_AGENT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSES_AGENT_TIMEOUT_MS, DEFAULT_REVIEW_REASONING_EFFORT, DEFAULT_TEACHER_REASONING_EFFORT, DEFAULT_UNREADABLE_REVIEW_THRESHOLD } from "../shared/types";
 import type {
-  ExtractedQuestionFigure, GradingArtifact, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
-  ModelCallHistoryEntry, ModelConfigInput, ModelCallLogDetails, PublicModelConfig, QuestionType, Rubric,
-  StructuredRubricResult, SystemLogEntry, SystemLogSnapshot
+  ExtractedQuestionFigure, GradingArtifact, GradingParadigm, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
+  ModelCallHistoryEntry, ModelConfigInput, ModelCallLogDetails, PaperStyle, PublicModelConfig, QuestionType, Rubric,
+  StructuredRubricResult, SubjectId, SystemLogEntry, SystemLogSnapshot
 } from "../shared/types";
+import {
+  getRecommendedPaperStyle,
+  getRecommendedParadigm,
+  shouldShowPaperStyleSelector,
+  type ParadigmSelection,
+  type SubjectSelection
+} from "../shared/multiSubjectHelpers";
+import {
+  PaperStyleBadge,
+  ParadigmBadge,
+  SubjectBadge,
+  SubjectParadigmSelector,
+  SubquestionPolicyBar,
+  SubquestionResultMultiSubjectMeta
+} from "./MultiSubjectComponents";
 import { isPlaceholderMaterialText } from "../shared/rubricTitle";
 import { resolveCommercialUiCapabilities, resolveProductMode, type ResolvedProductMode } from "../shared/productMode";
 import { api, uploadDocument } from "./api";
@@ -461,6 +476,9 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
   const [questionText, setQuestionText] = useState("");
   const [referenceText, setReferenceText] = useState("");
   const [questionType, setQuestionType] = useState<QuestionType>(DEFAULT_QUESTION_TYPE);
+  const [subject, setSubject] = useState<SubjectSelection>("physics");
+  const [gradingParadigm, setGradingParadigm] = useState<ParadigmSelection>(() => getRecommendedParadigm("physics", DEFAULT_QUESTION_TYPE));
+  const [paperStyle, setPaperStyle] = useState<PaperStyle | undefined>(undefined);
   const [questionImages, setQuestionImages] = useState<MaterialImage[]>([]);
   const [referenceImages, setReferenceImages] = useState<MaterialImage[]>([]);
   const [figureImages, setFigureImages] = useState<MaterialImage[]>([]);
@@ -582,7 +600,13 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
           : (detail.rubric.recognizedReferenceText?.trim() || "");
         setQuestionText(resolvedQuestionText);
         setReferenceText(resolvedReferenceText);
-        setQuestionType(detail.rubric.questionType ?? DEFAULT_QUESTION_TYPE);
+        const restoredType = detail.rubric.questionType ?? DEFAULT_QUESTION_TYPE;
+        const restoredSubject: SubjectId = detail.rubric.subject ?? "physics";
+        const restoredParadigm: GradingParadigm = detail.rubric.gradingParadigm ?? getRecommendedParadigm(restoredSubject, restoredType);
+        setQuestionType(restoredType);
+        setSubject(restoredSubject);
+        setGradingParadigm(restoredParadigm);
+        setPaperStyle(detail.rubric.paperStyle);
         setFigureImages((prev) => {
           prev.forEach((img) => URL.revokeObjectURL(img.preview));
           return restoredFigures.images;
@@ -689,11 +713,20 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
       form.append("questionText", questionText.trim());
       form.append("referenceText", referenceText.trim());
       form.append("questionType", questionType);
+      const isDefaultLegacyPhysics = subject === "physics" && gradingParadigm === getRecommendedParadigm("physics", questionType) && !paperStyle;
+      if (!isDefaultLegacyPhysics) {
+        form.append("subject", subject);
+        form.append("gradingParadigm", gradingParadigm);
+        if (paperStyle) form.append("paperStyle", paperStyle);
+      }
       questionImages.forEach((image) => form.append("questionImages", image.file, image.file.name));
       referenceImages.forEach((image) => form.append("referenceImages", image.file, image.file.name));
       figureImages.forEach((image) => form.append("figureImages", image.file, image.file.name));
       const generated = await api<StructuredRubricResult>("/api/rubrics/structure", { method: "POST", body: form });
       const { extractedFigures = [], ...next } = generated;
+      if (next.subject) setSubject(next.subject);
+      if (next.gradingParadigm) setGradingParadigm(next.gradingParadigm);
+      setPaperStyle(next.paperStyle);
       if (!isPlaceholderMaterialText(next.recognizedQuestionText)) {
         setQuestionText(next.recognizedQuestionText!.trim());
       }
@@ -774,6 +807,9 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
       const savedRubric: Rubric = {
         ...rubric,
         questionType: rubric.questionType ?? questionType,
+        ...(subject !== "auto" && (subject !== "physics" || rubric.subject !== undefined) ? { subject } : {}),
+        ...(gradingParadigm !== "auto" && (subject !== "physics" || rubric.gradingParadigm !== undefined || gradingParadigm !== getRecommendedParadigm("physics", rubric.questionType ?? questionType)) ? { gradingParadigm } : {}),
+        ...(paperStyle ? { paperStyle } : {}),
         status: "saved",
         ...(effectiveQuestionText ? { recognizedQuestionText: effectiveQuestionText } : {}),
         ...(effectiveReferenceText ? { recognizedReferenceText: effectiveReferenceText } : {})
@@ -972,13 +1008,64 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
         <div className="workspace-question-type-bar" role="radiogroup" aria-label="选择评分标准题型">
           <span>题型模式</span>
           <div>
-            <button type="button" role="radio" aria-checked={questionType === "large"} className={questionType === "large" ? "active" : ""} onClick={() => setQuestionType("large")}>大题（解答/推导题）</button>
-            <button type="button" role="radio" aria-checked={questionType === "small"} className={questionType === "small" ? "active" : ""} onClick={() => setQuestionType("small")}>小题（填空/实验/选择题）</button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={questionType === "large"}
+              className={questionType === "large" ? "active" : ""}
+              onClick={() => {
+                setQuestionType("large");
+                if (subject !== "auto") {
+                  const nextP = getRecommendedParadigm(subject, "large");
+                  setGradingParadigm(nextP);
+                  setPaperStyle(shouldShowPaperStyleSelector(subject, nextP) ? getRecommendedPaperStyle(subject, nextP) : undefined);
+                }
+              }}
+            >大题（解答/推导/简答/作文）</button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={questionType === "small"}
+              className={questionType === "small" ? "active" : ""}
+              onClick={() => {
+                setQuestionType("small");
+                if (subject !== "auto") {
+                  const nextP = getRecommendedParadigm(subject, "small");
+                  setGradingParadigm(nextP);
+                  setPaperStyle(shouldShowPaperStyleSelector(subject, nextP) ? getRecommendedPaperStyle(subject, nextP) : undefined);
+                }
+              }}
+            >小题（填空/实验/选择/默写）</button>
           </div>
         </div>
+        <SubjectParadigmSelector
+          idPrefix="workspace-ms"
+          subject={subject}
+          gradingParadigm={gradingParadigm}
+          paperStyle={paperStyle}
+          questionType={questionType}
+          allowAuto
+          disabled={Boolean(busy)}
+          onChange={(next) => {
+            setSubject(next.subject);
+            setGradingParadigm(next.gradingParadigm);
+            setPaperStyle(next.paperStyle);
+            if (rubric && next.subject !== "auto") {
+              const updated: Rubric = {
+                ...rubric,
+                subject: next.subject,
+                gradingParadigm: next.gradingParadigm === "auto" ? getRecommendedParadigm(next.subject, rubric.questionType) : next.gradingParadigm,
+                ...(next.paperStyle ? { paperStyle: next.paperStyle } : { paperStyle: undefined }),
+                status: "draft"
+              };
+              setRubric(updated);
+              setRubricJson(JSON.stringify(updated, null, 2));
+            }
+          }}
+        />
         <div className="material-grid">
-          <DocumentBox title="题目原文" icon={<FileText size={19} />} text={questionText} images={questionImages} onText={setQuestionText} onImages={setQuestionImages} onUpload={() => questionInput.current?.click()} placeholder="粘贴题目文字；有题图或综合截图时可直接按 Ctrl+V 粘贴（将自动转为统一文本与纯题图）……" />
-          <DocumentBox title="参考答案与评分标准" icon={<FileCheck2 size={19} />} text={referenceText} images={referenceImages} onText={setReferenceText} onImages={setReferenceImages} onUpload={() => referenceInput.current?.click()} placeholder="粘贴按点给分的参考答案；支持同时粘贴答案截图（将自动转录为统一文本）……" />
+          <DocumentBox title="题目原文" icon={<FileText size={19} />} text={questionText} images={questionImages} subject={subject === "auto" ? rubric?.subject : subject} onText={setQuestionText} onImages={setQuestionImages} onUpload={() => questionInput.current?.click()} placeholder="粘贴题目文字；有题图或综合截图时可直接按 Ctrl+V 粘贴（将自动转为统一文本与纯题图）……" />
+          <DocumentBox title="参考答案与评分标准" icon={<FileCheck2 size={19} />} text={referenceText} images={referenceImages} subject={subject === "auto" ? rubric?.subject : subject} onText={setReferenceText} onImages={setReferenceImages} onUpload={() => referenceInput.current?.click()} placeholder="粘贴按点给分的参考答案；支持同时粘贴答案截图（将自动转录为统一文本）……" />
         </div>
         {figureImages.length > 0 && (
           <div className="desktop-figure-strip" style={{ marginTop: 10 }}>
@@ -1050,11 +1137,11 @@ function ActivityConsole({ logs, elapsed, running }: { logs: ActivityLog[]; elap
   </div>;
 }
 
-function FinalAnswerFormula({ expression, unit }: { expression: string; unit?: string }) {
-  return <span className="final-answer-formula"><MathText value={formulaWithUnit(expression, unit)} formulaByDefault /></span>;
+function FinalAnswerFormula({ expression, unit, subject }: { expression: string; unit?: string; subject?: SubjectId }) {
+  return <span className="final-answer-formula"><MathText value={formulaWithUnit(expression, unit)} formulaByDefault subject={subject} /></span>;
 }
 
-function DocumentBox({ title, icon, text, images, onText, onImages, onUpload, placeholder }: { title: string; icon: React.ReactNode; text: string; images: MaterialImage[]; onText: (value: string) => void; onImages: (value: MaterialImage[]) => void; onUpload: () => void; placeholder: string }) {
+function DocumentBox({ title, icon, text, images, subject, onText, onImages, onUpload, placeholder }: { title: string; icon: React.ReactNode; text: string; images: MaterialImage[]; subject?: SubjectId; onText: (value: string) => void; onImages: (value: MaterialImage[]) => void; onUpload: () => void; placeholder: string }) {
   const imageInput = useRef<HTMLInputElement>(null);
 
   const appendImages = (files: File[], source: MaterialImage["source"]) => {
@@ -1087,7 +1174,7 @@ function DocumentBox({ title, icon, text, images, onText, onImages, onUpload, pl
   return <div className="document-box" onPaste={handlePaste}>
     <div className="document-box-header"><div>{icon}<strong>{title}</strong></div><div className="document-actions"><button className="text-button" onClick={() => imageInput.current?.click()}><ImagePlus size={14} />添加图片</button><button className="text-button" onClick={onUpload}><Upload size={14} />上传文档</button></div></div>
     <textarea value={text} onChange={(event) => onText(event.target.value)} placeholder={placeholder} />
-    <MaterialFormulaPreview text={text} />
+    <MaterialFormulaPreview text={text} subject={subject} />
     <input ref={imageInput} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => appendImages(Array.from(event.target.files ?? []), "upload")} />
     {images.length > 0 && <div className="material-image-grid">{images.map((image) => <div className="material-image" key={image.id}><img src={image.preview} alt={`${title}附图`} /><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板粘贴" : "本地上传"}</span></div><button className="icon-button" title="删除这张图片" onClick={() => removeImage(image.id)}><Trash2 size={15} /></button></div>)}</div>}
     <div className="document-footer"><span>{text.length ? `${text.length} 个字符` : "等待输入"}</span><span className="paste-hint"><ImagePlus size={12} />在输入框按 Ctrl+V 粘贴截图</span></div>
@@ -1101,9 +1188,27 @@ function RubricReview({ rubric, editingJson, rubricJson, setRubricJson, onEdit, 
     <div className="rubric-refinement"><label htmlFor="rubric-refinement-prompt">补充评分细节</label><p>当前完整 JSON 会交给教师模型修改，分值结构保持不变。</p><textarea id="rubric-refinement-prompt" value={instruction} maxLength={4000} disabled={refining} onChange={(event) => setInstruction(event.target.value)} placeholder="输入需要补充的评分细节、替代解法或等价情况" /><div><span>{instruction.length} / 4000</span><button className="button dark" disabled={!instruction.trim() || refining} onClick={() => void onRefine(instruction.trim()).then(() => setInstruction("")).catch(() => undefined)}>{refining ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}{refining ? "正在修改" : "交给教师模型完善"}</button></div></div>
     {rubric.warnings.length > 0 && <div className="warning-list"><AlertTriangle size={17} /><div><strong>结构校验提示</strong>{rubric.warnings.map((warning) => <p key={warning}><MathText value={warning} detectUnwrappedLatex subject={rubric.subject} /></p>)}</div></div>}
     {editingJson ? <div className="json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><div><button className="button secondary" onClick={onCancelEdit}>取消</button><button className="button dark" onClick={onApplyJson}><Check size={16} />应用修改</button></div></div> : <div className="rubric-content">
-      <div className="rubric-summary"><div><span>题目</span><strong><MathText value={rubric.title} detectUnwrappedLatex subject={rubric.subject} /></strong></div><div><span>总分</span><strong>{rubric.totalScore} 分</strong></div><div><span>小问</span><strong>{rubric.subquestions.length}</strong></div><div><span>评分点</span><strong>{rubric.subquestions.reduce((sum, item) => sum + item.scorePoints.length, 0)}</strong></div></div>
+      <div className="rubric-summary">
+        <div><span>题目</span><strong><MathText value={rubric.title} detectUnwrappedLatex subject={rubric.subject} /></strong></div>
+        <div><span>学科 / 评分方式</span><strong className="ms-badge-row"><SubjectBadge subject={rubric.subject} size="compact" /><ParadigmBadge paradigm={rubric.gradingParadigm} questionType={rubric.questionType} subject={rubric.subject} size="compact" /><PaperStyleBadge paperStyle={rubric.paperStyle} /></strong></div>
+        <div><span>总分</span><strong>{rubric.totalScore} 分</strong></div>
+        <div><span>小问</span><strong>{rubric.subquestions.length}</strong></div>
+        <div><span>评分点</span><strong>{rubric.subquestions.reduce((sum, item) => sum + item.scorePoints.length, 0)}</strong></div>
+      </div>
       <div className="recognized-question"><div className="recognized-question-header"><FileText size={16} /><strong>识别到的题目原文</strong><span>保存前请核对公式、单位和小问编号</span></div>{rubric.recognizedQuestionText ? <RichFormulaText value={rubric.recognizedQuestionText} subject={rubric.subject} /> : <p className="empty-recognition">模型未返回题目原文，请编辑 JSON 补充或重新生成。</p>}</div>
-      {rubric.subquestions.map((subquestion) => <div className="subquestion" key={subquestion.id}><div className="subquestion-header"><div><strong><MathText value={subquestion.title} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{subquestion.id}</span></div><b>{subquestion.maxScore} 分</b></div><div className="answer-rule"><span>最终答案</span><div className="formula-list">{subquestion.finalAnswers.length ? subquestion.finalAnswers.map((item, index) => <span className="formula-option" key={`${item.expression}-${index}`}><FinalAnswerFormula expression={item.expression} unit={item.unit} />{index < subquestion.finalAnswers.length - 1 && <i>/</i>}</span>) : <span>未配置</span>}</div><small>教师模型判定正确时直接满分；过程审验仅作审计</small></div><div className="rubric-table"><div className="rubric-table-head"><span>评分点</span><span>判定依据</span><span>分值</span></div>{subquestion.scorePoints.map((point) => <div className="rubric-table-row" key={point.id}><span><b>{point.id}</b><MathText value={point.title} detectUnwrappedLatex subject={rubric.subject} /></span><span>{point.description && <RichFormulaText value={point.description} subject={rubric.subject} />}<MathText value={point.expected} formulaByDefault subject={rubric.subject} /><ScorePointGuidance point={point} subject={rubric.subject} defaultOpen /></span><strong>{point.score}</strong></div>)}</div></div>)}
+      {rubric.subquestions.map((subquestion) => <div className="subquestion" key={subquestion.id}>
+        <div className="subquestion-header"><div><strong><MathText value={subquestion.title} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{subquestion.id}</span></div><b>{subquestion.maxScore} 分</b></div>
+        {subquestion.finalAnswers.length > 0 && (
+          <div className="answer-rule">
+            <span>最终答案</span>
+            <div className="formula-list">
+              {subquestion.finalAnswers.map((item, index) => <span className="formula-option" key={`${item.expression}-${index}`}><FinalAnswerFormula expression={item.expression} unit={item.unit} subject={rubric.subject} />{index < subquestion.finalAnswers.length - 1 && <i>/</i>}</span>)}
+            </div>
+          </div>
+        )}
+        <SubquestionPolicyBar subquestion={subquestion} rubric={rubric} />
+        <div className="rubric-table"><div className="rubric-table-head"><span>评分点</span><span>判定依据</span><span>分值</span></div>{subquestion.scorePoints.map((point) => <div className="rubric-table-row" key={point.id}><span><b>{point.id}</b><MathText value={point.title} detectUnwrappedLatex subject={rubric.subject} /></span><span>{point.description && <RichFormulaText value={point.description} subject={rubric.subject} />}<MathText value={point.expected} formulaByDefault subject={rubric.subject} /><ScorePointGuidance point={point} subject={rubric.subject} defaultOpen /></span><strong>{point.score}</strong></div>)}</div>
+      </div>)}
     </div>}
   </section>;
 }
@@ -1186,6 +1291,8 @@ function scoringDispositionLabel(
   }
   if (disposition === "awarded_by_visual_review") return "局部视觉复核确认，计入得分";
   if (disposition === "not_awarded_by_visual_review") return requiresReview ? "局部视觉复核未确认，待人工复核" : "局部视觉复核确认，当前不得分";
+  if (disposition === "capped_by_any_k_rule") return "已达任答 K 点封顶上限，不重复计分";
+  if (disposition === "not_selected_alternative_path") return "未入选最优解法路径，不重复计分";
   if (disposition === "partially_awarded") return "按评分标准计入部分分值";
   if (disposition === "awarded") return "按评分标准计入得分";
   return "按历史规则记录";
@@ -1282,6 +1389,7 @@ function rubricReferenceAnswer(subquestion: GradingResult["subquestions"][number
 }
 
 function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact }: { result: GradingResult; rubric?: Rubric; artifacts?: GradingArtifact[]; onPreviewArtifact?: (artifact: GradingArtifact) => void }) {
+  const effectiveSubject = rubric?.subject ?? result.nextgenAudit?.subject;
   const summary = summarizeGradingReliability(result);
   const stateLabel = summary.level === "reliable" ? "可按当前分数使用" : summary.level === "caution" ? "建议快速核对" : "先人工复核";
   const cropBySubquestion = new Map<string, GradingArtifact>();
@@ -1343,13 +1451,14 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
         return <article className={`grading-basis-row ${subquestion.finalAnswerStatus}`} key={subquestion.id}>
           <div className="grading-basis-score"><strong>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}</strong><span>/ {subquestion.maxScore}</span></div>
           <div className="grading-basis-content">
-            <div className="grading-basis-title"><strong><MathText value={cleanSubTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span className={`grading-basis-verdict ${subquestion.finalAnswerStatus}`}>{compactFinalAnswerLabel(subquestion.finalAnswerStatus)}</span><small>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</small></div>
-            {finalAnswerReasonForDisplay(subquestion) && <div className="grading-basis-reason"><RichFormulaText value={finalAnswerReasonForDisplay(subquestion)} subject={rubric?.subject} /></div>}
+            <div className="grading-basis-title"><strong><MathText value={cleanSubTitle} detectUnwrappedLatex subject={effectiveSubject} /></strong><span className={`grading-basis-verdict ${subquestion.finalAnswerStatus}`}>{compactFinalAnswerLabel(subquestion.finalAnswerStatus)}</span><small>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</small></div>
+            {finalAnswerReasonForDisplay(subquestion) && <div className="grading-basis-reason"><RichFormulaText value={finalAnswerReasonForDisplay(subquestion)} subject={effectiveSubject} /></div>}
             <div className="grading-basis-facts">
-              <span>学生：<MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault subject={rubric?.subject} /></span>
-              <span>参考：<MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault subject={rubric?.subject} /></span>
+              <span>学生：<MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault subject={effectiveSubject} /></span>
+              <span>参考：<MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault subject={effectiveSubject} /></span>
               <span>卷面依据：{formatEvidenceLocationLabel(subquestion, Boolean(crop))}</span>
             </div>
+            <SubquestionResultMultiSubjectMeta subquestion={subquestion} subject={effectiveSubject} compact />
             <div className="grading-basis-crop">
               <span className="grading-basis-crop-label"><ImagePlus size={12} />答案区域截图</span>
               {(() => {
@@ -1530,6 +1639,8 @@ export const ResultDetail = memo(function ResultDetail({ result, rubric, answerI
   useEffect(() => {
     setActiveLineId(null);
   }, [result.id]);
+  const effectiveSubject = rubric?.subject ?? result.nextgenAudit?.subject;
+  const effectiveParadigm = rubric?.gradingParadigm ?? result.nextgenAudit?.gradingParadigm;
   const highRisk = detectHighRiskDeductions(result, rubric);
   const transcriptLines = result.ocrTranscription?.lines.length ? result.ocrTranscription.lines : result.evidence.lines;
   const activeRegion = transcriptLines.find((line) => line.id === activeLineId)?.region;
@@ -1541,7 +1652,11 @@ export const ResultDetail = memo(function ResultDetail({ result, rubric, answerI
       <div>
         <p className="eyebrow">逐点评分报告（仅 AI 计算依据）</p>
         <h3>{displayClueTitle}</h3>
-        <span>评分标准 v{result.rubricVersion} · {gradingFlowLabel(result)}</span>
+        <div className="ms-detail-meta-strip">
+          <SubjectBadge subject={effectiveSubject} size="compact" />
+          <ParadigmBadge paradigm={effectiveParadigm} questionType={rubric?.questionType ?? result.nextgenAudit?.questionType} subject={effectiveSubject} size="compact" />
+          <span>评分标准 v{result.rubricVersion} · {gradingFlowLabel(result)}</span>
+        </div>
         {result.regradedAt && <span className="engine-version">历史重判于 {new Date(result.regradedAt).toLocaleString("zh-CN", { hour12: false })}</span>}
         <details className="detail-tech-diagnostics">
           <summary>技术诊断明细</summary>
@@ -1596,8 +1711,8 @@ export const ResultDetail = memo(function ResultDetail({ result, rubric, answerI
         </div>
       </section>
     )}
-    {result.nextgenAudit && <NextGenEvidencePanel result={result} artifacts={artifacts} subject={rubric?.subject} onPreview={onPreviewArtifact} />}
-    {result.responsesAgentAudit && <ResponsesAgentAuditPanel audit={result.responsesAgentAudit} artifacts={artifacts} subject={rubric?.subject} onPreview={onPreviewArtifact ?? (() => undefined)} />}
+    {result.nextgenAudit && <NextGenEvidencePanel result={result} artifacts={artifacts} subject={effectiveSubject} onPreview={onPreviewArtifact} />}
+    {result.responsesAgentAudit && <ResponsesAgentAuditPanel audit={result.responsesAgentAudit} artifacts={artifacts} subject={effectiveSubject} onPreview={onPreviewArtifact ?? (() => undefined)} />}
     <div className="detail-columns">
       <div className="detail-report-column">
         <GradingReliabilityPanel result={result} rubric={rubric} artifacts={artifacts} onPreviewArtifact={onPreviewArtifact} />
@@ -1610,30 +1725,31 @@ export const ResultDetail = memo(function ResultDetail({ result, rubric, answerI
             formatSubquestionShortLabel(subquestion.title, subquestion.id, rubric?.questionType ?? result.nextgenAudit?.questionType)
           );
           return <div className="report-question" key={subquestion.id}>
-            <div className="report-question-title"><strong><MathText value={displaySubTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
+            <div className="report-question-title"><strong><MathText value={displaySubTitle} detectUnwrappedLatex subject={effectiveSubject} /></strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
             <div className={`final-verdict ${subquestion.finalAnswerStatus}`}>
               <div className="final-verdict-title">
               {subquestion.finalAnswerStatus === "correct" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
               <strong>{finalAnswerLabel(subquestion.finalAnswerStatus, teacherDecision, subquestion.answerPresence)}</strong>
                 <span>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</span>
               </div>
-              {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><RichFormulaText value={finalAnswerReasonForDisplay(subquestion)} subject={rubric?.subject} /></div>}
+              {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><RichFormulaText value={finalAnswerReasonForDisplay(subquestion)} subject={effectiveSubject} /></div>}
               {(subquestion.studentFinalAnswer || subquestion.referenceFinalAnswer) && <div className="answer-comparison">
-                <div><span className="answer-label">卷面作答</span><MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault subject={rubric?.subject} /></div>
-                <div><span className="answer-label">参考答案</span><MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault subject={rubric?.subject} /></div>
+                <div><span className="answer-label">卷面作答</span><MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault subject={effectiveSubject} /></div>
+                <div><span className="answer-label">参考答案</span><MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault subject={effectiveSubject} /></div>
               </div>}
               {highRiskItem && (
                 <div className={`subquestion-high-risk-callout ${highRiskItem.isExtractedMatch ? "critical" : ""}`}>
                   <AlertTriangle size={14} />
                   <span>
                     {highRiskItem.isExtractedMatch
-                      ? <>⚠️ 高风险提示：提取答案与参考答案一致（<MathText value={highRiskItem.studentAnswer} formulaByDefault subject={rubric?.subject} />），但因卷面涂改或字迹存疑被判 0 分已提交！</>
+                      ? <>⚠️ 高风险提示：提取答案与参考答案一致（<MathText value={highRiskItem.studentAnswer} formulaByDefault subject={effectiveSubject} />），但因卷面涂改或字迹存疑被判 0 分已提交！</>
                       : `⚠️ 存疑扣分提示：该小问因机器存疑被扣除 ${highRiskItem.lostScore} 分已提交！`}
                   </span>
                 </div>
               )}
               {grantsFullCredit && teacherDecision && <p className="full-credit-note">最终答案正确且评分标准允许省略过程，该小问保持满分；过程审验问题仅供查看。</p>}
             </div>
+            <SubquestionResultMultiSubjectMeta subquestion={subquestion} subject={effectiveSubject} />
             {subquestion.processAuditSummary && <div className="process-audit-summary"><span>过程审验 {subquestion.processAuditSummary.totalPoints} 项</span><b className="audit-passed">{subquestion.processAuditSummary.satisfied} 项通过</b><b className="audit-failed">{subquestion.processAuditSummary.notSatisfied} 项错误</b>{(subquestion.processAuditSummary.notPresent ?? 0) > 0 && <b className="audit-missing">{subquestion.processAuditSummary.notPresent} 项未作答</b>}{(subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain) > 0 && <b className="audit-unreadable">{subquestion.processAuditSummary.unreadable ?? subquestion.processAuditSummary.uncertain} 项无法辨认</b>}{subquestion.processAuditSummary.reviewRequired > 0 && <strong>{subquestion.processAuditSummary.reviewRequired} 项待复核</strong>}</div>}
             {subquestion.decisions.map((decision, ptIndex) => {
               const scorePoint = rubricSubquestion?.scorePoints.find((candidate) => candidate.id === decision.pointId);

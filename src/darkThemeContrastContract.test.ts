@@ -83,4 +83,25 @@ describe("Dark-mode print isolation and cross-track surface contrast contracts",
     expect(formulaCss).toContain(".katex .msupsub");
     expect(formulaCss).toContain(".katex .mfrac .frac-line");
   });
+
+  it("[Task 10] defines dark-mode liquid glass overrides and WCAG AA contrast for multi-subject controls", () => {
+    for (const selector of [
+      '[data-theme="dark"] .ms-selector-card',
+      '[data-theme="dark"] .ms-band-matrix-card',
+      '[data-theme="dark"] .ms-global-deductions-card',
+      '[data-theme="dark"] .ms-selector-field select',
+      '[data-theme="dark"] .paper-subject-select',
+      '[data-theme="dark"] .paper-inline-select',
+      '[data-theme="dark"] .ms-band-matrix-table th',
+      '[data-theme="dark"] .ms-result-band-box'
+    ]) {
+      expect(desktopCss, `Missing dark-mode multi-subject override: ${selector}`).toContain(selector);
+    }
+
+    // Dark band matrix card ink & range contrast
+    expect(contrastRatio("#f1f5f9", ["#171f30"])).toBeGreaterThanOrEqual(12.0);
+    expect(contrastRatio("#93c5fd", ["#171f30"])).toBeGreaterThanOrEqual(8.0);
+    expect(contrastRatio("#f6d58e", ["#171f30"])).toBeGreaterThanOrEqual(9.0);
+    expect(contrastRatio("#fda4af", ["#171f30"])).toBeGreaterThanOrEqual(7.0);
+  });
 });
