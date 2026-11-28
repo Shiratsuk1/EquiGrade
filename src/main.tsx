@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import DesktopApp from "./DesktopApp";
 import MockGradingPage from "./MockGradingPage";
 import "katex/dist/katex.min.css";
+import "./design-system/styles.css";
 import "./styles.css";
 import "./desktop.css";
 import ZhixueMockPage from "./ZhixueMockPage";

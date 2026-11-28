@@ -1,0 +1,631 @@
+/* ============================================================================
+ * Liquid Glass Design System — Optical Surfaces, Controls & Scroll Edge Veils
+ * Implements:
+ *   - Tier A (optical): Snell + Squircle SVG <feDisplacementMap> + vibrancy
+ *   - Tier B (vibrancy): GPU compositor blur/saturate/brightness fast path
+ *   - Dual-layer 45deg Specular Rim Highlight + 1px Optical Inner Stroke
+ *   - rAF-throttled Pointer Specular Sheen (zero layout thrash)
+ *   - Anti-Glass-on-Glass nested inner control degradation
+ *   - Vertical & Horizontal Scroll Edge Effects (ScrollEdgeVeil)
+ *   - Full Reduced-Transparency / High-Contrast / Reduced-Motion fallbacks
+ * ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+ * 1. Base GlassSurface Primitive
+ * ---------------------------------------------------------------------------- */
+
+.lg-surface {
+  --lg-active-radius: var(--lg-radius-toolbar);
+  --lg-active-bg: var(--lg-glass-regular-bg);
+  --lg-active-blur: calc(var(--lg-glass-blur-regular) * var(--lg-blur-scale, 1));
+  --lg-active-shadow: var(--lg-glass-shadow-float);
+  --lg-pointer-x: 50%;
+  --lg-pointer-y: 0%;
+  --lg-sheen-opacity: 0;
+
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--lg-active-radius);
+  background: color-mix(
+    in srgb,
+    var(--lg-active-bg) calc(var(--lg-surface-opacity, 1) * 100%),
+    transparent
+  );
+  color: var(--lg-ink-primary);
+  border: 1px solid var(--lg-glass-rim-outer);
+  box-shadow:
+    var(--lg-active-shadow),
+    inset 0 1px 0 var(--lg-glass-rim-specular-top),
+    inset 0 -1px 0 var(--lg-glass-rim-specular-bottom);
+  -webkit-backdrop-filter:
+    blur(var(--lg-active-blur))
+    saturate(var(--lg-glass-saturate))
+    brightness(var(--lg-glass-brightness));
+  backdrop-filter:
+    blur(var(--lg-active-blur))
+    saturate(var(--lg-glass-saturate))
+    brightness(var(--lg-glass-brightness));
+  transition:
+    background-color var(--lg-duration-normal) var(--lg-ease-spring),
+    border-color var(--lg-duration-normal) var(--lg-ease-spring),
+    box-shadow var(--lg-duration-normal) var(--lg-ease-spring);
+}
+
+/* 45-degree directional specular rim stroke (masked hairline border overlay) */
+.lg-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--lg-glass-rim-gradient);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Pointer specular sheen overlay (GPU opacity + radial highlight) */
+.lg-surface[data-glass-sheen="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  opacity: var(--lg-sheen-opacity, 0);
+  background: radial-gradient(
+    var(--lg-glass-sheen-radius) circle at var(--lg-pointer-x, 50%) var(--lg-pointer-y, 0%),
+    var(--lg-glass-sheen-color),
+    transparent 68%
+  );
+  transition: opacity var(--lg-duration-fast) var(--lg-ease-press);
+}
+
+/* Ensure children remain crisp above specular sheen pseudo-layer */
+.lg-surface > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Shapes */
+.lg-surface[data-glass-shape="capsule"] {
+  --lg-active-radius: var(--lg-radius-toolbar);
+}
+
+.lg-surface[data-glass-shape="pill"] {
+  --lg-active-radius: var(--lg-radius-capsule);
+}
+
+.lg-surface[data-glass-shape="panel"] {
+  --lg-active-radius: var(--lg-radius-popover);
+}
+
+.lg-surface[data-glass-shape="sheet"] {
+  --lg-active-radius: var(--lg-radius-sheet);
+  --lg-active-bg: var(--lg-glass-sheet-bg);
+  --lg-active-blur: calc(var(--lg-glass-blur-sheet) * var(--lg-blur-scale, 1));
+}
+
+/* Elevations */
+.lg-surface[data-glass-elevation="float"],
+.lg-surface[data-glass-elevation="chrome"] {
+  --lg-active-shadow: var(--lg-glass-shadow-float);
+}
+
+.lg-surface[data-glass-elevation="overlay"] {
+  --lg-active-shadow: var(--lg-glass-shadow-overlay);
+}
+
+/* Scrolled enhancement for floating bars/headers */
+.lg-surface[data-scrolled="true"] {
+  box-shadow:
+    var(--lg-glass-shadow-float),
+    0 8px 22px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 var(--lg-glass-rim-specular-top),
+    inset 0 -1px 0 var(--lg-glass-rim-specular-bottom);
+}
+
+[data-theme="dark"] .lg-surface[data-scrolled="true"] {
+  box-shadow:
+    var(--lg-glass-shadow-float),
+    0 12px 28px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 var(--lg-glass-rim-specular-top),
+    inset 0 -1px 0 var(--lg-glass-rim-specular-bottom);
+}
+
+/* Variants */
+.lg-surface[data-glass-variant="regular"] {
+  --lg-active-bg: var(--lg-glass-regular-bg);
+}
+
+.lg-surface[data-glass-variant="regular"][data-glass-shape="sheet"] {
+  --lg-active-bg: var(--lg-glass-sheet-bg);
+}
+
+.lg-surface[data-glass-variant="tinted"] {
+  --lg-active-bg: var(--lg-glass-tinted-bg);
+}
+
+.lg-surface[data-glass-variant="clear"] {
+  --lg-active-bg: var(--lg-glass-clear-bg);
+  --lg-active-blur: calc(var(--lg-glass-blur-clear) * var(--lg-blur-scale, 1));
+  color: var(--lg-glass-clear-ink);
+  border-color: rgba(248, 250, 252, 0.16);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Clear variant over bright media: Apple HIG 35% protective dimming scrim */
+.lg-surface[data-glass-variant="clear"][data-glass-dimming-scrim="true"] {
+  background:
+    linear-gradient(var(--lg-glass-clear-scrim), var(--lg-glass-clear-scrim)),
+    var(--lg-glass-clear-bg);
+}
+
+/* Tier A · Optical Lens Refraction (Snell + Convex Squircle <feDisplacementMap>) */
+.lg-surface[data-glass-refraction="optical"] {
+  --lg-active-blur: calc(var(--lg-glass-blur-optical) * var(--lg-blur-scale, 1));
+  -webkit-backdrop-filter:
+    var(--lg-refract-filter)
+    blur(var(--lg-active-blur))
+    saturate(var(--lg-glass-saturate))
+    brightness(var(--lg-glass-brightness));
+  backdrop-filter:
+    var(--lg-refract-filter)
+    blur(var(--lg-active-blur))
+    saturate(var(--lg-glass-saturate))
+    brightness(var(--lg-glass-brightness));
+}
+
+/* ----------------------------------------------------------------------------
+ * 2. Automatic Degradation States (Anti-Nesting, Solid, High-Contrast, Motion)
+ * ---------------------------------------------------------------------------- */
+
+/* Programming-level Anti-Glass-on-Glass Guard: nested glass becomes crisp inner surface */
+.lg-surface[data-glass-degraded="nested-inner"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--lg-control-bg-active);
+  border: 1px solid var(--lg-control-border-active);
+  box-shadow: var(--lg-control-shadow-active);
+}
+
+.lg-surface[data-glass-degraded="nested-inner"]::before,
+.lg-surface[data-glass-degraded="nested-inner"]::after {
+  display: none;
+}
+
+/* Reduced transparency / solid material / identity variant */
+.lg-surface[data-glass-degraded="reduced-transparency"],
+.lg-surface[data-glass-degraded="identity"],
+.lg-surface[data-glass-variant="identity"],
+[data-material="solid"] .lg-surface {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--lg-solid-surface-bg);
+  border-color: var(--lg-content-border-strong);
+  box-shadow: var(--lg-active-shadow);
+}
+
+.lg-surface[data-glass-shape="sheet"][data-glass-degraded="reduced-transparency"],
+.lg-surface[data-glass-shape="sheet"][data-glass-degraded="identity"],
+[data-material="solid"] .lg-surface[data-glass-shape="sheet"] {
+  background: var(--lg-solid-sheet-bg);
+}
+
+.lg-surface[data-glass-variant="tinted"][data-glass-degraded="reduced-transparency"],
+[data-material="solid"] .lg-surface[data-glass-variant="tinted"] {
+  background: var(--lg-solid-tinted-bg);
+}
+
+.lg-surface[data-glass-variant="clear"][data-glass-degraded="reduced-transparency"],
+[data-material="solid"] .lg-surface[data-glass-variant="clear"] {
+  background: var(--lg-solid-clear-bg);
+  color: var(--lg-glass-clear-ink);
+}
+
+/* High contrast degradation */
+.lg-surface[data-glass-degraded="high-contrast"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--lg-content-surface);
+  color: var(--lg-ink-primary);
+  border: 1.5px solid var(--lg-content-border-strong);
+  box-shadow: none;
+}
+
+.lg-surface[data-glass-degraded="high-contrast"]::before,
+.lg-surface[data-glass-degraded="high-contrast"]::after {
+  display: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .lg-surface {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--lg-solid-surface-bg);
+    border-color: var(--lg-content-border-strong);
+  }
+  .lg-surface[data-glass-shape="sheet"] {
+    background: var(--lg-solid-sheet-bg);
+  }
+  .lg-surface[data-glass-variant="clear"] {
+    background: var(--lg-solid-clear-bg);
+    color: var(--lg-glass-clear-ink);
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .lg-surface {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--lg-content-surface);
+    color: var(--lg-ink-primary);
+    border: 1.5px solid var(--lg-content-border-strong);
+    box-shadow: none;
+  }
+  .lg-surface::before,
+  .lg-surface::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-surface::after {
+    display: none;
+  }
+  .lg-surface,
+  .lg-control,
+  .lg-edge-veil,
+  .lg-sheet-scrim {
+    transition-duration: 0.01ms !important;
+    animation: none !important;
+  }
+}
+
+[data-motion="off"] .lg-surface::after,
+[data-reduce-motion="true"] .lg-surface::after {
+  display: none;
+}
+
+/* ----------------------------------------------------------------------------
+ * 3. GlassControl — Inner Vibrancy Control (STRICTLY zero backdrop-filter)
+ * ---------------------------------------------------------------------------- */
+
+.lg-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: var(--lg-radius-control);
+  border: 1px solid transparent;
+  background: var(--lg-control-bg);
+  color: inherit;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition:
+    background-color var(--lg-duration-fast) var(--lg-ease-press),
+    border-color var(--lg-duration-fast) var(--lg-ease-press),
+    color var(--lg-duration-fast) var(--lg-ease-press),
+    box-shadow var(--lg-duration-fast) var(--lg-ease-press),
+    transform var(--lg-duration-fast) var(--lg-ease-press);
+}
+
+.lg-control[data-size="sm"] {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.lg-control[data-size="lg"] {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.lg-control[data-compact="true"] {
+  padding: 0 8px;
+}
+
+.lg-control:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--lg-control-bg-hover);
+}
+
+.lg-control:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: scale(0.975);
+}
+
+.lg-control:focus-visible {
+  outline: 2px solid var(--lg-accent);
+  outline-offset: 2px;
+}
+
+.lg-control[data-active="true"] {
+  background: var(--lg-control-bg-active);
+  border-color: var(--lg-control-border-active);
+  box-shadow: var(--lg-control-shadow-active);
+  color: var(--lg-ink-primary);
+  font-weight: 600;
+}
+
+.lg-control[data-tone="accent"] {
+  color: var(--lg-accent-ink);
+}
+
+.lg-control[data-tone="accent"][data-active="true"] {
+  background: var(--lg-accent-soft);
+  border-color: color-mix(in srgb, var(--lg-accent) 28%, transparent);
+  color: var(--lg-accent-ink);
+}
+
+.lg-control[data-tone="danger"] {
+  color: var(--lg-danger);
+}
+
+.lg-control[data-tone="danger"]:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--lg-danger) 11%, transparent);
+}
+
+.lg-control:disabled,
+.lg-control[aria-disabled="true"] {
+  opacity: 0.52;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.lg-control-shortcut {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--lg-content-border);
+  background: var(--lg-control-bg-hover);
+  color: var(--lg-ink-muted);
+  font-family: var(--lg-font-mono);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+/* Clear glass parent overrides for inner controls */
+.lg-surface[data-glass-variant="clear"] .lg-control {
+  color: var(--lg-glass-clear-ink);
+}
+
+.lg-surface[data-glass-variant="clear"] .lg-control:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.lg-surface[data-glass-variant="clear"] .lg-control[data-active="true"] {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* ----------------------------------------------------------------------------
+ * 4. Shell Primitives: GlassNavBar, GlassToolbar, GlassSheet, GlassPopover
+ * ---------------------------------------------------------------------------- */
+
+.lg-navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 10px;
+  z-index: var(--lg-z-chrome);
+}
+
+.lg-navbar[data-position="fixed"] {
+  position: fixed;
+  top: 8px;
+  left: 12px;
+  right: 12px;
+}
+
+.lg-navbar[data-position="sticky"] {
+  position: sticky;
+  top: 8px;
+}
+
+.lg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  z-index: var(--lg-z-chrome);
+}
+
+.lg-toolbar[data-edge="bottom"] {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+}
+
+.lg-toolbar[data-edge="top"] {
+  position: sticky;
+  top: var(--lg-chrome-top-offset);
+}
+
+/* Scrim is strictly pure color (NO backdrop-filter) to forbid Glass-on-Glass */
+.lg-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--lg-z-modal);
+  background: var(--lg-glass-scrim);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.lg-sheet-scrim[data-placement="left"] {
+  display: flex;
+  justify-content: flex-start;
+  align-items: stretch;
+  padding: 12px;
+}
+
+.lg-sheet-scrim[data-placement="right"] {
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 12px;
+}
+
+.lg-sheet-scrim[data-placement="bottom"] {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  padding: 12px;
+}
+
+.lg-sheet {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.lg-popover {
+  position: fixed;
+  z-index: var(--lg-z-popover);
+  padding: 6px;
+}
+
+/* ----------------------------------------------------------------------------
+ * 5. ScrollEdgeVeil — Vertical & Horizontal Pass-Through Edge Feathering
+ * ---------------------------------------------------------------------------- */
+
+.lg-edge-veil {
+  position: sticky;
+  pointer-events: none;
+  user-select: none;
+  z-index: var(--lg-z-edge-veil);
+  transition: opacity var(--lg-duration-normal) var(--lg-ease-spring);
+}
+
+.lg-edge-veil[data-placement="fixed"] {
+  position: fixed;
+}
+
+.lg-edge-veil[data-placement="absolute"] {
+  position: absolute;
+}
+
+.lg-edge-veil[data-active="false"] {
+  opacity: 0;
+}
+
+.lg-edge-veil[data-active="true"] {
+  opacity: 1;
+}
+
+.lg-edge-veil[data-edge="top"] {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--lg-veil-size, var(--lg-edge-veil-height));
+  background: linear-gradient(
+    to bottom,
+    var(--lg-edge-veil-color) 0px,
+    var(--lg-edge-veil-color) var(--lg-veil-seal, var(--lg-edge-veil-seal, 10px)),
+    color-mix(in srgb, var(--lg-edge-veil-color) 68%, transparent) 62%,
+    transparent 100%
+  );
+}
+
+.lg-edge-veil[data-edge="bottom"] {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--lg-veil-size, var(--lg-edge-veil-height));
+  background: linear-gradient(
+    to top,
+    var(--lg-edge-veil-color) 0px,
+    var(--lg-edge-veil-color) var(--lg-veil-seal, var(--lg-edge-veil-seal, 10px)),
+    color-mix(in srgb, var(--lg-edge-veil-color) 68%, transparent) 62%,
+    transparent 100%
+  );
+}
+
+.lg-edge-veil[data-edge="left"] {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--lg-veil-size, var(--lg-edge-veil-height));
+  background: linear-gradient(
+    to right,
+    var(--lg-edge-veil-color) 0%,
+    color-mix(in srgb, var(--lg-edge-veil-color) 72%, transparent) 44%,
+    transparent 100%
+  );
+}
+
+.lg-edge-veil[data-edge="right"] {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: var(--lg-veil-size, var(--lg-edge-veil-height));
+  background: linear-gradient(
+    to left,
+    var(--lg-edge-veil-color) 0%,
+    color-mix(in srgb, var(--lg-edge-veil-color) 72%, transparent) 44%,
+    transparent 100%
+  );
+}
+
+.lg-edge-veil[data-mode="hybrid"][data-edge="top"] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+}
+
+.lg-edge-veil[data-mode="hybrid"][data-edge="bottom"] {
+  -webkit-mask-image: linear-gradient(to top, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, transparent 100%);
+}
+
+.lg-edge-veil[data-mode="hybrid"][data-edge="left"] {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, transparent 100%);
+}
+
+.lg-edge-veil[data-mode="hybrid"][data-edge="right"] {
+  -webkit-mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 0%, transparent 100%);
+}
+
+.lg-edge-veil-pair {
+  display: contents;
+}
+
+/* ----------------------------------------------------------------------------
+ * 6. Hidden SVG Filter Registry Host (Zero Layout Footprint)
+ * ---------------------------------------------------------------------------- */
+
+.lg-filter-registry {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+}
