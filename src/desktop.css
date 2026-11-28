@@ -4979,6 +4979,7 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
   display: inline-flex;
   align-items: center;
   margin: 0;
+  overflow-x: visible;
   color: var(--desktop-ink);
 }
 .desktop-template-final-answers .final-answer-formula-surface .formula-rendered,
@@ -4986,10 +4987,11 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
   display: inline-block;
   width: auto;
   margin: 0;
-  padding: 2px 0;
+  padding: 2px 6px;
   border: 0;
   border-radius: 0;
   background: transparent;
+  overflow-x: visible;
   color: #0f172a;
   font-size: calc(16.5px * var(--desktop-font-scale));
 }
@@ -10529,29 +10531,28 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
   background: var(--lg-accent-soft);
 }
 
-/* L1 Sacred KaTeX Formula Clarity in Dark Mode (WCAG AAA >= 13:1, zero blur) */
-[data-theme="dark"] .math-text,
-[data-theme="dark"] .formula-rendered,
-[data-theme="dark"] .math-text .formula-rendered,
-[data-theme="dark"] .formula-rendered .katex,
-[data-theme="dark"] .formula-rendered .katex * {
+/* L1 Sacred KaTeX Formula Clarity in Dark Mode (WCAG AAA >= 13:1, zero blur)
+ * Explicitly excludes body.analytics-print-mode so A4 print sheets stay crisp black ink on white paper. */
+[data-theme="dark"] body:not(.analytics-print-mode) .math-text,
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-rendered,
+[data-theme="dark"] body:not(.analytics-print-mode) .math-text .formula-rendered,
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-rendered .katex,
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-rendered .katex * {
   color: #f1f5f9;
 }
 
-[data-theme="dark"] .formula-rendered.display,
-[data-theme="dark"] .formula-fallback,
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-rendered.display,
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-fallback,
 [data-theme="dark"] .analytics-projector-ref-latex,
 [data-theme="dark"] .analytics-projector-latex,
-[data-theme="dark"] .final-answer-formula-surface,
-[data-theme="dark"] .rubric-expected-formula,
 [data-theme="dark"] .answer-comparison > div {
   background: #171f30;
   border-color: rgba(116, 143, 252, 0.42);
   color: #f8fafc;
 }
 
-[data-theme="dark"] .formula-rendered.display .katex,
-[data-theme="dark"] .formula-rendered.display .katex * {
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-rendered.display .katex,
+[data-theme="dark"] body:not(.analytics-print-mode) .formula-rendered.display .katex * {
   color: #f8fafc;
 }
 
@@ -11531,6 +11532,643 @@ html[data-reduce-motion="true"] .analytics-evidence-preview-card { animation: no
   background: rgba(46, 18, 24, 0.92);
   border-color: rgba(255, 107, 120, 0.44);
   color: #ffa8b1;
+}
+
+/* ── R3 Cross-Track Dark Mode Closures (P0-2 Analytics Handout, P1-1 Lazy Audit, P1-2 Templates) ── */
+
+/* [P0-2] Analytics Handout (/analytics): prose ink, subquestion headers, expr boxes, step guidance & trace details */
+[data-theme="dark"] .handout-chapter-desc,
+[data-theme="dark"] .handout-chapter-head > span,
+[data-theme="dark"] .handout-subblock-head > span,
+[data-theme="dark"] .handout-pt-type,
+[data-theme="dark"] .handout-step-row .step-rate > span,
+[data-theme="dark"] .handout-pacing-row .step-num,
+[data-theme="dark"] .handout-pacing-row .pacing-body .evidence-line,
+[data-theme="dark"] .handout-subq-stats > div > span,
+[data-theme="dark"] .handout-loss-legend p,
+[data-theme="dark"] .handout-cluster-head .rank,
+[data-theme="dark"] .handout-cluster-head .cluster-count-part > span,
+[data-theme="dark"] .handout-trace-item .trace-head > span,
+[data-theme="dark"] .handout-trace-item .trace-omitted,
+[data-theme="dark"] .handout-trace-item .trace-bare,
+[data-theme="dark"] .handout-specimen-row .specimen-label,
+[data-theme="dark"] .handout-exemplar-bar .exemplar-bar-head > span {
+  color: var(--lg-ink-muted);
+}
+
+[data-theme="dark"] .handout-lead-conclusion {
+  border-left-color: var(--lg-accent);
+}
+
+[data-theme="dark"] .handout-lead-conclusion .lead-kicker,
+[data-theme="dark"] .handout-weakness-entry .weakness-num {
+  color: #91a7ff;
+}
+
+[data-theme="dark"] .handout-lead-conclusion p,
+[data-theme="dark"] .handout-weakness-entry h4,
+[data-theme="dark"] .handout-weakness-entry .weakness-rx,
+[data-theme="dark"] .handout-loss-row .loss-col-share strong,
+[data-theme="dark"] .handout-pacing-row .pacing-time > strong,
+[data-theme="dark"] .handout-pacing-row .pacing-body h4,
+[data-theme="dark"] .handout-subq-title-row h4,
+[data-theme="dark"] .handout-subq-stats > div > strong,
+[data-theme="dark"] .handout-subq-stats > div > b,
+[data-theme="dark"] .handout-essence-block .essence-main p,
+[data-theme="dark"] .handout-subblock-head > strong,
+[data-theme="dark"] .handout-step-row .step-title-line > strong,
+[data-theme="dark"] .handout-step-row .step-rate > strong,
+[data-theme="dark"] .handout-loss-legend .legend-head > strong,
+[data-theme="dark"] .handout-cluster-pedagogy p,
+[data-theme="dark"] .handout-trace-details[open] > summary,
+[data-theme="dark"] .handout-trace-item .trace-head > strong {
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .handout-weakness-entry .weakness-evidence,
+[data-theme="dark"] .handout-loss-row .loss-col-hint,
+[data-theme="dark"] .handout-pacing-row .pacing-body p,
+[data-theme="dark"] .handout-subq-ref,
+[data-theme="dark"] .handout-step-row .step-expected,
+[data-theme="dark"] .handout-step-row .step-captions,
+[data-theme="dark"] .handout-loss-legend .legend-head > b,
+[data-theme="dark"] .handout-cluster-evidence .evidence-kicker,
+[data-theme="dark"] .handout-trace-details > summary,
+[data-theme="dark"] .handout-trace-item,
+[data-theme="dark"] .handout-trace-item .trace-diag,
+[data-theme="dark"] .handout-trace-item .trace-raw,
+[data-theme="dark"] .handout-trace-item .trace-raw-label {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .handout-weakness-entry .weakness-rx > strong,
+[data-theme="dark"] .handout-h3-row .pacing-total,
+[data-theme="dark"] .handout-subq-stats > div > strong.high,
+[data-theme="dark"] .handout-subsec-kicker,
+[data-theme="dark"] .handout-cluster-pedagogy .bridge-line > strong,
+[data-theme="dark"] .analytics-cluster-pedagogy .bridge-line > strong,
+[data-theme="dark"] .handout-exemplar-bar .exemplar-bar-head > strong,
+[data-theme="dark"] .handout-stat-ledger small.disc-tone-good,
+[data-theme="dark"] .handout-band-inline .band-item.excellent {
+  color: #38d9a9;
+}
+
+[data-theme="dark"] .handout-weakness-entry .weakness-title-row > strong,
+[data-theme="dark"] .handout-subq-stats > div > strong.low,
+[data-theme="dark"] .handout-step-row .step-rate > strong.low,
+[data-theme="dark"] .handout-cluster-head .cluster-count-part > strong,
+[data-theme="dark"] .handout-cluster-pedagogy .why-line > strong,
+[data-theme="dark"] .analytics-cluster-pedagogy .why-line > strong,
+[data-theme="dark"] .handout-trace-item .trace-step-name,
+[data-theme="dark"] .handout-process-entry .process-head > b,
+[data-theme="dark"] .handout-band-inline .band-item.weak {
+  color: #ff8787;
+}
+
+[data-theme="dark"] .handout-weakness-list,
+[data-theme="dark"] .handout-loss-table,
+[data-theme="dark"] .handout-pacing-list,
+[data-theme="dark"] .handout-step-table,
+[data-theme="dark"] .handout-cluster-list,
+[data-theme="dark"] .handout-process-list,
+[data-theme="dark"] .handout-process-entry,
+[data-theme="dark"] .handout-cluster-pedagogy .bridge-line,
+[data-theme="dark"] .handout-trace-item,
+[data-theme="dark"] .handout-dist-body,
+[data-theme="dark"] .handout-stat-ledger {
+  border-color: var(--lg-content-border);
+}
+
+[data-theme="dark"] .handout-loss-row .loss-bar-track,
+[data-theme="dark"] .handout-stacked-bar,
+[data-theme="dark"] .analytics-waterfall-bar {
+  background: #1e2738;
+}
+
+[data-theme="dark"] .handout-subq-head {
+  background: var(--lg-content-surface-elevated);
+  border: 1px solid var(--lg-content-border);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .handout-subq-head:hover {
+  background: #20293d;
+}
+
+[data-theme="dark"] .handout-step-row.is-bottleneck {
+  background: rgba(255, 107, 120, 0.09);
+}
+
+[data-theme="dark"] .analytics-waterfall-row {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border);
+}
+
+[data-theme="dark"] .analytics-waterfall-row.dropoff {
+  background: rgba(255, 107, 120, 0.09);
+  border-color: rgba(255, 107, 120, 0.36);
+}
+
+[data-theme="dark"] .analytics-step-guidance-callout {
+  background: rgba(229, 184, 105, 0.13);
+  border-color: rgba(229, 184, 105, 0.36);
+  color: #f6d58e;
+}
+
+[data-theme="dark"] .analytics-step-guidance-callout svg {
+  color: #e5b869;
+}
+
+[data-theme="dark"] .analytics-step-guidance-callout strong {
+  color: #fde4a8;
+}
+
+[data-theme="dark"] .handout-cluster-head .expr-box,
+[data-theme="dark"] .analytics-cluster-expr .expr-box,
+[data-theme="dark"] .handout-trace-item .trace-eq,
+[data-theme="dark"] .handout-process-entry .process-head code {
+  background: #171f30;
+  border-color: rgba(116, 143, 252, 0.36);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .handout-cluster-evidence,
+[data-theme="dark"] .analytics-cluster-item,
+[data-theme="dark"] .analytics-cluster-pedagogy,
+[data-theme="dark"] .analytics-cluster-fallback-hint,
+[data-theme="dark"] .analytics-subq-essence-banner,
+[data-theme="dark"] .analytics-l2-missing-notice {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .handout-cluster-evidence {
+  border-left-color: #64748b;
+}
+
+[data-theme="dark"] .handout-trace-details {
+  background: #141b29;
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .handout-weakness-entry .competency-pill,
+[data-theme="dark"] .handout-pacing-row .prio-tag.moderate,
+[data-theme="dark"] .analytics-pt-badge,
+[data-theme="dark"] .analytics-sample-scope-chip,
+[data-theme="dark"] .analytics-cat-pill.blue {
+  background: rgba(116, 143, 252, 0.18);
+  border-color: rgba(116, 143, 252, 0.32);
+  color: #bac8ff;
+}
+
+[data-theme="dark"] .handout-pacing-row .prio-tag.critical,
+[data-theme="dark"] .step-bottleneck-pill,
+[data-theme="dark"] .analytics-cat-pill.red {
+  background: rgba(255, 107, 120, 0.16);
+  color: #ff9ca6;
+}
+
+[data-theme="dark"] .handout-pacing-row .prio-tag.brief,
+[data-theme="dark"] .analytics-cat-pill.slate,
+[data-theme="dark"] .analytics-ref-pill {
+  background: #1e2738;
+  border-color: var(--lg-content-border-strong);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .analytics-cat-pill.amber {
+  background: rgba(229, 184, 105, 0.16);
+  color: #f3c969;
+}
+
+[data-theme="dark"] .analytics-cat-pill.violet {
+  background: rgba(139, 92, 246, 0.22);
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] .handout-trace-item .trace-ok,
+[data-theme="dark"] .approach-tag-pill.is-alt,
+[data-theme="dark"] .analytics-variant-pill {
+  background: rgba(32, 201, 151, 0.16);
+  color: #38d9a9;
+}
+
+[data-theme="dark"] .approach-tag-pill.is-std {
+  background: #1e2738;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .analytics-dropoff-chip {
+  background: rgba(255, 107, 120, 0.16);
+  color: #ff9ca6;
+}
+
+[data-theme="dark"] .approach-count,
+[data-theme="dark"] .approach-highlight {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .batch-pill-meta {
+  color: #9aa9c1;
+}
+
+[data-theme="dark"] .batch-slice-pill.active .batch-pill-meta,
+[data-theme="dark"] .batch-slice-pill-wrap.active .batch-pill-meta {
+  color: #bac8ff;
+}
+
+[data-theme="dark"] .handout-subq-badge {
+  background: #4263eb;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .analytics-evidence-chip {
+  background: #171f30;
+  border-color: var(--lg-content-border-strong);
+}
+
+[data-theme="dark"] .analytics-evidence-chip:hover {
+  background: #1f2a40;
+  border-color: var(--lg-accent);
+}
+
+[data-theme="dark"] .analytics-evidence-chip.exemplar {
+  background: rgba(32, 201, 151, 0.12);
+  border-color: rgba(32, 201, 151, 0.34);
+}
+
+[data-theme="dark"] .analytics-evidence-chip.exemplar:hover {
+  background: rgba(32, 201, 151, 0.20);
+  border-color: #38d9a9;
+}
+
+[data-theme="dark"] .analytics-evidence-chip-main {
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .analytics-evidence-chip-main > .chip-action {
+  background: rgba(116, 143, 252, 0.18);
+  color: #bac8ff;
+}
+
+[data-theme="dark"] .analytics-evidence-chip.exemplar .analytics-evidence-chip-main > .chip-action {
+  background: rgba(32, 201, 151, 0.18);
+  color: #38d9a9;
+}
+
+[data-theme="dark"] .analytics-evidence-chip-link {
+  border-left-color: var(--lg-content-border);
+  color: var(--lg-ink-muted);
+}
+
+/* [P1-1] History Detail (/history/:id): lazy-mounted audit reliability metrics, basis list, decision cards & model calls */
+[data-theme="dark"] .grading-reliability-metrics,
+[data-theme="dark"] .grading-basis-score,
+[data-theme="dark"] .grading-attention-list,
+[data-theme="dark"] .process-audit-summary,
+[data-theme="dark"] .final-status {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .grading-reliability-metrics > div,
+[data-theme="dark"] .grading-basis-list,
+[data-theme="dark"] .grading-basis-row {
+  border-color: var(--lg-content-border);
+}
+
+[data-theme="dark"] .grading-basis-list-heading {
+  background: var(--lg-content-surface-elevated);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .grading-reliability-metrics strong,
+[data-theme="dark"] .grading-basis-list-heading strong,
+[data-theme="dark"] .grading-attention-list > strong {
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .grading-reliability-metrics span,
+[data-theme="dark"] .grading-reliability-metrics small,
+[data-theme="dark"] .grading-basis-list-heading span,
+[data-theme="dark"] .grading-basis-list-heading > small,
+[data-theme="dark"] .grading-basis-score span,
+[data-theme="dark"] .decision-standard-expected > span {
+  color: var(--lg-ink-muted);
+}
+
+[data-theme="dark"] .grading-basis-reason,
+[data-theme="dark"] .score-point-guidance-groups li {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .grading-attention-list p.warning {
+  color: #f3c969;
+}
+
+[data-theme="dark"] .final-verdict.correct {
+  background: rgba(32, 201, 151, 0.11);
+}
+
+[data-theme="dark"] .final-verdict.uncertain {
+  background: rgba(229, 184, 105, 0.13);
+}
+
+[data-theme="dark"] .decision-audit-status.not_required {
+  background: #1e2738;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .decision-reference-card,
+[data-theme="dark"] .desktop-record-audit .decision-reference-card {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .decision-reference-card.standard,
+[data-theme="dark"] .desktop-record-audit .decision-reference-card.standard {
+  background: rgba(116, 143, 252, 0.11);
+  border-color: rgba(116, 143, 252, 0.34);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .decision-standard-expected {
+  border-top-color: var(--lg-content-border-strong);
+}
+
+[data-theme="dark"] .score-point-guidance,
+[data-theme="dark"] .answer-image-viewer {
+  background: var(--lg-content-surface);
+  border-color: var(--lg-content-border);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .audit-deduction-list,
+[data-theme="dark"] .transcript-audit-note {
+  background: rgba(229, 184, 105, 0.14);
+  color: #f6d58e;
+}
+
+[data-theme="dark"] .transcript-line.locatable:hover {
+  background: rgba(116, 143, 252, 0.12);
+}
+
+[data-theme="dark"] .transcript-line.active {
+  background: rgba(229, 184, 105, 0.16);
+}
+
+[data-theme="dark"] .grading-artifact-link {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .grading-artifact-link:hover {
+  background: var(--lg-content-surface-elevated);
+  border-color: var(--lg-accent);
+}
+
+[data-theme="dark"] .grading-artifact-link strong {
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .grading-artifact-link span {
+  color: var(--lg-ink-muted);
+}
+
+[data-theme="dark"] .model-call-meta span,
+[data-theme="dark"] .log-detail-chip,
+[data-theme="dark"] .model-result-overview > div {
+  background: var(--lg-content-surface-elevated);
+  border-color: var(--lg-content-border);
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .model-call-meta b,
+[data-theme="dark"] .log-detail-chip > .math-text,
+[data-theme="dark"] .model-result-overview > div > .math-text,
+[data-theme="dark"] .model-call-payload > strong,
+[data-theme="dark"] .model-call-images > strong,
+[data-theme="dark"] .model-call-images span,
+[data-theme="dark"] .model-result-section-heading,
+[data-theme="dark"] .model-result-item > header > strong,
+[data-theme="dark"] .model-result-item > header > b {
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .model-call-payload pre,
+[data-theme="dark"] .model-call-images {
+  background: #0d121d;
+  border-color: var(--lg-content-border);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .model-call-error {
+  background: rgba(255, 107, 120, 0.14);
+  color: #ffb3ba;
+}
+
+[data-theme="dark"] .model-result-section {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border);
+}
+
+[data-theme="dark"] .model-result-item {
+  background: #141b29;
+  border-color: var(--lg-content-border);
+}
+
+[data-theme="dark"] .model-result-status {
+  background: #1e2738;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .model-result-status.uncertain,
+[data-theme="dark"] .model-result-status.unreadable,
+[data-theme="dark"] .model-result-status.insufficient_evidence {
+  background: rgba(229, 184, 105, 0.16);
+  color: #f3c969;
+}
+
+[data-theme="dark"] .model-result-field,
+[data-theme="dark"] .model-result-basis,
+[data-theme="dark"] .model-transcription-line {
+  border-top-color: var(--lg-content-border);
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .model-result-field > span,
+[data-theme="dark"] .model-transcription-line > span,
+[data-theme="dark"] .model-transcription-line > small,
+[data-theme="dark"] .model-call-technical-note,
+[data-theme="dark"] .model-result-empty,
+[data-theme="dark"] .model-result-section-heading span {
+  color: var(--lg-ink-muted);
+}
+
+/* [P1-2] Templates New & Detail (/templates/new, /templates/:id): dark surfaces & single-layer formula slates */
+[data-theme="dark"] .paper-mode-segmented {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border-strong);
+}
+
+[data-theme="dark"] .paper-mode-segmented button {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .paper-mode-segmented button:hover {
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .paper-mode-segmented button.active {
+  background: rgba(116, 143, 252, 0.22);
+  color: #bac8ff;
+  box-shadow: inset 0 0 0 1px rgba(116, 143, 252, 0.42);
+}
+
+[data-theme="dark"] .desktop-template-create-progress,
+[data-theme="dark"] .desktop-template-material,
+[data-theme="dark"] .desktop-template-image-list article,
+[data-theme="dark"] .paper-dropzone.has-file,
+[data-theme="dark"] .paper-qnum-panel {
+  background: var(--lg-content-surface);
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .desktop-question-type-picker,
+[data-theme="dark"] .desktop-template-image-list,
+[data-theme="dark"] .desktop-figure-strip-empty,
+[data-theme="dark"] .desktop-rubric-refinement,
+[data-theme="dark"] .paper-dropzone,
+[data-theme="dark"] .desktop-rubric-copy .rubric-subq-summary,
+[data-theme="dark"] .desktop-rubric-copy .rubric-point-list {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .desktop-question-type-picker legend,
+[data-theme="dark"] .desktop-figure-strip-empty,
+[data-theme="dark"] .rubric-point-desc {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .desktop-question-type-options label {
+  background: var(--lg-content-surface);
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .desktop-question-type-options label:hover,
+[data-theme="dark"] .desktop-question-type-options label.selected {
+  background: rgba(116, 143, 252, 0.16);
+  border-color: var(--lg-accent);
+}
+
+[data-theme="dark"] .desktop-template-type-banner {
+  background: rgba(116, 143, 252, 0.14);
+  border-left-color: var(--lg-accent);
+  color: #bac8ff;
+}
+
+[data-theme="dark"] .desktop-template-material > textarea,
+[data-theme="dark"] .desktop-rubric-refinement textarea,
+[data-theme="dark"] .paper-qnum-input,
+[data-theme="dark"] .paper-qnum-input:focus {
+  background: var(--lg-content-surface-elevated);
+  border-color: var(--lg-content-border-strong);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .desktop-template-final-answers {
+  background: var(--lg-content-surface-subtle);
+  border-color: var(--lg-content-border);
+  color: var(--lg-ink-primary);
+}
+
+[data-theme="dark"] .desktop-template-final-answers .final-answers-eyebrow {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .desktop-template-final-answers .final-answer-rule-item {
+  background: #171f30;
+  border-color: rgba(116, 143, 252, 0.34);
+  color: var(--lg-ink-primary);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .desktop-template-final-answers .final-answer-formula-surface {
+  background: transparent;
+  border-color: transparent;
+  padding: 3px 6px;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .desktop-template-final-answers .final-answer-formula-surface .formula-rendered,
+[data-theme="dark"] .desktop-template-final-answers .final-answer-formula-surface .formula-rendered.display {
+  background: transparent;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .final-answer-policy-pill.amber {
+  background: rgba(229, 184, 105, 0.16);
+  border-color: rgba(229, 184, 105, 0.36);
+  color: #f3c969;
+}
+
+[data-theme="dark"] .final-answer-policy-pill.teal {
+  background: rgba(32, 201, 151, 0.16);
+  border-color: rgba(32, 201, 151, 0.36);
+  color: #38d9a9;
+}
+
+[data-theme="dark"] .final-answer-policy-pill.blue {
+  background: rgba(116, 143, 252, 0.18);
+  border-color: rgba(116, 143, 252, 0.36);
+  color: #bac8ff;
+}
+
+[data-theme="dark"] .final-answer-policy-pill.neutral {
+  background: #1e2738;
+  border-color: var(--lg-content-border-strong);
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .desktop-rubric-expected {
+  background: #171f30;
+  border-color: rgba(116, 143, 252, 0.30);
+  box-shadow: inset 3.5px 0 0 var(--desktop-green);
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .desktop-rubric-expected > .rubric-expected-label {
+  color: var(--lg-ink-secondary);
+}
+
+[data-theme="dark"] .desktop-rubric-expected .rubric-expected-formula {
+  background: transparent;
+  border-color: transparent;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .desktop-rubric-expected .rubric-expected-formula > .math-text,
+[data-theme="dark"] .desktop-rubric-expected .formula-rendered,
+[data-theme="dark"] .desktop-rubric-expected .formula-rendered.display,
+[data-theme="dark"] .desktop-rubric-expected .formula-rendered .katex,
+[data-theme="dark"] .desktop-rubric-expected .formula-rendered.display .katex {
+  background: transparent;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .teacher-template-legacy-notice {
+  background: rgba(229, 184, 105, 0.14);
+  border-color: rgba(229, 184, 105, 0.36);
+  color: #f3c969;
 }
 
 /* Ensure Print Views ALWAYS stay crisp light ink on white paper */

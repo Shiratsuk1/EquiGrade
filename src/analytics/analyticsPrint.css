@@ -403,6 +403,33 @@ body.electron-host.analytics-print-mode #root {
   white-space: normal;
 }
 
+/* Lock A4 publication ink to crisp dark slate on white paper even under html[data-theme="dark"] */
+body.analytics-print-mode .a4-report-sheet .math-text,
+body.analytics-print-mode .a4-report-sheet .formula-rendered,
+body.analytics-print-mode .a4-report-sheet .formula-rendered .katex,
+body.analytics-print-mode .a4-report-sheet .formula-rendered .katex *,
+body.analytics-print-mode .a4-report-sheet .formula-rendered.display .katex,
+body.analytics-print-mode .a4-report-sheet .formula-rendered.display .katex * {
+  color: #111827;
+}
+
+body.analytics-print-mode .a4-report-sheet .formula-rendered.display {
+  border-left: 2.5px solid #0f766e;
+  background: #f8fafc;
+  color: #111827;
+}
+
+body.analytics-print-mode .a4-report-sheet .formula-fallback {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #111827;
+}
+
+body.analytics-print-mode .a4-report-sheet .chalkboard-box .formula-rendered .katex,
+body.analytics-print-mode .a4-report-sheet .chalkboard-box .formula-rendered .katex * {
+  color: #f8fafc;
+}
+
 /* --------------------------------------------------------------------------
    Scientific Pagination Rules (Anti-Slicing & Anti-Orphan Headings)
    NEVER set break-inside: avoid on .a4-section, .a4-subq-section, or list stacks!
