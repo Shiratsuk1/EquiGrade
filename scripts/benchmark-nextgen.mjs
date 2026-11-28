@@ -164,44 +164,51 @@ async function run() {
     return;
   }
 
-  const { parsePresetList, runAblationBenchmark } = await import("./lib/ablationRunner.ts");
+  const [{ parsePresetList, runAblationBenchmark }, { shutdownAgyAcpDaemon }] = await Promise.all([
+    import("./lib/ablationRunner.ts"),
+    import("../server/agyAcpClient.ts")
+  ]);
   const presets = parsePresetList(cli.presetsRaw);
 
-  const output = await runAblationBenchmark({
-    projectRoot,
-    presets,
-    manifestPath: cli.manifestPath,
-    useSynthetic: cli.useSynthetic,
-    syntheticCount: cli.syntheticCount,
-    indices: cli.indices,
-    model: cli.model,
-    arbiterModel: cli.arbiterModel,
-    reasoningEffort: cli.reasoning,
-    concurrency: cli.concurrency,
-    dryRun: cli.dryRun,
-    seed: cli.seed,
-    temperature: 0,
-    bootstrapIterations: cli.bootstrapIterations,
-    outDir: cli.outDir,
-    cachePath: cli.cachePath,
-    resume: cli.resume,
-    ocrCommand: cli.ocrCommand,
-    pricing: {
-      currency: cli.currency,
-      inputPricePerMillion: cli.inputPricePerMillion,
-      outputPricePerMillion: cli.outputPricePerMillion,
-      arbiterInputPricePerMillion: cli.arbiterInputPricePerMillion,
-      arbiterOutputPricePerMillion: cli.arbiterOutputPricePerMillion
-    }
-  });
+  try {
+    const output = await runAblationBenchmark({
+      projectRoot,
+      presets,
+      manifestPath: cli.manifestPath,
+      useSynthetic: cli.useSynthetic,
+      syntheticCount: cli.syntheticCount,
+      indices: cli.indices,
+      model: cli.model,
+      arbiterModel: cli.arbiterModel,
+      reasoningEffort: cli.reasoning,
+      concurrency: cli.concurrency,
+      dryRun: cli.dryRun,
+      seed: cli.seed,
+      temperature: 0,
+      bootstrapIterations: cli.bootstrapIterations,
+      outDir: cli.outDir,
+      cachePath: cli.cachePath,
+      resume: cli.resume,
+      ocrCommand: cli.ocrCommand,
+      pricing: {
+        currency: cli.currency,
+        inputPricePerMillion: cli.inputPricePerMillion,
+        outputPricePerMillion: cli.outputPricePerMillion,
+        arbiterInputPricePerMillion: cli.arbiterInputPricePerMillion,
+        arbiterOutputPricePerMillion: cli.arbiterOutputPricePerMillion
+      }
+    });
 
-  console.log("产出文件:");
-  console.log(`  - Markdown 论文报告: ${output.reportMarkdownPath}`);
-  console.log(`  - JSON 汇总指标:     ${output.summaryJsonPath}`);
-  console.log(`  - CSV 逐卷明细:      ${output.detailsCsvPath}`);
-  console.log(`  - SVG 风险覆盖曲线:  ${output.riskCoverageSvgPath}`);
-  console.log(`  - HTML 自包含报告:   ${output.riskCoverageHtmlPath}`);
-  console.log(`  - JSONL 续跑缓存:    ${output.cachePath}`);
+    console.log("产出文件:");
+    console.log(`  - Markdown 论文报告: ${output.reportMarkdownPath}`);
+    console.log(`  - JSON 汇总指标:     ${output.summaryJsonPath}`);
+    console.log(`  - CSV 逐卷明细:      ${output.detailsCsvPath}`);
+    console.log(`  - SVG 风险覆盖曲线:  ${output.riskCoverageSvgPath}`);
+    console.log(`  - HTML 自包含报告:   ${output.riskCoverageHtmlPath}`);
+    console.log(`  - JSONL 续跑缓存:    ${output.cachePath}`);
+  } finally {
+    shutdownAgyAcpDaemon();
+  }
 }
 
 run().catch((err) => {
