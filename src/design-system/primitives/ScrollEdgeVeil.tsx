@@ -21,10 +21,12 @@ export interface ScrollEdgeVeilProps {
   activeStart?: boolean;
   /** Fine-grained end edge active state (bottom for "both", right for "horizontal"). */
   activeEnd?: boolean;
-  /** Fade span in px (defaults to CSS --lg-edge-veil-height: 28px). */
+  /** Fade span in px (defaults to CSS --lg-edge-veil-height: 36px). */
   size?: number;
   /** Alias for `size` (spec §9.1 compatibility). */
   height?: number;
+  /** Solid outer edge seal band in px (prevents scrolled text peeking in 0..8px outer chrome gap). */
+  sealPx?: number;
   className?: string;
   style?: CSSProperties;
 }
@@ -76,14 +78,16 @@ export function ScrollEdgeVeil({
   activeEnd,
   size,
   height,
+  sealPx,
   className,
   style
 }: ScrollEdgeVeilProps) {
   const resolvedSize = size ?? height;
-  const baseStyle: CSSProperties =
-    resolvedSize !== undefined
-      ? ({ ...style, "--lg-veil-size": `${resolvedSize}px` } as CSSProperties)
-      : style ?? {};
+  const baseStyle: CSSProperties = {
+    ...style,
+    ...(resolvedSize !== undefined ? { "--lg-veil-size": `${resolvedSize}px` } : {}),
+    ...(sealPx !== undefined ? { "--lg-veil-seal": `${sealPx}px` } : {})
+  } as CSSProperties;
 
   const renderSingle = (singleEdge: "top" | "bottom" | "left" | "right", isVisible: boolean) => {
     const classes = className ? `lg-edge-veil ${className}` : "lg-edge-veil";

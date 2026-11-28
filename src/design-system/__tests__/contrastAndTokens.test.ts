@@ -83,6 +83,7 @@ describe("Cross-project reusability & CSS contract (spec §11.2)", () => {
       "--lg-chrome-top-offset",
       "--lg-chrome-bottom-offset",
       "--lg-edge-veil-height",
+      "--lg-edge-veil-seal",
       "--lg-z-chrome",
       "--lg-z-popover",
       "--lg-z-modal"

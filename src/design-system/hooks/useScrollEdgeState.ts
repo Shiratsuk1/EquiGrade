@@ -100,11 +100,15 @@ function areStatesEqual(a: ScrollEdgeState, b: ScrollEdgeState): boolean {
 export interface UseScrollEdgeStateOptions {
   thresholdPx?: number;
   fadeSpanPx?: number;
+  /** Optional dependency hint to force re-measurement when async list data changes. */
+  deps?: ReadonlyArray<unknown>;
 }
 
 /**
- * Passive scroll + ResizeObserver hook monitoring vertical & horizontal
- * pass-through scroll boundaries for ScrollEdgeVeil and sticky glass headers.
+ * Passive scroll + ResizeObserver + MutationObserver hook monitoring vertical &
+ * horizontal pass-through scroll boundaries for ScrollEdgeVeil and sticky glass
+ * headers. Automatically re-measures when async children expand scrollWidth or
+ * scrollHeight without resizing the outer container box.
  */
 export function useScrollEdgeState(
   containerRef: RefObject<HTMLElement | null>,
@@ -112,6 +116,7 @@ export function useScrollEdgeState(
 ): ScrollEdgeState {
   const thresholdPx = options?.thresholdPx ?? DEFAULT_SCROLL_EDGE_THRESHOLD_PX;
   const fadeSpanPx = options?.fadeSpanPx ?? DEFAULT_SCROLL_EDGE_FADE_SPAN_PX;
+  const depKey = options?.deps ? options.deps.map((v) => String(v)).join("|") : "";
   const [state, setState] = useState<ScrollEdgeState>(INITIAL_STATE);
 
   useEffect(() => {
@@ -149,19 +154,40 @@ export function useScrollEdgeState(
     el.addEventListener("scroll", scheduleMeasure, { passive: true });
 
     let resizeObserver: ResizeObserver | null = null;
+    let observedChild: Element | null = null;
+    const syncObservedChild = () => {
+      if (!resizeObserver) return;
+      const nextChild = el.firstElementChild;
+      if (nextChild === observedChild) return;
+      if (observedChild) resizeObserver.unobserve(observedChild);
+      if (nextChild) resizeObserver.observe(nextChild);
+      observedChild = nextChild;
+    };
+
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(scheduleMeasure);
       resizeObserver.observe(el);
+      syncObservedChild();
+    }
+
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      mutationObserver = new MutationObserver(() => {
+        syncObservedChild();
+        scheduleMeasure();
+      });
+      mutationObserver.observe(el, { childList: true, subtree: true });
     }
 
     return () => {
       el.removeEventListener("scroll", scheduleMeasure);
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafId);
       }
     };
-  }, [containerRef, thresholdPx, fadeSpanPx]);
+  }, [containerRef, thresholdPx, fadeSpanPx, depKey]);
 
   return state;
 }

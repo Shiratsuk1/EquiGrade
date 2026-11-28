@@ -115,7 +115,8 @@
   /* Chrome Safe Offsets & Scroll Edge Effects */
   --lg-chrome-top-offset: 60px;
   --lg-chrome-bottom-offset: 42px;
-  --lg-edge-veil-height: 28px;
+  --lg-edge-veil-height: 36px;
+  --lg-edge-veil-seal: 10px;
   --lg-edge-veil-color: var(--lg-canvas-bg);
 
   /* Restrained Optical Motion */
@@ -183,14 +184,14 @@
   --lg-glass-saturate: 155%;
   --lg-glass-brightness: 1.06;
 
-  --lg-glass-rim-outer: rgba(241, 245, 249, 0.14);
-  --lg-glass-rim-specular-top: rgba(255, 255, 255, 0.24);
-  --lg-glass-rim-specular-bottom: rgba(229, 184, 105, 0.12);
+  --lg-glass-rim-outer: rgba(241, 245, 249, 0.18);
+  --lg-glass-rim-specular-top: rgba(255, 255, 255, 0.34);
+  --lg-glass-rim-specular-bottom: rgba(229, 184, 105, 0.18);
   --lg-glass-rim-gradient: linear-gradient(
     135deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.06) 44%,
-    rgba(229, 184, 105, 0.18) 100%
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(255, 255, 255, 0.10) 44%,
+    rgba(229, 184, 105, 0.24) 100%
   );
 
   --lg-glass-sheen-color: rgba(229, 184, 105, 0.14);
@@ -257,14 +258,14 @@
     --lg-glass-saturate: 155%;
     --lg-glass-brightness: 1.06;
 
-    --lg-glass-rim-outer: rgba(241, 245, 249, 0.14);
-    --lg-glass-rim-specular-top: rgba(255, 255, 255, 0.24);
-    --lg-glass-rim-specular-bottom: rgba(229, 184, 105, 0.12);
+    --lg-glass-rim-outer: rgba(241, 245, 249, 0.18);
+    --lg-glass-rim-specular-top: rgba(255, 255, 255, 0.34);
+    --lg-glass-rim-specular-bottom: rgba(229, 184, 105, 0.18);
     --lg-glass-rim-gradient: linear-gradient(
       135deg,
-      rgba(255, 255, 255, 0.28) 0%,
-      rgba(255, 255, 255, 0.06) 44%,
-      rgba(229, 184, 105, 0.18) 100%
+      rgba(255, 255, 255, 0.38) 0%,
+      rgba(255, 255, 255, 0.10) 44%,
+      rgba(229, 184, 105, 0.24) 100%
     );
 
     --lg-glass-sheen-color: rgba(229, 184, 105, 0.14);

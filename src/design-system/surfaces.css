@@ -546,8 +546,9 @@
   height: var(--lg-veil-size, var(--lg-edge-veil-height));
   background: linear-gradient(
     to bottom,
-    var(--lg-edge-veil-color) 0%,
-    color-mix(in srgb, var(--lg-edge-veil-color) 72%, transparent) 44%,
+    var(--lg-edge-veil-color) 0px,
+    var(--lg-edge-veil-color) var(--lg-veil-seal, var(--lg-edge-veil-seal, 10px)),
+    color-mix(in srgb, var(--lg-edge-veil-color) 68%, transparent) 62%,
     transparent 100%
   );
 }
@@ -559,8 +560,9 @@
   height: var(--lg-veil-size, var(--lg-edge-veil-height));
   background: linear-gradient(
     to top,
-    var(--lg-edge-veil-color) 0%,
-    color-mix(in srgb, var(--lg-edge-veil-color) 72%, transparent) 44%,
+    var(--lg-edge-veil-color) 0px,
+    var(--lg-edge-veil-color) var(--lg-veil-seal, var(--lg-edge-veil-seal, 10px)),
+    color-mix(in srgb, var(--lg-edge-veil-color) 68%, transparent) 62%,
     transparent 100%
   );
 }

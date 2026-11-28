@@ -191,12 +191,13 @@ describe("Liquid Glass primitives & Anti-Glass-on-Glass guard", () => {
 
   it("renders ScrollEdgeVeil for vertical and horizontal directions and computes scroll mask styles", () => {
     const verticalBoth = renderToStaticMarkup(
-      <ScrollEdgeVeil edge="both" height={24} activeStart={true} activeEnd={false} />
+      <ScrollEdgeVeil edge="both" height={36} sealPx={10} activeStart={true} activeEnd={false} />
     );
     expect(verticalBoth).toContain('data-lg-edge-veil-pair="vertical"');
     expect(verticalBoth).toContain('data-edge="top"');
     expect(verticalBoth).toContain('data-edge="bottom"');
-    expect(verticalBoth).toContain("--lg-veil-size:24px");
+    expect(verticalBoth).toContain("--lg-veil-size:36px");
+    expect(verticalBoth).toContain("--lg-veil-seal:10px");
 
     const horizontal = renderToStaticMarkup(
       <ScrollEdgeVeil edge="horizontal" mode="hybrid" size={20} activeStart={false} activeEnd={true} />
