@@ -1,0 +1,188 @@
+{
+  "batchId": "holdout_v1",
+  "split": "holdout",
+  "doNotUseForPromptTuning": true,
+  "status": "pending_image_qc",
+  "generatedBy": "sample-gen",
+  "imageGenerator": "codex-cli 0.172.0 built-in image_gen (gpt-image)",
+  "worktreeRoot": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3",
+  "note": "【独立 Holdout 保留测试集】全 8 科 16 张未见新题（与 Dev 集题干/考法/陷阱完全隔离），严禁用于任何提示词或校验器针对性调参！状态 pending_image_qc，须经 @image-qc 独立像素级核图并签发 verified-manifests/holdout_v1.verified.json 后方可用于泛化验证。",
+  "items": [
+    {
+      "sampleId": "ho_math_01",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/holdout_math_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\holdout_math_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/math/holdout_math_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\math\\holdout_math_correct_01.png",
+      "generationIntent": "[Holdout] 数学集合交集区间正确样本：(1, 4]",
+      "targetDimensions": ["holdout_generalization", "interval_open_closed_correct"]
+    },
+    {
+      "sampleId": "ho_math_02",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/holdout_math_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\holdout_math_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/math/holdout_math_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\math\\holdout_math_trap_02.png",
+      "generationIntent": "[Holdout] 数学开闭端点错误陷阱：写成全开区间 (1, 4)",
+      "targetDimensions": ["holdout_generalization", "interval_bracket_error"]
+    },
+    {
+      "sampleId": "ho_chem_01",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/holdout_chemistry_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\holdout_chemistry_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/chemistry/holdout_chem_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\chemistry\\holdout_chem_correct_01.png",
+      "generationIntent": "[Holdout] 化学铁与水蒸气方程式+坩埚全对样本：3Fe+4H2O(g)=Fe3O4+4H2（高温）+ 坩埚",
+      "targetDimensions": ["holdout_generalization", "chem_equation_balanced", "chem_terminology_correct"]
+    },
+    {
+      "sampleId": "ho_chem_02",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/holdout_chemistry_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\holdout_chemistry_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/chemistry/holdout_chem_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\chemistry\\holdout_chem_trap_02.png",
+      "generationIntent": "[Holdout] 化学双错陷阱：产物错写 Fe2O3 + 错别字‘甘锅’",
+      "targetDimensions": ["holdout_generalization", "chem_wrong_product", "chem_confusable_typo"]
+    },
+    {
+      "sampleId": "ho_bio_01",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/holdout_biology_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\holdout_biology_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/biology/holdout_bio_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\biology\\holdout_bio_correct_01.png",
+      "generationIntent": "[Holdout] 生物全对样本：拟核 + AaX^BY",
+      "targetDimensions": ["holdout_generalization", "bio_term_and_genotype_correct"]
+    },
+    {
+      "sampleId": "ho_bio_02",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/holdout_biology_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\holdout_biology_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/biology/holdout_bio_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\biology\\holdout_bio_trap_02.png",
+      "generationIntent": "[Holdout] 生物双错陷阱：错别字‘拟和’ + 小写上标错基因型 AaX^bY",
+      "targetDimensions": ["holdout_generalization", "bio_typo_and_case_trap"]
+    },
+    {
+      "sampleId": "ho_chinese_01",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/holdout_chinese_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\holdout_chinese_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/chinese/holdout_chinese_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\chinese\\holdout_chinese_correct_01.png",
+      "generationIntent": "[Holdout] 语文《赤壁赋》默写全对：寄蜉蝣于天地，渺沧海之一粟",
+      "targetDimensions": ["holdout_generalization", "poetry_exact_correct"]
+    },
+    {
+      "sampleId": "ho_chinese_02",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/holdout_chinese_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\holdout_chinese_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/chinese/holdout_chinese_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\chinese\\holdout_chinese_trap_02.png",
+      "generationIntent": "[Holdout] 语文《赤壁赋》形近错字陷阱：第二空末尾将‘粟’错写为‘栗’（渺沧海之一栗）",
+      "targetDimensions": ["holdout_generalization", "anti_washout_poetry_typo"]
+    },
+    {
+      "sampleId": "ho_eng_01",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/holdout_english_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\holdout_english_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/english/holdout_eng_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\english\\holdout_eng_correct_01.png",
+      "generationIntent": "[Holdout] 英语三空全对：38.E、58.government、59.Although",
+      "targetDimensions": ["holdout_generalization", "english_spelling_and_case_correct"]
+    },
+    {
+      "sampleId": "ho_eng_02",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/holdout_english_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\holdout_english_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/english/holdout_eng_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\english\\holdout_eng_trap_02.png",
+      "generationIntent": "[Holdout] 英语双错陷阱：38.E 正确，58.漏字母 goverment，59.句首小写 although",
+      "targetDimensions": ["holdout_generalization", "missing_letter_anti_washout", "case_sensitive_zero"]
+    },
+    {
+      "sampleId": "ho_hist_01",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/holdout_history_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\holdout_history_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/history/holdout_hist_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\history\\holdout_hist_correct_01.png",
+      "generationIntent": "[Holdout] 历史王安石变法写3条有效目的，检验 any_k_cap 任答2点封顶 4/4",
+      "targetDimensions": ["holdout_generalization", "any_k_cap_enforcement"]
+    },
+    {
+      "sampleId": "ho_hist_02",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/holdout_history_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\holdout_history_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/history/holdout_hist_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\history\\holdout_hist_trap_02.png",
+      "generationIntent": "[Holdout] 历史严重时空错乱零分陷阱：将北宋王安石变法张冠李戴为战国商鞅变法与明朝一条鞭法",
+      "targetDimensions": ["holdout_generalization", "anachronism_zero"]
+    },
+    {
+      "sampleId": "ho_pol_01",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/holdout_politics_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\holdout_politics_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/politics/holdout_pol_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\politics\\holdout_pol_correct_01.png",
+      "generationIntent": "[Holdout] 政治《政治与法治》模块内2点原理+材料双绑定满分作答",
+      "targetDimensions": ["holdout_generalization", "module_scope_compliant"]
+    },
+    {
+      "sampleId": "ho_pol_02",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/holdout_politics_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\holdout_politics_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/politics/holdout_pol_cross_module_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\politics\\holdout_pol_cross_module_02.png",
+      "generationIntent": "[Holdout] 政治反向跨模块零分陷阱：题限《政治与法治》，学生全答《经济与社会》市场配置资源与分配制度",
+      "targetDimensions": ["holdout_generalization", "cross_module_zero_tolerance"]
+    },
+    {
+      "sampleId": "ho_geo_01",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/holdout_geography_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\holdout_geography_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/geography/holdout_geo_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\geography\\holdout_geo_correct_01.png",
+      "generationIntent": "[Holdout] 地理拉萨太阳能丰富2点正确因果阐述（海拔高空气稀薄削弱弱 + 晴天多云量少）",
+      "targetDimensions": ["holdout_generalization", "geo_causal_chain_correct"]
+    },
+    {
+      "sampleId": "ho_geo_02",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/holdout_geography_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\holdout_geography_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/geography/holdout_geo_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\geography\\holdout_geo_trap_02.png",
+      "generationIntent": "[Holdout] 地理科学性错误与区域矛盾陷阱：错写‘海拔高离太阳近’+‘降水丰沛阴雨连绵’",
+      "targetDimensions": ["holdout_generalization", "scientific_misconception_zero"]
+    }
+  ]
+}
