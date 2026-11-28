@@ -788,10 +788,18 @@ function auditEnglishEssay(input: SubjectivePointAuditInput): SubjectivePointAud
       ? ENGLISH_SUBJECT_PACK.defaultWordCountRules?.application_15
       : undefined;
 
+  const hasExplicitGlobalDeductions = Array.isArray(input.subquestion.globalDeductions);
   const wordRule = input.subquestion.globalDeductions?.find((r) => r.kind === "word_count_shortfall");
+  const offTopicRule = input.subquestion.globalDeductions?.find((r) => r.kind === "off_topic_cap");
+  const shouldAuditWordCount = !hasExplicitGlobalDeductions || wordRule !== undefined;
   const minWords = Number(wordRule?.params?.minWords ?? defaultRule?.minWords ?? (taskType === "continuation_25" ? 130 : 60));
-  const auditMargin = Number(defaultRule?.auditMarginWords ?? 5);
-  const floorCapWords = Number(wordRule?.params?.floorCapWords ?? defaultRule?.floorCapWords ?? (taskType === "continuation_25" ? 80 : 40));
+  const auditMargin = Number(defaultRule?.auditMarginWords ?? 8);
+  const hasFloorCap =
+    wordRule?.params?.floorCapWords !== undefined
+    || (!hasExplicitGlobalDeductions && defaultRule?.floorCapWords !== undefined);
+  const floorCapWords = hasFloorCap
+    ? Number(wordRule?.params?.floorCapWords ?? defaultRule?.floorCapWords ?? (taskType === "continuation_25" ? 80 : 40))
+    : undefined;
   const floorCapMaxScore = Number(wordRule?.params?.floorCapMaxScore ?? defaultRule?.floorCapMaxScore ?? (taskType === "continuation_25" ? 10 : 6));
 
   // 1. Five-band matrix score consistency audit
@@ -828,12 +836,23 @@ function auditEnglishEssay(input: SubjectivePointAuditInput): SubjectivePointAud
     }
   }
 
-  // 2. Word count lower-bound & boundary audit (<60 for application_15, <130 for continuation_25)
-  if (effectiveWordCount !== undefined) {
+  // 2. Word count lower-bound & genuine boundary gray-zone audit (<60 for application_15, <130 for continuation_25).
+  //    Strictly limit `word_count_threshold_audit` (Stage 3 / human review) to the true boundary gray zone
+  //    [minWords - auditMargin, minWords + auditMargin] (and near floorCapWords if active); unambiguously short
+  //    essays (e.g. 33 vs 60, 56 vs 130) rely on deterministic deduction/cap without wasteful Stage 3 escalation.
+  if (shouldAuditWordCount && effectiveWordCount !== undefined) {
     const taskLabel = taskType === "continuation_25" ? "读后续写" : taskType === "application_15" ? "应用文写作" : "英语写作";
-    const inBoundary = effectiveWordCount >= minWords - auditMargin && effectiveWordCount <= minWords + auditMargin;
-    if (inBoundary) {
-      const reason = `${taskLabel}词数落入临界边界（${effectiveWordCount} 词，标准下限 ${minWords} 词，临界区间 ${minWords - auditMargin}–${minWords + auditMargin} 词），触发人工核数复核`;
+    const inMinBoundary = effectiveWordCount >= minWords - auditMargin && effectiveWordCount <= minWords + auditMargin;
+    const inFloorBoundary =
+      floorCapWords !== undefined
+      && effectiveWordCount >= floorCapWords - 5
+      && effectiveWordCount <= floorCapWords + 5;
+
+    if (inMinBoundary || inFloorBoundary) {
+      const boundaryDesc = inMinBoundary
+        ? `标准下限 ${minWords} 词，临界灰区 ${minWords - auditMargin}–${minWords + auditMargin} 词`
+        : `严重不足封顶底线 ${floorCapWords} 词附近`;
+      const reason = `${taskLabel}词数落入临界边界（${effectiveWordCount} 词，${boundaryDesc}），触发人工核数复核`;
       findings.push({
         kind: "word_count_boundary",
         subquestionId: input.subquestion.id,
@@ -846,26 +865,27 @@ function auditEnglishEssay(input: SubjectivePointAuditInput): SubjectivePointAud
       extraReviewReasons.push(reason);
     }
 
-    if (effectiveWordCount < floorCapWords) {
-      const reason = `${taskLabel}词数严重不足（${effectiveWordCount} 词 < 底线 ${floorCapWords} 词），总分封顶 ${floorCapMaxScore} 分`;
+    if (floorCapWords !== undefined && effectiveWordCount < floorCapWords) {
+      const reason = `${taskLabel}词数严重不足（${effectiveWordCount} 词 < 底线 ${floorCapWords} 词），总分确定性封顶 ${floorCapMaxScore} 分`;
       findings.push({
         kind: "word_count_boundary",
         subquestionId: input.subquestion.id,
         severity: "cap_score",
         reason,
-        conflictTrigger: "word_count_threshold_audit",
-        requiresHumanReview: true,
         capMaxScore: floorCapMaxScore
       });
-      extraConflictTriggers.add("word_count_threshold_audit");
-      extraReviewReasons.push(reason);
     } else if (effectiveWordCount < minWords) {
-      const deduct = Number(wordRule?.params?.deductPerStep ?? defaultRule?.deductPerStep ?? 2);
+      const deduct = Number(
+        wordRule?.params?.deductAmount
+        ?? wordRule?.params?.deductPerStep
+        ?? defaultRule?.deductPerStep
+        ?? 2
+      );
       findings.push({
         kind: "word_count_boundary",
         subquestionId: input.subquestion.id,
         severity: "warning",
-        reason: `${taskLabel}词数不足下限（${effectiveWordCount} 词 < ${minWords} 词），按新高考规则酌情扣 ${deduct} 分`
+        reason: `${taskLabel}词数不足下限（${effectiveWordCount} 词 < ${minWords} 词），按新高考规则确定性扣 ${deduct} 分`
       });
     }
   }
@@ -884,11 +904,17 @@ function auditEnglishEssay(input: SubjectivePointAuditInput): SubjectivePointAud
     ?? (input.bandAssessment?.offTopic ? "severe" : "none");
 
   if (offTopicSeverity === "severe") {
-    const severeCap = taskType === "continuation_25"
-      ? 10 // Band 2 upper bound (6-10)
-      : taskType === "application_15"
-        ? 6 // Band 2 upper bound (4-6)
-        : Math.round(input.subquestion.maxScore * 0.4);
+    const configuredCap = offTopicRule?.params?.capMaxScore !== undefined
+      ? Number(offTopicRule.params.capMaxScore)
+      : undefined;
+    const severeCap = configuredCap !== undefined && Number.isFinite(configuredCap)
+      ? configuredCap
+      : taskType === "continuation_25"
+        ? 10 // Band 2 upper bound (6-10)
+        : taskType === "application_15"
+          ? 6 // Band 2 upper bound (4-6)
+          : Math.round(input.subquestion.maxScore * 0.4);
+    const capOverridesModel = rawScore > severeCap;
     const reason = taskType === "continuation_25"
       ? `读后续写严重脱离两段首句主线或抄袭原文，触发强制降档封顶（不超过二档上限 ${severeCap} 分）`
       : `英语写作严重跑题/偏离任务要点，触发降档封顶（不超过 ${severeCap} 分）`;
@@ -898,12 +924,15 @@ function auditEnglishEssay(input: SubjectivePointAuditInput): SubjectivePointAud
       severity: "cap_score",
       reason,
       capMaxScore: severeCap,
-      requiresHumanReview: true
+      ...(capOverridesModel ? { requiresHumanReview: true } : {})
     });
-    extraReviewReasons.push(reason);
+    if (capOverridesModel) {
+      extraReviewReasons.push(reason);
+    }
   } else if (taskType === "continuation_25" && (offTopicSeverity === "partial" || coherenceDisconnectedDecision)) {
     const partialCap = 15; // Band 3 upper bound (11-15) per proposal §3.6(3)
-    const reason = `读后续写与所给段落首句衔接脱节（${coherenceDisconnectedDecision ? `涉及维度 ${coherenceDisconnectedDecision.pointId}` : "局部偏离主线"}），触发 band_cap 封顶三档上限（${partialCap} 分）并转人工复核`;
+    const capOverridesModel = rawScore > partialCap;
+    const reason = `读后续写与所给段落首句衔接脱节（${coherenceDisconnectedDecision ? `涉及维度 ${coherenceDisconnectedDecision.pointId}` : "局部偏离主线"}），触发 band_cap 封顶三档上限（${partialCap} 分）`;
     findings.push({
       kind: "custom_audit",
       subquestionId: input.subquestion.id,
@@ -911,9 +940,11 @@ function auditEnglishEssay(input: SubjectivePointAuditInput): SubjectivePointAud
       severity: "cap_score",
       reason,
       capMaxScore: partialCap,
-      requiresHumanReview: true
+      ...(capOverridesModel ? { requiresHumanReview: true } : {})
     });
-    extraReviewReasons.push(reason);
+    if (capOverridesModel) {
+      extraReviewReasons.push(reason);
+    }
   }
 
   return {

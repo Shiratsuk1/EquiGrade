@@ -288,6 +288,108 @@ describe("English 15-pt Application & 25-pt Continuation Essay Audits", () => {
     expect(severeOffTopic?.findings.some((f) => f.severity === "cap_score" && f.capMaxScore === 10)).toBe(true);
   });
 
+  it("does NOT trigger word_count_threshold_audit or human review for unambiguously short essays far below threshold (Bug G)", () => {
+    const appSq = makeSubquestion({
+      id: "app-short",
+      title: "应用文写作（15分）",
+      maxScore: 15,
+      finalAnswerPolicy: "process_required",
+      scoringAggregation: "band_matrix",
+      bandDefinitions: [...ENGLISH_APPLICATION_FIVE_BAND_MATRIX],
+      globalDeductions: [
+        {
+          id: "gd_word_count",
+          kind: "word_count_shortfall",
+          description: "词数少于 60 词扣 2 分",
+          params: { minWords: 60, deductAmount: 2 },
+          maxDeduct: 2
+        }
+      ],
+      scorePoints: [
+        { id: "c1", title: "要点覆盖", description: "", score: 6, type: "text", expected: "", pointKind: "rubric_dimension" },
+        { id: "c2", title: "词汇语法", description: "", score: 6, type: "text", expected: "", pointKind: "rubric_dimension" },
+        { id: "c3", title: "连贯得体", description: "", score: 3, type: "text", expected: "", pointKind: "rubric_dimension" }
+      ]
+    });
+    const appOut = englishVerifierPlugin.auditSubjectiveResponse?.({
+      subject: "english",
+      gradingParadigm: "rubric_band_essay",
+      subquestion: appSq,
+      rubric: makeRubric(appSq, { title: "应用文书信" }),
+      studentTranscription: "",
+      pointDecisions: [
+        { pointId: "c1", status: "not_satisfied", awardedScore: 2, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.95, requiresReview: false, reviewReason: "" },
+        { pointId: "c2", status: "not_satisfied", awardedScore: 2, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.95, requiresReview: false, reviewReason: "" },
+        { pointId: "c3", status: "not_satisfied", awardedScore: 1, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.95, requiresReview: false, reviewReason: "" }
+      ],
+      bandAssessment: {
+        selectedBandId: "band_2",
+        estimatedWordCount: 33 // unambiguously far below 60
+      }
+    });
+    expect(appOut?.extraConflictTriggers ?? []).not.toContain("word_count_threshold_audit");
+    expect(appOut?.extraReviewReasons ?? []).toHaveLength(0);
+    expect(appOut?.findings.some((f) => f.kind === "word_count_boundary" && f.severity === "warning")).toBe(true);
+
+    const contSq = makeSubquestion({
+      id: "cont-short",
+      title: "读后续写（25分）",
+      maxScore: 25,
+      finalAnswerPolicy: "process_required",
+      scoringAggregation: "band_matrix",
+      bandDefinitions: [...ENGLISH_CONTINUATION_FIVE_BAND_MATRIX],
+      globalDeductions: [
+        { id: "gd_off", kind: "off_topic_cap", description: "偏题封顶 10 分", params: { capMaxScore: 10 } },
+        { id: "gd_wc", kind: "word_count_shortfall", description: "不足 130 词扣 2 分", params: { minWords: 130, deductAmount: 2 }, maxDeduct: 2 }
+      ],
+      scorePoints: [
+        { id: "d1", title: "首句衔接", description: "", score: 10, type: "text", expected: "", pointKind: "rubric_dimension" },
+        { id: "d2", title: "语言", description: "", score: 10, type: "text", expected: "", pointKind: "rubric_dimension" },
+        { id: "d3", title: "连贯", description: "", score: 5, type: "text", expected: "", pointKind: "rubric_dimension" }
+      ]
+    });
+    const contOut = englishVerifierPlugin.auditSubjectiveResponse?.({
+      subject: "english",
+      gradingParadigm: "rubric_band_essay",
+      subquestion: contSq,
+      rubric: makeRubric(contSq, { title: "读后续写" }),
+      studentTranscription: "",
+      pointDecisions: [
+        { pointId: "d1", status: "not_satisfied", awardedScore: 0, hasPartialScore: true, evidenceQuote: "", reason: "严重偏题", confidence: 0.95, requiresReview: false, reviewReason: "" },
+        { pointId: "d2", status: "not_satisfied", awardedScore: 4, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.95, requiresReview: false, reviewReason: "" },
+        { pointId: "d3", status: "not_satisfied", awardedScore: 0, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.95, requiresReview: false, reviewReason: "" }
+      ],
+      bandAssessment: {
+        selectedBandId: "band_1",
+        estimatedWordCount: 56, // unambiguously far below 130
+        offTopicSeverity: "severe"
+      }
+    });
+    expect(contOut?.extraConflictTriggers ?? []).not.toContain("word_count_threshold_audit");
+    expect(contOut?.extraReviewReasons ?? []).toHaveLength(0);
+    expect(contOut?.findings.some((f) => f.severity === "cap_score" && f.capMaxScore === 10)).toBe(true);
+
+    // When severe off-topic cap overrides a high model score (>10), human review IS requested
+    const contOverride = englishVerifierPlugin.auditSubjectiveResponse?.({
+      subject: "english",
+      gradingParadigm: "rubric_band_essay",
+      subquestion: contSq,
+      rubric: makeRubric(contSq, { title: "读后续写" }),
+      studentTranscription: "",
+      pointDecisions: [
+        { pointId: "d1", status: "satisfied", awardedScore: 6, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.9, requiresReview: false, reviewReason: "" },
+        { pointId: "d2", status: "satisfied", awardedScore: 8, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.9, requiresReview: false, reviewReason: "" },
+        { pointId: "d3", status: "satisfied", awardedScore: 4, hasPartialScore: true, evidenceQuote: "", reason: "", confidence: 0.9, requiresReview: false, reviewReason: "" }
+      ],
+      bandAssessment: {
+        selectedBandId: "band_4",
+        estimatedWordCount: 150,
+        offTopicSeverity: "severe"
+      }
+    });
+    expect(contOverride?.findings.some((f) => f.severity === "cap_score" && f.capMaxScore === 10 && f.requiresHumanReview)).toBe(true);
+  });
+
   it("audits English point_matching quote grounding for micro-translation", () => {
     const sq = makeSubquestion({
       id: "en-trans-1",

@@ -353,4 +353,39 @@ describe("Chinese 800-char grid essay four-band matrix & global deductions", () 
     expect(out!.findings.some((f) => f.kind === "band_inconsistency" && f.requiresHumanReview)).toBe(true);
     expect(out!.findings.some((f) => f.kind === "word_count_boundary" && f.requiresHumanReview)).toBe(true);
   });
+
+  it("supports deductAmount on globalDeductions and skips word audit when globalDeductions is explicitly empty", () => {
+    const fixedDeduct = evaluateChineseEssayGlobalDeductions({
+      rawScore: 14,
+      maxScore: 15,
+      wordCount: 100,
+      missingTitle: true,
+      globalDeductions: [
+        { id: "t", kind: "missing_title", description: "缺题扣2分", params: { deductAmount: 2 }, maxDeduct: 2 },
+        { id: "w", kind: "word_count_shortfall", description: "不足120字扣2分", params: { minWords: 120, deductAmount: 2 }, maxDeduct: 2 }
+      ]
+    });
+    expect(fixedDeduct.missingTitleDeduction).toBe(2);
+    expect(fixedDeduct.wordCountShortfallDeduction).toBe(2);
+    expect(fixedDeduct.finalScore).toBe(10);
+
+    const noWordRuleSq = makeSubquestion({
+      id: "essay-no-wc",
+      title: "微写作",
+      maxScore: 15,
+      finalAnswerPolicy: "process_required",
+      scoringAggregation: "band_matrix",
+      globalDeductions: []
+    });
+    const out = chineseVerifierPlugin.auditSubjectiveResponse?.({
+      subject: "chinese",
+      gradingParadigm: "rubric_band_essay",
+      subquestion: noWordRuleSq,
+      rubric: makeRubric(noWordRuleSq, { gradingParadigm: "rubric_band_essay" }),
+      studentTranscription: "",
+      pointDecisions: [],
+      bandAssessment: { estimatedWordCount: 148 }
+    });
+    expect(out?.extraConflictTriggers ?? []).not.toContain("word_count_threshold_audit");
+  });
 });

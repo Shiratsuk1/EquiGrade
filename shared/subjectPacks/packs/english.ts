@@ -358,9 +358,9 @@ export const ENGLISH_SUBJECT_PACK: PikaSubjectPack = {
       stage1Blind:
         "英语写作跳过逐字拆槽盲读，定位整篇作答区、段落衔接结构、估算有效英文词数（排除划除词与孤立标点）并标记代表性高级表达与核心语法错句锚点。",
       stage2Judge:
-        "按全国新高考五档制（应用文 15 分：13-15/10-12/7-9/4-6/1-3；读后续写 25 分：21-25/16-20/11-15/6-10/1-5）综合评定要点覆盖、首句剧情衔接、词汇语法与连贯性；严防背诵模板句虚高得分，续写与给定两段首句逻辑断层须降档封顶；压线词数（55-65 词或 125-135 词）标记人工复核。",
+        "按全国新高考五档制（应用文 15 分：13-15/10-12/7-9/4-6/1-3；读后续写 25 分：21-25/16-20/11-15/6-10/1-5）综合评定要点覆盖、首句剧情衔接、词汇语法与连贯性；最高档须审慎保留满分顶格（常规优秀佳作通常落于档内中位，仅近乎无可挑剔的标杆卷方顶格给满）；续写偏离首句主线须降档封顶但对尚通顺的语言维度客观按实赋分；仅在临界灰区词数（52-68 或 122-138 词）标复核。",
       stage3Arbiter:
-        "复核读后续写首句衔接断层、严重抄袭原文判定、压线词数核算及分档与总分越界矛盾；重大分歧交人工终裁。",
+        "复核读后续写首句衔接断层、严重抄袭原文判定、临界灰区词数核算及分档与总分越界矛盾；重大分歧交人工终裁。",
       rubricBuild:
         "配置 scoringAggregation=\"band_matrix\"、finalAnswerPolicy=\"process_required\"、paperStyle=\"four_line_english\"、五档 bandDefinitions 与 globalDeductions（应用文 <60 词扣 2 分、读后续写 <130 词扣分及偏离首句封顶）。"
     }
@@ -375,7 +375,7 @@ export const ENGLISH_SUBJECT_PACK: PikaSubjectPack = {
   defaultWordCountRules: {
     application_15: {
       minWords: 60,
-      auditMarginWords: 5,
+      auditMarginWords: 8,
       stepWords: 10,
       deductPerStep: 2,
       floorCapWords: 40,
@@ -384,7 +384,7 @@ export const ENGLISH_SUBJECT_PACK: PikaSubjectPack = {
     },
     continuation_25: {
       minWords: 130,
-      auditMarginWords: 5,
+      auditMarginWords: 8,
       stepWords: 20,
       deductPerStep: 2,
       floorCapWords: 80,
