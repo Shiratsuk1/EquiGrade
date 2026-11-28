@@ -1,0 +1,95 @@
+{
+  "title": "化学-化学方程式配平可逆号与专有名词填空",
+  "recognizedQuestionText": "15.（1）写出工业合成氨反应的化学方程式：________________。（2分）\n（2）乙醇与乙酸在浓硫酸加热条件下发生的反应类型为________。（2分）\n（3）实验室配制 250 mL 0.1 mol/L NaCl 溶液时，定容必须用到的玻璃仪器是________。（2分）",
+  "recognizedReferenceText": "（1）N2 + 3H2 ⇌ 2NH3（条件：高温、高压、催化剂）；未配平、误写等号或漏条件均不得分。\n（2）酯化反应（写“脂化反应”错别字计0分）。\n（3）250 mL 容量瓶（未注明“250 mL”规格计0分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chemistry",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q15_1",
+      "title": "第（1）空（合成氨方程式）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "N2 + 3H2 <=> 2NH3 (高温、高压、催化剂)",
+          "label": "工业合成氨化学方程式"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "正确配平且标注可逆号及反应条件",
+          "description": "化学式、配平系数（1:3:2）、可逆号 ⇌ 与“高温、高压、催化剂”反应条件均须正确；未配平或将可逆号错写为等号 = 均计 0 分。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "formula",
+          "expected": "N_2 + 3H_2 ⇌ 2NH_3（高温、高压、催化剂）"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q15_2",
+      "title": "第（2）空（反应类型名称）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "酯化反应",
+          "label": "反应类型"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "准确书写“酯化反应”（酉字旁零容错）",
+          "description": "接受“酯化反应”或“酯化”（或“取代反应”若题干未限定，但本题限定考查“酯”字形：错写为“脂化反应”或“脂化”直接计 0 分）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "酯化反应",
+          "acceptedEquivalents": ["酯化"]
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q15_3",
+      "title": "第（3）空（容量瓶规格）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "250 mL 容量瓶",
+          "label": "定容玻璃仪器及规格"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p3",
+          "title": "写出“250 mL 容量瓶”（含规格）",
+          "description": "必须同时包含规格 250 mL（或 250ml/250毫升）与仪器名“容量瓶”；只写“容量瓶”漏规格计 0 分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "250 mL 容量瓶",
+          "acceptedEquivalents": ["250mL容量瓶", "250ml容量瓶", "250毫升容量瓶"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

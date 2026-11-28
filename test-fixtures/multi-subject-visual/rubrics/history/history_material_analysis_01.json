@@ -1,0 +1,81 @@
+{
+  "title": "历史-洋务运动材料解析（any_k_cap 任答3点封顶 + 朝代史实准确）",
+  "recognizedQuestionText": "材料：19世纪60年代初，清政府面临两次鸦片战争战败与太平天国运动的双重危机。奕䜣、曾国藩、李鸿章等人提出“师夷长技以自强”，先后创办江南制造总局、轮船招商局，并设立京师同文馆培养翻译与科技人才。\n问题：根据材料并结合所学知识，概括洋务运动兴起的背景及主要举措。（6分，任答3点即可，严禁照抄整段材料，不得混入戊戌变法/辛亥革命史实）",
+  "recognizedReferenceText": "任答以下3点得满分6分（每点2分）：①背景：清政府面临内忧外患（两次鸦片战争失败与太平天国冲击）；②根本目的：维护清王朝封建统治；③军事举措：创办近代军事工业（如江南制造总局、福州船政局）；④经济举措：创办近代民用企业（如轮船招商局、开平煤矿）；⑤教育/国防举措：兴办新式学堂（如京师同文馆）、筹划近代海防。注：把“颁布《定国是诏》/戊戌变法”或“推翻清朝建立民国”张冠李戴为洋务运动不得分；大段原样照抄材料不加概括不得分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "history",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q20_1",
+      "title": "第20题第（1）问（洋务运动背景与举措）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 3,
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "h1",
+          "title": "背景：清政府面临内忧外患",
+          "description": "能从材料提炼出“内忧外患/统治危机/西方列强侵略与农民起义冲击”等概括性表述（大段机械照抄原文不给分）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "from_material",
+          "antiVerbatimCopy": true,
+          "expected": "清政府面临内忧外患（民族危机与统治危机加深）"
+        },
+        {
+          "id": "h2",
+          "title": "目的：维护清王朝统治（中体西用/自强求富）",
+          "description": "结合所学指出根本目的是维护清王朝统治或“中体西用/自强求富”。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "from_knowledge",
+          "expected": "维护清王朝封建统治（中体西用）"
+        },
+        {
+          "id": "h3",
+          "title": "举措：创办近代军事工业",
+          "description": "提炼出创办近代军事工业（可举江南制造总局等为例）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "combined",
+          "antiVerbatimCopy": true,
+          "expected": "创办近代军事工业"
+        },
+        {
+          "id": "h4",
+          "title": "举措：创办近代民用企业",
+          "description": "提炼出创办近代民用企业（可举轮船招商局等为例）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "combined",
+          "antiVerbatimCopy": true,
+          "expected": "创办近代民用企业"
+        },
+        {
+          "id": "h5",
+          "title": "举措：兴办新式学堂与近代海防",
+          "description": "提炼出兴办新式学堂培养近代人才或筹划近代海防/北洋水师。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "combined",
+          "antiVerbatimCopy": true,
+          "expected": "兴办新式学堂培养人才（或筹划海防）"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,107 @@
+{
+  "title": "语文-方格纸微写作/议论文（band_matrix + 缺题/字数全局硬扣分）",
+  "recognizedQuestionText": "22. 微写作（15分）：以“慢下来，听见思考的声音”为话题，自拟题目，在方格纸上写一段 150 字左右的议论性短文。要求观点明确、有理有据；未拟题目扣 2 分，字数少于 120 字每少 20 字扣 1 分，不足 60 字总分封顶 5 分。",
+  "recognizedReferenceText": "四档评分标准（15分）：一类（13-15分）立意鲜明深刻、论证有力、语言凝练；二类（10-12分）立意明确、说理较清晰；三类（7-9分）基本切题、说理泛泛；四类（0-6分）偏题或结构残缺。全局硬扣分：缺题目扣 2 分；字数不足 120 字阶梯扣分，不足 60 字封顶 5 分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "chinese",
+  "gradeLevel": "high",
+  "gradingParadigm": "rubric_band_essay",
+  "paperStyle": "grid_800",
+  "totalScore": 15,
+  "subquestions": [
+    {
+      "id": "q22",
+      "title": "第22题（方格纸议论微写作）",
+      "maxScore": 15,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "band_matrix",
+      "paperStyle": "grid_800",
+      "finalAnswers": [],
+      "bandDefinitions": [
+        {
+          "bandId": "band_1",
+          "label": "一类文（13-15分）",
+          "minScore": 13,
+          "maxScore": 15,
+          "criteriaSummary": "紧扣“慢下来与独立思考”，立意鲜明，论证层次清晰，语言有文采。"
+        },
+        {
+          "bandId": "band_2",
+          "label": "二类文（10-12分）",
+          "minScore": 10,
+          "maxScore": 12,
+          "criteriaSummary": "切合题意，观点明确，结合事例或对比说理通顺。"
+        },
+        {
+          "bandId": "band_3",
+          "label": "三类文（7-9分）",
+          "minScore": 7,
+          "maxScore": 9,
+          "criteriaSummary": "基本切题但说理平淡、事例空泛，或语言略显啰嗦。"
+        },
+        {
+          "bandId": "band_4",
+          "label": "四类文（0-6分）",
+          "minScore": 0,
+          "maxScore": 6,
+          "criteriaSummary": "严重偏题、字数过少成篇困难或语病频出。"
+        }
+      ],
+      "globalDeductions": [
+        {
+          "id": "gd_missing_title",
+          "kind": "missing_title",
+          "description": "未自拟题目扣 2 分",
+          "params": { "deductAmount": 2 },
+          "maxDeduct": 2
+        },
+        {
+          "id": "gd_word_shortfall",
+          "kind": "word_count_shortfall",
+          "description": "少于 120 字每少 20 字扣 1 分，不足 60 字总分封顶 5 分",
+          "params": {
+            "minWords": 120,
+            "stepWords": 20,
+            "deductPerStep": 1,
+            "floorCapWords": 60,
+            "floorCapMaxScore": 5
+          },
+          "maxDeduct": 3
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "d_idea",
+          "title": "审题立意与中心观点",
+          "description": "紧扣“慢下来，听见思考的声音”，观点鲜明。",
+          "score": 6,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "切题立意鲜明"
+        },
+        {
+          "id": "d_arg",
+          "title": "说理深度与论据支撑",
+          "description": "结合生活或历史事例展开辩证说理。",
+          "score": 5,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "论证充分有层次"
+        },
+        {
+          "id": "d_lang",
+          "title": "语言表达与结构流畅",
+          "description": "表达凝练准确，衔接自然。",
+          "score": 4,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "语言流畅无明显错别字"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

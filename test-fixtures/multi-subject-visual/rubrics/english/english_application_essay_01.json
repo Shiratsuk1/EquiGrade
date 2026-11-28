@@ -1,0 +1,103 @@
+{
+  "title": "英语-应用文邀请信写作（五档制 band_matrix + 词数底线扣分）",
+  "recognizedQuestionText": "假定你是李华，你校将于下周五下午在学校礼堂举办“校园科技节（Campus Science Festival）”，请你给外教 Mr. Smith 写一封邀请信，内容包括：\n1. 写信目的及活动时间、地点；\n2. 主要活动内容（如机器人展示、科学实验体验等）；\n3. 表达期待回复。\n注意：写作词数应为 80 左右（满分 15 分）。",
+  "recognizedReferenceText": "全国新高考应用文五档制评分标准（15分）：第五档（13-15分）覆盖全部内容要点，应用较多语法结构和词汇，极少错误，衔接自然；第四档（10-12分）覆盖全部要点，语法词汇基本准确；第三档（7-9分）漏掉部分要点或存在较多语言错误；第二档（4-6分）仅覆盖少量要点，语法错误多影响理解；第一档（0-3分）严重偏题或几乎无法传达信息。词数少于 60 词扣 2 分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "rubric_band_essay",
+  "paperStyle": "lined",
+  "totalScore": 15,
+  "subquestions": [
+    {
+      "id": "q_essay",
+      "title": "应用文写作（邀请信）",
+      "maxScore": 15,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "band_matrix",
+      "finalAnswers": [],
+      "bandDefinitions": [
+        {
+          "bandId": "band_5",
+          "label": "第五档（优秀）",
+          "minScore": 13,
+          "maxScore": 15,
+          "criteriaSummary": "完全覆盖写信目的、时间地点、主要活动及期待回复全部要点；词汇与句式丰富准确；语篇衔接自然得体。"
+        },
+        {
+          "bandId": "band_4",
+          "label": "第四档（良好）",
+          "minScore": 10,
+          "maxScore": 12,
+          "criteriaSummary": "覆盖全部要点，表达较清楚，存在少量非严重语法或拼写错误，行文较连贯。"
+        },
+        {
+          "bandId": "band_3",
+          "label": "第三档（中等）",
+          "minScore": 7,
+          "maxScore": 9,
+          "criteriaSummary": "基本覆盖主要内容或遗漏个别次要点，语言表达较单调，存在若干影响流畅度的语法错误。"
+        },
+        {
+          "bandId": "band_2",
+          "label": "第二档（较差）",
+          "minScore": 4,
+          "maxScore": 6,
+          "criteriaSummary": "漏掉重要内容要点，语法和拼写错误较多，部分句子难以理解。"
+        },
+        {
+          "bandId": "band_1",
+          "label": "第一档（极差/偏题）",
+          "minScore": 0,
+          "maxScore": 3,
+          "criteriaSummary": "内容严重偏题、照抄提示或仅写出零散词句，无法完成交际任务。"
+        }
+      ],
+      "globalDeductions": [
+        {
+          "id": "gd_word_count",
+          "kind": "word_count_shortfall",
+          "description": "词数少于 60 词扣 2 分",
+          "params": {
+            "minWords": 60,
+            "deductAmount": 2
+          },
+          "maxDeduct": 2
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "d1",
+          "title": "内容要点覆盖与交际目的达成",
+          "description": "包含邀请目的、下周五下午礼堂时间地点、科技节具体活动及期待回复。",
+          "score": 6,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "覆盖时间地点、活动内容与期待回复"
+        },
+        {
+          "id": "d2",
+          "title": "语言准确性与词汇句式丰富度",
+          "description": "语法准确、用词地道，能恰当使用定语从句/非谓语/高级表达。",
+          "score": 6,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "语言准确丰富"
+        },
+        {
+          "id": "d3",
+          "title": "书信格式与篇章连贯度",
+          "description": "称呼、落款规范，段落衔接自然，语气礼貌得体。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "格式规范、逻辑连贯"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

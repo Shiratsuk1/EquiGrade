@@ -1,0 +1,46 @@
+{
+  "title": "数学-函数定义域区间填空（开闭端点精准校验）",
+  "recognizedQuestionText": "13. 函数 $f(x)=\\sqrt{4-x}+\\frac{1}{\\sqrt{x+1}}$ 的定义域为________（用区间表示）。",
+  "recognizedReferenceText": "由 $4-x \\ge 0$ 且 $x+1 > 0$，得 $-1 < x \\le 4$，用区间表示为 $(-1, 4]$。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "math",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 5,
+  "subquestions": [
+    {
+      "id": "q13",
+      "title": "第13题（定义域区间）",
+      "maxScore": 5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "mathAnswerKind": "interval",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "(-1, 4]",
+          "label": "定义域区间"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "正确写出左开右闭区间 (-1, 4]",
+          "description": "左端点 -1 必须为开区间圆括号 (，右端点 4 必须为闭区间方括号 ]；错写为 [-1, 4] 或 (-1, 4) 均不得分。",
+          "score": 5,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "(-1, 4]",
+          "acceptedEquivalents": [
+            "(-1,4]",
+            "\\left(-1,4\\right]"
+          ]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}
