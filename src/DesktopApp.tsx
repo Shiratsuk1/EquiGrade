@@ -1,7 +1,36 @@
-import { prepareAnswerImage } from "./answerImage";
+import { isAnswerImageDecoded, prepareAnswerImage } from "./answerImage";
 import { RecordDetailCache } from "./recordDetailCache";
+import {
+  fetchHistoryOverview,
+  fetchHistoryRevision,
+  fetchRecordAuditDetail,
+  fetchRecordDetailLight,
+  fetchRecordModelCalls,
+  getCachedAuditDetail,
+  getCachedHistoryList,
+  getCachedHistoryOverview,
+  getCachedModelCalls,
+  getHistoryNavigationOrder,
+  getOrComputeHistoryDerived,
+  getSharedRecordDetailCache,
+  hasRecordHeavyAudit,
+  invalidateHistoryServiceCaches,
+  isCachedOcrReplayAvailable,
+  loadHistoryListIfChanged,
+  mergeAuditDetailIntoRecord,
+  patchCachedHistoryRecord,
+  prefetchAdjacentRecordDetails,
+  prefetchRecordDetail,
+  primeSharedRecordDetail,
+  resolveRecordArtifactCount,
+  resolveTemplateRecordCount,
+  setHistoryNavigationOrder,
+  subscribeSharedRecordDetail,
+  type GradingRecordAuditDetailPayload
+} from "./historyRecordsService";
+import { useVirtualHistoryList } from "./useVirtualHistoryList";
 import { nextPendingReview, summarizeTeacherRecords, teacherRecordStatus } from "./teacherWorkspace";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertOctagon, AlertTriangle, ArrowLeft, ArrowRight, BarChart3, Bell, BookOpenCheck, Bot,
@@ -1039,7 +1068,7 @@ function useTemplateContext() {
     const host = getHost();
     if (!host) throw new Error("当前环境无法绑定真实批改任务");
     const [detail, browserState] = await Promise.all([
-      api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`),
+      api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}?includeRecords=0`),
       host.getBrowserState()
     ]);
     if (!browserState.url || browserState.url === "about:blank") {
@@ -1305,7 +1334,7 @@ function PipelineControls({
   </>;
 }
 
-function TemplateInspector({
+const TemplateInspector = memo(function TemplateInspector({
   template,
   browser,
   summary,
@@ -1433,7 +1462,7 @@ function TemplateInspector({
     {showSwitchStatus && inspectedRow && activeTab === "review" && <span className="desktop-answer-switch-status" role="status">正在切换答卷…</span>}
     {activeTab !== "review" && <div className="desktop-inspector-foot"><BookOpenCheck size={13} /><span>{template?.ready ? `本次任务使用评分标准 v${template.rubric.version}` : "尚未选择评分标准"}</span><div className="desktop-inspector-foot-links"><a href="/templates?electron=1">切换</a><a href="/templates/new?electron=1">新建</a></div></div>}
   </aside>;
-}
+});
 
 function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq = 0 }: { browser: EmbeddedBrowserState; summary: PipelineSummary; template: TemplateContext | null; diagOpen: boolean; startRequestSeq?: number }) {
   const [view, setView] = useState<"split" | "focus" | "inspector">("split");
@@ -1458,15 +1487,10 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
   const lastDirectUpdateRef = useRef<{ id: string; at: number } | null>(null);
   const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
   if (!detailCache.current) detailCache.current = new RecordDetailCache({
-    revision: async (signal) => (await api<{ revision: string }>("/api/history-revision", { signal, cache: "no-store" })).revision,
-    load: async (id, signal) => {
-      const data = await api<{ records: HistoryRecordDetailRow[]; revision: string }>(
-        `/api/history-records?recordId=${encodeURIComponent(id)}`, { signal, cache: "no-store" });
-      const row = data.records[0];
-      if (!row || row.record.id !== id) throw new Error("找不到所选答卷，请刷新任务流后重试");
-      return { row, revision: data.revision };
-    },
+    revision: (signal) => fetchHistoryRevision(signal),
+    load: (id, signal) => fetchRecordDetailLight(id, signal),
     prepare: (row, signal) => prepareAnswerImage(row.record.answerImage.url, signal),
+    isPrepared: (row) => !row.record.answerImage.url || isAnswerImageDecoded(row.record.answerImage.url),
     publish: ({ row, loading, error }) => {
       setInspectedRow(row);
       setDetailLoading(loading);
@@ -1478,7 +1502,7 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
   const loadStream = useCallback(async () => {
     try {
       const payload = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }> }>(
-        "/api/history-records?limit=200&summary=true"
+        "/api/history-records?limit=200&summary=true&dedupeRubrics=1"
       );
       setStreamRows(payload.records ?? []);
     } catch {
@@ -1524,12 +1548,41 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
     return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
   }, [stageView, selectedRecordId]);
 
+  const visibleStreamRowsRef = useRef<Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }>>([]);
+
   const selectRecord = useCallback((recordId: string) => {
     selectedRecordRef.current = recordId;
     setSelectedRecordId(recordId);
     setStageView("evidence");
     setInspectorTab("review");
+    const rows = visibleStreamRowsRef.current;
+    const idx = rows.findIndex((row) => row.record.id === recordId);
+    if (idx >= 0) {
+      detailCache.current!.prefetch([
+        rows[idx + 1]?.record.id,
+        rows[idx - 1]?.record.id
+      ]);
+    }
     return detailCache.current!.select(recordId);
+  }, []);
+
+  const handleReturnToBrowser = useCallback(() => setStageView("browser"), []);
+  const handleSelectArtifact = useCallback(() => setStageView("evidence"), []);
+  const handleOpenFullRecord = useCallback((id: string) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`), []);
+  const handleRetryDetail = useCallback(() => {
+    if (selectedRecordRef.current) void selectRecord(selectedRecordRef.current);
+  }, [selectRecord]);
+  const handleActiveJobRecordUpdated = useCallback((updatedRow: HistoryRecordDetailRow) => {
+    lastDirectUpdateRef.current = { id: updatedRow.record.id, at: Date.now() };
+    detailCache.current!.prime(updatedRow.record.id, updatedRow);
+    patchCachedHistoryRecord(updatedRow.record);
+    setStreamRows((prev) =>
+      prev.map((item) =>
+        item.record.id === updatedRow.record.id
+          ? { ...item, record: updatedRow.record }
+          : item
+      )
+    );
   }, []);
 
   const questionAlignment = useMemo(() => {
@@ -1550,6 +1603,7 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
     }
     return recentStreamRows;
   }, [streamRows, recentStreamRows, streamFilter]);
+  visibleStreamRowsRef.current = visibleStreamRows;
 
   const pendingCount = useMemo(
     () => streamRows.filter((row) => isRecordPendingHumanReview(row.record)).length,
@@ -1701,6 +1755,7 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
                       type="button"
                       className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
                       title={clueLabel.clue}
+                      onMouseEnter={() => detailCache.current?.prefetch([record.id])}
                       onClick={() => void selectRecord(record.id)}
                     >
                       <div className="optical-stream-top">
@@ -1737,8 +1792,8 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
             <OpticalEvidenceStage
               record={inspectedRow.record}
               sequenceIndex={selectedSequenceIndex}
-              onReturnToBrowser={() => setStageView("browser")}
-              onOpenFullRecord={(id) => pushRoute(`/history/${encodeURIComponent(id)}?electron=1`)}
+              onReturnToBrowser={handleReturnToBrowser}
+              onOpenFullRecord={handleOpenFullRecord}
             />
           </div>
         ) : (
@@ -1765,23 +1820,12 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
         detailLoading={detailLoading}
         detailError={detailError}
         showSwitchStatus={detailLoading && showSwitchStatus}
-        onRetryDetail={() => void selectRecord(selectedRecordId)}
+        onRetryDetail={handleRetryDetail}
         activeTab={inspectorTab}
         onTabChange={setInspectorTab}
-        onRecordUpdated={(updatedRow) => {
-          lastDirectUpdateRef.current = { id: updatedRow.record.id, at: Date.now() };
-          detailCache.current!.invalidate(updatedRow.record.id);
-          if (selectedRecordRef.current) void detailCache.current!.select(selectedRecordRef.current);
-          setStreamRows((prev) =>
-            prev.map((item) =>
-              item.record.id === updatedRow.record.id
-                ? { ...item, record: updatedRow.record }
-                : item
-            )
-          );
-        }}
-        onJumpToBrowser={() => setStageView("browser")}
-        onSelectArtifact={() => setStageView("evidence")}
+        onRecordUpdated={handleActiveJobRecordUpdated}
+        onJumpToBrowser={handleReturnToBrowser}
+        onSelectArtifact={handleSelectArtifact}
       />
     </div>
 
@@ -1849,7 +1893,7 @@ function GuidedSetupPage({ browser }: { browser: EmbeddedBrowserState }) {
     if (!templateId) { setTemplate(null); return; }
     const controller = new AbortController();
     setDryRun(null);
-    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`, { signal: controller.signal })
+    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}?includeRecords=0`, { signal: controller.signal })
       .then((next) => { if (!controller.signal.aborted) setTemplate(next); })
       .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "模板详情读取失败"); });
     return () => controller.abort();
@@ -3979,7 +4023,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
     const controller = new AbortController();
     templateAbortRef.current = controller;
     setError("");
-    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}`, { signal: controller.signal }).then((next) => {
+    void api<GradingTemplateDetail>(`/api/templates/${encodeURIComponent(templateId)}?includeRecords=0`, { signal: controller.signal }).then((next) => {
       if (controller.signal.aborted) return;
       setTemplate(next);
       setRubric(next.rubric);
@@ -4142,6 +4186,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
   if (!template || !rubric) return <DesktopLoading label="正在读取模板详情" />;
   const isBound = activeTemplateId === template.id;
   const detailTitleCanonical = isCanonicalRubricTitle(rubric.title);
+  const templateRecordCount = resolveTemplateRecordCount(template);
   return <div className="desktop-page-body desktop-template-detail">
 
     {error && (
@@ -4178,14 +4223,14 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
           />
         </div>
         <div className="desktop-template-review-actions">
-          {template.records.length > 0 && <a className="desktop-secondary-action" href={`/history?template=${encodeURIComponent(template.id)}&electron=1`}><History size={14} />批改记录（{template.records.length}）</a>}
-          {template.records.length > 0 && <a className="desktop-secondary-action" href={`/analytics/${encodeURIComponent(template.id)}?electron=1`}><BarChart3 size={14} />学情讲评（{template.gradingCount}）</a>}
+          {templateRecordCount > 0 && <a className="desktop-secondary-action" href={`/history?template=${encodeURIComponent(template.id)}&electron=1`}><History size={14} />批改记录（{templateRecordCount}）</a>}
+          {templateRecordCount > 0 && <a className="desktop-secondary-action" href={`/analytics/${encodeURIComponent(template.id)}?electron=1`}><BarChart3 size={14} />学情讲评（{template.gradingCount}）</a>}
           <button type="button" className="desktop-secondary-action" disabled={busy !== null} onClick={() => setEditingJson((value) => !value)}><Code2 size={14} />{editingJson ? "返回预览" : "高级 JSON"}</button>
           <button type="button" className={onBindTemplate && !isBound ? "desktop-secondary-action" : "desktop-save-button"} disabled={!changed || busy !== null || editingJson} onClick={() => void save()}>{busy === "save" ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{busy === "save" ? "正在保存" : changed ? `保存为 v${template.rubric.version + 1}` : "已保存"}</button>
           {onBindTemplate && (isBound && !changed ? <span className="desktop-status-label locked"><Link2 size={13} />已绑定当前阅卷</span> : <button type="button" className="desktop-save-button" disabled={busy !== null || editingJson} onClick={() => void bindCurrent()}>{busy === "bind" ? <LoaderCircle className="spin" size={15} /> : <Link2 size={15} />}{busy === "bind" ? "正在匹配绑定" : changed ? "保存并用于当前阅卷" : "用于当前阅卷"}</button>)}
         </div>
       </div>
-      <div className="desktop-template-summary"><div><span>满分</span><strong style={sharedElementStyle(sharedElementName("prism-template-score", template.id))}>{rubric.totalScore} 分</strong></div><div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div><div><span>历史答卷</span><strong>{template.records.length}</strong></div><div><span>素材</span><strong>{template.imageStorageKind === "figures_only" || template.questionImageCount + template.referenceImageCount === 0 ? (template.questionImageCount > 0 ? `题图 ${template.questionImageCount} 张` : "纯文本") : `旧版图 ${template.questionImageCount + template.referenceImageCount} 张`}</strong></div></div>
+      <div className="desktop-template-summary"><div><span>满分</span><strong style={sharedElementStyle(sharedElementName("prism-template-score", template.id))}>{rubric.totalScore} 分</strong></div><div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div><div><span>历史答卷</span><strong>{templateRecordCount}</strong></div><div><span>素材</span><strong>{template.imageStorageKind === "figures_only" || template.questionImageCount + template.referenceImageCount === 0 ? (template.questionImageCount > 0 ? `题图 ${template.questionImageCount} 张` : "纯文本") : `旧版图 ${template.questionImageCount + template.referenceImageCount} 张`}</strong></div></div>
       {changed && <div className="desktop-template-unsaved"><AlertTriangle size={14} />当前修改尚未保存；上传评分仍使用已保存的 v{template.rubric.version}。</div>}
       <ManualTemplateGrade templateId={template.id} disableWindowPaste={editingMaterials || editingJson} />
     </section>
@@ -4324,14 +4369,16 @@ function HistoryPage({
   filters: HistoryFilterState;
   onFiltersChange: (updater: HistoryFilterState | ((current: HistoryFilterState) => HistoryFilterState)) => void;
 }) {
-  const [rows, setRows] = useState<HistoryStatsInputRow[]>([]);
-  const [templates, setTemplates] = useState<GradingTemplateSummary[]>([]);
+  const initialCachedList = useMemo(() => getCachedHistoryList(), []);
+  const [rows, setRows] = useState<HistoryStatsInputRow[]>(() => initialCachedList?.rows ?? []);
+  const [templates, setTemplates] = useState<GradingTemplateSummary[]>(() => initialCachedList?.templates ?? []);
   const [showAllTemplates, setShowAllTemplates] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCachedList);
   const [newlyAddedIds, setNewlyAddedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const {
     query,
@@ -4346,6 +4393,7 @@ function HistoryPage({
     page,
     pageSize
   } = filters;
+  const deferredQuery = useDeferredValue(query);
 
   const updateFilters = useCallback((patch: Partial<HistoryFilterState>) => {
     onFiltersChange((current) => patchHistoryFilters(current, patch));
@@ -4358,7 +4406,9 @@ function HistoryPage({
   const clearingTimersRef = useRef<Set<number>>(new Set());
   const reloadAbortRef = useRef<AbortController | null>(null);
   const reloadSeqRef = useRef(0);
-  const prevRowIdsRef = useRef<Set<string>>(new Set());
+  const prevRowIdsRef = useRef<Set<string>>(
+    new Set((initialCachedList?.rows ?? []).map((row) => row.record.id))
+  );
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -4371,27 +4421,23 @@ function HistoryPage({
     };
   }, []);
 
-  const reload = useCallback(async (quiet = false) => {
+  const reload = useCallback(async (quiet = false, force = false) => {
     reloadAbortRef.current?.abort();
     const controller = new AbortController();
     reloadAbortRef.current = controller;
     const seq = ++reloadSeqRef.current;
-    if (!quiet) setLoading(true);
+    if (!quiet && !getCachedHistoryList()) setLoading(true);
     try {
-      // 传入 limit=0&summary=true 解除后端默认截断，同时避免 500+ 卷时传输冗余大字段
-      const [{ records }, templateSummaries] = await Promise.all([
-        api<{ records: HistoryStatsInputRow[] }>("/api/history-records?limit=0&summary=true", { signal: controller.signal }),
-        api<GradingTemplateSummary[]>("/api/templates", { signal: controller.signal }).catch(() => [] as GradingTemplateSummary[])
-      ]);
+      const { changed, snapshot } = await loadHistoryListIfChanged({
+        signal: controller.signal,
+        force
+      });
       if (!isMountedRef.current || controller.signal.aborted || seq !== reloadSeqRef.current) return;
-      const nextRows: HistoryStatsInputRow[] = records.map((row) => ({
-        record: row.record,
-        templateId: row.templateId,
-        templateTitle: row.templateTitle,
-        templateBuiltIn: row.templateBuiltIn,
-        templateUpdatedAt: row.templateUpdatedAt,
-        rubric: row.rubric
-      }));
+      if (!changed && quiet) {
+        setError("");
+        return;
+      }
+      const nextRows = snapshot.rows;
       const prevIds = prevRowIdsRef.current;
       const freshIds = quiet && prevIds.size > 0
         ? nextRows.map((r) => r.record.id).filter((id) => !prevIds.has(id))
@@ -4399,7 +4445,7 @@ function HistoryPage({
       const nextIdSet = new Set(nextRows.map((row) => row.record.id));
       prevRowIdsRef.current = nextIdSet;
 
-      setTemplates(templateSummaries);
+      setTemplates(snapshot.templates);
       setRows(nextRows);
       if (freshIds.length > 0) {
         setNewlyAddedIds((prev) => new Set([...prev, ...freshIds]));
@@ -4415,7 +4461,11 @@ function HistoryPage({
         }, 3500);
         clearingTimersRef.current.add(timer);
       }
-      setSelectedIds((current) => new Set([...current].filter((id) => nextIdSet.has(id))));
+      setSelectedIds((current) => {
+        if (current.size === 0) return current;
+        const filteredSelected = [...current].filter((id) => nextIdSet.has(id));
+        return filteredSelected.length === current.size ? current : new Set(filteredSelected);
+      });
       setError("");
     } catch (reason) {
       if (!isMountedRef.current || controller.signal.aborted || seq !== reloadSeqRef.current) return;
@@ -4432,21 +4482,21 @@ function HistoryPage({
     }
   }, []);
 
-  useEffect(() => { void reload(false); }, [reload]);
+  useEffect(() => { void reload(Boolean(initialCachedList), false); }, [reload, initialCachedList]);
 
   useEffect(() => {
     const host = getHost();
     const removePipeline = host?.onPipelineEvent ? host.onPipelineEvent((event) => {
       if (event.type === "page_completed" || event.type === "page_review_flagged") {
-        void reload(true);
+        void reload(true, false);
       }
     }) : undefined;
-    const handleHistoryUpdated = () => { void reload(true); };
+    const handleHistoryUpdated = () => { void reload(true, false); };
     const handleWindowFocus = () => {
       const now = Date.now();
       if (now - lastFocusReloadRef.current >= 15000) {
         lastFocusReloadRef.current = now;
-        void reload(true);
+        void reload(true, false);
       }
     };
     window.addEventListener("hengzhun:history-updated", handleHistoryUpdated);
@@ -4461,14 +4511,105 @@ function HistoryPage({
   const isPipelineActive = Boolean(browser?.plugin?.connected && ["extracting", "grading", "writing_score", "submitting", "verifying", "navigating_next", "preflight"].includes(browser.plugin.phase));
   useEffect(() => {
     if (!isPipelineActive) return;
-    const interval = window.setInterval(() => { void reload(true); }, 3000);
+    const interval = window.setInterval(() => { void reload(true, false); }, 3000);
     return () => window.clearInterval(interval);
   }, [isPipelineActive, reload]);
 
-  const templateCards = useMemo(
-    () => buildHistoryTemplateCards(rows, templates),
+  // 跨路由复用的全量派生索引：当列表 revision 未变时，从详情返回 /history 零重算
+  const derivedIndex = useMemo(
+    () =>
+      getOrComputeHistoryDerived(rows, templates, () => {
+        const templateCards = buildHistoryTemplateCards(rows, templates);
+        const allOverviewStats = computeHistoryCompactStats(rows, null);
+        const supersededRecordIds = collectSupersededRecordIds(rows);
+        const rowsByTemplateId = new Map<string, HistoryStatsInputRow[]>();
+        const activeRows: HistoryStatsInputRow[] = [];
+        const activeRowsByTemplateId = new Map<string, HistoryStatsInputRow[]>();
+        const rowMetaMap = new Map<string, {
+          effectiveRubric: Rubric | undefined;
+          highRisk: ReturnType<typeof detectHighRiskDeductions>;
+          pendingReview: boolean;
+          taskLabel: ReturnType<typeof formatRecordTaskLabel>;
+          cleanTitle: string;
+          cleanClue: string;
+          isSimulated: boolean;
+          siteBadge: ReturnType<typeof siteSubmissionBadge>;
+          revBadge: ReturnType<typeof humanReviewBadge>;
+          effectiveReview: ReturnType<typeof getEffectiveHumanReview>;
+          searchText: string;
+          createdAtMs: number;
+          createdAtLabel: string;
+        }>();
+
+        for (const row of rows) {
+          const { record } = row;
+          let tplBucket = rowsByTemplateId.get(row.templateId);
+          if (!tplBucket) {
+            tplBucket = [];
+            rowsByTemplateId.set(row.templateId, tplBucket);
+          }
+          tplBucket.push(row);
+
+          if (!supersededRecordIds.has(record.id)) {
+            activeRows.push(row);
+            let activeBucket = activeRowsByTemplateId.get(row.templateId);
+            if (!activeBucket) {
+              activeBucket = [];
+              activeRowsByTemplateId.set(row.templateId, activeBucket);
+            }
+            activeBucket.push(row);
+          }
+
+          const effectiveRubric = record.rubricSnapshot ?? row.rubric;
+          const taskLabel = formatRecordTaskLabel(record);
+          const cleanClue = stripRawFingerprintClue(taskLabel.clue);
+          const createdAtDate = new Date(record.createdAt);
+          rowMetaMap.set(record.id, {
+            effectiveRubric,
+            highRisk: detectHighRiskDeductions(record.result, effectiveRubric, record.siteSubmission),
+            pendingReview: teacherRecordStatus(record) === "pending",
+            taskLabel,
+            cleanTitle: cleanRecordDisplayTitle(taskLabel.title),
+            cleanClue,
+            isSimulated: Boolean(inferSourceContextFromRecord(record).isSimulated),
+            siteBadge: siteSubmissionBadge(record),
+            revBadge: humanReviewBadge(record),
+            effectiveReview: getEffectiveHumanReview(record),
+            searchText: `${record.result.fileName} ${taskLabel.title} ${cleanClue} ${row.templateTitle}`.toLowerCase(),
+            createdAtMs: createdAtDate.getTime(),
+            createdAtLabel: createdAtDate.toLocaleString("zh-CN", { hour12: false })
+          });
+        }
+
+        const templateStatsCache = new Map<string, ReturnType<typeof computeHistoryCompactStats>>();
+        const activeHistorySummary = summarizeTeacherRecords(activeRows.map((row) => row.record));
+        const allHistorySummary = summarizeTeacherRecords(rows.map((row) => row.record));
+        return {
+          templateCards,
+          allOverviewStats,
+          supersededRecordIds,
+          rowsByTemplateId,
+          activeRows,
+          activeRowsByTemplateId,
+          rowMetaMap,
+          templateStatsCache,
+          activeHistorySummary,
+          allHistorySummary
+        };
+      }),
     [rows, templates]
   );
+
+  const {
+    templateCards,
+    allOverviewStats,
+    supersededRecordIds,
+    rowsByTemplateId,
+    activeRows,
+    activeRowsByTemplateId,
+    rowMetaMap,
+    templateStatsCache
+  } = derivedIndex;
 
   const { displayedCards, primaryCount, hiddenMinorCount } = useMemo(
     () => selectDisplayedHistoryTemplateCards(templateCards, templateFilter, showAllTemplates),
@@ -4480,20 +4621,8 @@ function HistoryPage({
     [templateCards, templateFilter]
   );
 
-  const allOverviewStats = useMemo(
-    () => computeHistoryCompactStats(rows, null),
-    [rows]
-  );
-
-  const supersededRecordIds = useMemo(
-    () => collectSupersededRecordIds(rows),
-    [rows]
-  );
   const includeSuperseded = Boolean(filters.includeSuperseded);
-  const baseRows = useMemo(
-    () => (includeSuperseded ? rows : rows.filter((row) => !supersededRecordIds.has(row.record.id))),
-    [rows, includeSuperseded, supersededRecordIds]
-  );
+  const baseRows = includeSuperseded ? rows : activeRows;
 
   const hasActiveFilters = useMemo(() => hasActiveHistoryFilters(filters), [filters]);
   const hasSubFilters = useMemo(() => hasSubFiltersBeyondTemplate(filters), [filters]);
@@ -4503,52 +4632,18 @@ function HistoryPage({
     onFiltersChange((current) => resetHistoryFilters(current, { clearQuery }));
   }, [onFiltersChange]);
 
-  // 预计算每条记录的派生元数据（500+ 卷时避免筛选与分页渲染重复执行正则与风控计算）
-  const rowMetaMap = useMemo(() => {
-    const map = new Map<string, {
-      effectiveRubric: Rubric | undefined;
-      highRisk: ReturnType<typeof detectHighRiskDeductions>;
-      pendingReview: boolean;
-      taskLabel: ReturnType<typeof formatRecordTaskLabel>;
-      cleanTitle: string;
-      cleanClue: string;
-      isSimulated: boolean;
-      siteBadge: ReturnType<typeof siteSubmissionBadge>;
-      revBadge: ReturnType<typeof humanReviewBadge>;
-      effectiveReview: ReturnType<typeof getEffectiveHumanReview>;
-      searchText: string;
-      createdAtMs: number;
-    }>();
-    for (const row of rows) {
-      const { record } = row;
-      const effectiveRubric = record.rubricSnapshot ?? row.rubric;
-      const taskLabel = formatRecordTaskLabel(record);
-      const cleanClue = stripRawFingerprintClue(taskLabel.clue);
-      map.set(record.id, {
-        effectiveRubric,
-        highRisk: detectHighRiskDeductions(record.result, effectiveRubric, record.siteSubmission),
-        pendingReview: teacherRecordStatus(record) === "pending",
-        taskLabel,
-        cleanTitle: cleanRecordDisplayTitle(taskLabel.title),
-        cleanClue,
-        isSimulated: Boolean(inferSourceContextFromRecord(record).isSimulated),
-        siteBadge: siteSubmissionBadge(record),
-        revBadge: humanReviewBadge(record),
-        effectiveReview: getEffectiveHumanReview(record),
-        searchText: `${record.result.fileName} ${taskLabel.title} ${cleanClue} ${row.templateTitle}`.toLowerCase(),
-        createdAtMs: new Date(record.createdAt).getTime()
-      });
-    }
-    return map;
-  }, [rows]);
+  // 统计面板基准行集：按当前模板预分桶直接切片，避免切模板时全库扫描 1,895 行
+  const scopedStatsSourceRows = useMemo(
+    () => (selectedTemplateCard ? (rowsByTemplateId.get(selectedTemplateCard.templateId) ?? []) : rows),
+    [rows, rowsByTemplateId, selectedTemplateCard]
+  );
 
-  // 统计面板基准行集：跟随关键词与时间范围子批次，但不随状态/得分区间快筛自我收缩，确保统计参考系稳定
   const statsBaseRows = useMemo(() => {
     const now = Date.now();
     const todayStart = new Date().setHours(0, 0, 0, 0);
-    const q = query.trim().toLowerCase();
-    if (!q && timeFilter === "all") return rows;
-    return rows.filter((row) => {
+    const q = deferredQuery.trim().toLowerCase();
+    if (!q && timeFilter === "all") return scopedStatsSourceRows;
+    return scopedStatsSourceRows.filter((row) => {
       const meta = rowMetaMap.get(row.record.id);
       if (q) {
         const text = meta?.searchText ?? `${row.record.result.fileName} ${row.templateTitle}`.toLowerCase();
@@ -4570,33 +4665,43 @@ function HistoryPage({
       }
       return true;
     });
-  }, [rows, rowMetaMap, query, timeFilter]);
+  }, [scopedStatsSourceRows, rowMetaMap, deferredQuery, timeFilter]);
 
-  const cohortStats = useMemo(
-    () => computeHistoryCompactStats(statsBaseRows, selectedTemplateCard),
-    [statsBaseRows, selectedTemplateCard]
-  );
+  const cohortStats = useMemo(() => {
+    if (!deferredQuery.trim() && timeFilter === "all") {
+      if (!selectedTemplateCard) return allOverviewStats;
+      const cached = templateStatsCache.get(selectedTemplateCard.templateId);
+      if (cached) return cached;
+      const computed = computeHistoryCompactStats(scopedStatsSourceRows, selectedTemplateCard);
+      templateStatsCache.set(selectedTemplateCard.templateId, computed);
+      return computed;
+    }
+    return computeHistoryCompactStats(statsBaseRows, selectedTemplateCard);
+  }, [statsBaseRows, scopedStatsSourceRows, selectedTemplateCard, deferredQuery, timeFilter, allOverviewStats, templateStatsCache]);
 
-  // 复合定向筛选与排序（默认在剔除重评作废旧版后的有效答卷集上筛选，保证快筛胶囊与列表条数 100% 一致）
+  const scopedBaseRows = useMemo(() => {
+    if (templateFilter === "all") return baseRows;
+    return includeSuperseded
+      ? (rowsByTemplateId.get(templateFilter) ?? [])
+      : (activeRowsByTemplateId.get(templateFilter) ?? []);
+  }, [baseRows, includeSuperseded, rowsByTemplateId, activeRowsByTemplateId, templateFilter]);
+
+  // 复合定向筛选与排序（先按模板分桶缩小扫描集，再执行条件筛选与排序）
   const filtered = useMemo(() => {
     const now = Date.now();
     const todayStart = new Date().setHours(0, 0, 0, 0);
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     const minS = customMinScore.trim() !== "" ? Number(customMinScore) : null;
     const maxS = customMaxScore.trim() !== "" ? Number(customMaxScore) : null;
 
-    const result = baseRows.filter((row) => {
+    const result = scopedBaseRows.filter((row) => {
       const meta = rowMetaMap.get(row.record.id);
       // 1. 关键字搜索
       if (q) {
         const text = meta?.searchText ?? `${row.record.result.fileName} ${row.templateTitle}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
-      // 2. 评分标准
-      if (templateFilter !== "all" && row.templateId !== templateFilter) {
-        return false;
-      }
-      // 3. 状态（high_risk 严格与 historyStats.ts 统计口径保持一致：仅计入待复核且命中高风险信号的记录）
+      // 2. 状态（high_risk 严格与 historyStats.ts 统计口径保持一致：仅计入待复核且命中高风险信号的记录）
       if (statusFilter !== "all") {
         const pending = meta ? meta.pendingReview : teacherRecordStatus(row.record) === "pending";
         const highRisk = meta
@@ -4612,7 +4717,7 @@ function HistoryPage({
         if (statusFilter === "completed" && teacherRecordStatus(row.record) !== "completed") return false;
         if (statusFilter === "failed" && row.record.result.status !== "failed") return false;
       }
-      // 4. 得分区间与能力档位（排除批改失败记录，与有效样本统计口径对齐）
+      // 3. 得分区间与能力档位（排除批改失败记录，与有效样本统计口径对齐）
       const score = row.record.result.score;
       const maxScore = row.record.result.maxScore;
       if (!matchesHistoryScorePreset(score, maxScore, scorePreset, row.record.result.status)) return false;
@@ -4622,7 +4727,7 @@ function HistoryPage({
       if (maxS !== null && !Number.isNaN(maxS)) {
         if (row.record.result.status === "failed" || score > maxS) return false;
       }
-      // 5. 时间范围
+      // 4. 时间范围
       if (timeFilter !== "all") {
         const itemTime = meta?.createdAtMs ?? new Date(row.record.createdAt).getTime();
         const diffMs = now - itemTime;
@@ -4640,7 +4745,10 @@ function HistoryPage({
       return true;
     });
 
-    // 6. 排序
+    // 5. 排序（默认 time_desc 时输入已按时间倒序，无须重复 O(N log N) 比较）
+    if (sortOption === "time_desc") {
+      return result;
+    }
     return [...result].sort((a, b) => {
       if (sortOption === "time_asc") return a.record.createdAt.localeCompare(b.record.createdAt);
       if (sortOption === "score_desc") return b.record.result.score - a.record.result.score;
@@ -4655,24 +4763,37 @@ function HistoryPage({
       }
       return b.record.createdAt.localeCompare(a.record.createdAt);
     });
-  }, [baseRows, rowMetaMap, query, templateFilter, statusFilter, scorePreset, customMinScore, customMaxScore, timeFilter, sortOption]);
+  }, [scopedBaseRows, rowMetaMap, deferredQuery, statusFilter, scorePreset, customMinScore, customMaxScore, timeFilter, sortOption]);
+
+  useEffect(() => {
+    if (filtered.length > 0) {
+      setHistoryNavigationOrder(filtered.map((row) => row.record));
+    }
+  }, [filtered]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const startIndex = (currentPage - 1) * pageSize;
-  const paginatedRows = filtered.slice(startIndex, startIndex + pageSize);
+  const paginatedRows = useMemo(
+    () => filtered.slice(startIndex, startIndex + pageSize),
+    [filtered, startIndex, pageSize]
+  );
+  const virtualRange = useVirtualHistoryList({
+    totalCount: paginatedRows.length,
+    estimatedRowHeight: 68,
+    overscan: 8,
+    threshold: 80,
+    containerRef: tableWrapRef
+  });
+  const renderedRows = useMemo(
+    () => paginatedRows.slice(virtualRange.startIndex, virtualRange.endIndex),
+    [paginatedRows, virtualRange.startIndex, virtualRange.endIndex]
+  );
 
-  const historySummary = useMemo(
-    () => summarizeTeacherRecords(baseRows.map((row) => row.record)),
-    [baseRows]
-  );
-  const scopedBaseRows = useMemo(
-    () => (templateFilter === "all" ? baseRows : baseRows.filter((row) => row.templateId === templateFilter)),
-    [baseRows, templateFilter]
-  );
+  const historySummary = includeSuperseded ? derivedIndex.allHistorySummary : derivedIndex.activeHistorySummary;
   const scopedHistorySummary = useMemo(
-    () => summarizeTeacherRecords(scopedBaseRows.map((row) => row.record)),
-    [scopedBaseRows]
+    () => (templateFilter === "all" ? historySummary : summarizeTeacherRecords(scopedBaseRows.map((row) => row.record))),
+    [templateFilter, historySummary, scopedBaseRows]
   );
   const reviewCount = scopedHistorySummary.pending;
 
@@ -4738,8 +4859,9 @@ function HistoryPage({
         body: JSON.stringify({ ids: [...selectedIds] })
       });
       setSelectedIds(new Set());
+      invalidateHistoryServiceCaches();
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated"));
-      await reload(false);
+      await reload(false, true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "批改记录删除失败");
     } finally {
@@ -4813,7 +4935,7 @@ function HistoryPage({
                 {showAllTemplates ? "仅正式批次" : `全部模板 (+${hiddenMinorCount})`}
               </button>
             )}
-            <button type="button" className="desktop-secondary-action" onClick={() => void reload(false)}>
+            <button type="button" className="desktop-secondary-action" onClick={() => void reload(false, true)}>
               <RefreshCw size={13} />
               刷新
             </button>
@@ -5329,7 +5451,7 @@ function HistoryPage({
       </div>
 
       }
-      <div className="desktop-table-wrap">
+      <div className="desktop-table-wrap" ref={tableWrapRef}>
         <table className="desktop-table desktop-history-table">
           <thead>
             <tr>
@@ -5344,7 +5466,12 @@ function HistoryPage({
             </tr>
           </thead>
           <tbody>
-            {paginatedRows.map(({ record, templateTitle, rubric }) => {
+            {virtualRange.topSpacerPx > 0 && (
+              <tr aria-hidden="true" className="desktop-virtual-spacer">
+                <td colSpan={8} style={{ height: virtualRange.topSpacerPx, padding: 0, border: 0 }} />
+              </tr>
+            )}
+            {renderedRows.map(({ record, templateTitle, rubric }) => {
               const meta = rowMetaMap.get(record.id);
               const effectiveRubric = meta?.effectiveRubric ?? (record.rubricSnapshot ?? rubric);
               const highRisk = meta?.highRisk ?? detectHighRiskDeductions(record.result, effectiveRubric, record.siteSubmission);
@@ -5357,6 +5484,7 @@ function HistoryPage({
               const siteBadge = meta?.siteBadge ?? siteSubmissionBadge(record);
               const revBadge = meta?.revBadge ?? humanReviewBadge(record);
               const effectiveReview = meta?.effectiveReview ?? getEffectiveHumanReview(record);
+              const createdAtLabel = meta?.createdAtLabel ?? new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false });
               const showSitePill = siteBadge.tone === "uncertain" || siteBadge.tone === "unsubmitted";
               const showRevPill = revBadge.tone !== "auto" && revBadge.tone !== "pending";
               const rowClasses = [
@@ -5366,7 +5494,12 @@ function HistoryPage({
                 pendingReview && highRisk.isHighRisk ? "desktop-history-row-high-risk" : "",
                 pendingReview && highRisk.hasExtractedMatchRisk ? "critical" : ""
               ].filter(Boolean).join(" ");
-              return <tr className={rowClasses} key={record.id} onClick={(event) => { if (!(event.target as Element).closest("a,button,input,label")) pushRoute(`/history/${encodeURIComponent(record.id)}?electron=1`); }}>
+              return <tr
+                className={rowClasses}
+                key={record.id}
+                onMouseEnter={() => prefetchRecordDetail(record.id)}
+                onClick={(event) => { if (!(event.target as Element).closest("a,button,input,label")) pushRoute(`/history/${encodeURIComponent(record.id)}?electron=1`); }}
+              >
                 <td className="desktop-selection-cell">
                   <input
                     type="checkbox"
@@ -5391,14 +5524,17 @@ function HistoryPage({
                       </span>
                     )}
                   </a>
-                  {(cleanClue || (record.artifacts && record.artifacts.length > 0)) && (
-                    <small className="desktop-history-submeta">
-                      {[
-                        cleanClue,
-                        record.artifacts && record.artifacts.length > 0 ? `${record.artifacts.length} 份切图证据` : ""
-                      ].filter(Boolean).join(" · ")}
-                    </small>
-                  )}
+                  {(() => {
+                    const artifactCount = resolveRecordArtifactCount(record);
+                    return (cleanClue || artifactCount > 0) && (
+                      <small className="desktop-history-submeta">
+                        {[
+                          cleanClue,
+                          artifactCount > 0 ? `${artifactCount} 份切图证据` : ""
+                        ].filter(Boolean).join(" · ")}
+                      </small>
+                    );
+                  })()}
                 </td>
                 <td>
                   {selectedTemplateCard && record.result.subquestions && record.result.subquestions.length > 0 ? (
@@ -5471,7 +5607,7 @@ function HistoryPage({
                     ) : null}
                   </div>
                 </td>
-                <td>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })}</td>
+                <td>{createdAtLabel}</td>
                 <td className="desktop-history-duration">{formatHistoryDuration(record.result.metrics?.durationMs)}</td>
                 <td>
                   <div className="desktop-history-actions">
@@ -5487,6 +5623,11 @@ function HistoryPage({
                 </td>
               </tr>;
             })}
+            {virtualRange.bottomSpacerPx > 0 && (
+              <tr aria-hidden="true" className="desktop-virtual-spacer">
+                <td colSpan={8} style={{ height: virtualRange.bottomSpacerPx, padding: 0, border: 0 }} />
+              </tr>
+            )}
             {!filtered.length && (
               <tr>
                 <td colSpan={8} className="desktop-empty-cell">
@@ -5583,103 +5724,239 @@ function HistoryPage({
 }
 
 function RecordPage({ recordId, commercialStandalone = false }: { recordId?: string; commercialStandalone?: boolean }) {
-  const [recordOrder, setRecordOrder] = useState<GradingHistoryRecord[]>([]);
+  const [recordOrder, setRecordOrder] = useState<GradingHistoryRecord[]>(() => getHistoryNavigationOrder());
   const orderAbortRef = useRef<AbortController | null>(null);
-  const reloadRecordOrder = useCallback(() => {
+  const reloadRecordOrder = useCallback((force = false) => {
     orderAbortRef.current?.abort();
     const controller = new AbortController();
     orderAbortRef.current = controller;
-    void api<{ records: Array<{ record: GradingHistoryRecord }> }>("/api/history-records?limit=0&summary=true", { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) setRecordOrder(data.records.map((row) => row.record));
+    void loadHistoryListIfChanged({ signal: controller.signal, force })
+      .then(({ snapshot }) => {
+        if (controller.signal.aborted) return;
+        const navOrder = getHistoryNavigationOrder();
+        setRecordOrder(navOrder.length > 0 ? navOrder : snapshot.rows.map((row) => row.record));
       })
       .catch(() => undefined);
   }, []);
   useEffect(() => {
-    reloadRecordOrder();
-    window.addEventListener("hengzhun:history-updated", reloadRecordOrder);
+    if (getHistoryNavigationOrder().length === 0) {
+      reloadRecordOrder(false);
+    }
+    const onUpdated = (event: Event) => {
+      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+      if (detailId && detailId !== recordId) {
+        invalidateHistoryServiceCaches(detailId);
+      }
+      reloadRecordOrder(false);
+    };
+    window.addEventListener("hengzhun:history-updated", onUpdated);
     return () => {
       orderAbortRef.current?.abort();
       orderAbortRef.current = null;
-      window.removeEventListener("hengzhun:history-updated", reloadRecordOrder);
+      window.removeEventListener("hengzhun:history-updated", onUpdated);
     };
-  }, [reloadRecordOrder]);
-  const [record, setRecord] = useState<GradingHistoryRecord | null>(null);
-  const [templateId, setTemplateId] = useState("");
-  const [templateTitle, setTemplateTitle] = useState("");
-  const [rubric, setRubric] = useState<Rubric | null>(null);
-  const [modelCalls, setModelCalls] = useState<ModelCallHistoryEntry[] | null>(null);
+  }, [reloadRecordOrder, recordId]);
+
+  const initialRow = recordId ? getSharedRecordDetailCache().getCached(recordId) ?? null : null;
+  const [detailRow, setDetailRow] = useState<HistoryRecordDetailRow | null>(initialRow);
+  const [detailLoading, setDetailLoading] = useState<boolean>(() => Boolean(recordId && !initialRow));
+  const [detailError, setDetailError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [showSwitchStatus, setShowSwitchStatus] = useState(false);
+
+  const [auditPanelOpen, setAuditPanelOpen] = useState(false);
+  const [modelCallsState, setModelCallsState] = useState<{
+    recordId: string;
+    calls: ModelCallHistoryEntry[] | null;
+    loading: boolean;
+    error: string;
+  }>({ recordId: "", calls: null, loading: false, error: "" });
+  const [auditDetailState, setAuditDetailState] = useState<{
+    recordId: string;
+    detail: GradingRecordAuditDetailPayload | null;
+    loading: boolean;
+  }>({ recordId: "", detail: null, loading: false });
+  const heavyLoadGenRef = useRef(0);
+  const heavyLoadAbortRef = useRef<AbortController | null>(null);
+
   const [artifactPreview, setArtifactPreview] = useState<GradingArtifact | null>(null);
   const [regrading, setRegrading] = useState(false);
   const [cachedReplaying, setCachedReplaying] = useState(false);
-  const [error, setError] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    setShowSwitchStatus(false);
+    if (!detailLoading) return;
+    const timer = window.setTimeout(() => setShowSwitchStatus(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [detailLoading, recordId]);
+
+  useEffect(() => {
+    const cache = getSharedRecordDetailCache();
+    const unsubscribe = subscribeSharedRecordDetail(({ row, loading, error: nextError }) => {
+      setDetailRow(row);
+      setDetailLoading(loading);
+      setDetailError(nextError);
+    });
+    return () => {
+      unsubscribe();
+      cache.cancel({ silent: true });
+    };
+  }, []);
+
   useEffect(() => {
     if (!recordId) return;
-    const controller = new AbortController();
-    setRecord(null); setError(""); setModelCalls(null);
-    void (async () => {
-      try {
-        const { records } = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string; rubric: Rubric }> }>(
-          `/api/history-records?recordId=${encodeURIComponent(recordId)}`, { signal: controller.signal }
-        );
-        if (controller.signal.aborted) return;
-        const found = records[0];
-        if (!found) throw new Error("找不到该批改记录");
-        setRecord(found.record); setTemplateId(found.templateId); setTemplateTitle(found.templateTitle); setRubric(found.rubric);
-        try {
-          const calls = await api<ModelCallHistoryEntry[]>(`/api/history-records/${encodeURIComponent(found.record.id)}/model-calls`, { signal: controller.signal });
-          if (!controller.signal.aborted) setModelCalls(calls);
-        } catch {
-          if (!controller.signal.aborted) setModelCalls([]);
-        }
-      } catch (reason) { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "记录读取失败"); }
-    })();
-    return () => controller.abort();
+    setActionError("");
+    setArtifactPreview(null);
+    const cache = getSharedRecordDetailCache();
+    if (reloadNonce > 0) {
+      cache.invalidate(recordId);
+    }
+    void cache.select(recordId);
   }, [recordId, reloadNonce]);
-  const regrade = async (resultId: string) => {
+
+  const record = detailRow?.record ?? null;
+  const templateId = detailRow?.templateId ?? "";
+  const templateTitle = detailRow?.templateTitle ?? "";
+  const rubric = detailRow?.rubric ?? null;
+
+  const activeRecordId = record?.id ?? "";
+  const activeHasHeavyAudit = record ? hasRecordHeavyAudit(record) : false;
+
+  useEffect(() => {
+    heavyLoadAbortRef.current?.abort();
+    heavyLoadAbortRef.current = null;
+    if (!auditPanelOpen || !activeRecordId) {
+      return;
+    }
+
+    const gen = ++heavyLoadGenRef.current;
+    const controller = new AbortController();
+    heavyLoadAbortRef.current = controller;
+
+    const cachedCalls = getCachedModelCalls(activeRecordId);
+    if (cachedCalls !== undefined) {
+      setModelCallsState({ recordId: activeRecordId, calls: cachedCalls, loading: false, error: "" });
+    } else {
+      setModelCallsState({ recordId: activeRecordId, calls: null, loading: true, error: "" });
+      void fetchRecordModelCalls(activeRecordId, controller.signal)
+        .then((calls) => {
+          if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
+          setModelCallsState({ recordId: activeRecordId, calls, loading: false, error: "" });
+        })
+        .catch((reason) => {
+          if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
+          setModelCallsState({
+            recordId: activeRecordId,
+            calls: [],
+            loading: false,
+            error: reason instanceof Error ? reason.message : "模型调用记录读取失败"
+          });
+        });
+    }
+
+    if (activeHasHeavyAudit) {
+      const cachedAudit = getCachedAuditDetail(activeRecordId);
+      if (cachedAudit !== undefined) {
+        setAuditDetailState({ recordId: activeRecordId, detail: cachedAudit, loading: false });
+      } else {
+        setAuditDetailState({ recordId: activeRecordId, detail: null, loading: true });
+        void fetchRecordAuditDetail(activeRecordId, controller.signal)
+          .then((detail) => {
+            if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
+            setAuditDetailState({ recordId: activeRecordId, detail, loading: false });
+          })
+          .catch(() => {
+            if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
+            setAuditDetailState({ recordId: activeRecordId, detail: null, loading: false });
+          });
+      }
+    } else {
+      setAuditDetailState({ recordId: activeRecordId, detail: null, loading: false });
+    }
+
+    return () => {
+      controller.abort();
+      if (heavyLoadAbortRef.current === controller) {
+        heavyLoadAbortRef.current = null;
+      }
+    };
+  }, [auditPanelOpen, activeRecordId, activeHasHeavyAudit]);
+
+  const effectiveRecord = useMemo(() => {
+    if (!record) return null;
+    if (auditDetailState.recordId === record.id && auditDetailState.detail) {
+      return mergeAuditDetailIntoRecord(record, auditDetailState.detail);
+    }
+    return record;
+  }, [record, auditDetailState]);
+
+  const activeModelCalls = record && modelCallsState.recordId === record.id ? modelCallsState.calls : null;
+  const activeModelCallsLoading = Boolean(record && modelCallsState.recordId === record.id && modelCallsState.loading);
+
+  const regrade = useCallback(async (resultId: string) => {
     if (!templateId || regrading || cachedReplaying) return;
     setRegrading(true);
-    setError("");
+    setActionError("");
     try {
       const next = await api<GradingResult>(`/api/templates/${encodeURIComponent(templateId)}/regrade`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resultId, reason: "从批改记录发起重新批改" })
       });
-      reloadRecordOrder();
+      invalidateHistoryServiceCaches();
+      reloadRecordOrder(true);
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: next.id } }));
       pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "历史答卷重新批改失败");
+      setActionError(reason instanceof Error ? reason.message : "历史答卷重新批改失败");
     } finally {
       setRegrading(false);
     }
-  };
-  const replayCachedOcr = async (resultId: string) => {
+  }, [templateId, regrading, cachedReplaying, reloadRecordOrder]);
+
+  const replayCachedOcr = useCallback(async (resultId: string) => {
     if (!templateId || regrading || cachedReplaying) return;
     setCachedReplaying(true);
-    setError("");
+    setActionError("");
     try {
       const next = await api<GradingResult>(`/api/templates/${encodeURIComponent(templateId)}/replay-cached-ocr`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resultId, reason: "从批改记录详情发起缓存 OCR 完整链路回放" })
       });
-      reloadRecordOrder();
+      invalidateHistoryServiceCaches();
+      reloadRecordOrder(true);
       window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: next.id } }));
       pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "缓存 OCR 回放失败");
+      setActionError(reason instanceof Error ? reason.message : "缓存 OCR 回放失败");
     } finally {
       setCachedReplaying(false);
     }
-  };
-  const recordIndex = record ? recordOrder.findIndex((item) => item.id === record.id) : -1;
+  }, [templateId, regrading, cachedReplaying, reloadRecordOrder]);
+
+  const activeNavId = recordId || record?.id || "";
+  const recordIndex = useMemo(
+    () => (activeNavId ? recordOrder.findIndex((item) => item.id === activeNavId || item.result.id === activeNavId) : -1),
+    [recordOrder, activeNavId]
+  );
   const previous = recordIndex > 0 ? recordOrder[recordIndex - 1] : undefined;
   const next = recordIndex >= 0 ? recordOrder[recordIndex + 1] : undefined;
+  const nextTwo = recordIndex >= 0 ? recordOrder[recordIndex + 2] : undefined;
+  const nextException = useMemo(
+    () => (activeNavId ? nextPendingReview(recordOrder, activeNavId) : undefined),
+    [recordOrder, activeNavId]
+  );
+
+  // Silent adjacent prefetch (next, prev, next+2, nextPendingReview) for 0ms consecutive switching.
   useEffect(() => {
-    if (!record) return;
+    if (!activeNavId) return;
+    prefetchAdjacentRecordDetails([next?.id, previous?.id, nextTwo?.id, nextException]);
+  }, [activeNavId, next?.id, previous?.id, nextTwo?.id, nextException]);
+
+  useEffect(() => {
+    if (!activeNavId) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -5694,7 +5971,20 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [record, previous, next]);
+  }, [activeNavId, previous, next]);
+
+  const handleRecordUpdated = useCallback((updated: HistoryRecordDetailRow) => {
+    primeSharedRecordDetail(updated);
+    setDetailRow(updated);
+    setRecordOrder((items) => items.map((item) => (item.id === updated.record.id ? updated.record : item)));
+  }, []);
+
+  const handleJumpToBrowser = useMemo(
+    () => (commercialStandalone ? undefined : () => pushRoute("/jobs/current?electron=1")),
+    [commercialStandalone]
+  );
+
+  const error = actionError || detailError;
 
   if (error && !record) {
     return (
@@ -5712,10 +6002,9 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
       </div>
     );
   }
-  if (!record) return <DesktopLoading label="正在检索批改记录" />;
-  const cachedReplayAvailable = record.result.gradingPipeline === "large_question" && Boolean(record.result.ocrAudit?.rawJsonl?.trim());
-  const nextException = nextPendingReview(recordOrder, record.id);
-  return <div className="desktop-page-body desktop-record-detail-page teacher-record-page" data-record-id={record.id}>
+  if (!record || !effectiveRecord) return <DesktopLoading label="正在检索批改记录" />;
+  const cachedReplayAvailable = isCachedOcrReplayAvailable(effectiveRecord);
+  return <div className="desktop-page-body desktop-record-detail-page teacher-record-page" data-record-id={record.id} aria-busy={detailLoading}>
     {error && (
       <div className="desktop-error-state desktop-error-banner" role="alert">
         <AlertTriangle size={17} />
@@ -5724,7 +6013,7 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
           <button type="button" className="desktop-secondary-action" onClick={() => setReloadNonce((n) => n + 1)}>
             <RefreshCw size={13} />重试
           </button>
-          <button type="button" className="desktop-secondary-action" onClick={() => setError("")} aria-label="关闭错误提示">
+          <button type="button" className="desktop-secondary-action" onClick={() => { setActionError(""); setDetailError(""); }} aria-label="关闭错误提示">
             <X size={13} />
           </button>
         </div>
@@ -5732,7 +6021,10 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
     )}
     <nav className="teacher-record-navigation" aria-label="答卷浏览">
       <a className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={15} />返回批改记录</a>
-      <span>{recordIndex >= 0 ? `第 ${recordIndex + 1} / ${recordOrder.length} 份` : "自动批改结果"}</span>
+      <span>
+        {recordIndex >= 0 ? `第 ${recordIndex + 1} / ${recordOrder.length} 份` : "自动批改结果"}
+        {detailLoading && showSwitchStatus ? " · 正在切换答卷…" : ""}
+      </span>
       <div>
         <button className="desktop-secondary-action" disabled={!previous} onClick={() => previous && pushRoute(`/history/${encodeURIComponent(previous.id)}?electron=1`)}><ChevronLeft size={15} />上一份</button>
         <button className="desktop-secondary-action" disabled={!next} onClick={() => next && pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`)}>下一份<ChevronRight size={15} /></button>
@@ -5740,31 +6032,47 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
       </div>
     </nav>
     <div className="teacher-record-context"><strong><MathText value={templateTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
-    <div className="teacher-record-grid">
+    <div className="teacher-record-grid" inert={detailLoading}>
       <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
-      <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && <AiDecisionProcessPanel key={record.id} row={{ record, templateId, templateTitle, rubric }} commercialStandalone={commercialStandalone} onUpdated={(updated) => { setRecord(updated.record); setRubric(updated.rubric); setRecordOrder((items) => items.map((item) => item.id === updated.record.id ? updated.record : item)); }} onJumpToBrowser={commercialStandalone ? undefined : () => pushRoute("/jobs/current?electron=1")} />}</section>
+      <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && detailRow && <AiDecisionProcessPanel key={record.id} row={detailRow} commercialStandalone={commercialStandalone} onUpdated={handleRecordUpdated} onJumpToBrowser={handleJumpToBrowser} />}</section>
     </div>
-    <details className="teacher-technical-audit"><summary><FileText size={15} /><div><strong>完整报告与调用记录</strong><span>重新批改、逐点评分、模型调用与历史证据文件</span></div><ChevronDown size={15} /></summary>
-    <section className="desktop-section desktop-record-audit">
-      <ResultDetail
-        result={record.result}
-        rubric={rubric ?? undefined}
-        answerImageUrl={record.answerImage.url}
-        artifacts={record.artifacts}
-        canRegrade={Boolean(templateId)}
-        regrading={regrading}
-        scoreViewTransitionName={sharedElementName("prism-record-score", record.id)}
-        onRegrade={regrade}
-        onPreviewArtifact={(artifact) => setArtifactPreview(artifact)}
-        onCachedReplay={cachedReplayAvailable ? replayCachedOcr : undefined}
-        cachedReplaying={cachedReplaying}
-        cachedReplayUnavailable={record.result.gradingPipeline === "large_question" && !cachedReplayAvailable}
-      />
-    </section>
-    {modelCalls ? <ModelCallHistory calls={modelCalls} /> : <section className="model-call-history"><div className="model-call-history-empty">正在读取本题模型原始调用...</div></section>}
-    {record.artifacts && <GradingArtifactList resultId={record.result.id} artifacts={record.artifacts} onPreview={(artifact) => setArtifactPreview(artifact)} />}
-    {artifactPreview && <GradingArtifactPreview artifact={artifactPreview} onClose={() => setArtifactPreview(null)} />}
-
+    <details
+      className="teacher-technical-audit"
+      open={auditPanelOpen}
+      onToggle={(event) => setAuditPanelOpen(event.currentTarget.open)}
+    >
+      <summary><FileText size={15} /><div><strong>完整报告与调用记录</strong><span>重新批改、逐点评分、模型调用与历史证据文件</span></div><ChevronDown size={15} /></summary>
+      {auditPanelOpen && (
+        <>
+          <section className="desktop-section desktop-record-audit">
+            <ResultDetail
+              result={effectiveRecord.result}
+              rubric={rubric ?? undefined}
+              answerImageUrl={effectiveRecord.answerImage.url}
+              artifacts={effectiveRecord.artifacts}
+              canRegrade={Boolean(templateId)}
+              regrading={regrading}
+              scoreViewTransitionName={sharedElementName("prism-record-score", effectiveRecord.id)}
+              onRegrade={regrade}
+              onPreviewArtifact={(artifact) => setArtifactPreview(artifact)}
+              onCachedReplay={cachedReplayAvailable ? replayCachedOcr : undefined}
+              cachedReplaying={cachedReplaying}
+              cachedReplayUnavailable={effectiveRecord.result.gradingPipeline === "large_question" && !cachedReplayAvailable}
+            />
+          </section>
+          {activeModelCalls ? (
+            <ModelCallHistory calls={activeModelCalls} />
+          ) : (
+            <section className="model-call-history">
+              <div className="model-call-history-empty">
+                {activeModelCallsLoading ? "正在读取本题模型原始调用..." : "暂无本题模型调用记录"}
+              </div>
+            </section>
+          )}
+          {effectiveRecord.artifacts && <GradingArtifactList resultId={effectiveRecord.result.id} artifacts={effectiveRecord.artifacts} onPreview={(artifact) => setArtifactPreview(artifact)} />}
+          {artifactPreview && <GradingArtifactPreview artifact={artifactPreview} onClose={() => setArtifactPreview(null)} />}
+        </>
+      )}
     </details>
   </div>;
 }
@@ -7058,6 +7366,8 @@ export default function DesktopApp() {
     });
     return remove;
   }, [preferences.windowsNotificationEnabled, preferences.notificationSoundEnabled]);
+  const routeRef = useRef(route);
+  routeRef.current = route;
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
       const nextRoute = parseDesktopRoute(window.location.pathname);
@@ -7072,6 +7382,11 @@ export default function DesktopApp() {
           const cleaned = stripReviewPendingFromSearch(window.location.pathname, window.location.search, window.location.hash);
           if (cleaned) replaceRoute(cleaned);
         }
+      }
+      // Avoid compositor-blocking ViewTransition snapshots when rapidly stepping between records.
+      if (routeRef.current.id === "record" && nextRoute.id === "record") {
+        setRoute(nextRoute);
+        return;
       }
       runRouteTransition(() => setRoute(nextRoute), directionFromPopState(event));
     };
@@ -7122,28 +7437,30 @@ export default function DesktopApp() {
     "--desktop-line-height": String(preferences.lineHeight),
     "--desktop-letter-spacing": `${preferences.letterSpacing}em`
   } as CSSProperties;
-  const [pendingReviewCount, setPendingReviewCount] = useState(0);
+  const [pendingReviewCount, setPendingReviewCount] = useState(
+    () => getCachedHistoryOverview()?.pendingReviewCount ?? 0
+  );
   useEffect(() => {
     let active = true;
     let currentController: AbortController | null = null;
-    const refreshPending = async () => {
+    const refreshPending = async (force = false) => {
       currentController?.abort();
       const controller = new AbortController();
       currentController = controller;
       try {
-        const data = await api<{ records: HistoryStatsInputRow[] }>("/api/history-records?limit=0&summary=true", { signal: controller.signal });
+        const overview = await fetchHistoryOverview({ signal: controller.signal, force });
         if (!active || controller.signal.aborted) return;
-        const rows = data.records ?? [];
-        const superseded = collectSupersededRecordIds(rows);
-        setPendingReviewCount(
-          rows.filter((row) => !superseded.has(row.record.id) && isRecordPendingHumanReview(row.record)).length
-        );
+        setPendingReviewCount(overview.pendingReviewCount);
       } catch {
         // Ignore transient fetch failure for badge counter.
       }
     };
-    void refreshPending();
-    const onUpdated = () => { void refreshPending(); };
+    void refreshPending(false);
+    const onUpdated = (event: Event) => {
+      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+      invalidateHistoryServiceCaches(detailId, { keepDisplayed: true });
+      void refreshPending(true);
+    };
     window.addEventListener("hengzhun:history-updated", onUpdated);
     return () => {
       active = false;

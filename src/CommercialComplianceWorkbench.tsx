@@ -28,8 +28,9 @@ import type {
 } from "../shared/types";
 import { MAX_IMAGE_BYTES } from "../shared/uiConstants";
 import { formatRecordTaskLabel, isRecordPendingHumanReview } from "../shared/gradingPlatform";
-import { prepareAnswerImage } from "./answerImage";
+import { isAnswerImageDecoded, prepareAnswerImage } from "./answerImage";
 import { api } from "./api";
+import { fetchHistoryRevision, fetchRecordDetailLight } from "./historyRecordsService";
 import { isSupportedImageFile, useWindowFilePaste } from "./clipboardFiles";
 import batchPdfIllustration from "./assets/illustrations/batch-pdf-dropzone.svg";
 import complianceShieldIllustration from "./assets/illustrations/compliance-shield.svg";
@@ -232,18 +233,10 @@ export function StandaloneCommercialWorkbench({
 
   if (!detailCache.current) {
     detailCache.current = new RecordDetailCache({
-      revision: async (signal) =>
-        (await api<{ revision: string }>("/api/history-revision", { signal, cache: "no-store" })).revision,
-      load: async (id, signal) => {
-        const data = await api<{ records: HistoryRecordDetailRow[]; revision: string }>(
-          `/api/history-records?recordId=${encodeURIComponent(id)}`,
-          { signal, cache: "no-store" }
-        );
-        const row = data.records[0];
-        if (!row || row.record.id !== id) throw new Error("找不到所选答卷，请刷新列表后重试");
-        return { row, revision: data.revision };
-      },
+      revision: (signal) => fetchHistoryRevision(signal),
+      load: (id, signal) => fetchRecordDetailLight(id, signal),
       prepare: (row, signal) => prepareAnswerImage(row.record.answerImage.url, signal),
+      isPrepared: (row) => !row.record.answerImage.url || isAnswerImageDecoded(row.record.answerImage.url),
       publish: ({ row, loading, error }) => {
         setInspectedRow(row);
         setDetailLoading(loading);
@@ -265,7 +258,7 @@ export function StandaloneCommercialWorkbench({
   const loadStream = useCallback(async () => {
     try {
       const payload = await api<{ records: Array<{ record: GradingHistoryRecord; templateId: string; templateTitle: string }> }>(
-        "/api/history-records?limit=200&summary=true"
+        "/api/history-records?limit=200&summary=true&dedupeRubrics=1"
       );
       setStreamRows(payload.records ?? []);
     } catch {
@@ -276,8 +269,15 @@ export function StandaloneCommercialWorkbench({
   const selectRecord = useCallback((recordId: string) => {
     selectedRecordRef.current = recordId;
     setSelectedRecordId(recordId);
+    const idx = streamRows.findIndex((item) => item.record.id === recordId);
+    if (idx >= 0) {
+      detailCache.current?.prefetch([
+        streamRows[idx + 1]?.record.id,
+        streamRows[idx - 1]?.record.id
+      ]);
+    }
     return detailCache.current!.select(recordId);
-  }, []);
+  }, [streamRows]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -630,7 +630,7 @@ export function StandaloneCommercialWorkbench({
                 row={inspectedRow}
                 commercialStandalone
                 onUpdated={(updatedRow) => {
-                  detailCache.current?.invalidate(updatedRow.record.id);
+                  detailCache.current?.prime(updatedRow.record.id, updatedRow);
                   setInspectedRow(updatedRow);
                   setStreamRows((prev) =>
                     prev.map((item) =>

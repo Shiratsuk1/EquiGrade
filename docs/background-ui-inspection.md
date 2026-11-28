@@ -15,7 +15,7 @@ npm run ui:inspect -- stop
 
 `start` 自动编译当前 Electron 源码与两个 preload，动态分配端口，等待 React 挂载，然后返回独立运行目录。命令返回后后台进程继续运行。无需单独启动 `npm run dev`。
 
-- 默认复制项目 `.data/` 中的历史索引与分片记录（`history.json`、`history-records/`）、答卷/题目图片（`history-assets/`）、学情缓存（`learning-analytics/`）和加密模型配置（`master.key`、`model-config.enc.json`），使用独立副本；不复用正式浏览器登录会话。
+- 默认复制项目 `.data/` 中的 SQLite WAL 历史索引库（`history.sqlite`、`history.sqlite-wal`、`history.sqlite-shm`）及原地保留的旧版历史索引与分片备份（`history.json`、`history-records/`）、答卷/题目图片（`history-assets/`）、学情缓存（`learning-analytics/`）和加密模型配置（`master.key`、`model-config.enc.json`），使用独立副本；不复用正式浏览器登录会话。
 - 默认目标为本地 `/zhixue-mock`（当运行于 `standalone_commercial` 独立商用合规模式时，`start` 会自动跳过内嵌网页导航），初始化时关闭该会话的自动打开真实站点、桌面通知和页面动效。静态检查关闭动效，可避免隐藏窗口的 View Transition 快照滞后；要检查动效，可在此独立会话的设置中打开并另行验证。没有调用模型或提交分数的启动动作。
 - `--empty`：使用空数据库和空模型配置，快速检查空状态。
 - `--data-dir PATH`：从指定数据目录复制快照，例如桌面版的数据目录。

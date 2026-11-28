@@ -1266,6 +1266,8 @@ export interface GradingTemplateDetail extends GradingTemplateSummary {
   questionImages: SavedAsset[];
   referenceImages: SavedAsset[];
   records: GradingHistoryRecord[];
+  /** 模板下原始批改记录总条数（`?includeRecords=0` 轻量模式下仍提供精确计数）。 */
+  recordCount?: number;
 }
 
 export type SourceType = "web_adapter" | "local_images" | "pdf_bundle" | "proprietary_exam";
@@ -1328,9 +1330,37 @@ export interface GradingHistoryRecord {
   modelCallCount: number;
   modelCalls?: ModelCallHistoryEntry[];
   artifacts?: GradingArtifact[];
+  /** 批改产物数量（列表瘦身模式 `dedupeRubrics=1` 免传 2.9 MB `artifacts` 数组时用于展示计数）。 */
+  artifactCount?: number;
   sourceContext?: AnswerSourceContext;
   siteSubmission?: SiteSubmissionRecord;
   humanReview?: HumanReviewRecord;
+  /** 是否存在可复用的同卷原始 PaddleOCR JSONL 审计（轻量详情模式免传输大文本即可判断）。 */
+  hasCachedOcrReplay?: boolean;
+  /** 是否存在延迟加载的重型原始审计载荷（可通过 `/api/history-records/:id/audit-detail` 按需拉取）。 */
+  hasHeavyAudit?: boolean;
+}
+
+export interface HistoryOverviewResponse {
+  revision: string;
+  totalRecords: number;
+  effectiveRecords: number;
+  pendingReviewCount: number;
+  completedCount: number;
+  failedCount: number;
+  templateCount: number;
+}
+
+export interface GradingRecordAuditDetail {
+  recordId: string;
+  resultId: string;
+  hasCachedOcrReplay: boolean;
+  ocrAudit?: PaddleOcrAudit;
+  responsesAgentRawResponses?: {
+    rounds: Array<{ round: number; rawResponse: string }>;
+    localReviewRawResponse?: string;
+    independentVerifierRawResponse?: string;
+  };
 }
 
 export interface LocalPipelineAnswer {

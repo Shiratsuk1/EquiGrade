@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle, Check, CheckCircle2, ChevronRight, CircleGauge,
@@ -15,6 +15,7 @@ import type {
 import { isPlaceholderMaterialText } from "../shared/rubricTitle";
 import { resolveCommercialUiCapabilities, resolveProductMode, type ResolvedProductMode } from "../shared/productMode";
 import { api, uploadDocument } from "./api";
+import { fetchRecordModelCalls } from "./historyRecordsService";
 import { importedMaterialImages, materialImageFromBase64 } from "./materialImages";
 import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
 import {
@@ -619,18 +620,40 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
     if (matched) setSelectedResultId(matched.id);
   }, [openResultId, results]);
 
-  useEffect(() => {
-    if (!templateId || !selectedResultId || modelCallsByResultId[selectedResultId]) return;
-    let cancelled = false;
-    void api<ModelCallHistoryEntry[]>(`/api/history-records/${encodeURIComponent(selectedResultId)}/model-calls`)
+  const modelCallsAbortRef = useRef<AbortController | null>(null);
+  const [modelCallsLoadingId, setModelCallsLoadingId] = useState<string | null>(null);
+
+  useEffect(() => () => {
+    modelCallsAbortRef.current?.abort();
+    modelCallsAbortRef.current = null;
+  }, []);
+
+  const loadModelCalls = useCallback((resultId: string) => {
+    if (!templateId || !resultId || modelCallsByResultId[resultId]) return;
+    modelCallsAbortRef.current?.abort();
+    const controller = new AbortController();
+    modelCallsAbortRef.current = controller;
+    setModelCallsLoadingId(resultId);
+    void fetchRecordModelCalls(resultId, controller.signal)
       .then((calls) => {
-        if (!cancelled) setModelCallsByResultId((current) => ({ ...current, [selectedResultId]: calls }));
+        if (!controller.signal.aborted) {
+          setModelCallsByResultId((current) => ({ ...current, [resultId]: calls }));
+        }
       })
       .catch(() => {
-        if (!cancelled) setModelCallsByResultId((current) => ({ ...current, [selectedResultId]: [] }));
+        if (!controller.signal.aborted) {
+          setModelCallsByResultId((current) => ({ ...current, [resultId]: [] }));
+        }
+      })
+      .finally(() => {
+        if (modelCallsAbortRef.current === controller) {
+          modelCallsAbortRef.current = null;
+        }
+        if (!controller.signal.aborted) {
+          setModelCallsLoadingId((current) => (current === resultId ? null : current));
+        }
       });
-    return () => { cancelled = true; };
-  }, [modelCallsByResultId, selectedResultId, templateId]);
+  }, [modelCallsByResultId, templateId]);
 
   const extract = async (file: File, target: "question" | "reference") => {
     setBusy("document"); setError("");
@@ -1011,7 +1034,7 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
         {busy === "grade" && <div className="progress-track"><span style={{ width: `${progress * 100}%` }} /></div>}
       </section>}
 
-      {results.length > 0 && metrics && <ResultsSection results={results} metrics={metrics} rubric={rubric ?? undefined} selected={selectedResult} answerImageUrl={selectedResult ? answerImageUrls[selectedResult.id] : undefined} artifacts={selectedResult ? artifactsByResultId[selectedResult.id] : undefined} modelCalls={selectedResult ? modelCallsByResultId[selectedResult.id] : undefined} onSelect={(id) => { setSelectedResultId(id); if (templateId) onResultSelected(templateId, id); }} templateId={templateId} regrading={busy === "regrade"} onRegrade={regrade} />}
+      {results.length > 0 && metrics && <ResultsSection results={results} metrics={metrics} rubric={rubric ?? undefined} selected={selectedResult} answerImageUrl={selectedResult ? answerImageUrls[selectedResult.id] : undefined} artifacts={selectedResult ? artifactsByResultId[selectedResult.id] : undefined} modelCalls={selectedResult ? modelCallsByResultId[selectedResult.id] : undefined} modelCallsLoading={Boolean(selectedResult && modelCallsLoadingId === selectedResult.id)} onLoadModelCalls={loadModelCalls} onSelect={(id) => { setSelectedResultId(id); if (templateId) onResultSelected(templateId, id); }} templateId={templateId} regrading={busy === "regrade"} onRegrade={regrade} />}
     </div>
   );
 }
@@ -1085,11 +1108,12 @@ function RubricReview({ rubric, editingJson, rubricJson, setRubricJson, onEdit, 
   </section>;
 }
 
-function ResultsSection({ results, metrics, rubric, selected, answerImageUrl, artifacts, modelCalls, onSelect, templateId, regrading, onRegrade }: { results: GradingResult[]; metrics: { coverage: number; traceability: number; automatic: number; review: number }; rubric?: Rubric; selected?: GradingResult; answerImageUrl?: string; artifacts?: GradingArtifact[]; modelCalls?: ModelCallHistoryEntry[]; onSelect: (id: string) => void; templateId: string | null; regrading: boolean; onRegrade: (id: string) => Promise<void> }) {
+function ResultsSection({ results, metrics, rubric, selected, answerImageUrl, artifacts, modelCalls, modelCallsLoading, onLoadModelCalls, onSelect, templateId, regrading, onRegrade }: { results: GradingResult[]; metrics: { coverage: number; traceability: number; automatic: number; review: number }; rubric?: Rubric; selected?: GradingResult; answerImageUrl?: string; artifacts?: GradingArtifact[]; modelCalls?: ModelCallHistoryEntry[]; modelCallsLoading?: boolean; onLoadModelCalls?: (id: string) => void; onSelect: (id: string) => void; templateId: string | null; regrading: boolean; onRegrade: (id: string) => Promise<void> }) {
   const [artifactPreview, setArtifactPreview] = useState<GradingArtifact | null>(null);
+  const [modelCallsOpen, setModelCallsOpen] = useState(false);
   const currentResultCount = currentResultVersions(results).length;
   const openArtifactPreview = useCallback((artifact: GradingArtifact) => setArtifactPreview(artifact), []);
-  useEffect(() => { setArtifactPreview(null); }, [selected?.id]);
+  useEffect(() => { setArtifactPreview(null); setModelCallsOpen(false); }, [selected?.id]);
   return <section className="workspace-section results-section">
     <div className="section-title-row"><div><span className="section-index">04</span><h2>批改结果与执行数据</h2></div><span className="section-meta">共 {currentResultCount} 份答卷{results.length > currentResultCount ? ` · ${results.length} 个结果版本` : ""}</span></div>
     <div className="metric-grid">
@@ -1101,7 +1125,26 @@ function ResultsSection({ results, metrics, rubric, selected, answerImageUrl, ar
     <div className="result-table"><div className="result-head"><span>学生</span><span>文件</span><span>得分</span><span>处理状态</span><span>耗时</span><span /></div>{results.map((result) => <button className={selected?.id === result.id ? "result-row selected" : "result-row"} key={result.id} onClick={() => onSelect(result.id)}><span><strong>{result.studentId}</strong></span><span>{result.fileName}</span><span><b>{scoreLabel(result.score, result.maximumPossibleScore)}</b> / {result.maxScore}</span><span><i className={`status-chip ${result.status}`}>{result.status === "completed" ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}{statusLabel(result.status)}</i></span><span>{(result.metrics.durationMs / 1000).toFixed(1)} s</span><ChevronRight size={16} /></button>)}</div>
     {selected && <>
       <ResultDetail result={selected} rubric={rubric ?? undefined} answerImageUrl={answerImageUrl} artifacts={artifacts} canRegrade={Boolean(templateId)} regrading={regrading} onRegrade={onRegrade} onPreviewArtifact={openArtifactPreview} />
-      {modelCalls && <ModelCallHistory calls={modelCalls} />}
+      {templateId && (
+        <details
+          className="model-call-history-fold"
+          open={modelCallsOpen}
+          onToggle={(event) => {
+            const open = event.currentTarget.open;
+            setModelCallsOpen(open);
+            if (open && !modelCalls) {
+              onLoadModelCalls?.(selected.id);
+            }
+          }}
+        >
+          <summary>展开本题模型调用与思考链记录</summary>
+          {modelCallsOpen && (
+            modelCalls
+              ? <ModelCallHistory calls={modelCalls} />
+              : <section className="model-call-history"><div className="model-call-history-empty">{modelCallsLoading ? "正在读取本题模型原始调用..." : "点击上方展开以按需加载模型原始调用"}</div></section>
+          )}
+        </details>
+      )}
       {artifacts !== undefined && <GradingArtifactList resultId={selected.id} artifacts={artifacts} onPreview={openArtifactPreview} />}
       {artifactPreview && <GradingArtifactPreview artifact={artifactPreview} onClose={() => setArtifactPreview(null)} />}
     </>}
@@ -1482,7 +1525,7 @@ function NextGenEvidencePanel({
   );
 }
 
-export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canRegrade, regrading, onRegrade, onPreviewArtifact, onCachedReplay, cachedReplaying = false, cachedReplayUnavailable = false, scoreViewTransitionName }: { result: GradingResult; rubric?: Rubric; answerImageUrl?: string; artifacts?: GradingArtifact[]; canRegrade: boolean; regrading: boolean; onRegrade: (id: string) => Promise<void>; onPreviewArtifact?: (artifact: GradingArtifact) => void; onCachedReplay?: (id: string) => Promise<void>; cachedReplaying?: boolean; cachedReplayUnavailable?: boolean; scoreViewTransitionName?: string }) {
+export const ResultDetail = memo(function ResultDetail({ result, rubric, answerImageUrl, artifacts, canRegrade, regrading, onRegrade, onPreviewArtifact, onCachedReplay, cachedReplaying = false, cachedReplayUnavailable = false, scoreViewTransitionName }: { result: GradingResult; rubric?: Rubric; answerImageUrl?: string; artifacts?: GradingArtifact[]; canRegrade: boolean; regrading: boolean; onRegrade: (id: string) => Promise<void>; onPreviewArtifact?: (artifact: GradingArtifact) => void; onCachedReplay?: (id: string) => Promise<void>; cachedReplaying?: boolean; cachedReplayUnavailable?: boolean; scoreViewTransitionName?: string }) {
   const [activeLineId, setActiveLineId] = useState<string | null>(null);
   useEffect(() => {
     setActiveLineId(null);
@@ -1647,7 +1690,7 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
       })}</aside>
     </div>
   </div>;
-}
+});
 
 const gradingArtifactCategoryLabels: Record<GradingArtifact["category"], string> = {
   preprocessed_answer: "预处理答卷图",

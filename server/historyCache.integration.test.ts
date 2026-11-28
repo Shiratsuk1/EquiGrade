@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { GradingResult } from "../shared/types.js";
 
 describe("history cache integration", () => {
@@ -35,16 +36,31 @@ describe("history cache integration", () => {
       expect(fresh.rubric.title).not.toBe("污染");
       await store.updateHistoryRecordSiteSubmission({ recordId: fresh.record.id, submission: { status: "submitted_verified", submittedScore: 1 } });
       expect((await store.findGradingRecord(result.id))?.record.siteSubmission?.status).toBe("submitted_verified");
-      const file = path.join(directory, "history.json");
-      const disk = JSON.parse(await readFile(file, "utf8"));
-      disk.templates[0].records[0].result.score = 2;
-      await writeFile(file, JSON.stringify(disk));
+
+      // 模拟外部进程直接修改 history.sqlite，验证 revision 立即感知并刷新缓存。
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      const sqliteFile = path.join(directory, "history.sqlite");
+      const externalDb = new DatabaseSync(sqliteFile);
+      try {
+        const row = externalDb.prepare("SELECT detail_result_json FROM records WHERE result_id = ?").get(result.id) as { detail_result_json: string };
+        const parsed = JSON.parse(row.detail_result_json) as GradingResult;
+        parsed.score = 2;
+        externalDb.prepare("UPDATE records SET score = ?, detail_result_json = ? WHERE result_id = ?").run(
+          2,
+          JSON.stringify(parsed),
+          result.id
+        );
+      } finally {
+        externalDb.close();
+      }
+
       const changed = await store.getHistoryRecordsSnapshot(1, false, result.id);
       expect(changed.revision).not.toBe(first.revision);
       expect(changed.records[0].record.result.score).toBe(2);
       expect(changed.records[0].record.result.ocrAudit?.rawJsonl).toBe('{"evidence":"retained"}');
       expect(changed.records[0].record.rubricSnapshot).toBeDefined();
       expect((await store.listGradingRecords(1, true))[0].record.rubricSnapshot).toBeUndefined();
+      await store.closeHistoryStore();
     } finally {
       if (previous === undefined) delete process.env.APP_DATA_DIR; else process.env.APP_DATA_DIR = previous;
       await rm(directory, { recursive: true, force: true });

@@ -489,7 +489,7 @@ describe("aggregated history record queries", () => {
     });
   });
 
-  it("shards per-template records into history-records/<templateId>.json and writes only the touched shard", async () => {
+  it("persists per-template records in SQLite WAL with cold heavy payloads and updates single rows without rewriting unrelated records", async () => {
     await withTempStore(async (store) => {
       const heavyOcr = {
         provider: "paddleocr" as const,
@@ -508,27 +508,23 @@ describe("aggregated history record queries", () => {
         resultPatch: { ocrAudit: heavyOcr }
       });
 
-      const indexPath = path.join(tempDirectory, "history.json");
-      const shardAPath = path.join(tempDirectory, "history-records", `${templateA.summary.id}.json`);
-      const shardBPath = path.join(tempDirectory, "history-records", `${templateB.summary.id}.json`);
+      const sqlitePath = path.join(tempDirectory, "history.sqlite");
+      expect(existsSync(sqlitePath)).toBe(true);
 
-      expect(existsSync(shardAPath)).toBe(true);
-      expect(existsSync(shardBPath)).toBe(true);
+      const { DatabaseSync } = await import("node:sqlite");
+      const checkBefore = new DatabaseSync(sqlitePath, { readOnly: true });
+      const bRowBefore = checkBefore.prepare(
+        "SELECT id, seq, detail_result_json, human_review_json, site_submission_json FROM records WHERE result_id = ?"
+      ).get("result-b1") as Record<string, unknown>;
+      const heavyRow = checkBefore.prepare(
+        "SELECT length(ocr_raw_jsonl) AS raw_len, length(ocr_markdown_text) AS md_len FROM record_heavy_payloads hp INNER JOIN records r ON r.id = hp.record_id WHERE r.result_id = ?"
+      ).get("result-a1") as { raw_len: number; md_len: number };
+      checkBefore.close();
 
-      const indexRaw = await readFile(indexPath, "utf8");
-      const indexJson = JSON.parse(indexRaw) as {
-        templates: Array<{ id: string; records: unknown[]; recordsShardFile?: string }>;
-      };
-      expect(Buffer.byteLength(indexRaw, "utf8")).toBeLessThan(8_000);
-      for (const tpl of indexJson.templates) {
-        expect(tpl.records).toEqual([]);
-        expect(tpl.recordsShardFile).toBe(`history-records/${tpl.id}.json`);
-      }
+      expect(heavyRow).toEqual({ raw_len: 32_000, md_len: 16_000 });
+      expect(String(bRowBefore.detail_result_json)).not.toContain("x".repeat(100));
 
-      const shardBBefore = await stat(shardBPath, { bigint: true });
-      await new Promise<void>((resolve) => setTimeout(resolve, 25));
-
-      // 对模板 A 新增记录、更新站点提交状态与人工复核时，严禁触碰未变更的模板 B 分片文件。
+      // 对模板 A 新增记录、更新站点提交状态与人工复核时，模板 B 的记录行完全不受影响。
       await store.saveGradingRecord({
         templateId: templateA.summary.id,
         answerImage: {
@@ -554,19 +550,23 @@ describe("aggregated history record queries", () => {
         review: { status: "confirmed_ai", reviewNote: "核对无误" }
       });
 
-      const shardBAfter = await stat(shardBPath, { bigint: true });
-      expect(shardBAfter.ino).toBe(shardBBefore.ino);
-      expect(shardBAfter.mtimeNs).toBe(shardBBefore.mtimeNs);
-      expect(shardBAfter.size).toBe(shardBBefore.size);
+      const checkAfter = new DatabaseSync(sqlitePath, { readOnly: true });
+      const bRowAfter = checkAfter.prepare(
+        "SELECT id, seq, detail_result_json, human_review_json, site_submission_json FROM records WHERE result_id = ?"
+      ).get("result-b1") as Record<string, unknown>;
+      checkAfter.close();
+
+      expect(bRowAfter).toEqual(bRowBefore);
 
       const detailA = await store.getTemplate(templateA.summary.id);
       const detailB = await store.getTemplate(templateB.summary.id);
       expect(detailA?.records.map((r) => r.result.id)).toEqual(["result-a2", "result-a1"]);
       expect(detailB?.records.map((r) => r.result.id)).toEqual(["result-b1"]);
+      expect(detailA?.records[1]?.result.ocrAudit?.rawJsonl).toBe(heavyOcr.rawJsonl);
     });
   });
 
-  it("reads legacy monolithic inline history.json seamlessly and migrates shards on write", async () => {
+  it("reads legacy monolithic inline history.json seamlessly via lossless SQLite auto-migration while preserving original JSON read-only", async () => {
     tempDirectory = await mkdtemp(path.join(os.tmpdir(), "hz-history-legacy-"));
     process.env.APP_DATA_DIR = tempDirectory;
     try {
@@ -616,35 +616,29 @@ describe("aggregated history record queries", () => {
       });
 
       const indexPath = path.join(tempDirectory, "history.json");
-      await writeFile(indexPath, JSON.stringify({
+      const originalJsonText = JSON.stringify({
         templates: [
           makeLegacyTemplate("legacy-tpl-1", "legacy-res-1", "2026-01-01T10:00:00.000Z"),
           makeLegacyTemplate("legacy-tpl-2", "legacy-res-2", "2026-01-01T11:00:00.000Z")
         ]
-      }, null, 2), "utf8");
+      }, null, 2);
+      await writeFile(indexPath, originalJsonText, "utf8");
 
       const store = await loadStore();
 
-      // 纯读取阶段：无需提前迁移即可无缝读取旧内联记录并补齐 questionType。
+      // 首次读取即原子无损迁移至 history.sqlite 并补齐 questionType，同时原地只读保留原 history.json。
       const initialRows = await store.listGradingRecords(10);
       expect(initialRows.map((row) => row.record.result.id)).toEqual(["legacy-res-2", "legacy-res-1"]);
       expect(initialRows[0]?.rubric.questionType).toBe("large");
+      expect(existsSync(path.join(tempDirectory, "history.sqlite"))).toBe(true);
 
-      // 触发写操作后：自动将内联记录拆入各自 history-records/<id>.json 分片，并将顶层 history.json 瘦身。
       await store.updateHistoryRecordHumanReview({
         recordId: "legacy-res-1",
         review: { status: "confirmed_ai", reviewNote: "旧数据迁移复核" }
       });
 
-      const migratedIndex = JSON.parse(await readFile(indexPath, "utf8")) as {
-        templates: Array<{ id: string; records: unknown[]; recordsShardFile?: string }>;
-      };
-      expect(migratedIndex.templates.map((t) => ({ id: t.id, len: t.records.length, shard: t.recordsShardFile }))).toEqual([
-        { id: "legacy-tpl-1", len: 0, shard: "history-records/legacy-tpl-1.json" },
-        { id: "legacy-tpl-2", len: 0, shard: "history-records/legacy-tpl-2.json" }
-      ]);
-      expect(existsSync(path.join(tempDirectory, "history-records", "legacy-tpl-1.json"))).toBe(true);
-      expect(existsSync(path.join(tempDirectory, "history-records", "legacy-tpl-2.json"))).toBe(true);
+      // 原 history.json 完整只读保留作为安全备份，绝不破坏原文件。
+      expect(await readFile(indexPath, "utf8")).toBe(originalJsonText);
 
       const updated = await store.findGradingRecord("legacy-res-1");
       expect(updated?.record.humanReview?.reviewNote).toBe("旧数据迁移复核");
@@ -655,7 +649,7 @@ describe("aggregated history record queries", () => {
     }
   });
 
-  it("detects external shard edits in getHistoryRevision and cleans up shard files on deleteTemplates", async () => {
+  it("detects external SQLite edits in getHistoryRevision and cascades deletions cleanly on deleteTemplates", async () => {
     await withTempStore(async (store) => {
       const tplA = await saveSampleRecord(store, { resultId: "shard-edit-a" });
       const tplB = await saveSampleRecord(store, { resultId: "shard-edit-b" });
@@ -665,15 +659,22 @@ describe("aggregated history record queries", () => {
       expect(snapBefore.revision).toBe(revBefore);
       expect(snapBefore.records[0]?.record.result.score).toBe(1);
 
-      const shardAPath = path.join(tempDirectory, "history-records", `${tplA.summary.id}.json`);
-      const shardBPath = path.join(tempDirectory, "history-records", `${tplB.summary.id}.json`);
-      const shardDisk = JSON.parse(await readFile(shardAPath, "utf8")) as {
-        version: number;
-        templateId: string;
-        records: Array<{ result: { score: number } }>;
-      };
-      shardDisk.records[0].result.score = 2;
-      await writeFile(shardAPath, JSON.stringify(shardDisk, null, 2), "utf8");
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      const { DatabaseSync } = await import("node:sqlite");
+      const sqlitePath = path.join(tempDirectory, "history.sqlite");
+      const extDb = new DatabaseSync(sqlitePath);
+      try {
+        const row = extDb.prepare("SELECT detail_result_json FROM records WHERE result_id = ?").get("shard-edit-a") as { detail_result_json: string };
+        const parsed = JSON.parse(row.detail_result_json) as GradingResult;
+        parsed.score = 2;
+        extDb.prepare("UPDATE records SET score = ?, detail_result_json = ? WHERE result_id = ?").run(
+          2,
+          JSON.stringify(parsed),
+          "shard-edit-a"
+        );
+      } finally {
+        extDb.close();
+      }
 
       const revAfter = await store.getHistoryRevision();
       expect(revAfter).not.toBe(revBefore);
@@ -683,8 +684,8 @@ describe("aggregated history record queries", () => {
 
       const deletion = await store.deleteTemplates([tplA.summary.id]);
       expect(deletion).toEqual({ deletedTemplates: 1, deletedRecords: 1 });
-      expect(existsSync(shardAPath)).toBe(false);
-      expect(existsSync(shardBPath)).toBe(true);
+      expect(await store.findGradingRecord("shard-edit-a")).toBeNull();
+      expect((await store.findGradingRecord("shard-edit-b"))?.templateId).toBe(tplB.summary.id);
     });
   });
 
@@ -795,18 +796,16 @@ describe("aggregated history record queries", () => {
     });
   });
 
-  it("forbids degraded shard writes so corrupted shards are never overwritten with empty records and bounds shardCaches LRU", async () => {
+  it("forbids writes on corrupted SQLite database without overwriting damaged bytes and keeps cache bounded", async () => {
     await withTempStore(async (store) => {
       const saved = await saveSampleRecord(store, { resultId: "protect-res-1" });
-      const shardPath = path.join(tempDirectory, "history-records", `${saved.summary.id}.json`);
-      const corruptedBody = "{corrupted-json-must-not-be-wiped";
-      await writeFile(shardPath, corruptedBody, "utf8");
+      await store.closeHistoryStore();
 
-      // Read-only queries isolate and degrade safely.
-      const degradedDetail = await store.getTemplate(saved.summary.id);
-      expect(degradedDetail?.records).toEqual([]);
+      const sqlitePath = path.join(tempDirectory, "history.sqlite");
+      const corruptedBody = "{corrupted-sqlite-must-not-be-wiped";
+      await writeFile(sqlitePath, corruptedBody, "utf8");
 
-      // Write paths MUST abort strictly and keep the corrupted file intact on disk (never overwrite with records: []).
+      // Write paths MUST abort strictly and keep the corrupted file intact on disk.
       await expect(store.saveGradingRecord({
         templateId: saved.summary.id,
         answerImage: saved.image,
@@ -814,15 +813,19 @@ describe("aggregated history record queries", () => {
         rubricSnapshot: saved.rubric,
         operationId: crypto.randomUUID()
       })).rejects.toThrow("已中止写入以防覆盖历史数据");
-      expect(await readFile(shardPath, "utf8")).toBe(corruptedBody);
+      expect(await readFile(sqlitePath, "utf8")).toBe(corruptedBody);
 
       await expect(store.updateHistoryRecordHumanReview({
         recordId: "protect-res-1",
         review: { status: "confirmed_ai" }
       })).rejects.toThrow("已中止写入以防覆盖历史数据");
-      expect(await readFile(shardPath, "utf8")).toBe(corruptedBody);
+      expect(await readFile(sqlitePath, "utf8")).toBe(corruptedBody);
 
-      // Verify shardCaches LRU cap (<= 16) across 20 distinct templates.
+      // Reset to healthy empty db via explicit quarantine fallback to verify 20 templates cache bound.
+      const reset = await store.quarantineAndRecoverCorruptedDatabase({ allowEmptyFallback: true });
+      expect(reset.status).toBe("quarantined_reset");
+      expect(await readFile(reset.quarantinedPath!, "utf8")).toBe(corruptedBody);
+
       for (let i = 0; i < 20; i += 1) {
         const created = await saveSampleRecord(store, { resultId: `lru-res-${i}` });
         await store.getTemplate(created.summary.id);
@@ -831,57 +834,55 @@ describe("aggregated history record queries", () => {
     });
   });
 
-  it("isolates corrupted shard blast radius so healthy templates stay writable, and supports quarantine + backup recovery", async () => {
+  it("detects corrupted SQLite database via health inspection and recovers losslessly from online backup while quarantining forensic file", async () => {
     await withTempStore(async (store) => {
-      const tplBad = await saveSampleRecord(store, { resultId: "bad-tpl-res-1" });
-      const tplHealthy = await saveSampleRecord(store, { resultId: "healthy-tpl-res-1" });
-      const badShardPath = path.join(tempDirectory, "history-records", `${tplBad.summary.id}.json`);
+      const tplA = await saveSampleRecord(store, { resultId: "bad-tpl-res-1" });
+      const tplB = await saveSampleRecord(store, { resultId: "healthy-tpl-res-1" });
+      await store.createHistorySqliteBackupNow();
+      await store.closeHistoryStore();
+
+      const sqlitePath = path.join(tempDirectory, "history.sqlite");
       const corruptedBody = "{truncated-during-power-loss";
-      await writeFile(badShardPath, corruptedBody, "utf8");
+      await writeFile(sqlitePath, corruptedBody, "utf8");
 
-      // Healthy template mutations MUST NOT be blocked by unrelated corrupted shard.
-      const reviewed = await store.updateHistoryRecordHumanReview({
-        recordId: "healthy-tpl-res-1",
-        review: { status: "confirmed_ai", reviewNote: "健康模板不受坏分片影响" }
-      });
-      expect(reviewed?.record.humanReview?.status).toBe("confirmed_ai");
-
-      const submitted = await store.updateHistoryRecordSiteSubmission({
-        recordId: "healthy-tpl-res-1",
-        submission: { status: "submitted_verified", submittedScore: 1, submittedMaxScore: 2 }
-      });
-      expect(submitted?.record.siteSubmission?.status).toBe("submitted_verified");
-
-      // Health report accurately identifies the damaged shard and its valid backup.
       const health = await store.inspectHistoryStorageHealth();
-      expect(health.indexHealthy).toBe(true);
+      expect(health.indexHealthy).toBe(false);
       expect(health.degradedShards).toHaveLength(1);
-      expect(health.degradedShards[0]).toMatchObject({
-        templateId: tplBad.summary.id,
-        hasValidBackup: true,
-        backupRecordCount: 1
-      });
+      expect(health.degradedShards[0]?.hasValidBackup).toBe(true);
 
-      // Quarantine corrupted shard (preserving forensic evidence) and recover from backup.
-      const recovery = await store.quarantineAndRecoverCorruptedShard(tplBad.summary.id);
+      // Quarantine corrupted DB (preserving forensic evidence) and recover from online backup.
+      const recovery = await store.quarantineAndRecoverCorruptedShard(tplA.summary.id);
       expect(recovery.status).toBe("recovered_from_backup");
-      expect(recovery.restoredRecordCount).toBe(1);
+      expect(recovery.restoredRecordCount).toBe(2);
       expect(recovery.quarantinedPath).toBeTruthy();
       expect(await readFile(recovery.quarantinedPath!, "utf8")).toBe(corruptedBody);
 
-      // Recovered template is immediately readable and writable again.
-      const recoveredDetail = await store.getTemplate(tplBad.summary.id);
-      expect(recoveredDetail?.records.map((r) => r.result.id)).toEqual(["bad-tpl-res-1"]);
+      // Both templates are immediately readable and writable again.
+      const recoveredDetailA = await store.getTemplate(tplA.summary.id);
+      const recoveredDetailB = await store.getTemplate(tplB.summary.id);
+      expect(recoveredDetailA?.records.map((r) => r.result.id)).toEqual(["bad-tpl-res-1"]);
+      expect(recoveredDetailB?.records.map((r) => r.result.id)).toEqual(["healthy-tpl-res-1"]);
+
+      const reviewed = await store.updateHistoryRecordHumanReview({
+        recordId: "healthy-tpl-res-1",
+        review: { status: "confirmed_ai", reviewNote: "恢复后正常写入" }
+      });
+      expect(reviewed?.record.humanReview?.status).toBe("confirmed_ai");
+
       const afterHealth = await store.inspectHistoryStorageHealth();
+      expect(afterHealth.indexHealthy).toBe(true);
       expect(afterHealth.degradedShards).toEqual([]);
     });
   });
 
-  it("auto-recovers corrupted top-level history.json index from backup while quarantining damaged file", async () => {
+  it("auto-recovers corrupted history.sqlite on read from backup while quarantining damaged file", async () => {
     await withTempStore(async (store) => {
       const saved = await saveSampleRecord(store, { resultId: "index-recover-res-1" });
-      const indexPath = path.join(tempDirectory, "history.json");
-      await writeFile(indexPath, "{corrupted-index-json", "utf8");
+      await store.createHistorySqliteBackupNow();
+      await store.closeHistoryStore();
+
+      const sqlitePath = path.join(tempDirectory, "history.sqlite");
+      await writeFile(sqlitePath, "{corrupted-sqlite-header", "utf8");
 
       const templates = await store.listTemplates();
       expect(templates.some((t) => t.id === saved.summary.id)).toBe(true);
@@ -932,12 +933,12 @@ describe("aggregated history record queries", () => {
       expect(templates.find((t) => t.id === tplB.summary.id)?.gradingCount).toBe(9);
 
       const { readdir } = await import("node:fs/promises");
-      const shardFiles = await readdir(path.join(tempDirectory, "history-records"));
-      expect(shardFiles.some((name) => name.endsWith(".tmp"))).toBe(false);
+      const rootFiles = await readdir(tempDirectory);
+      expect(rootFiles.some((name) => name.endsWith(".tmp") || name.endsWith(".migrating"))).toBe(false);
     });
   });
 
-  it("safely migrates a large monolithic inline history.json with pre-migration backup and shrinks index size", async () => {
+  it("safely migrates a large monolithic inline history.json to SQLite WAL while preserving original JSON backup", async () => {
     tempDirectory = await mkdtemp(path.join(os.tmpdir(), "hz-history-monolith-"));
     process.env.APP_DATA_DIR = tempDirectory;
     try {
@@ -994,24 +995,23 @@ describe("aggregated history record queries", () => {
         records: Array.from({ length: 5 }, (_, idx) => makeHeavyRecord(`monolith-tpl-${n}`, idx))
       }));
 
+      const monolithJsonPath = path.join(tempDirectory, "history.json");
       await writeFile(
-        path.join(tempDirectory, "history.json"),
+        monolithJsonPath,
         JSON.stringify({ templates: monolithTemplates }, null, 2),
         "utf8"
       );
 
       const store = await loadStore();
-      const healthBefore = await store.inspectHistoryStorageHealth();
-      expect(healthBefore.inlineTemplatesPendingMigration).toBe(3);
-
       const migration = await store.migrateMonolithicHistoryToShards();
       expect(migration.migratedTemplates).toBe(3);
       expect(migration.migratedRecords).toBe(15);
-      expect(migration.backupPath).toBeTruthy();
-      expect(existsSync(migration.backupPath!)).toBe(true);
-      expect(migration.indexBytesAfter).toBeLessThan(migration.indexBytesBefore / 5);
+      expect(migration.backupPath).toBe(monolithJsonPath);
+      expect(existsSync(monolithJsonPath)).toBe(true);
+      expect(existsSync(path.join(tempDirectory, "history.sqlite"))).toBe(true);
 
       const healthAfter = await store.inspectHistoryStorageHealth();
+      expect(healthAfter.indexHealthy).toBe(true);
       expect(healthAfter.inlineTemplatesPendingMigration).toBe(0);
       expect(healthAfter.degradedShards).toEqual([]);
 
