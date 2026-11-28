@@ -18,6 +18,9 @@ coverage/
 .data/
 grading-artifacts/
 deepseek-harness-app/
+experiments/**/.cache/
+experiments/**/outputs/
+experiments/**/runs/
 
 # 敏感凭据与密钥（防泄露守门）
 *.key

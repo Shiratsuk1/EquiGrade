@@ -90,12 +90,14 @@ export function registerReportRoutes(app: express.Express): void {
       return;
     }
 
+    const l2Briefing = await readCachedL2Briefing(templateId).catch(() => null);
     const { model, html, suggestedFileName } = await generateStudentDiagnosisReport(snapshot.template, {
       recordId: query.recordId,
       institutionName: query.institutionName,
       className: query.className,
       examTitle: query.examTitle,
-      teacherNote: query.teacherNote
+      teacherNote: query.teacherNote,
+      l2Briefing
     });
 
     if (query.recordId && model.sheets.length === 0) {

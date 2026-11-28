@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { selectEffectiveRecords } from "../../shared/recordVersionChain.js";
 import {
+  DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS,
   WRONG_ANSWER_CATEGORY_LABELS,
   type AnalyticsEvidenceSample,
   type CohortAnalyticsL1Report,
@@ -512,75 +513,176 @@ export async function buildClassMisconceptionDeckModel(
     focusSlides.push(await cand.build());
   }
 
-  // 3. 精选「左高频错例 vs 右满分巧解」正反同屏对比页 + 匿名规范示范 / 一题多解巧解页
+  // 3. 优先消费 V3 深度诊断零自配对并排对照（同分异因 / 临门一脚 / 分水岭 / 跨问免疫）生成同屏投屏页
   let contrastSlideCount = 0;
-  for (const [sqIdx, sq] of l1.subquestions.entries()) {
-    const topWrongCluster = sq.topWrongClusters[0];
-    const wrongSample = topWrongCluster?.samples[0] ?? sq.wrongProcessClusters[0]?.samples[0];
-    const bestApproach = (sq.solutionApproaches ?? [])[0];
-    const rightSample = bestApproach?.samples[0] ?? sq.exemplarSamples[0];
-    if (!wrongSample || !rightSample) continue;
+  const deepContrastPairs = (l2?.deepDiagnosis?.contrastPairs ?? []).filter(
+    (cp) => cp.recordIdA !== cp.recordIdB && recordMap.has(cp.recordIdA) && recordMap.has(cp.recordIdB)
+  );
 
+  for (const [cpIdx, cp] of deepContrastPairs.slice(0, 3).entries()) {
+    const sqIdx = Math.max(0, l1.subquestions.findIndex((s) => s.subquestionId === cp.subquestionId));
+    const sq = l1.subquestions[sqIdx] ?? l1.subquestions[0];
+    if (!sq) continue;
     const heading = formatCleanSubquestionTitle(sq.title, sqIdx);
-    const sqInsight = l2?.subquestionInsights.find((s) => s.subquestionId === sq.subquestionId);
-    const firstReview = sqInsight?.clusterReviews[0];
-    const wrongOneLiner = firstReview?.shortErrorTag
-      ? scrubPiiText(firstReview.shortErrorTag, piiTokens)
-      : scrubPiiText(
-          topWrongCluster?.evidenceTag || (topWrongCluster ? WRONG_ANSWER_CATEGORY_LABELS[topWrongCluster.category] : "关键方程列式失误"),
-          piiTokens
-        );
-    const rightTag = rightSample.solutionApproachTag || bestApproach?.label || (rightSample.isAlternativeMethod ? "等价巧解示范" : "规范通解");
-    const rightHighlight = rightSample.solutionApproachHighlight || bestApproach?.highlight || "物理方程层次清晰、符号与精度规范完整";
+    const recA = recordMap.get(cp.recordIdA)!;
+    const recB = recordMap.get(cp.recordIdB)!;
+    const resolvedA = resolveSubquestionEvidenceBox(recA, sq.subquestionId);
+    const resolvedB = resolveSubquestionEvidenceBox(recB, sq.subquestionId);
 
+    const sampleA: AnalyticsEvidenceSample = {
+      recordId: recA.id,
+      resultId: recA.result.id,
+      anonymousCode: cp.anonymousCodeA || `样本 #${String(cpIdx * 2 + 1).padStart(3, "0")}`,
+      totalScore: cp.scoreA,
+      totalMaxScore: cp.totalMaxScore,
+      subquestionScore: cp.subquestionScoreA,
+      subquestionMaxScore: cp.subquestionMaxScore,
+      observedExpression: cp.quoteA,
+      confidence: 1,
+      cropImageUrl: cp.cropImageUrlA,
+      fullImageUrl: cp.fullImageUrlA || recA.answerImageUrl,
+      focusBoxNormalized: cp.focusBoxNormalizedA ?? resolvedA.box
+    };
+    const sampleB: AnalyticsEvidenceSample = {
+      recordId: recB.id,
+      resultId: recB.result.id,
+      anonymousCode: cp.anonymousCodeB || `样本 #${String(cpIdx * 2 + 2).padStart(3, "0")}`,
+      totalScore: cp.scoreB,
+      totalMaxScore: cp.totalMaxScore,
+      subquestionScore: cp.subquestionScoreB,
+      subquestionMaxScore: cp.subquestionMaxScore,
+      observedExpression: cp.quoteB,
+      confidence: 1,
+      cropImageUrl: cp.cropImageUrlB,
+      fullImageUrl: cp.fullImageUrlB || recB.answerImageUrl,
+      focusBoxNormalized: cp.focusBoxNormalizedB ?? resolvedB.box
+    };
+
+    const isSideBFull = cp.subquestionMaxScore > 0 && cp.subquestionScoreB >= cp.subquestionMaxScore - 1e-6;
     const [leftCard, rightCard] = await Promise.all([
       resolveDeckEvidenceCard({
         templateId: template.id,
-        sample: wrongSample,
+        sample: sampleA,
         recordMap,
         subquestionId: sq.subquestionId,
         tone: "loss",
-        caption: `高频错例 · 本问 ${formatScoreNumber(wrongSample.subquestionScore)}/${formatScoreNumber(wrongSample.subquestionMaxScore)}分`,
-        approachTag: wrongOneLiner,
-        highlightNote: firstReview?.whyWrong ? scrubPiiText(firstReview.whyWrong, piiTokens) : wrongOneLiner,
+        caption: `${scrubPiiText(cp.roleA, piiTokens)} · 本问 ${formatScoreNumber(cp.subquestionScoreA)}/${formatScoreNumber(cp.subquestionMaxScore)}分`,
+        approachTag: scrubPiiText(cp.roleA, piiTokens),
+        highlightNote: scrubPiiText(cp.divergenceSummary, piiTokens),
         piiTokens,
         resolver
       }),
       resolveDeckEvidenceCard({
         templateId: template.id,
-        sample: rightSample,
+        sample: sampleB,
         recordMap,
         subquestionId: sq.subquestionId,
-        tone: "awarded",
-        caption: `满分示范 · 本问 ${formatScoreNumber(rightSample.subquestionScore)}/${formatScoreNumber(rightSample.subquestionMaxScore)}分`,
-        approachTag: rightTag,
-        highlightNote: rightHighlight,
+        tone: isSideBFull ? "awarded" : "loss",
+        caption: `${scrubPiiText(cp.roleB, piiTokens)} · 本问 ${formatScoreNumber(cp.subquestionScoreB)}/${formatScoreNumber(cp.subquestionMaxScore)}分`,
+        approachTag: scrubPiiText(cp.roleB, piiTokens),
+        highlightNote: scrubPiiText(cp.counterexampleHint || cp.teachingPrompt, piiTokens),
         piiTokens,
         resolver
       })
     ]);
 
+    const kindLabel = DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS[cp.contrastKind] ?? "正反同屏对比";
+    const teachingBridge = cp.counterexampleHint
+      ? `${scrubPiiText(cp.teachingPrompt, piiTokens)} 反例辨析：${scrubPiiText(cp.counterexampleHint, piiTokens)}`
+      : scrubPiiText(cp.teachingPrompt, piiTokens);
+
     focusSlides.push({
-      slideId: `contrast-${sqIdx + 1}`,
+      slideId: `deep-contrast-${cpIdx + 1}`,
       kind: "contrast",
-      eyebrow: `正反同屏对比 · ${heading.badge}`,
-      title: `${heading.title} · 左错例 vs 右${rightSample.isAlternativeMethod ? "巧解" : "满分"}`,
+      eyebrow: `${kindLabel} · ${heading.badge}`,
+      title: scrubPiiText(cp.title, piiTokens),
       subquestionBadge: heading.badge,
       subquestionTitle: heading.title,
       referenceAnswer: sq.referenceAnswers.join(" / ") || undefined,
       masteryRate: sq.scoreRate,
       masteryLabel: `本问得分率 ${formatPercent(sq.scoreRate)}`,
-      affectedCount: topWrongCluster?.count ?? Math.max(0, (sq.evaluatedSampleCount || l1.sampleCount) - sq.fullSubqCount),
+      affectedCount: Math.max(2, (sq.evaluatedSampleCount || l1.sampleCount) - sq.fullSubqCount),
       evaluatedCount: sq.evaluatedSampleCount || l1.sampleCount,
-      typicalWrongExpression: topWrongCluster ? scrubPiiText(topWrongCluster.displayExpression, piiTokens) : undefined,
-      errorDiagnosis: wrongOneLiner,
-      teachingBridge: rightHighlight,
+      typicalWrongExpression: scrubPiiText(cp.quoteA, piiTokens),
+      errorDiagnosis: scrubPiiText(cp.divergenceSummary, piiTokens),
+      teachingBridge,
       evidenceCards: [leftCard, rightCard],
       contrastLeftCard: leftCard,
       contrastRightCard: rightCard
     });
     contrastSlideCount += 1;
-    if (contrastSlideCount >= 2) break;
+  }
+
+  // 若无深度对比对（如旧版 v2 缓存或未生成 L2），优雅回退至既有正反同屏对比逻辑
+  if (contrastSlideCount === 0) {
+    for (const [sqIdx, sq] of l1.subquestions.entries()) {
+      const topWrongCluster = sq.topWrongClusters[0];
+      const wrongSample = topWrongCluster?.samples[0] ?? sq.wrongProcessClusters[0]?.samples[0];
+      const bestApproach = (sq.solutionApproaches ?? [])[0];
+      const rightSample = bestApproach?.samples[0] ?? sq.exemplarSamples[0];
+      if (!wrongSample || !rightSample) continue;
+
+      const heading = formatCleanSubquestionTitle(sq.title, sqIdx);
+      const sqInsight = l2?.subquestionInsights.find((s) => s.subquestionId === sq.subquestionId);
+      const firstReview = sqInsight?.clusterReviews[0];
+      const wrongOneLiner = firstReview?.shortErrorTag
+        ? scrubPiiText(firstReview.shortErrorTag, piiTokens)
+        : scrubPiiText(
+            topWrongCluster?.evidenceTag || (topWrongCluster ? WRONG_ANSWER_CATEGORY_LABELS[topWrongCluster.category] : "关键方程列式失误"),
+            piiTokens
+          );
+      const rightTag = rightSample.solutionApproachTag || bestApproach?.label || (rightSample.isAlternativeMethod ? "等价巧解示范" : "规范通解");
+      const rightHighlight = rightSample.solutionApproachHighlight || bestApproach?.highlight || "物理方程层次清晰、符号与精度规范完整";
+
+      const [leftCard, rightCard] = await Promise.all([
+        resolveDeckEvidenceCard({
+          templateId: template.id,
+          sample: wrongSample,
+          recordMap,
+          subquestionId: sq.subquestionId,
+          tone: "loss",
+          caption: `高频错例 · 本问 ${formatScoreNumber(wrongSample.subquestionScore)}/${formatScoreNumber(wrongSample.subquestionMaxScore)}分`,
+          approachTag: wrongOneLiner,
+          highlightNote: firstReview?.whyWrong ? scrubPiiText(firstReview.whyWrong, piiTokens) : wrongOneLiner,
+          piiTokens,
+          resolver
+        }),
+        resolveDeckEvidenceCard({
+          templateId: template.id,
+          sample: rightSample,
+          recordMap,
+          subquestionId: sq.subquestionId,
+          tone: "awarded",
+          caption: `满分示范 · 本问 ${formatScoreNumber(rightSample.subquestionScore)}/${formatScoreNumber(rightSample.subquestionMaxScore)}分`,
+          approachTag: rightTag,
+          highlightNote: rightHighlight,
+          piiTokens,
+          resolver
+        })
+      ]);
+
+      focusSlides.push({
+        slideId: `contrast-${sqIdx + 1}`,
+        kind: "contrast",
+        eyebrow: `正反同屏对比 · ${heading.badge}`,
+        title: `${heading.title} · 左错例 vs 右${rightSample.isAlternativeMethod ? "巧解" : "满分"}`,
+        subquestionBadge: heading.badge,
+        subquestionTitle: heading.title,
+        referenceAnswer: sq.referenceAnswers.join(" / ") || undefined,
+        masteryRate: sq.scoreRate,
+        masteryLabel: `本问得分率 ${formatPercent(sq.scoreRate)}`,
+        affectedCount: topWrongCluster?.count ?? Math.max(0, (sq.evaluatedSampleCount || l1.sampleCount) - sq.fullSubqCount),
+        evaluatedCount: sq.evaluatedSampleCount || l1.sampleCount,
+        typicalWrongExpression: topWrongCluster ? scrubPiiText(topWrongCluster.displayExpression, piiTokens) : undefined,
+        errorDiagnosis: wrongOneLiner,
+        teachingBridge: rightHighlight,
+        evidenceCards: [leftCard, rightCard],
+        contrastLeftCard: leftCard,
+        contrastRightCard: rightCard
+      });
+      contrastSlideCount += 1;
+      if (contrastSlideCount >= 2) break;
+    }
   }
 
   for (const [sqIdx, sq] of l1.subquestions.entries()) {
@@ -689,7 +791,7 @@ function renderDeckEvidenceCard(card: DeckEvidenceCard, cardIdx: number): string
       <figcaption>
         <div class="cap-top">
           <span class="anon-pill">${escapeHtml(card.anonymousCode)}</span>
-          <span class="cap-score">${escapeHtml(card.caption)}</span>
+          <span class="cap-score">${renderOfflineMathHtml(card.caption)}</span>
         </div>
         ${card.approachTag ? `<div class="cap-approach-tag tone-${card.tone}">${renderOfflineMathHtml(card.approachTag)}</div>` : ""}
         ${card.observedExpression ? `<div class="cap-expr">卷面写法：${renderOfflineMathHtml(card.observedExpression, { preferFormula: true })}</div>` : ""}
@@ -774,7 +876,8 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
   // Slide 2..N: 每个失分卡点 / 正反对比 / 满分示范一页
   model.focusSlides.forEach((slide, idx) => {
     const slideIdx = slidesHtml.length;
-    slideTitles.push(`${slide.subquestionBadge} ${slide.title}`);
+    const plainNavTitle = slide.title.replace(/\$[^$]*\$/g, "").replace(/\\[A-Za-z]+/g, "").replace(/\s+/g, " ").trim() || slide.subquestionTitle;
+    slideTitles.push(`${slide.subquestionBadge} ${plainNavTitle}`);
     const pctWidth = Math.max(3, Math.min(100, Math.round(slide.masteryRate * 100)));
     const isExemplar = slide.kind === "exemplar";
     const isContrast = slide.kind === "contrast";

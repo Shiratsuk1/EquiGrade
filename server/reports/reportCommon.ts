@@ -11,15 +11,16 @@ import type {
 } from "../../shared/types.js";
 import { resolveGradingArtifactPath } from "../gradingArtifactStore.js";
 import { resolveAssetPath, type AnalyticsTemplateRecordSnapshot } from "../historyStore.js";
+import {
+  normalizeCjkScriptsInLatex,
+  sanitizeAnalyticsProse,
+  translateLeakedAnalyticsKeysAndEnums
+} from "../learningAnalyticsProse.js";
 
 const sourceCrest = new URL("../../src/assets/illustrations/report-cover-crest.svg", import.meta.url);
 const builtCrest = new URL("../../../src/assets/illustrations/report-cover-crest.svg", import.meta.url);
 const reportCrest = readFileSync(existsSync(sourceCrest) ? sourceCrest : builtCrest).toString("base64");
 export const reportCoverCrestHtml = `<img class="report-cover-crest" width="40" height="40" alt="" src="data:image/svg+xml;base64,${reportCrest}">`;
-import {
-  sanitizeAnalyticsProse,
-  translateLeakedAnalyticsKeysAndEnums
-} from "../learningAnalyticsProse.js";
 
 /** 归一化坐标框 [xmin, ymin, xmax, ymax]，值域 0..1000 */
 export type NormalizedEvidenceBox = [number, number, number, number];
@@ -78,8 +79,23 @@ const MACHINE_JARGON_REPLACEMENTS: ReadonlyArray<[RegExp, string]> = [
   [/\bimage_unreliable\b/gi, "卷面拍摄不清"],
   [/\bpointId\b/gi, "评分点"],
   [/\bsubquestionId\b/gi, "小问"],
+  [/\brecordIdA\b/gi, "对照样本甲"],
+  [/\brecordIdB\b/gi, "对照样本乙"],
   [/\brecordId\b/gi, "答卷编号"],
-  [/\bresultId\b/gi, "批改编号"]
+  [/\bresultId\b/gi, "批改编号"],
+  [/\b(?:deepDiagnosis|verifiedFindings|hiddenSubgroups|contrastPairs|affectedRecordIds|fisherPValue|pFailGivenFail|pFailGivenPass|isZeroVariance|blindspotType|engineMeta)\b/gi, ""],
+  [/\b(?:same_score_different_cause|same_score_divergence)\b/gi, "同分异因分层"],
+  [/\b(?:cross_subq_propagation|cross_step_propagation)\b/gi, "跨问关联传导"],
+  [/\b(?:high_scorer_bottleneck|high_scorer_blindspot)\b/gi, "高分段隐性盲区"],
+  [/\b(?:low_scorer_high_leverage|low_scorer_leverage)\b/gi, "低分段高杠杆提分点"],
+  [/\bsurface_execution\b/gi, "表层执行失误"],
+  [/\bdeep_cognitive\b/gi, "深层概念与建模缺陷"],
+  [/\bstrategy_divergence\b/gi, "解法路径分化"],
+  [/\bstructural_blindspot\b/gi, "结构性隐性盲区"],
+  [/\blow_sample_exploratory\b/gi, "小样本探索范围"],
+  [/\bindividual_case\b/gi, "个案观察"],
+  [/\b(?:near_miss_vs_full|tier_watershed|cross_question_transfer|error_vs_exemplar)\b/gi, "并排对照"],
+  [/\b(?:needs_review|low_confidence_review|prior_anchor_flip)\b/gi, "待人工复核"]
 ];
 
 export function escapeHtml(raw: string): string {
@@ -332,7 +348,7 @@ export function renderOfflineMathHtml(
   raw: string | undefined | null,
   options?: { preferFormula?: boolean }
 ): string {
-  const cleaned = sanitizeReportProse(raw);
+  const cleaned = normalizeCjkScriptsInLatex(sanitizeReportProse(raw));
   if (!cleaned) return "";
   return renderOfflineFormulaHtml(cleaned, options);
 }

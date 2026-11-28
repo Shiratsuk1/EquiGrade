@@ -10,6 +10,7 @@ import {
   X
 } from "lucide-react";
 import {
+  DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS,
   WRONG_ANSWER_CATEGORY_LABELS,
   type AnalyticsEvidenceSample,
   type CohortAnalyticsPayload,
@@ -17,6 +18,7 @@ import {
 } from "../../shared/types";
 import { truncateMathSafeProse } from "../../shared/analyticsProse";
 import { buildReadableFallbackText } from "../math";
+import { buildRealSampleLookup, sanitizeDeepDiagnosisDisplayText } from "./DeepDiagnosisView";
 import { findClusterReview } from "./HandoutExporters";
 import {
   formatSubquestionHeading,
@@ -24,6 +26,7 @@ import {
   PedagogicalMathProse
 } from "./PedagogicalMathProse";
 import { OpticalRegionImage } from "./ProjectorModals";
+import "./deepDiagnosis.css";
 
 export interface SideBySideContrastWrongSide {
   sample: AnalyticsEvidenceSample;
@@ -48,6 +51,14 @@ export interface SideBySideContrastRightSide {
 
 export interface SideBySideContrastCase {
   caseId: string;
+  pairId?: string;
+  contrastMode?: "wrong_vs_exemplar" | "divergent_pair";
+  contrastKindLabel?: string;
+  divergenceSummary?: string;
+  teachingPrompt?: string;
+  counterexampleHint?: string;
+  leftPaneRoleLabel?: string;
+  rightPaneRoleLabel?: string;
   subquestionId: string;
   subquestionBadge: string;
   subquestionTitle: string;
@@ -92,8 +103,113 @@ export function buildSideBySideContrastCases(
 ): SideBySideContrastCase[] {
   if (!payload || payload.l1.sampleCount === 0) return [];
   const cases: SideBySideContrastCase[] = [];
+  const coveredSubqIds = new Set<string>();
+  const sampleLookup = buildRealSampleLookup(payload);
+
+  // 优先消费 EquiGrade Deep Diagnosis V3 的严格异生同步骤并排对比对（recordIdA !== recordIdB）
+  const deepPairs = payload.l2?.deepDiagnosis?.contrastPairs ?? [];
+  for (const [pIdx, pair] of deepPairs.entries()) {
+    if (!pair.recordIdA || !pair.recordIdB || pair.recordIdA === pair.recordIdB) continue;
+    const sqIdx = payload.l1.subquestions.findIndex((s) => s.subquestionId === pair.subquestionId);
+    const sq = sqIdx >= 0 ? payload.l1.subquestions[sqIdx] : payload.l1.subquestions[0];
+    if (!sq) continue;
+    const heading = formatSubquestionHeading(sq.title, sqIdx >= 0 ? sqIdx : 0);
+    const matchedA =
+      sampleLookup.byRecordAndSubq.get(`${pair.recordIdA}::${pair.subquestionId}`)
+      ?? sampleLookup.byRecordId.get(pair.recordIdA);
+    const matchedB =
+      sampleLookup.byRecordAndSubq.get(`${pair.recordIdB}::${pair.subquestionId}`)
+      ?? sampleLookup.byRecordId.get(pair.recordIdB);
+
+    const sampleA: AnalyticsEvidenceSample = {
+      recordId: pair.recordIdA,
+      resultId: matchedA?.resultId || pair.recordIdA,
+      anonymousCode: safeAnonymousLabel(pair.anonymousCodeA || matchedA?.anonymousCode || ""),
+      totalScore: Number.isFinite(pair.scoreA) ? pair.scoreA : (matchedA?.totalScore ?? 0),
+      totalMaxScore: pair.totalMaxScore || matchedA?.totalMaxScore || payload.l1.totalScore,
+      subquestionScore: Number.isFinite(pair.subquestionScoreA) ? pair.subquestionScoreA : (matchedA?.subquestionScore ?? 0),
+      subquestionMaxScore: pair.subquestionMaxScore || matchedA?.subquestionMaxScore || sq.maxScore,
+      observedExpression: pair.quoteA || matchedA?.observedExpression || "",
+      confidence: matchedA?.confidence ?? 1,
+      cropImageUrl: pair.cropImageUrlA || matchedA?.cropImageUrl,
+      fullImageUrl: pair.fullImageUrlA || matchedA?.fullImageUrl || pair.cropImageUrlA || "",
+      focusBoxNormalized: pair.focusBoxNormalizedA ?? matchedA?.focusBoxNormalized
+    };
+
+    const sampleB: AnalyticsEvidenceSample = {
+      recordId: pair.recordIdB,
+      resultId: matchedB?.resultId || pair.recordIdB,
+      anonymousCode: safeAnonymousLabel(pair.anonymousCodeB || matchedB?.anonymousCode || ""),
+      totalScore: Number.isFinite(pair.scoreB) ? pair.scoreB : (matchedB?.totalScore ?? 0),
+      totalMaxScore: pair.totalMaxScore || matchedB?.totalMaxScore || payload.l1.totalScore,
+      subquestionScore: Number.isFinite(pair.subquestionScoreB) ? pair.subquestionScoreB : (matchedB?.subquestionScore ?? 0),
+      subquestionMaxScore: pair.subquestionMaxScore || matchedB?.subquestionMaxScore || sq.maxScore,
+      observedExpression: pair.quoteB || matchedB?.observedExpression || "",
+      confidence: matchedB?.confidence ?? 1,
+      cropImageUrl: pair.cropImageUrlB || matchedB?.cropImageUrl,
+      fullImageUrl: pair.fullImageUrlB || matchedB?.fullImageUrl || pair.cropImageUrlB || "",
+      focusBoxNormalized: pair.focusBoxNormalizedB ?? matchedB?.focusBoxNormalized,
+      isAlternativeMethod: matchedB?.isAlternativeMethod
+    };
+
+    const isDivergent =
+      pair.contrastKind === "same_score_divergence" || pair.contrastKind === "cross_question_transfer";
+    const kindLabel = DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS[pair.contrastKind] ?? "同屏对照";
+    const keySteps = sq.points.slice(0, 4).map((p) => ({
+      pointId: p.pointId,
+      title: p.title,
+      expected: p.expected,
+      maxScore: p.maxScore
+    }));
+    const cleanRoleA = sanitizeDeepDiagnosisDisplayText(pair.roleA);
+    const cleanRoleB = sanitizeDeepDiagnosisDisplayText(pair.roleB);
+    const cleanDivergence = sanitizeDeepDiagnosisDisplayText(pair.divergenceSummary);
+    const cleanPrompt = sanitizeDeepDiagnosisDisplayText(pair.teachingPrompt);
+    const cleanCounter = pair.counterexampleHint ? sanitizeDeepDiagnosisDisplayText(pair.counterexampleHint) : undefined;
+    const cleanQuoteA = sanitizeDeepDiagnosisDisplayText(sampleA.observedExpression);
+    const cleanQuoteB = sanitizeDeepDiagnosisDisplayText(sampleB.observedExpression);
+
+    coveredSubqIds.add(sq.subquestionId);
+    cases.push({
+      caseId: `deep-${pair.pairId || pIdx}`,
+      pairId: pair.pairId,
+      contrastMode: isDivergent ? "divergent_pair" : "wrong_vs_exemplar",
+      contrastKindLabel: kindLabel,
+      divergenceSummary: cleanDivergence,
+      teachingPrompt: cleanPrompt,
+      counterexampleHint: cleanCounter,
+      leftPaneRoleLabel: isDivergent ? `样本 A · ${cleanRoleA}` : `左侧 · ${cleanRoleA || "典型偏离"}`,
+      rightPaneRoleLabel: isDivergent ? `样本 B · ${cleanRoleB}` : `右侧 · ${cleanRoleB || "规范对照"}`,
+      subquestionId: sq.subquestionId,
+      subquestionBadge: heading.badge,
+      subquestionTitle: pair.title ? sanitizeDeepDiagnosisDisplayText(pair.title) : heading.displayTitle,
+      subquestionMaxScore: sq.maxScore,
+      subquestionScoreRate: sq.scoreRate,
+      referenceAnswers: sq.referenceAnswers,
+      keySteps,
+      pillLabel: `${heading.badge} ${isDivergent ? "同分异因" : "深度对比"} ${pIdx + 1}`,
+      wrongSide: {
+        sample: sampleA,
+        shortErrorTag: cleanRoleA || kindLabel,
+        oneLineDiagnosis: cleanDivergence,
+        howToLeadBack: cleanPrompt,
+        observedExpression: cleanQuoteA,
+        affectedCount: 1,
+        shareOfWrong: 0,
+        shareOfCohort: 0
+      },
+      rightSide: {
+        sample: sampleB,
+        approachTag: cleanRoleB || kindLabel,
+        isAlternative: Boolean(sampleB.isAlternativeMethod),
+        highlight: cleanCounter || cleanDivergence,
+        observedExpression: cleanQuoteB
+      }
+    });
+  }
 
   for (const [sqIdx, sq] of payload.l1.subquestions.entries()) {
+    if (coveredSubqIds.has(sq.subquestionId)) continue;
     const heading = formatSubquestionHeading(sq.title, sqIdx);
     const sqInsight = payload.l2?.subquestionInsights.find((s) => s.subquestionId === sq.subquestionId);
 
@@ -270,6 +386,7 @@ export function SideBySideContrastBoard({
   const current = cases[safeIndex];
   if (!current) return null;
 
+  const isDivergentMode = current.contrastMode === "divergent_pair";
   const canLeftZoom = Boolean(current.wrongSide && (current.wrongSide.sample.cropImageUrl || current.wrongSide.sample.focusBoxNormalized));
   const canRightZoom = Boolean(current.rightSide && (current.rightSide.sample.cropImageUrl || current.rightSide.sample.focusBoxNormalized));
 
@@ -278,14 +395,16 @@ export function SideBySideContrastBoard({
       className="analytics-projector-backdrop contrast-board-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="左高频错例与右满分巧解同屏对比投屏"
+      aria-label={isDivergentMode ? "同分异因与跨问机制同屏对比投屏" : "左高频错例与右满分巧解同屏对比投屏"}
     >
       <div className="contrast-board-shell">
         <header className="contrast-board-header">
           <div className="contrast-board-title-group">
-            <span className="contrast-board-badge">
+            <span className={`contrast-board-badge ${isDivergentMode ? "is-divergent" : ""}`}>
               <Columns2 size={14} />
-              左错右优 · 同屏对比投屏
+              {isDivergentMode
+                ? `${current.contrastKindLabel || "同分异因"} · 同屏机制对照`
+                : (current.contrastKindLabel ? `${current.contrastKindLabel} · 同屏投屏` : "左错右优 · 同屏对比投屏")}
             </span>
             <h2 title={`${buildReadableFallbackText(templateTitle)} · ${current.subquestionBadge} ${buildReadableFallbackText(current.subquestionTitle)}`}>
               {current.subquestionBadge}{" "}
@@ -334,23 +453,43 @@ export function SideBySideContrastBoard({
           </div>
         </header>
 
+        {(current.divergenceSummary || current.teachingPrompt) && (
+          <div className="contrast-divergence-banner">
+            {current.divergenceSummary && (
+              <span>
+                <strong>关键分叉：</strong>
+                <PedagogicalMathProse value={current.divergenceSummary} inline />
+              </span>
+            )}
+            {current.teachingPrompt && (
+              <span className="divergence-prompt">
+                <strong>课堂追问：</strong>
+                <PedagogicalMathProse value={current.teachingPrompt} inline />
+              </span>
+            )}
+          </div>
+        )}
+
         <div className="contrast-board-columns">
-          {/* 左栏：高频典型错例 */}
-          <section className="contrast-pane is-wrong" aria-label="左侧高频典型错例">
+          {/* 左栏：高频典型错例 / 同分样本 A */}
+          <section className={`contrast-pane ${isDivergentMode ? "is-compare-a" : "is-wrong"}`} aria-label={isDivergentMode ? "左侧样本 A" : "左侧高频典型错例"}>
             <header className="contrast-pane-head">
               <div className="pane-head-left">
-                <span className="pane-side-tag is-wrong">左侧 · 高频典型错例</span>
+                <span className={`pane-side-tag ${isDivergentMode ? "is-compare-a" : "is-wrong"}`}>
+                  {current.leftPaneRoleLabel || "左侧 · 高频典型错例"}
+                </span>
                 {current.wrongSide && (
                   <>
                     <strong className="pane-anon">{current.wrongSide.sample.anonymousCode}</strong>
                     <span className="pane-score">
                       本问 {current.wrongSide.sample.subquestionScore}/{current.wrongSide.sample.subquestionMaxScore} 分
+                      {isDivergentMode ? ` · 总 ${current.wrongSide.sample.totalScore}/${current.wrongSide.sample.totalMaxScore} 分` : ""}
                     </span>
                   </>
                 )}
               </div>
               <div className="pane-head-right">
-                {current.wrongSide && (
+                {current.wrongSide && !current.pairId && (
                   <span className="pane-count-chip is-wrong">
                     同类 {current.wrongSide.affectedCount} 人（占全批 {pct(current.wrongSide.shareOfCohort, 0)}）
                   </span>
@@ -370,8 +509,8 @@ export function SideBySideContrastBoard({
 
             {current.wrongSide ? (
               <>
-                <div className="contrast-canvas-stage is-wrong">
-                  <div className="contrast-image-frame is-wrong">
+                <div className={`contrast-canvas-stage ${isDivergentMode ? "is-compare-a" : "is-wrong"}`}>
+                  <div className={`contrast-image-frame ${isDivergentMode ? "is-compare-a" : "is-wrong"}`}>
                     <OpticalRegionImage
                       sample={current.wrongSide.sample}
                       forceFullSheet={leftFullSheet}
@@ -406,15 +545,16 @@ export function SideBySideContrastBoard({
                     </span>
                     {current.wrongSide.observedExpression && (
                       <span className="contrast-expr-pill">
-                        错答：<PedagogicalMathProse value={current.wrongSide.observedExpression} preferFormulaWhenPure inline />
+                        {isDivergentMode ? "卷面作答：" : "错答："}
+                        <PedagogicalMathProse value={current.wrongSide.observedExpression} preferFormulaWhenPure inline />
                       </span>
                     )}
                   </div>
                   <p className="contrast-one-liner">
-                    <strong>错因点破：</strong>
+                    <strong>{isDivergentMode ? "失分机制：" : "错因点破："}</strong>
                     <PedagogicalMathProse value={current.wrongSide.oneLineDiagnosis} inline />
                   </p>
-                  {current.wrongSide.howToLeadBack && (
+                  {current.wrongSide.howToLeadBack && !current.teachingPrompt && (
                     <p className="contrast-bridge-line">
                       <strong>课堂追问：</strong>
                       <PedagogicalMathProse value={current.wrongSide.howToLeadBack} inline />
@@ -433,18 +573,20 @@ export function SideBySideContrastBoard({
             )}
           </section>
 
-          {/* 右栏：同题满分巧解 / 规范示范 */}
-          <section className="contrast-pane is-exemplar" aria-label="右侧同题满分巧解">
+          {/* 右栏：同题满分巧解 / 规范示范 / 同分样本 B */}
+          <section className={`contrast-pane ${isDivergentMode ? "is-compare-b" : "is-exemplar"}`} aria-label={isDivergentMode ? "右侧样本 B" : "右侧同题满分巧解"}>
             <header className="contrast-pane-head">
               <div className="pane-head-left">
-                <span className="pane-side-tag is-exemplar">
-                  {current.rightSide?.isAlternative ? "右侧 · 同题满分巧解" : "右侧 · 同题满分示范"}
+                <span className={`pane-side-tag ${isDivergentMode ? "is-compare-b" : "is-exemplar"}`}>
+                  {current.rightPaneRoleLabel || (current.rightSide?.isAlternative ? "右侧 · 同题满分巧解" : "右侧 · 同题满分示范")}
                 </span>
                 {current.rightSide && (
                   <>
                     <strong className="pane-anon">{current.rightSide.sample.anonymousCode}</strong>
                     <span className="pane-score">
-                      满分 {current.rightSide.sample.subquestionScore}/{current.rightSide.sample.subquestionMaxScore} 分
+                      {isDivergentMode
+                        ? `本问 ${current.rightSide.sample.subquestionScore}/${current.rightSide.sample.subquestionMaxScore} 分 · 总 ${current.rightSide.sample.totalScore}/${current.rightSide.sample.totalMaxScore} 分`
+                        : `${current.rightSide.sample.subquestionScore === current.rightSide.sample.subquestionMaxScore ? "满分 " : "本问 "}${current.rightSide.sample.subquestionScore}/${current.rightSide.sample.subquestionMaxScore} 分`}
                     </span>
                   </>
                 )}
@@ -473,8 +615,8 @@ export function SideBySideContrastBoard({
 
             {current.rightSide ? (
               <>
-                <div className="contrast-canvas-stage is-exemplar">
-                  <div className="contrast-image-frame is-exemplar">
+                <div className={`contrast-canvas-stage ${isDivergentMode ? "is-compare-b" : "is-exemplar"}`}>
+                  <div className={`contrast-image-frame ${isDivergentMode ? "is-compare-b" : "is-exemplar"}`}>
                     <OpticalRegionImage
                       sample={current.rightSide.sample}
                       forceFullSheet={rightFullSheet}
@@ -513,14 +655,21 @@ export function SideBySideContrastBoard({
                     </span>
                     {current.rightSide.observedExpression && (
                       <span className="contrast-expr-pill">
-                        关键式：<PedagogicalMathProse value={current.rightSide.observedExpression} preferFormulaWhenPure inline />
+                        {isDivergentMode ? "卷面作答：" : "关键式："}
+                        <PedagogicalMathProse value={current.rightSide.observedExpression} preferFormulaWhenPure inline />
                       </span>
                     )}
                   </div>
                   <p className="contrast-one-liner">
-                    <strong>解法亮点：</strong>
+                    <strong>{isDivergentMode ? "对照看点：" : "解法亮点："}</strong>
                     <PedagogicalMathProse value={current.rightSide.highlight} inline />
                   </p>
+                  {current.counterexampleHint && current.counterexampleHint !== current.rightSide.highlight && (
+                    <p className="contrast-counterexample-hint">
+                      <strong>边界辨析：</strong>
+                      <PedagogicalMathProse value={current.counterexampleHint} inline />
+                    </p>
+                  )}
                 </div>
               </>
             ) : (

@@ -1919,3 +1919,170 @@ body.analytics-print-mode .a4-report-sheet .chalkboard-box .formula-rendered .ka
   color: #64748b;
   font-size: 10px;
 }
+
+/* --------------------------------------------------------------------------
+   EquiGrade Deep Diagnosis V3 — A4 Print Styles
+   -------------------------------------------------------------------------- */
+.a4-deep-boundary {
+  padding: 9px 12px;
+  margin: 8px 0 12px;
+  border: 1px solid #e6cfa7;
+  border-left: 3.5px solid #b7791f;
+  border-radius: 6px;
+  background: #fdf9f0;
+  font-size: 10.6px;
+  line-height: 1.58;
+  color: #1e293b;
+  break-inside: avoid;
+}
+
+.a4-deep-boundary strong {
+  color: #8a5612;
+}
+
+.a4-deep-boundary p {
+  margin: 4px 0 0;
+}
+
+.a4-deep-abstentions {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+
+.a4-deep-findings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+
+.a4-deep-finding-card {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-left: 3.5px solid #3b5bdb;
+  border-radius: 6px;
+  background: #ffffff;
+  break-inside: avoid;
+}
+
+.a4-deep-finding-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.a4-deep-finding-head h3 {
+  margin: 4px 0 0;
+  font-size: 12.2px;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+.a4-deep-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.a4-deep-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #eef2ff;
+  color: #3b5bdb;
+  font-size: 9.8px;
+  font-weight: 700;
+}
+
+.a4-deep-pill.is-muted {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.a4-deep-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 750;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.a4-deep-claim,
+.a4-deep-mech,
+.a4-deep-distinction,
+.a4-deep-limits {
+  margin: 4px 0;
+  font-size: 10.8px;
+  line-height: 1.58;
+  color: #1e293b;
+}
+
+.a4-deep-distinction {
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: #f8fafc;
+}
+
+.a4-deep-limits {
+  color: #55637a;
+  font-size: 10.2px;
+}
+
+/* Explicit dark-theme print isolation lock for V3 Deep Diagnosis A4 blocks */
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-boundary {
+  background: #fdf9f0;
+  border-color: #e6cfa7;
+  border-left-color: #b7791f;
+  color: #1e293b;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-boundary strong {
+  color: #8a5612;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-finding-card {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  border-left-color: #3b5bdb;
+  color: #0f172a;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-finding-head h3,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-count {
+  color: #0f172a;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-pill {
+  background: #eef2ff;
+  color: #3b5bdb;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-pill.is-muted {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-claim,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-mech {
+  color: #1e293b;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-distinction {
+  background: #f8fafc;
+  color: #1e293b;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-limits {
+  color: #475569;
+}
+
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-section .katex,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-section .katex *,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-finding-card .katex,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-finding-card .katex *,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-boundary .katex,
+html[data-theme="dark"] body.analytics-print-mode .a4-report-sheet .a4-deep-boundary .katex * {
+  color: #111827;
+}

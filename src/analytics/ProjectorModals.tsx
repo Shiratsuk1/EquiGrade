@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronDown,
@@ -23,8 +23,10 @@ import type {
   CohortAnalyticsL2Briefing,
   CohortAnalyticsMaterials
 } from "../../shared/types";
+import { authorizedFetch } from "../api";
 import { buildReadableFallbackText } from "../math";
 import { PedagogicalMathProse } from "./PedagogicalMathProse";
+import "./deepDiagnosis.css";
 
 export interface ProjectorDeckItem {
   pillLabel: string;
@@ -41,24 +43,85 @@ export interface ProjectorDeckItem {
   sample: AnalyticsEvidenceSample;
 }
 
-const IMAGE_NATURAL_DIMS_CACHE_LIMIT = 256;
+const IMAGE_CACHE_LIMIT = 256;
 const imageNaturalDimsCache = new Map<string, { w: number; h: number }>();
+const resolvedFullSheetBlobCache = new Map<string, string>();
 
-function cacheImageNaturalDims(url: string, dims: { w: number; h: number }): void {
-  if (!imageNaturalDimsCache.has(url) && imageNaturalDimsCache.size >= IMAGE_NATURAL_DIMS_CACHE_LIMIT) {
-    const oldestKey = imageNaturalDimsCache.keys().next().value;
+function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
+  if (!map.has(key) && map.size >= limit) {
+    const oldestKey = map.keys().next().value;
     if (oldestKey !== undefined) {
-      imageNaturalDimsCache.delete(oldestKey);
+      map.delete(oldestKey);
     }
   }
-  imageNaturalDimsCache.set(url, dims);
+  map.set(key, value);
+}
+
+async function fetchAuthorizedBlobUrl(url: string): Promise<string> {
+  const cached = resolvedFullSheetBlobCache.get(url);
+  if (cached) return cached;
+  const res = await authorizedFetch(url);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  setBoundedMap(resolvedFullSheetBlobCache, url, objectUrl, IMAGE_CACHE_LIMIT);
+  return objectUrl;
+}
+
+function computeNormalizedCropRect(
+  natW: number,
+  natH: number,
+  box: readonly [number, number, number, number],
+  variant: "thumbnail" | "projector"
+): {
+  nx1: number;
+  ny1: number;
+  cropWFrac: number;
+  cropHFrac: number;
+  aspectRatio: number;
+} | null {
+  if (natW <= 0 || natH <= 0) return null;
+  const xMin = Math.min(box[0], box[2]);
+  const yMin = Math.min(box[1], box[3]);
+  const xMax = Math.max(box[0], box[2]);
+  const yMax = Math.max(box[1], box[3]);
+  if (xMax <= xMin || yMax <= yMin) return null;
+
+  const padX = Math.max(25, (xMax - xMin) * 0.08);
+  const padY = Math.max(25, (yMax - yMin) * 0.1);
+  const nx1 = Math.max(0, xMin - padX) / 1000;
+  let ny1 = Math.max(0, yMin - padY) / 1000;
+  const nx2 = Math.min(1000, xMax + padX) / 1000;
+  let ny2 = Math.min(1000, yMax + padY) / 1000;
+
+  const cropWFrac = Math.max(0.05, nx2 - nx1);
+  let cropHFrac = Math.max(0.05, ny2 - ny1);
+
+  const pxW = cropWFrac * natW;
+  let pxH = cropHFrac * natH;
+  if (variant === "thumbnail" && pxH > pxW * 0.78) {
+    const targetPxH = Math.min(pxH, Math.max(80, pxW * 0.72));
+    const targetHFrac = Math.min(1, targetPxH / natH);
+    ny1 = Math.min(Math.max(0, 1 - targetHFrac), ny1 + (cropHFrac - targetHFrac) * 0.62);
+    ny2 = Math.min(1, ny1 + targetHFrac);
+    cropHFrac = Math.max(0.05, ny2 - ny1);
+    pxH = cropHFrac * natH;
+  }
+
+  const aspectRatio = pxW / Math.max(1, pxH);
+  if (!Number.isFinite(aspectRatio) || aspectRatio <= 0) return null;
+
+  return { nx1, ny1, cropWFrac, cropHFrac, aspectRatio };
 }
 
 /**
- * 光学无损裁切组件：
- * 1) 若后端已有真实高分辨率局部切片图（cropImageUrl），直接展示；
- * 2) 若仅有原卷大图 + 归一化千分比边界框（focusBoxNormalized），通过 SVG <viewBox> 精确光学放大局部手写区；
- * 3) 当切换为「查看整页原卷」或完全无坐标时，平滑退化为原卷全景。
+ * 纯原生 <img> 光学裁切组件：
+ * 1) 若后端已有真实高分辨率局部切片图（cropImageUrl），直接渲染 <img>；
+ * 2) 若切片图缺失/404 且有原卷大图 + 归一化千分比边界框（focusBoxNormalized），
+ *    直接基于原生 <img> + 纯 CSS 容器查询百分比裁切（零 <canvas> 离屏白图、零 <svg><image> 隐身、零重复 base64）；
+ * 3) 未测得尺寸前或切换「查看整页原卷」时直接渲染全景原生 <img>（含 /api/ 鉴权重试兜底）。
  */
 export function OpticalRegionImage({
   sample,
@@ -73,8 +136,14 @@ export function OpticalRegionImage({
   lazy?: boolean;
   className?: string;
 }) {
+  const box = sample.focusBoxNormalized;
+
   const [cropFailed, setCropFailed] = useState(false);
   const [fullFailed, setFullFailed] = useState(false);
+  const [retriedAuthFull, setRetriedAuthFull] = useState(false);
+  const [resolvedFullUrl, setResolvedFullUrl] = useState<string>(
+    () => resolvedFullSheetBlobCache.get(sample.fullImageUrl) ?? sample.fullImageUrl
+  );
   const [naturalDims, setNaturalDims] = useState<{ w: number; h: number } | null>(
     () => imageNaturalDimsCache.get(sample.fullImageUrl) ?? null
   );
@@ -82,38 +151,32 @@ export function OpticalRegionImage({
   useEffect(() => {
     setCropFailed(false);
     setFullFailed(false);
+    setRetriedAuthFull(false);
+    setResolvedFullUrl(resolvedFullSheetBlobCache.get(sample.fullImageUrl) ?? sample.fullImageUrl);
     setNaturalDims(imageNaturalDimsCache.get(sample.fullImageUrl) ?? null);
   }, [sample.recordId, sample.cropImageUrl, sample.fullImageUrl]);
 
   const useDedicatedCrop = Boolean(!forceFullSheet && sample.cropImageUrl && !cropFailed);
-  const box = sample.focusBoxNormalized;
 
-  useEffect(() => {
-    if (useDedicatedCrop || forceFullSheet || !box) return;
-    const cached = imageNaturalDimsCache.get(sample.fullImageUrl);
-    if (cached) {
-      setNaturalDims(cached);
+  const handleFullSheetLoad = (event: SyntheticEvent<HTMLImageElement>) => {
+    const img = event.currentTarget;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const dims = { w: img.naturalWidth, h: img.naturalHeight };
+      setBoundedMap(imageNaturalDimsCache, sample.fullImageUrl, dims, IMAGE_CACHE_LIMIT);
+      setNaturalDims((prev) => (prev && prev.w === dims.w && prev.h === dims.h ? prev : dims));
+    }
+  };
+
+  const handleFullSheetError = () => {
+    if (!retriedAuthFull && sample.fullImageUrl.startsWith("/api/")) {
+      setRetriedAuthFull(true);
+      void fetchAuthorizedBlobUrl(sample.fullImageUrl)
+        .then((objectUrl) => setResolvedFullUrl(objectUrl))
+        .catch(() => setFullFailed(true));
       return;
     }
-    let cancelled = false;
-    const probe = new Image();
-    probe.onload = () => {
-      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
-        const dims = { w: probe.naturalWidth, h: probe.naturalHeight };
-        cacheImageNaturalDims(sample.fullImageUrl, dims);
-        if (!cancelled) {
-          setNaturalDims(dims);
-        }
-      }
-    };
-    probe.onerror = () => {
-      if (!cancelled) setFullFailed(true);
-    };
-    probe.src = sample.fullImageUrl;
-    return () => {
-      cancelled = true;
-    };
-  }, [useDedicatedCrop, forceFullSheet, box, sample.fullImageUrl]);
+    setFullFailed(true);
+  };
 
   if (useDedicatedCrop) {
     return (
@@ -127,7 +190,7 @@ export function OpticalRegionImage({
     );
   }
 
-  if (fullFailed) {
+  if (fullFailed || !sample.fullImageUrl) {
     return (
       <span className="analytics-evidence-image-unavailable" role="img" aria-label="卷面图片暂不可用">
         <ImageOff size={18} />
@@ -136,44 +199,34 @@ export function OpticalRegionImage({
     );
   }
 
-  if (!forceFullSheet && box) {
-    if (!naturalDims) {
-      return (
-        <span className="optical-zoom-loading" aria-busy="true">
-          <span>正在聚焦手写区域…</span>
-        </span>
-      );
-    }
-    const padX = Math.max(25, (box[2] - box[0]) * 0.08);
-    const padY = Math.max(25, (box[3] - box[1]) * 0.1);
-    const nx1 = Math.max(0, box[0] - padX) / 1000;
-    const ny1 = Math.max(0, box[1] - padY) / 1000;
-    const nx2 = Math.min(1000, box[2] + padX) / 1000;
-    const ny2 = Math.min(1000, box[3] + padY) / 1000;
-    const vx = Math.round(nx1 * naturalDims.w);
-    let vy = Math.round(ny1 * naturalDims.h);
-    const vw = Math.max(32, Math.round((nx2 - nx1) * naturalDims.w));
-    let vh = Math.max(24, Math.round((ny2 - ny1) * naturalDims.h));
+  const cropRect =
+    !forceFullSheet && box && naturalDims
+      ? computeNormalizedCropRect(naturalDims.w, naturalDims.h, box, variant)
+      : null;
 
-    // 缩略图模式下防「竖长整页细条邮票化」：当框体明显偏瘦高时，收束纵向视口并对准偏下方关键方程/结论核心区
-    if (variant === "thumbnail" && vh > vw * 0.78) {
-      const targetVh = Math.min(vh, Math.max(80, Math.round(vw * 0.72)));
-      vy = vy + Math.round((vh - targetVh) * 0.62);
-      vh = targetVh;
-    }
-
+  if (cropRect) {
     return (
-      <svg
-        className={`optical-svg-zoom ${className}`}
-        viewBox={`${vx} ${vy} ${vw} ${vh}`}
-        preserveAspectRatio="xMidYMid meet"
-        role="img"
-        aria-label={`${sample.anonymousCode} 手写区域放大`}
-      >
-        <svg x={vx} y={vy} width={vw} height={vh} overflow="hidden">
-          <image href={sample.fullImageUrl} x={-vx} y={-vy} width={naturalDims.w} height={naturalDims.h} />
-        </svg>
-      </svg>
+      <span className="optical-css-crop-stage">
+        <span
+          className="optical-css-crop-frame"
+          style={{ ["--crop-ar" as string]: String(cropRect.aspectRatio) }}
+        >
+          <img
+            className={`optical-css-crop-img ${className}`}
+            src={resolvedFullUrl || sample.fullImageUrl}
+            alt={`${sample.anonymousCode} 手写区域放大`}
+            loading={lazy ? "lazy" : undefined}
+            onLoad={handleFullSheetLoad}
+            onError={handleFullSheetError}
+            style={{
+              width: `${(1 / cropRect.cropWFrac) * 100}%`,
+              height: `${(1 / cropRect.cropHFrac) * 100}%`,
+              left: `${-(cropRect.nx1 / cropRect.cropWFrac) * 100}%`,
+              top: `${-(cropRect.ny1 / cropRect.cropHFrac) * 100}%`
+            }}
+          />
+        </span>
+      </span>
     );
   }
 
@@ -181,10 +234,11 @@ export function OpticalRegionImage({
     <span className="optical-fullsheet-fallback">
       <img
         className={`is-sheet ${className}`}
-        src={sample.fullImageUrl}
+        src={resolvedFullUrl || sample.fullImageUrl}
         alt={`${sample.anonymousCode} 答卷全景`}
         loading={lazy ? "lazy" : undefined}
-        onError={() => setFullFailed(true)}
+        onLoad={handleFullSheetLoad}
+        onError={handleFullSheetError}
       />
     </span>
   );

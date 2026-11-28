@@ -35,6 +35,7 @@ import {
   type CohortEvidenceMainlineCard,
   type CohortEvidencePacingStep,
   type CrossCohortWeaknessSummaryItem,
+  type DeepCohortDiagnosisV3,
   type DiscriminationTier,
   type PhysicsCompetencyKey,
   type ScorePointDiagnostic,
@@ -64,6 +65,19 @@ import {
 import { callStructured } from "./modelClient.js";
 import { generateHistorySynthesis, historyAnnotationDigest, resolvePostGradingRoute } from "./historyAnnotations.js";
 import { resolveModelRoute } from "./modelRouting.js";
+import { resolveRubricProfile } from "../shared/subjectPacks.js";
+import {
+  computeCrossSubquestionDependencies,
+  computeSameScoreDivergentClusters,
+  computeSampleQualitySignals,
+  extractRichRecordProfiles
+} from "./learningAnalytics/deterministicProber.js";
+import {
+  calibratePhysicsCompetencyKey,
+  projectDeepDiagnosisToSlice,
+  sanitizeDeepDiagnosisObject
+} from "./learningAnalytics/evidenceGate.js";
+import { runDeepDiagnosisV3Engine } from "./learningAnalytics/deepDiagnosisEngine.js";
 import {
   extractSafeLatexProcessQuote,
   normalizeBoardContrastLatex,
@@ -465,33 +479,39 @@ function classifyGraphDrawingClusterKey(rawExpression: string, reasonHint = ""):
   return "graph:slope_or_scale_deviation";
 }
 
-export function buildWrongAnswerClusterKey(
-  rawExpression: string,
-  sqRubric: SubquestionRubric,
-  reasonHint?: string
-): string {
-  const trimmed = rawExpression.trim();
-  if (!trimmed) return "";
-
-  if (isGraphDrawingRubric(sqRubric)) {
-    return classifyGraphDrawingClusterKey(trimmed, reasonHint);
+function splitTopLevelEquationClauses(input: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let parenDepth = 0;
+  let start = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    if (ch === "\\" && i + 1 < input.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}" && depth > 0) depth -= 1;
+    else if (ch === "(" || ch === "（") parenDepth += 1;
+    else if ((ch === ")" || ch === "）") && parenDepth > 0) parenDepth -= 1;
+    else if (depth === 0 && parenDepth === 0 && (ch === "," || ch === "，" || ch === ";" || ch === "；")) {
+      const seg = input.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 1;
+    }
   }
+  const tail = input.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
 
-  const choiceKey = isChoiceRubric(sqRubric.finalAnswers) ? extractChoiceLetters(trimmed) : null;
-  if (choiceKey) return `choice:${choiceKey}`;
-
-  let rhs = trimmed.normalize("NFKC").replace(/\$/g, "").trim();
-  if (rhs.includes("=")) {
-    const afterEq = rhs.slice(rhs.lastIndexOf("=") + 1).trim();
-    if (afterEq) rhs = afterEq;
-  }
-
-  const radical = parseExactRadicalValue(rhs);
+function normalizeSingleWrongExpressionCore(rawRhs: string, sqRubric: SubquestionRubric): string {
+  const radical = parseExactRadicalValue(rawRhs);
   if (radical) {
     return `radical:${radical.sign}:${radical.squaredNumerator.toString()}/${radical.squaredDenominator.toString()}`;
   }
 
-  let cleaned = rhs
+  let cleaned = rawRhs
     .replace(/\\left|\\right|\\displaystyle/g, "")
     .replace(/\\(?:mathrm|text|textrm)\s*\{([^{}]*)\}/g, "$1")
     .replace(/[−–—﹣]/g, "-")
@@ -522,6 +542,60 @@ export function buildWrongAnswerClusterKey(
     .replace(/\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, (_m, num: string, den: string) => `frac(${sortSymbolicFactors(num)},${sortSymbolicFactors(den)})`);
 
   return `expr:${cleaned}`;
+}
+
+export function buildWrongAnswerClusterKey(
+  rawExpression: string,
+  sqRubric: SubquestionRubric,
+  reasonHint?: string
+): string {
+  const trimmed = rawExpression.trim();
+  if (!trimmed) return "";
+
+  if (isGraphDrawingRubric(sqRubric)) {
+    return classifyGraphDrawingClusterKey(trimmed, reasonHint);
+  }
+
+  const choiceKey = isChoiceRubric(sqRubric.finalAnswers) ? extractChoiceLetters(trimmed) : null;
+  if (choiceKey) return `choice:${choiceKey}`;
+
+  const normalizedAll = trimmed.normalize("NFKC").replace(/\$/g, "").trim();
+
+  // Fix multi-variable equation collision bug (e.g. `t=..., d=...` or `v_{B1}=..., v_{C1}=...`):
+  // normalize each variable clause independently and join with `|` instead of truncating via `lastIndexOf("=")`.
+  const clauses = splitTopLevelEquationClauses(normalizedAll);
+  const eqClauses = clauses.filter((c) => c.includes("="));
+  if (clauses.length >= 2 && eqClauses.length >= 2) {
+    const normalizedClauses = clauses
+      .map((clause) => {
+        const eqIdx = clause.indexOf("=");
+        if (eqIdx > 0) {
+          const lhs = clause
+            .slice(0, eqIdx)
+            .replace(/\\left|\\right|\\displaystyle/g, "")
+            .replace(/\\(?:mathrm|text|textrm)\s*\{([^{}]*)\}/g, "$1")
+            .replace(/_\{([A-Za-z0-9])\}/g, "_$1")
+            .replace(/\s+/g, "");
+          const rhsPart = clause.slice(clause.lastIndexOf("=") + 1).trim();
+          const normRhs = rhsPart ? normalizeSingleWrongExpressionCore(rhsPart, sqRubric) : "expr:";
+          return lhs ? `${lhs}=${normRhs}` : normRhs;
+        }
+        return normalizeSingleWrongExpressionCore(clause, sqRubric);
+      })
+      .filter(Boolean);
+    if (normalizedClauses.length >= 2) {
+      return `multi:${normalizedClauses.join("|")}`;
+    }
+  }
+
+  // Preserve exact single-variable equation behavior (e.g. `v_B = \sqrt{3\mu_0 g x_0}` -> RHS cluster key)
+  let rhs = normalizedAll;
+  if (rhs.includes("=")) {
+    const afterEq = rhs.slice(rhs.lastIndexOf("=") + 1).trim();
+    if (afterEq) rhs = afterEq;
+  }
+
+  return normalizeSingleWrongExpressionCore(rhs, sqRubric);
 }
 
 function detectAlteredToWrong(
@@ -680,7 +754,15 @@ function cleanGradingDiagnosticText(raw: string): string {
   const cleaned = raw
     .replace(/首轮识别为[“"][\s\S]*?[”"]；\s*局部视觉复核确认最终答案为[“"][\s\S]*?[”"][。.]?\s*/g, "")
     .replace(/^首轮识别为[“"][\s\S]*?[”"][。.]?\s*$/g, "")
+    .replace(/终审裁决\s*[（(]\s*/g, "")
+    .replace(/(?:故|因此)?终审裁决(?:判定|裁定)?(?:为)?(?:错误|不正确|正确|缺失|待核)?(?:[（(]\s*(?:incorrect|correct|missing|uncertain)\s*[)）])?[。.]?\s*[)）]?\s*/gi, "")
+    .replace(/终审裁定[^。；\n]*[。；]?\s*/g, "")
+    .replace(/(?:故|因此)?(?:判定|裁定)为\s*(?:incorrect|correct|missing|uncertain)\s*[。.）)]?\s*/gi, "")
+    .replace(/[（(]\s*(?:incorrect|correct|missing|uncertain)\s*[)）]/gi, "")
+    .replace(/\bincorrect\b/gi, "错误")
+    .replace(/本空参考答案及评分标准明确要求为[^，。；\n]*[，。；]\s*/g, "")
     .replace(/^缺失审验锚点[：:]\s*/g, "")
+    .replace(/\)\s*$/g, (m, _off, str: string) => (str.includes("(") ? m : ""))
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) return "";
@@ -1072,7 +1154,10 @@ function cleanApproachTagLabel(raw: string): string {
   const cleaned = sanitizeShortTagDisplay(raw)
     .replace(/^(?:解法|方法|思路|路径)[：:\s]*/u, "")
     .trim();
-  return truncateMathSafeProse(cleaned || "等价替代巧解", 28);
+  if (!cleaned || (/\\(?:frac|dfrac|sqrt|mathrm|text)\b/.test(cleaned) && !/[\u3400-\u9fff]{3,}/.test(cleaned))) {
+    return "等价替代巧解";
+  }
+  return truncateMathSafeProse(cleaned, 28);
 }
 
 /**
@@ -2132,6 +2217,13 @@ export function computeCohortAnalyticsL1(
 
   const primaryBottleneckSummary = buildPrimaryBottleneckSummary(n, subquestions, lossAttribution);
 
+  // EquiGrade Deep Diagnosis V3 Stage 1 deterministic statistical enhancements (zero LLM cost)
+  const rubricProfile = resolveRubricProfile(template.rubric);
+  const { profiles: richProfiles } = extractRichRecordProfiles(template, ordered, anonCodeByRecordId);
+  const crossSubquestionDependencies = computeCrossSubquestionDependencies(template, richProfiles);
+  const sameScoreDivergentClusters = computeSameScoreDivergentClusters(template, richProfiles);
+  const sampleQualitySignals = computeSampleQualitySignals(template, richProfiles, subquestions);
+
   const report: CohortAnalyticsL1Report = {
     templateId: template.id,
     templateTitle: template.title,
@@ -2168,7 +2260,12 @@ export function computeCohortAnalyticsL1(
     proficiencyBands,
     lossAttribution,
     primaryBottleneckSummary,
-    subquestions
+    subquestions,
+    crossSubquestionDependencies,
+    sameScoreDivergentClusters,
+    sampleQualitySignals,
+    subjectId: rubricProfile.subject,
+    gradingParadigm: rubricProfile.gradingParadigm
   };
 
   l1MemoCache.set(cacheKey, { revision, report });
@@ -2222,7 +2319,11 @@ export async function readCachedL2Briefing(templateId: string): Promise<CohortAn
   try {
     const raw = await readFile(filePath, "utf8");
     const parsed = JSON.parse(raw) as Partial<CohortAnalyticsL2Briefing>;
-    if (parsed?.schemaVersion !== 2 || !Array.isArray(parsed.subquestionInsights) || !Array.isArray(parsed.commonWeaknesses)) {
+    if (
+      (parsed?.schemaVersion !== 2 && parsed?.schemaVersion !== 3)
+      || !Array.isArray(parsed.subquestionInsights)
+      || !Array.isArray(parsed.commonWeaknesses)
+    ) {
       return null;
     }
     return parsed as CohortAnalyticsL2Briefing;
@@ -2280,13 +2381,17 @@ function normalizeL2BriefingDisplay(briefing: CohortAnalyticsL2Briefing): Cohort
   return {
     ...briefing,
     executiveSummary: sanitizeAnalyticsProse(briefing.executiveSummary),
-    commonWeaknesses: briefing.commonWeaknesses.map((w) => ({
-      ...w,
-      competencyLabel: PHYSICS_COMPETENCY_LABELS[w.competencyKey] ?? w.competencyLabel,
-      specificWeaknessTitle: sanitizeAnalyticsProse(w.specificWeaknessTitle),
-      evidenceSummary: sanitizeAnalyticsProse(w.evidenceSummary),
-      teachingPrescription: sanitizeAnalyticsProse(w.teachingPrescription)
-    })),
+    commonWeaknesses: briefing.commonWeaknesses.map((w) => {
+      const calibratedKey = calibratePhysicsCompetencyKey(w);
+      return {
+        ...w,
+        competencyKey: calibratedKey,
+        competencyLabel: PHYSICS_COMPETENCY_LABELS[calibratedKey] ?? w.competencyLabel,
+        specificWeaknessTitle: sanitizeAnalyticsProse(w.specificWeaknessTitle),
+        evidenceSummary: sanitizeAnalyticsProse(w.evidenceSummary),
+        teachingPrescription: sanitizeAnalyticsProse(w.teachingPrescription)
+      };
+    }),
     subquestionInsights: briefing.subquestionInsights.map((sq) => {
       const cleanedBoard = sq.boardContrastLatex ? normalizeBoardContrastLatex(sq.boardContrastLatex) : "";
       const cleanedGuidance = sq.stepBottleneckGuidance ? sanitizeAnalyticsProse(sq.stepBottleneckGuidance) : "";
@@ -2321,7 +2426,8 @@ function normalizeL2BriefingDisplay(briefing: CohortAnalyticsL2Briefing): Cohort
       problemStatementLatex: sanitizeAnalyticsProse(ex.problemStatementLatex),
       referenceAnswerLatex: sanitizeAnalyticsProse(ex.referenceAnswerLatex),
       keyAnalysisLatex: sanitizeAnalyticsProse(ex.keyAnalysisLatex)
-    }))
+    })),
+    ...(briefing.deepDiagnosis ? { deepDiagnosis: sanitizeDeepDiagnosisObject(briefing.deepDiagnosis) } : {})
   };
 }
 
@@ -2877,8 +2983,20 @@ export async function getTemplateAnalyticsPayload(
     ? previous.find((briefing) => briefing.generatedAt === briefingVersion)
     : active;
   if (briefingVersion && !rawL2) return null;
-  const l2 = rawL2 ? normalizeL2BriefingDisplay(rawL2) : null;
-  // 仅全年级视图挂载全量卷面实证长文；分班切片视图聚焦该班实时 L1 统计、巧解与对比投屏，避免人数口径混淆
+  const normalizedL2 = rawL2 ? normalizeL2BriefingDisplay(rawL2) : null;
+  const l2: CohortAnalyticsL2Briefing | null =
+    normalizedL2 && isSubsetSlice && normalizedL2.deepDiagnosis
+      ? {
+          ...normalizedL2,
+          deepDiagnosis: projectDeepDiagnosisToSlice({
+            deepDiagnosis: normalizedL2.deepDiagnosis,
+            template: slicedTemplate,
+            sliceL1: l1,
+            sliceEffectiveRecords: effectiveRecords
+          })
+        }
+      : normalizedL2;
+  // 仅全年级视图挂载旧版 evidenceEdition；分班切片视图已由 deepDiagnosis 做确定性子集投影与重算
   const evidenceEdition = isSubsetSlice
     ? undefined
     : await loadEvidenceEditionForVersion(templateId, l2?.generatedAt);
@@ -3242,12 +3360,13 @@ async function buildAndSaveNormalizedL2Briefing(params: {
   usage?: CohortAnalyticsL2Briefing["usage"];
   annotationFingerprint?: string;
   annotationFindingIds?: string[];
+  deepDiagnosis?: DeepCohortDiagnosisV3;
   archiveSource?: { generatedAt: string; basedOnRevision: string };
 }): Promise<CohortAnalyticsPayload> {
   const { template, l1, data } = params;
   const effectiveRecords = selectEffectiveRecords(template);
   const briefing: CohortAnalyticsL2Briefing = {
-    schemaVersion: 2,
+    schemaVersion: params.deepDiagnosis ? 3 : 2,
     templateId: template.id,
     generatedAt: params.archiveSource?.generatedAt ?? new Date().toISOString(),
     basedOnSampleCount: l1.sampleCount,
@@ -3272,7 +3391,8 @@ async function buildAndSaveNormalizedL2Briefing(params: {
       processReviews: sq.processReviews
     })),
     lectureScript: [...data.lectureScript].sort((a, b) => a.stepOrder - b.stepOrder),
-    variantExercises: data.variantExercises
+    variantExercises: data.variantExercises,
+    ...(params.deepDiagnosis ? { deepDiagnosis: params.deepDiagnosis } : {})
   };
 
   const normalizedBriefing = normalizeL2BriefingDisplay(briefing);
@@ -3441,13 +3561,15 @@ export function generateCohortAnalyticsL2(params: {
   templateId: string;
   operationId: string;
   includeHistoryAnnotations?: boolean;
+  useLegacyAnnotationPipeline?: boolean;
   authorizedPaidRetry?: boolean;
 }): Promise<CohortAnalyticsPayload> {
-  const annotated = params.includeHistoryAnnotations ?? true;
-  if (!annotated) return generateCohortAnalyticsL2Internal(params, false);
+  const useLegacy = params.useLegacyAnnotationPipeline ?? false;
   const pending = currentPostGradingRuns.get(params.templateId);
   if (pending) return pending;
-  const running = generateCohortAnalyticsL2Internal(params, true).finally(() => currentPostGradingRuns.delete(params.templateId));
+  const running = generateCohortAnalyticsL2Internal(params, useLegacy).finally(() =>
+    currentPostGradingRuns.delete(params.templateId)
+  );
   currentPostGradingRuns.set(params.templateId, running);
   return running;
 }
@@ -3729,71 +3851,46 @@ async function generateCohortAnalyticsL2Internal(params: {
     : { ...route.config, maxOutputTokens: 32_768 };
   const effectiveEffort: TeacherReasoningEffort =
     params.config.modelRoutes?.cohort_learning_analytics?.reasoningEffort ?? "low";
-  const systemPrompt = applyModelRouteSystemPrompt(
-    getBuiltInSystemPrompt("cohort_learning_analytics", l1.questionType),
-    params.config.modelRoutes?.cohort_learning_analytics
-  );
+  const routeOverridePrompt = params.config.modelRoutes?.cohort_learning_analytics?.systemPrompt?.trim() || undefined;
   const promptImages = await loadCohortPromptImages(
     snapshot.template,
     Boolean(effectiveConfig.visionModel?.trim())
   );
 
-  logProgress(
-    params.operationId,
-    "model",
-    "cohort_learning_analytics",
-    `正在结合原题图文与 ${l1.sampleCount} 份答卷统计生成深度学情诊断（${route.model}）`,
-    {
-      templateId: params.templateId,
-      sampleCount: l1.sampleCount,
-      attachedImages: promptImages.length,
-      model: route.model
-    }
-  );
-
-  const startedAt = performance.now();
-  const promptText = buildCompactL2PromptDigest(snapshot.template, l1);
-  let response;
-  try {
-    response = await callStructured(effectiveConfig, {
-      model: route.model,
-      routeKey: route.routeKey,
-      system: systemPrompt,
-      prompt: promptText,
-      ...(promptImages.length > 0 ? { images: promptImages } : {}),
-      schemaName: "cohort_learning_analytics_v2",
-      schema: l2GeneratedJsonSchema,
-      validate: (raw) => l2GeneratedSchema.parse(raw),
-      reasoningEffort: effectiveEffort,
-      operationId: params.operationId
-    });
-  } catch (err) {
-    // Graceful text-only fallback if user routed cohort_learning_analytics to a non-vision text endpoint
-    if (promptImages.length > 0 && err instanceof Error && /image|vision|multimodal|content.*array/i.test(err.message)) {
-      response = await callStructured(effectiveConfig, {
-        model: route.model,
-        routeKey: route.routeKey,
-        system: systemPrompt,
-        prompt: promptText,
-        schemaName: "cohort_learning_analytics_v2",
-        schema: l2GeneratedJsonSchema,
-        validate: (raw) => l2GeneratedSchema.parse(raw),
-        reasoningEffort: effectiveEffort,
-        operationId: params.operationId
-      });
-    } else {
-      throw err;
-    }
-  }
+  throwIfOperationCancelled(params.operationId);
+  const v3Result = await runDeepDiagnosisV3Engine({
+    template: snapshot.template,
+    l1,
+    effectiveRecords,
+    config: effectiveConfig,
+    model: route.model,
+    routeKey: "cohort_learning_analytics",
+    reasoningEffort: effectiveEffort,
+    operationId: params.operationId,
+    ...(promptImages.length > 0 ? { images: promptImages } : {}),
+    ...(routeOverridePrompt ? { systemPromptOverride: routeOverridePrompt } : {})
+  });
   throwIfOperationCancelled(params.operationId);
 
-  const lastCallUsage = getOperationModelCalls(params.operationId).at(-1)?.details.usage;
   return buildAndSaveNormalizedL2Briefing({
     template: snapshot.template,
     l1,
-    data: response.data,
+    data: {
+      executiveSummary: v3Result.legacyData.executiveSummary,
+      commonWeaknesses: v3Result.legacyData.commonWeaknesses.map((w) => ({
+        competencyKey: w.competencyKey,
+        specificWeaknessTitle: w.specificWeaknessTitle,
+        evidenceSummary: w.evidenceSummary,
+        affectedStudentCount: w.affectedStudentCount,
+        teachingPrescription: w.teachingPrescription
+      })),
+      subquestionInsights: v3Result.legacyData.subquestionInsights,
+      lectureScript: v3Result.legacyData.lectureScript,
+      variantExercises: v3Result.legacyData.variantExercises
+    },
     modelName: route.model,
-    durationMs: Math.round(performance.now() - startedAt),
-    usage: lastCallUsage
+    durationMs: v3Result.durationMs,
+    usage: v3Result.usage,
+    deepDiagnosis: v3Result.deepDiagnosis
   });
 }

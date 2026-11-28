@@ -11,8 +11,19 @@ import type {
 import {
   AnalyticsPrintDocumentView,
   buildSampleRenderKey,
+  collectVisibleEvidenceSamples,
   parseAnalyticsPrintRoute
 } from "./analytics/AnalyticsPrintReportPage";
+import {
+  buildRealSampleLookup,
+  DeepDiagnosisView,
+  humanizeDomainSkillTag,
+  humanizeGeneralizationPolicy,
+  resolveRealSampleFromEvidencePhoto,
+  SampleReliabilityStrip,
+  sanitizeDeepDiagnosisDisplayText
+} from "./analytics/DeepDiagnosisView";
+import { CompactSampleEvidenceChip, OpticalRegionImage } from "./analytics/ProjectorModals";
 import {
   ChalkboardFormula,
   formatSubquestionBadge,
@@ -28,7 +39,6 @@ import {
   SideBySideContrastBoard
 } from "./analytics/SideBySideContrastBoard";
 import { CohortEvidenceReport } from "./analytics/CohortEvidenceReport";
-import { CompactSampleEvidenceChip } from "./analytics/ProjectorModals";
 import { ModelCredentialsHub } from "./ModelCredentialsHub";
 import { ModelRoutingSettings } from "./ModelRoutingSettings";
 
@@ -1383,5 +1393,530 @@ describe("BatchSliceSelector and SideBySideContrastBoard edge states & zero mach
     );
     expect(htmlNoWrong).toContain("本问暂无集中错例");
     expect(htmlNoWrong).toContain("样本 #005");
+  });
+});
+
+describe("EquiGrade Deep Diagnosis V3 frontend integration, real sample resolution & multi-subject gating", () => {
+  function createDeepDiagnosisV3Payload(): CohortAnalyticsPayload {
+    const { payload } = createMultiQuestionLargePayload();
+    return {
+      ...payload,
+      l1: {
+        ...payload.l1,
+        subjectId: "physics",
+        gradingParadigm: "stepwise_derivation",
+        sampleQualitySignals: {
+          noiseRecordCount: 2,
+          noiseRecordIds: ["rec-noise-1", "rec-noise-2"],
+          needsReviewCount: 3,
+          pureBlankSheetCount: 6,
+          pureBlankRecordIds: ["rec-blank-1"],
+          schemaMigratedSubqIds: ["sub_2"],
+          schemaMigrationNotes: ["第(2)问曾有口径调整，参评有效样本 220 份。"],
+          reliabilityTier: "moderate",
+          teacherCautionNotes: ["2 份涂抹模糊卷已单列，不计入集中错答推论。"]
+        },
+        crossSubquestionDependencies: [
+          {
+            fromId: "sub_2",
+            fromTitle: "(2) 滑至 B 点速度 v_B",
+            toId: "sub_3",
+            toTitle: "(3) 圆弧最低点支持力 F_N",
+            pFailGivenFail: 0.78,
+            pFailGivenPass: 0.22,
+            conditionalDelta: 0.56,
+            phi: 0.54,
+            fisherPValue: 0.0001,
+            bothFailedCount: 86,
+            inverseImmuneCount: 24,
+            onlyTargetFailedCount: 19,
+            bothPassedCount: 69,
+            sampleDenom: 198,
+            isZeroVariance: false,
+            relationKind: "strong_propagation_candidate"
+          }
+        ],
+        sameScoreDivergentClusters: [
+          {
+            scoreBandLabel: "总分 6 分档",
+            scoreValue: 6,
+            maxScore: 16,
+            totalAtScore: 28,
+            divergenceIndex: 0.68,
+            subgroups: [
+              {
+                subgroupKey: "sg-a",
+                label: "前问做对但第(2)问变力负功符号反",
+                vectorSignature: "1:3|2:0|3:3",
+                count: 15,
+                recordIds: ["rec-w14"],
+                anonymousCodes: ["样本 #014"]
+              },
+              {
+                subgroupKey: "sg-b",
+                label: "第(2)问列式正确但圆弧脱离判据缺席",
+                vectorSignature: "1:2|2:4|3:0",
+                count: 13,
+                recordIds: ["rec-p19"],
+                anonymousCodes: ["样本 #019"]
+              }
+            ]
+          }
+        ]
+      },
+      l2: {
+        ...payload.l2!,
+        schemaVersion: 3,
+        deepDiagnosis: {
+          version: 3,
+          subjectId: "physics",
+          gradingParadigm: "stepwise_derivation",
+          sampleScopeAssessment: {
+            sampleCount: 240,
+            reliabilityLevel: "moderate",
+            generalizationPolicy: "核心结论基于 220 份有效作答核验，可支撑本班讲评定调。",
+            honestBoundaryNote: "6 份纯空白与 2 份涂抹卷不纳入错因归因。"
+          },
+          openingEntryPoint: "先投屏同得 6 分的样本 #014 与 #019，用 2 分钟揭开“同分不同病因”的假象。",
+          verifiedFindings: [
+            {
+              findingId: "finding-secret-id-1",
+              title: "线性变摩擦力误按恒力与正功叠加",
+              verdict: "confirmed",
+              scope: "cohort",
+              confidence: "high",
+              category: "deep_cognitive",
+              blindspotType: "same_score_different_cause",
+              domainSkillTag: "变力做功与图像面积转化",
+              subquestionIds: ["sub_2"],
+              scorePointIds: ["pt_2_1"],
+              reportedAffectedCount: 46,
+              denominatorCount: 220,
+              denominatorLabel: "本问有效参评卷",
+              affectedRecordIds: ["rec-w14"],
+              claim: "46 名学生将线性递减摩擦力按恒力正功代入动能定理，算得 $v_B=\\sqrt{3\\mu_0 g x_0}$。",
+              mechanismAnalysis: "未将 $\\mu$-$x$ 图转化为 $f$-$x$ 图取三角形负面积 $W_f=-\\frac{1}{2}\\mu_0 mg x_0$。",
+              surfaceVsDeepDistinction: "表面看似算错系数，深层是对变力做功微元求和与阻力做负功的物理图像缺失。",
+              evidenceAnchors: [
+                {
+                  recordId: "rec-w14",
+                  anonymousCode: "样本 #014",
+                  subquestionId: "sub_2",
+                  quote: "$W_f = +\\mu_0 mg x_0 \\Rightarrow v_B = \\sqrt{3\\mu_0 g x_0}$",
+                  studentTotalScore: 6,
+                  totalMaxScore: 16,
+                  subquestionScore: 0,
+                  subquestionMaxScore: 4,
+                  role: "contrast_negative",
+                  note: "总分 6 分但第(2)问因负功符号反失全分",
+                  cropImageUrl: "/api/grading-artifacts/rec-w14/deep-anchor-1.jpg",
+                  fullImageUrl: "/uploads/sheets/rec-w14.jpg"
+                }
+              ],
+              counterexamplesOrLimits: "另有 24 名学生第(2)问算错速度但第(3)问仍能写出正确的圆弧向心力表达式。"
+            }
+          ],
+          hiddenSubgroups: [
+            {
+              subgroupId: "subgroup-secret-1",
+              label: "同得 6 分·符号反向型",
+              subgroupKind: "same_score_divergence",
+              scoreRangeDescription: "总分 6 分（本问 0/4）",
+              recordIds: ["rec-w14"],
+              anonymousCodes: ["样本 #014"],
+              reportedCount: 15,
+              distinguishingMechanism: "能完成第(1)问初速度推导，但遇变摩擦力直接漏负号。",
+              stratifiedStrategy: "先用 $f$-$x$ 图像正负面积打通概念，再独立完成 1 道变力微练。"
+            }
+          ],
+          contrastPairs: [
+            {
+              pairId: "pair-same-score-1",
+              contrastKind: "same_score_divergence",
+              title: "同得 6 分的两条完全不同失分路径",
+              subquestionId: "sub_2",
+              recordIdA: "rec-w14",
+              anonymousCodeA: "样本 #014",
+              roleA: "变力负功误作正功",
+              quoteA: "$v_B = \\sqrt{3\\mu_0 g x_0}$",
+              scoreA: 6,
+              subquestionScoreA: 0,
+              subquestionMaxScore: 4,
+              totalMaxScore: 16,
+              cropImageUrlA: "/api/grading-artifacts/rec-w14/pair-a.jpg",
+              fullImageUrlA: "/uploads/sheets/rec-w14.jpg",
+              recordIdB: "rec-p19",
+              anonymousCodeB: "样本 #019",
+              roleB: "恒力矩形面积未除 2",
+              quoteB: "$W_f = -\\mu_0 mg x_0$",
+              scoreB: 6,
+              subquestionScoreB: 2,
+              cropImageUrlB: "/api/grading-artifacts/rec-p19/pair-b.jpg",
+              fullImageUrlB: "/uploads/sheets/rec-p19.jpg",
+              divergenceSummary: "两人总分相近，但前者错在功的正负号，后者符号正确却漏乘三角形系数 1/2。",
+              teachingPrompt: "请全班对比两份答卷：谁的末速度反而比初速度大了？为什么？",
+              counterexampleHint: "即使摩擦力方向画对，未用平均力依然会错一倍。"
+            },
+            // 非法自配对记录必须被前端防御过滤
+            {
+              pairId: "pair-invalid-self",
+              contrastKind: "error_vs_exemplar",
+              title: "非法自配对过滤测试",
+              subquestionId: "sub_2",
+              recordIdA: "rec-w14",
+              anonymousCodeA: "样本 #014",
+              roleA: "错例",
+              quoteA: "A",
+              scoreA: 6,
+              subquestionScoreA: 0,
+              subquestionMaxScore: 4,
+              totalMaxScore: 16,
+              recordIdB: "rec-w14",
+              anonymousCodeB: "样本 #014",
+              roleB: "范例",
+              quoteB: "B",
+              scoreB: 6,
+              subquestionScoreB: 0,
+              divergenceSummary: "不应出现",
+              teachingPrompt: "不应出现"
+            }
+          ],
+          lectureSteps: [],
+          stratifiedInterventions: [
+            {
+              tierKind: "foundation",
+              targetGroupLabel: "符号与图像面积易错组",
+              targetMechanism: "将阻力做功误作正功且忽略线性变化系数 1/2",
+              targetRecordIds: ["rec-w14"],
+              interventionGoal: "能在 2 分钟内画出 $f$-$x$ 图并准确标定负功面积",
+              variantTaskPrompt: "质量为 $2m$ 的滑块在 $\\mu$ 从 $2\\mu_0$ 线性减至 $0$ 的路面滑行 $2x_0$，求摩擦力做功 $W_f$。",
+              expectedCheck: "必须同时写出负号与 $\\frac{1}{2}$ 系数，得 $W_f = -4\\mu_0 mg x_0$。",
+              referenceSolution: "专属参考解答密文XYZ：平均摩擦力为 $\\mu_0 (2m)g$，位移 $2x_0$，故 $W_f = -4\\mu_0 mg x_0$。"
+            }
+          ],
+          abstentionsAndLimitations: [
+            {
+              topic: "第(4)问高分段涂改原因",
+              reason: "仅 5 份涂改卷且字迹叠写，暂不外推为全班共性规律。",
+              affectedRecordIds: [],
+              sampleSizeWarning: true
+            }
+          ],
+          engineMeta: {
+            architectureId: "SECRET_INTERNAL_ARCH_V3",
+            stagesRun: ["SECRET_STAGE_FALSIFIER"],
+            falsifiedCount: 2
+          }
+        }
+      }
+    };
+  }
+
+  it("renders DeepDiagnosisView & SampleReliabilityStrip with real scores, KaTeX math, zero enum leaks, and zero engineMeta leaks", () => {
+    const v3Payload = createDeepDiagnosisV3Payload();
+    const lookup = buildRealSampleLookup(v3Payload);
+
+    const html = renderToStaticMarkup(
+      createElement("div", null,
+        createElement(SampleReliabilityStrip, {
+          l1: v3Payload.l1,
+          deepDiagnosis: v3Payload.l2!.deepDiagnosis
+        }),
+        createElement(DeepDiagnosisView, {
+          l1: v3Payload.l1,
+          deepDiagnosis: v3Payload.l2!.deepDiagnosis,
+          sampleLookup: lookup,
+          onInspectAnchor: () => {},
+          onInspectSample: () => {},
+          onOpenContrastPair: () => {}
+        })
+      )
+    );
+
+    const plainText = html.replace(/<[^>]+>/g, "");
+    expect(plainText).toContain("样本适中 · 结论聚焦已核验群体");
+    expect(plainText).toContain("线性变摩擦力误按恒力与正功叠加");
+    expect(plainText).toContain("深层概念与建模缺陷");
+    expect(plainText).toContain("同分异因隐性分层");
+    expect(plainText).toContain("卷面实证确立");
+    expect(plainText).toContain("46 / 220 人");
+    expect(plainText).toContain("总 6/16分");
+    expect(plainText).toContain("同得 6 分·符号反向型");
+    expect(plainText).toContain("课堂精选并排对比投屏组（1 组）");
+    expect(plainText).not.toContain("非法自配对过滤测试");
+    expect(plainText).toContain("跨小问失分关联与逆序免疫对照");
+    expect(plainText).toContain("前错后对免疫");
+    expect(plainText).toContain("基础保底组");
+    expect(plainText).toContain("数据边界与不予过度外推说明");
+    expect(html).toContain("katex");
+
+    // 验收门槛与参考解析默认折叠（不泄露给投屏学生）
+    expect(html).not.toContain("专属参考解答密文XYZ");
+
+    // 严禁泄露任何内部枚举、字段 ID、架构元信息或裸露 LaTeX
+    expect(html).not.toContain("deep_cognitive");
+    expect(html).not.toContain("same_score_different_cause");
+    expect(html).not.toContain("contrast_negative");
+    expect(html).not.toContain("strong_propagation_candidate");
+    expect(html).not.toContain("finding-secret-id-1");
+    expect(html).not.toContain("subgroup-secret-1");
+    expect(html).not.toContain("SECRET_INTERNAL_ARCH_V3");
+    expect(html).not.toContain("SECRET_STAGE_FALSIFIER");
+    expect(html).not.toContain("sub_2");
+    expect(html).not.toContain("pt_2_1");
+
+    const plainCopy = [...html.matchAll(/<span class="math-text-copy">([^<]*)<\/span>/g)]
+      .map((m) => m[1])
+      .join("");
+    expect(plainCopy).not.toContain("\\frac");
+    expect(plainCopy).not.toContain("\\sqrt");
+  });
+
+  it("hides SampleReliabilityStrip for robust large cohorts with zero warnings, and shows caution for small samples", () => {
+    const { payload } = createMultiQuestionLargePayload();
+    const robustHtml = renderToStaticMarkup(
+      createElement(SampleReliabilityStrip, { l1: payload.l1 })
+    );
+    expect(robustHtml).toBe("");
+
+    const smallSampleHtml = renderToStaticMarkup(
+      createElement(SampleReliabilityStrip, {
+        l1: { ...payload.l1, sampleCount: 4 }
+      })
+    );
+    expect(smallSampleHtml).toContain("小样本探索");
+    expect(smallSampleHtml).toContain("有效样本 4 份");
+  });
+
+  it("resolves real student scores for clicked evidence photos instead of fabricating score: 0", () => {
+    const v3Payload = createDeepDiagnosisV3Payload();
+    const lookup = buildRealSampleLookup(v3Payload);
+
+    const resolvedByUrl = resolveRealSampleFromEvidencePhoto({
+      photoUrl: "/api/grading-artifacts/rec-w14/crop-1.jpg",
+      label: "样本 #014",
+      quote: "$\\sqrt{3\\mu_0 g x_0}$",
+      subquestionId: "sub_2",
+      l1: v3Payload.l1,
+      lookup,
+      deepDiagnosis: v3Payload.l2?.deepDiagnosis
+    });
+    expect(resolvedByUrl.recordId).toBe("rec-w14");
+    expect(resolvedByUrl.totalScore).toBe(6);
+    expect(resolvedByUrl.totalMaxScore).toBe(16);
+    expect(resolvedByUrl.subquestionMaxScore).toBe(4);
+
+    const resolvedByAnon = resolveRealSampleFromEvidencePhoto({
+      photoUrl: "/api/history-assets/custom-crop.webp",
+      label: "样本 #019",
+      quote: "W_f = \\mu_0 mg x_0",
+      subquestionId: "sub_2",
+      l1: v3Payload.l1,
+      lookup,
+      deepDiagnosis: v3Payload.l2?.deepDiagnosis
+    });
+    expect(resolvedByAnon.recordId).toBe("rec-p19");
+    expect(resolvedByAnon.totalScore).toBe(5);
+    expect(resolvedByAnon.subquestionScore).toBe(2);
+    expect(resolvedByAnon.subquestionMaxScore).toBe(4);
+  });
+
+  it("prioritizes V3 deepDiagnosis contrastPairs (filtering self-pairs) and renders same_score_divergence mode", () => {
+    const v3Payload = createDeepDiagnosisV3Payload();
+    const cases = buildSideBySideContrastCases(v3Payload);
+    // 1 valid V3 deep pair for sub_2 + 0 for sub_1/sub_3/sub_4 (no samples in those)
+    expect(cases.some((c) => c.pairId === "pair-same-score-1")).toBe(true);
+    expect(cases.some((c) => c.pairId === "pair-invalid-self")).toBe(false);
+
+    const sameScoreCase = cases.find((c) => c.pairId === "pair-same-score-1")!;
+    expect(sameScoreCase.contrastMode).toBe("divergent_pair");
+    expect(sameScoreCase.wrongSide?.sample.recordId).toBe("rec-w14");
+    expect(sameScoreCase.rightSide?.sample.recordId).toBe("rec-p19");
+
+    const html = renderToStaticMarkup(
+      createElement(SideBySideContrastBoard, {
+        templateTitle: v3Payload.l1.templateTitle,
+        cases: [sameScoreCase],
+        initialIndex: 0,
+        onClose: () => {}
+      })
+    );
+    expect(html).toContain("同分异因对照 · 同屏机制对照");
+    expect(html).toContain("请全班对比两份答卷");
+    expect(html).toContain("样本 #014");
+    expect(html).toContain("样本 #019");
+    expect(html).not.toContain("same_score_divergence");
+  });
+
+  it("gates PhysicsDiagramStage strictly to physics subject and hides it for non-physics subjects", () => {
+    const { payload } = createMultiQuestionLargePayload();
+    const edition = {
+      schemaVersion: 2 as const,
+      generatedAt: payload.l2!.generatedAt,
+      scopeNote: "全班有效卷统计",
+      findings: []
+    };
+
+    const physicsHtml = renderToStaticMarkup(
+      createElement(CohortEvidenceReport, {
+        edition,
+        l1: { ...payload.l1, subjectId: "physics" },
+        materials: payload.materials,
+        briefing: payload.l2!,
+        isStale: false
+      })
+    );
+    expect(physicsHtml).toContain("handout-motion");
+
+    const historyHtml = renderToStaticMarkup(
+      createElement(CohortEvidenceReport, {
+        edition,
+        l1: { ...payload.l1, subjectId: "history" },
+        materials: payload.materials,
+        briefing: payload.l2!,
+        isStale: false
+      })
+    );
+    expect(historyHtml).not.toContain("handout-motion");
+    expect(historyHtml).not.toContain("原题物理装置图");
+  });
+
+  it("exports V3 deep diagnosis in teacher HTML/Markdown and A4 full_report while keeping student_worksheet 100% answer-free and collecting deep slices for PDF readiness", () => {
+    const v3Payload = createDeepDiagnosisV3Payload();
+
+    // 1. collectVisibleEvidenceSamples must include V3 anchor & contrast pair images for waitForDomImageReady
+    const collected = collectVisibleEvidenceSamples(v3Payload);
+    const urls = collected.map((s) => s.cropImageUrl || s.fullImageUrl);
+    expect(urls).toContain("/api/grading-artifacts/rec-w14/deep-anchor-1.jpg");
+    expect(urls).toContain("/api/grading-artifacts/rec-w14/pair-a.jpg");
+    expect(urls).toContain("/api/grading-artifacts/rec-p19/pair-b.jpg");
+
+    // 2. Teacher HTML & Markdown include deep findings, hidden subgroups, stratified interventions & abstentions with zero jargon
+    const teacherHtml = buildPrintableHtmlHandout({
+      l1: v3Payload.l1,
+      l2: v3Payload.l2,
+      mode: "teacher_guide"
+    });
+    expect(teacherHtml).toContain("深度认知诊断与卷面实证发现");
+    expect(teacherHtml).toContain("同得 6 分·符号反向型");
+    expect(teacherHtml).toContain("基础保底组");
+    expect(teacherHtml).toContain("专属参考解答密文XYZ");
+    expect(teacherHtml).not.toContain("非法自配对过滤测试");
+    expect(teacherHtml).not.toContain("deep_cognitive");
+    expect(teacherHtml).not.toContain("SECRET_INTERNAL_ARCH_V3");
+
+    const md = buildMarkdownHandout(v3Payload.l1, v3Payload.l2);
+    expect(md).toContain("深度认知诊断、隐性分层与分层处方");
+    expect(md).toContain("同得 6 分·符号反向型");
+    expect(md).toContain("证据边界与诚实留白说明");
+    expect(md).not.toContain("非法自配对过滤测试");
+    expect(md).not.toContain("SECRET_INTERNAL_ARCH_V3");
+
+    // 3. Student HTML & A4 student_worksheet must 100% strip referenceSolution & teacher diagnostics
+    const studentHtml = buildPrintableHtmlHandout({
+      l1: v3Payload.l1,
+      l2: v3Payload.l2,
+      mode: "student_worksheet"
+    });
+    expect(studentHtml).not.toContain("专属参考解答密文XYZ");
+    expect(studentHtml).not.toContain("深度认知诊断");
+
+    const a4StudentHtml = renderToStaticMarkup(
+      createElement(AnalyticsPrintDocumentView, {
+        payload: v3Payload,
+        mode: "student_worksheet"
+      })
+    );
+    expect(a4StudentHtml).not.toContain("专属参考解答密文XYZ");
+    expect(a4StudentHtml).not.toContain("深度认知洞察");
+
+    // 4. A4 full_report renders V3 deep diagnosis & slices cleanly with zero jargon
+    const a4FullHtml = renderToStaticMarkup(
+      createElement(AnalyticsPrintDocumentView, {
+        payload: v3Payload,
+        mode: "full_report"
+      })
+    );
+    expect(a4FullHtml).toContain("深度认知洞察、隐性分层与分层教学处方");
+    expect(a4FullHtml).toContain("线性变摩擦力误按恒力与正功叠加");
+    expect(a4FullHtml).toContain("/api/grading-artifacts/rec-w14/deep-anchor-1.jpg");
+    expect(a4FullHtml).toContain("/api/grading-artifacts/rec-w14/pair-a.jpg");
+    expect(a4FullHtml).toContain("基础保底组");
+    expect(a4FullHtml).not.toContain("deep_cognitive");
+    expect(a4FullHtml).not.toContain("same_score_divergence");
+    expect(a4FullHtml).not.toContain("SECRET_INTERNAL_ARCH_V3");
+  });
+
+  it("shields teacher UI against snake_case generalizationPolicy/domainSkillTag, algorithm jargon, CJK math subscripts, duplicate reliability bullets, and blank optical crop", () => {
+    // 1. Frontend double-shield sanitizers
+    expect(
+      humanizeGeneralizationPolicy("cohort_only_when_n_ge_8_and_evidence_confirmed", "robust")
+    ).not.toContain("cohort_only");
+    expect(
+      humanizeGeneralizationPolicy("some_unmapped_policy_enum_v9", "low_sample_exploratory")
+    ).toContain("样本偏少");
+    expect(humanizeDomainSkillTag("energy_conservation_modeling")).toBe("能量守恒与功能关系建模");
+    expect(humanizeDomainSkillTag("unmapped_internal_snake_enum")).toBe("");
+
+    const cleaned = sanitizeDeepDiagnosisDisplayText(
+      "按2-Medoid拆群，可靠度high；另置F5，S42与S44满分卷可反证；列联表标注独立，且错式 $v_共^2$ 含终审裁决（incorrect）。"
+    );
+    expect(cleaned).not.toContain("2-Medoid");
+    expect(cleaned).not.toContain("可靠度high");
+    expect(cleaned).not.toContain("F5");
+    expect(cleaned).not.toContain("S42");
+    expect(cleaned).not.toContain("S44");
+    expect(cleaned).not.toContain("列联表");
+    expect(cleaned).not.toContain("incorrect");
+    expect(cleaned).toContain("样本 #42");
+    expect(cleaned).toContain("v_{\\text{共}}^2");
+
+    // 2. SampleReliabilityStrip deduplicates concatenated honestBoundaryNote vs schemaMigrationNotes & synonymous policy echo
+    const v3Payload = createDeepDiagnosisV3Payload();
+    const dedupHtml = renderToStaticMarkup(
+      createElement(SampleReliabilityStrip, {
+        l1: {
+          ...v3Payload.l1,
+          sampleQualitySignals: {
+            ...v3Payload.l1.sampleQualitySignals!,
+            schemaMigrationNotes: [
+              "(2)第1空仅 150/331 份答卷纳入该空独立计分。",
+              "(2)第2空仅 150/331 份答卷纳入该空独立计分。"
+            ],
+            teacherCautionNotes: [
+              "当前有效样本仅 4 份，统计效力不足，以下仅作个案参考不外推全班。"
+            ]
+          }
+        },
+        deepDiagnosis: {
+          ...v3Payload.l2!.deepDiagnosis!,
+          sampleScopeAssessment: {
+            sampleCount: 4,
+            reliabilityLevel: "low_sample_exploratory",
+            generalizationPolicy: "当前有效答卷仅 4 份，统计效力不足，以下仅作个案参考不外推全班。",
+            honestBoundaryNote:
+              "(2)第1空仅 150/331 份答卷纳入该空独立计分。 (2)第2空仅 150/331 份答卷纳入该空独立计分。"
+          }
+        }
+      })
+    );
+    const dedupPlain = dedupHtml.replace(/<[^>]+>/g, "");
+    expect(dedupPlain).not.toContain("cohort_only_when");
+    expect(dedupPlain.match(/\(2\)第1空仅 150\/331/g)).toHaveLength(1);
+    expect(dedupPlain.match(/\(2\)第2空仅 150\/331/g)).toHaveLength(1);
+    // Synonymous teacherCautionNote ("样本" vs "答卷") is deduplicated against generalizationPolicy
+    expect(dedupHtml.match(/<li>/g)).toHaveLength(2);
+
+    // 3. OpticalRegionImage always renders a real native <img> (never blank SVG) even when cropImageUrl is missing and focusBoxNormalized is set
+    const { wrongSample } = createMultiQuestionLargePayload();
+    const imgHtml = renderToStaticMarkup(
+      createElement(OpticalRegionImage, {
+        sample: { ...wrongSample, cropImageUrl: undefined },
+        variant: "projector"
+      })
+    );
+    expect(imgHtml).toContain("<img");
+    expect(imgHtml).toContain(`src="${wrongSample.fullImageUrl}"`);
+    expect(imgHtml).not.toContain("<svg");
   });
 });

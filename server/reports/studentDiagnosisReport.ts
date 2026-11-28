@@ -5,6 +5,10 @@ import {
 } from "../../shared/recordVersionChain.js";
 import {
   WRONG_ANSWER_CATEGORY_LABELS,
+  type CohortAnalyticsL2Briefing,
+  type DeepDiagnosisHiddenSubgroup,
+  type DeepDiagnosisStratifiedIntervention,
+  type DeepDiagnosisVerifiedFinding,
   type ScorePoint,
   type SubquestionResult,
   type SubquestionRubric,
@@ -45,6 +49,8 @@ export interface StudentDiagnosisOptions {
   recordId?: string;
   /** 生成日期覆盖（便于稳定排版与单测） */
   generatedDate?: string;
+  /** 可选传入已缓存的 L2/V3 深度诊断包，命中真实卷面分叉机理与隐性分层处方 */
+  l2Briefing?: CohortAnalyticsL2Briefing | null;
   /** 可选图片解析器注入（默认读取本地磁盘转 Base64 Data URI 离线内嵌） */
   imageResolver?: ReportImageResolver;
 }
@@ -171,14 +177,36 @@ function buildStudentDisplayName(record: AnalyticsTemplateRecordSnapshot, index0
   return sanitizeStudentDisplayLabel(record.result.studentId, index0);
 }
 
+interface RecordDeepDiagnosisHits {
+  findings: DeepDiagnosisVerifiedFinding[];
+  subgroups: DeepDiagnosisHiddenSubgroup[];
+  interventions: DeepDiagnosisStratifiedIntervention[];
+}
+
+function resolveDeepDiagnosisHitsForRecord(
+  recordId: string,
+  l2Briefing: CohortAnalyticsL2Briefing | null | undefined
+): RecordDeepDiagnosisHits {
+  const dd = l2Briefing?.deepDiagnosis;
+  if (!dd) return { findings: [], subgroups: [], interventions: [] };
+  const findings = dd.verifiedFindings.filter(
+    (f) => f.verdict !== "insufficient_evidence" && f.affectedRecordIds.includes(recordId)
+  );
+  const subgroups = dd.hiddenSubgroups.filter((sg) => sg.recordIds.includes(recordId));
+  const interventions = dd.stratifiedInterventions.filter((inv) => inv.targetRecordIds.includes(recordId));
+  return { findings, subgroups, interventions };
+}
+
 function buildSubquestionDiagnosis(params: {
   record: AnalyticsTemplateRecordSnapshot;
   sqRubric: SubquestionRubric;
   sqResult: SubquestionResult | undefined;
   index0: number;
   questionType: "large" | "small";
+  deepFindings?: readonly DeepDiagnosisVerifiedFinding[];
+  deepInterventions?: readonly DeepDiagnosisStratifiedIntervention[];
 }): StudentDiagnosisSubquestionItem {
-  const { record, sqRubric, sqResult, index0, questionType } = params;
+  const { record, sqRubric, sqResult, index0, questionType, deepFindings = [], deepInterventions = [] } = params;
   const heading = formatCleanSubquestionTitle(sqRubric.title || sqResult?.title, index0);
   const maxScore = sqResult?.maxScore ?? sqRubric.maxScore;
   const score = sqResult?.score ?? 0;
@@ -266,13 +294,25 @@ function buildSubquestionDiagnosis(params: {
 
   const firstLostPoint = points.find((p) => p.maxScore > 0 && p.awardedScore < p.maxScore - 1e-6);
   const cleanedFinalReason = sanitizeReportProse(sqResult?.finalAnswerReason);
-  const summaryReason =
-    cleanedFinalReason
-    || firstLostPoint?.lossReason
-    || `本问主要失分类型为「${lossCategoryLabel}」，实际得 ${formatScoreNumber(score)} / ${formatScoreNumber(maxScore)} 分。`;
+  const matchedFinding = deepFindings.find((f) => f.subquestionIds.includes(sqRubric.id));
+  const matchedIntervention = deepInterventions[0];
+
+  const summaryReason = matchedFinding
+    ? sanitizeReportProse(`【卷面机理诊断 · ${matchedFinding.title}】${matchedFinding.mechanismAnalysis}`)
+    : cleanedFinalReason
+      || firstLostPoint?.lossReason
+      || `本问主要失分类型为「${lossCategoryLabel}」，实际得 ${formatScoreNumber(score)} / ${formatScoreNumber(maxScore)} 分。`;
 
   const expectedHint = firstLostPoint?.expectedFormula || referenceAnswer;
-  const improvementAdvice = buildAdviceForLossCategory(lossCategory, expectedHint);
+  const improvementAdvice = matchedIntervention
+    ? sanitizeReportProse(
+        `【分层靶向处方】${matchedIntervention.interventionGoal}${matchedIntervention.expectedCheck ? `（自检门槛：${matchedIntervention.expectedCheck}）` : ""}`
+      )
+    : matchedFinding
+      ? sanitizeReportProse(
+          `聚焦本问「${matchedFinding.title}」：${matchedFinding.surfaceVsDeepDistinction || matchedFinding.claim}${expectedHint ? `，对照关键关系式 ${expectedHint} 逐项核验。` : "。"}`
+        )
+      : buildAdviceForLossCategory(lossCategory, expectedHint);
 
   return {
     subquestionId: sqRubric.id,
@@ -334,6 +374,7 @@ export async function buildStudentDiagnosisModel(
     const isZeroOrBlank = effectiveScore <= 1e-6;
     const band = resolvePerformanceBand(effectiveScore, maxScore);
 
+    const deepHits = resolveDeepDiagnosisHitsForRecord(rec.id, options.l2Briefing);
     const sqResMap = new Map(rec.result.subquestions.map((sq) => [sq.id, sq]));
     const subquestions: StudentDiagnosisSubquestionItem[] = rubric.subquestions.length > 0
       ? rubric.subquestions.map((sqRubric, sqIdx) =>
@@ -342,7 +383,9 @@ export async function buildStudentDiagnosisModel(
             sqRubric,
             sqResult: sqResMap.get(sqRubric.id),
             index0: sqIdx,
-            questionType: rubric.questionType ?? "large"
+            questionType: rubric.questionType ?? "large",
+            deepFindings: deepHits.findings,
+            deepInterventions: deepHits.interventions
           })
         )
       : rec.result.subquestions.map((sqRes, sqIdx) =>
@@ -359,7 +402,9 @@ export async function buildStudentDiagnosisModel(
             },
             sqResult: sqRes,
             index0: sqIdx,
-            questionType: rubric.questionType ?? "large"
+            questionType: rubric.questionType ?? "large",
+            deepFindings: deepHits.findings,
+            deepInterventions: deepHits.interventions
           })
         );
 
@@ -394,6 +439,17 @@ export async function buildStudentDiagnosisModel(
     }
 
     const improvementSet = new Set<string>();
+    for (const sg of deepHits.subgroups.slice(0, 2)) {
+      const strat = sg.stratifiedStrategy ? `；建议：${sg.stratifiedStrategy}` : "";
+      improvementSet.add(
+        sanitizeReportProse(`【隐性分层定位 · ${sg.label}】${sg.distinguishingMechanism}${strat}`)
+      );
+    }
+    for (const inv of deepHits.interventions.slice(0, 2)) {
+      improvementSet.add(
+        sanitizeReportProse(`【分层变式微练 · ${inv.targetGroupLabel}】${inv.variantTaskPrompt}（验收门槛：${inv.expectedCheck}）`)
+      );
+    }
     for (const sq of subquestions) {
       if (sq.maxScore > 0 && sq.score < sq.maxScore - 1e-6 && sq.improvementAdvice) {
         improvementSet.add(`${sq.badge}：${sq.improvementAdvice}`);
@@ -404,13 +460,20 @@ export async function buildStudentDiagnosisModel(
     }
 
     const rawOverall = sanitizeReportProse(rec.result.teacherCommentary?.overallComment);
-    const overallDiagnosis = rawOverall || (
-      isFullScore
-        ? `本题获满分 ${formatScoreNumber(effectiveScore)}/${formatScoreNumber(maxScore)} 分，物理建模准确、过程书写完整规范，表现非常出色。`
-        : isZeroOrBlank
-          ? `本题实得 0/${formatScoreNumber(maxScore)} 分，尚未形成有效得分步骤。建议先回归题干条件与基础定律，从第 1 步核心公式重新建立思路。`
-          : `本题实得 ${formatScoreNumber(effectiveScore)}/${formatScoreNumber(maxScore)} 分（得分率 ${formatPercent(scoreRate)}），已掌握部分关键步骤，聚焦下方红框标示的失分环节即可快速提分。`
-    );
+    const deepSubgroupLead = deepHits.subgroups[0]
+      ? sanitizeReportProse(`在同分/同梯队学生中，该生属于「${deepHits.subgroups[0].label}」（${deepHits.subgroups[0].distinguishingMechanism}）。`)
+      : deepHits.findings[0]
+        ? sanitizeReportProse(`结合班级卷面分叉诊断，该生核心卡点位于「${deepHits.findings[0].title}」：${deepHits.findings[0].claim}`)
+        : "";
+    const overallDiagnosis = rawOverall
+      ? (deepSubgroupLead ? `${rawOverall} ${deepSubgroupLead}` : rawOverall)
+      : (
+          isFullScore
+            ? `本题获满分 ${formatScoreNumber(effectiveScore)}/${formatScoreNumber(maxScore)} 分，建模准确、过程书写完整规范，表现非常出色。`
+            : isZeroOrBlank
+              ? `本题实得 0/${formatScoreNumber(maxScore)} 分，尚未形成有效得分步骤。建议先回归题干条件与基础定律，从第 1 步核心公式重新建立思路。`
+              : `${`本题实得 ${formatScoreNumber(effectiveScore)}/${formatScoreNumber(maxScore)} 分（得分率 ${formatPercent(scoreRate)}），`}${deepSubgroupLead || "已掌握部分关键步骤，聚焦下方红框标示的失分环节即可快速提分。"}`
+        );
 
     const teacherReviewNote = sanitizeReportProse(rec.humanReview?.reviewNote) || undefined;
 
