@@ -4501,6 +4501,7 @@ function HistoryPage({
   const [deleting, setDeleting] = useState(false);
   const cohortStripRef = useRef<HTMLDivElement>(null);
   const cohortStripEdge = useScrollEdgeState(cohortStripRef);
+  const [cohortOverflow, setCohortOverflow] = useState({ left: false, right: false });
 
   const {
     query,
@@ -4916,6 +4917,27 @@ function HistoryPage({
     }
   };
 
+  useEffect(() => {
+    const el = cohortStripRef.current;
+    if (!el || showAllTemplates) {
+      setCohortOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const measure = () => {
+      const left = el.scrollLeft > 4;
+      const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
+      setCohortOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
+    const rafId = window.requestAnimationFrame(measure);
+    el.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      el.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [templateCards.length, displayedCards.length, showAllTemplates]);
+
   return <div className="desktop-page-body desktop-history-page teacher-history-page">
     {error && (
       <div className="desktop-error-state desktop-error-banner" role="alert">
@@ -4998,8 +5020,8 @@ function HistoryPage({
               : getScrollMaskStyle({
                   axis: "horizontal",
                   sizePx: 28,
-                  fadeStart: cohortStripEdge.canScrollLeft,
-                  fadeEnd: cohortStripEdge.canScrollRight
+                  fadeStart: cohortStripEdge.canScrollLeft || cohortOverflow.left,
+                  fadeEnd: cohortStripEdge.canScrollRight || cohortOverflow.right
                 })
           }
           role="tablist"
