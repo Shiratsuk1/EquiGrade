@@ -343,9 +343,10 @@ export function parseErrorCorrectionOperation(raw: string): ParsedErrorCorrectio
   const s = unwrapTextWrappers(raw);
   if (!s) return null;
 
-  // 1. Delete patterns: `\word`, `~~word~~`, `删除 word`, `删去 word`, `去掉 word`, `word -> ∅`, `[del:word]`
+  // 1. Delete patterns: `\word`, `word\`, `/word/`, `~~word~~`, `删除 word`, `word -> ∅`, `[del:word]`
   const deletePatterns: RegExp[] = [
     /^\\([A-Za-z][A-Za-z'-]*)$/,
+    /^([A-Za-z][A-Za-z'-]*)\\$/,
     /^\/([A-Za-z][A-Za-z'-]*)\/$/,
     /^~~\s*([A-Za-z][A-Za-z'-]*)\s*~~$/,
     /^(?:删除|删去|去掉|删掉|划去|delete|del)\s*[:：]?\s*([A-Za-z][A-Za-z'-]*)$/i,
@@ -381,10 +382,11 @@ export function parseErrorCorrectionOperation(raw: string): ParsedErrorCorrectio
     }
   }
 
-  // 3. Replace patterns: `old -> new`, `old → new`, `old => new`, `~~old~~ new`, `把 old 改为 new`, `old 改为 new`
+  // 3. Replace patterns: `old -> new`, `old\ -> new`, `~~old~~ -> new`, `~~old~~ new`, `old\ new`, `把 old 改为 new`
   const replacePatterns: RegExp[] = [
-    /^([A-Za-z][A-Za-z'\-\s]*?)\s*(?:->|→|=>)\s*([A-Za-z][A-Za-z'\-\s]*)$/,
+    /^(?:~~\s*|\\)?([A-Za-z][A-Za-z'\-\s]*?)(?:\s*~~|\\|\/)?\s*(?:->|→|=>)\s*([A-Za-z][A-Za-z'\-\s]*)$/,
     /^~~\s*([A-Za-z][A-Za-z'-]*)\s*~~\s+([A-Za-z][A-Za-z'-]*)$/,
+    /^([A-Za-z][A-Za-z'-]*)\\\s+([A-Za-z][A-Za-z'-]*)$/,
     /^(?:把|将)?\s*([A-Za-z][A-Za-z'-]*)\s*(?:改为|改成|替换为|换成)\s*([A-Za-z][A-Za-z'-]*)$/
   ];
   for (const pat of replacePatterns) {
@@ -597,7 +599,13 @@ export function verifyEnglishSpellingOrGrammarBlank(
     };
   }
 
-  const stuTokens = normalizedStudent.split(/\s+/).filter(Boolean);
+  const splitSpellingTokens = (text: string): string[] =>
+    text
+      .split(stripSurroundingPunctuation ? /[\s,，;；、]+/ : /\s+/)
+      .map((tok) => (stripSurroundingPunctuation ? tok.replace(/^[.,;:!?()[\]{}"“”]+|[.,;:!?()[\]{}"“”]+$/g, "") : tok))
+      .filter(Boolean);
+
+  const stuTokens = splitSpellingTokens(normalizedStudent);
   let bestFailure: EnglishSpellingVerifyResult | null = null;
   let bestFailurePriority = Number.POSITIVE_INFINITY;
 
@@ -605,7 +613,7 @@ export function verifyEnglishSpellingOrGrammarBlank(
     const normalizedReference = normalizeEnglishTokenText(rules[i]!.expression, stripSurroundingPunctuation);
     if (!normalizedReference) continue;
 
-    const refTokens = normalizedReference.split(/\s+/).filter(Boolean);
+    const refTokens = splitSpellingTokens(normalizedReference);
 
     if (stuTokens.length === refTokens.length) {
       let allMatched = true;

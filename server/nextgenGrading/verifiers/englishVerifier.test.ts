@@ -132,6 +132,10 @@ describe("verifyEnglishSpellingOrGrammarBlank & cursive confusion signals", () =
     const phrasePair = verifyEnglishSpellingOrGrammarBlank("favourite centre", [{ expression: "favorite center" }]);
     expect(phrasePair.status).toBe("equivalent");
     expect(phrasePair.usedUkUsEquivalents).toHaveLength(2);
+
+    const commaPair = verifyEnglishSpellingOrGrammarBlank("analyse, colour", [{ expression: "analyze, color" }]);
+    expect(commaPair.status).toBe("equivalent");
+    expect(commaPair.usedUkUsEquivalents).toHaveLength(2);
   });
 
   it("never washes out missing-letter typos and flags cursive confusion pairs for Stage 3 micro-crop review", () => {
@@ -175,8 +179,11 @@ describe("parseErrorCorrectionOperation & verifyEnglishErrorCorrection (短文�
 
     // Correct tuple matches
     expect(verifyEnglishErrorCorrection("~~the~~", [{ expression: "\\the" }])?.status).toBe("equivalent");
+    expect(verifyEnglishErrorCorrection("the\\", [{ expression: "\\the" }])?.status).toBe("equivalent");
     expect(verifyEnglishErrorCorrection("添加 to", [{ expression: "^to" }])?.status).toBe("equivalent");
     expect(verifyEnglishErrorCorrection("~~go~~ went", [{ expression: "go -> went" }])?.status).toBe("equivalent");
+    expect(verifyEnglishErrorCorrection("go\\ -> went", [{ expression: "go -> went" }])?.status).toBe("equivalent");
+    expect(verifyEnglishErrorCorrection("go\\→went", [{ expression: "go -> went" }])?.status).toBe("equivalent");
     expect(verifyEnglishErrorCorrection("colour -> colours", [{ expression: "color -> colors" }])?.status).toBe("equivalent");
 
     // Missing marker symbol or wrong op kind -> contradictory
