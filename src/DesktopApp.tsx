@@ -7280,15 +7280,15 @@ function DesktopAppShell({
             edge="top"
             placement="fixed"
             mode="scrim"
-            active={mainScrollEdge.scrolledTop}
-            size={42}
+            active={true}
+            size={44}
             className="desktop-shell-edge-veil-top"
           />
           <ScrollEdgeVeil
             edge="bottom"
             placement="fixed"
             mode="scrim"
-            active={mainScrollEdge.canScrollBottom}
+            active={true}
             size={36}
             className="desktop-shell-edge-veil-bottom"
           />
