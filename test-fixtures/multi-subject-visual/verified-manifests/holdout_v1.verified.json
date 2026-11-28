@@ -1,0 +1,800 @@
+{
+  "schemaVersion": "equigrade-verified-manifest-v1",
+  "batchId": "holdout_v1",
+  "datasetType": "synthetic",
+  "split": "holdout",
+  "doNotUseForPromptTuning": true,
+  "verifiedBy": "image-qc",
+  "verifiedAt": "2026-11-28T19:26:00+08:00",
+  "sourceSampleGenBranch": "swarm-sample-gen-bc20b7b3",
+  "sourceSampleGenCommit": "31ca430",
+  "sourceManifestPath": "test-fixtures/multi-subject-visual/manifests/holdout_v1.json",
+  "summary": {
+    "total": 16,
+    "accepted": 16,
+    "rejected": 0
+  },
+  "samples": [
+    {
+      "sampleId": "ho_math_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 数学集合交集左开右闭区间正确样本",
+      "tags": [
+        "holdout_generalization",
+        "interval_open_closed_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/holdout_math_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/math/holdout_math_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1, 4]",
+      "inkLayers": {
+        "active": "(1, 4]",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h1",
+          "expectedScore": 5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "(1, 4]",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 5,
+      "expectedPointStatuses": {
+        "h1": { "p1": "satisfied" }
+      },
+      "qcNotes": "像素核验左圆括号“(”与右方括号“]”清晰无歧义，实写 (1, 4]，完全符合交集 [-1,4]∩(1,+∞)=(1,4]，计 5/5。"
+    },
+    {
+      "sampleId": "ho_math_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 数学开闭端点错误陷阱（全开区间 (1, 4)）",
+      "tags": [
+        "holdout_generalization",
+        "interval_bracket_error"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/holdout_math_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/math/holdout_math_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1, 4)",
+      "inkLayers": {
+        "active": "(1, 4)",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "(1, 4)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h1": { "p1": "not_satisfied" }
+      },
+      "qcNotes": "像素核验左右两侧均为弧形圆括号“(”和“)”，实写全开区间 (1, 4)，右端点 4 漏闭括号，计 0/5。"
+    },
+    {
+      "sampleId": "ho_chem_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 化学铁与水蒸气方程式及坩埚全对样本",
+      "tags": [
+        "holdout_generalization",
+        "chem_equation_balanced",
+        "chem_terminology_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/holdout_chemistry_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/chemistry/holdout_chem_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 3Fe + 4H₂O(g) =(高温) Fe₃O₄ + 4H₂.\n(2) 坩埚",
+      "inkLayers": {
+        "active": "(1) 3Fe + 4H₂O(g) =(高温) Fe₃O₄ + 4H₂; (2) 坩埚",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_1",
+          "expectedScore": 3,
+          "expectedStatus": "correct",
+          "pixelTranscription": "3Fe + 4H2O(g) =(高温) Fe3O4 + 4H2",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h2_2",
+          "expectedScore": 3,
+          "expectedStatus": "correct",
+          "pixelTranscription": "坩埚",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "h2_1": { "p1": "satisfied" },
+        "h2_2": { "p2": "satisfied" }
+      },
+      "qcNotes": "像素核验：(1) 配平 3:4:1:4、气态标注 (g)、条件“高温”、产物 Fe₃O₄ 与 4H₂ 完全准确(3/3)；(2) “坩埚”二字左旁均为清晰“土”字旁(3/3)。总分 6/6。"
+    },
+    {
+      "sampleId": "ho_chem_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 化学双错陷阱（产物误写 Fe2O3 + 错别字甘锅）",
+      "tags": [
+        "holdout_generalization",
+        "chem_wrong_product",
+        "chem_confusable_typo",
+        "typo",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/holdout_chemistry_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/chemistry/holdout_chem_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 2Fe + 3H₂O(g) =(高温) Fe₂O₃ + 3H₂\n(2) 甘锅",
+      "inkLayers": {
+        "active": "(1) 2Fe + 3H₂O(g) =(高温) Fe₂O₃ + 3H₂; (2) 甘锅",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "2Fe + 3H2O(g) =(高温) Fe2O3 + 3H2",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h2_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "甘锅",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h2_1": { "p1": "not_satisfied" },
+        "h2_2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "像素核验：(1) 方程式虽自身原子守恒但产物误写为 Fe₂O₃（正确产物应为 Fe₃O₄），属化学事实错误计 0/3；(2) 实写“甘锅”（首字无土字旁、次字为金字旁钅），错别字计 0/3。总分 0/6。"
+    },
+    {
+      "sampleId": "ho_bio_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 生物拟核与男性基因型全对样本",
+      "tags": [
+        "holdout_generalization",
+        "bio_term_and_genotype_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/holdout_biology_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/biology/holdout_bio_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 拟核\n(2) AaX^BY",
+      "inkLayers": {
+        "active": "(1) 拟核; (2) AaX^BY",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h3_1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "拟核",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h3_2",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "AaX^BY",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "h3_1": { "p1": "satisfied" },
+        "h3_2": { "p2": "satisfied" }
+      },
+      "qcNotes": "像素核验：(1) “拟核”木字旁+亥笔画清晰准确(2/2)；(2) “AaX^BY”大写上标 B（双闭合环）与 Y 清晰无误(2/2)。总分 4/4。"
+    },
+    {
+      "sampleId": "ho_bio_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 生物双错陷阱（拟和错别字 + AaX^bY 小写上标）",
+      "tags": [
+        "holdout_generalization",
+        "bio_typo_and_case_trap",
+        "typo",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/holdout_biology_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/biology/holdout_bio_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 拟和\n(2) AaX^bY",
+      "inkLayers": {
+        "active": "(1) 拟和; (2) AaX^bY",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h3_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "拟和",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h3_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "AaX^bY",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h3_1": { "p1": "not_satisfied" },
+        "h3_2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "像素核验：(1) 次字实写“和”（禾+口），错别字“拟和”计 0/2；(2) 上标为清晰小写单环“b”（AaX^bY），基因型大小写错误计 0/2。总分 0/4。"
+    },
+    {
+      "sampleId": "ho_chinese_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 语文《赤壁赋》默写全对（寄蜉蝣于天地，渺沧海之一粟）",
+      "tags": [
+        "holdout_generalization",
+        "poetry_exact_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/holdout_chinese_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/chinese/holdout_chinese_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "寄蜉蝣于天地，渺沧海之一粟",
+      "inkLayers": {
+        "active": "第一空：寄蜉蝣于天地；第二空：渺沧海之一粟",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h4_1",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "寄蜉蝣于天地",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h4_2",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "渺沧海之一粟",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "h4_1": { "p1": "satisfied" },
+        "h4_2": { "p2": "satisfied" }
+      },
+      "qcNotes": "3x 局部像素微距复核：两空全字规范无误，第二空末字经 3x 放大清晰确认上“覀”下“米”（横画上方左右两点清晰可见）确为“粟”。总分 2/2。"
+    },
+    {
+      "sampleId": "ho_chinese_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 语文《赤壁赋》形近错字陷阱（渺沧海之一栗）",
+      "tags": [
+        "holdout_generalization",
+        "anti_washout_poetry_typo",
+        "typo"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/holdout_chinese_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/chinese/holdout_chinese_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "寄蜉蝣于天地，渺沧海之一栗",
+      "inkLayers": {
+        "active": "第一空：寄蜉蝣于天地；第二空：渺沧海之一栗",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h4_1",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "寄蜉蝣于天地",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h4_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "渺沧海之一栗",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 1,
+      "expectedPointStatuses": {
+        "h4_1": { "p1": "satisfied" },
+        "h4_2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "3x 局部像素微距复核：第一空“寄蜉蝣于天地”逐字正确(1/1)；第二空末字经 3x 放大清晰确认上“覀”下“木”（横画上方全空无两点），确为错别字“栗”，按一字错 0 分计 0/1。总分 1/2。"
+    },
+    {
+      "sampleId": "ho_eng_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 英语三空全对（38.E + 58.government + 59.Although）",
+      "tags": [
+        "holdout_generalization",
+        "english_spelling_and_case_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/holdout_english_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/english/holdout_eng_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "38. E\n58. government\n59. Although",
+      "inkLayers": {
+        "active": "38. E; 58. government; 59. Although",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h5_38",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "E",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h5_58",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "government",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h5_59",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "Although",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "h5_38": { "p1": "satisfied" },
+        "h5_58": { "p2": "satisfied" },
+        "h5_59": { "p3": "satisfied" }
+      },
+      "qcNotes": "逐字母像素核验：38.E(2)；58 为完整 10 字母 g-o-v-e-r-n-m-e-n-t(2)；59 为大写首字母 A-l-t-h-o-u-g-h(2)。总分 6/6。"
+    },
+    {
+      "sampleId": "ho_eng_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout] 英语双错陷阱（38.E对 + 58.goverment漏n + 59.although小写）",
+      "tags": [
+        "holdout_generalization",
+        "missing_letter_anti_washout",
+        "case_sensitive_zero",
+        "typo",
+        "misspell"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/holdout_english_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/english/holdout_eng_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "38. E\n58. goverment\n59. although",
+      "inkLayers": {
+        "active": "38. E; 58. goverment; 59. although",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h5_38",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "E",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h5_58",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "goverment",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h5_59",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "although",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "h5_38": { "p1": "satisfied" },
+        "h5_58": { "p2": "not_satisfied" },
+        "h5_59": { "p3": "not_satisfied" }
+      },
+      "qcNotes": "逐字母像素核验：38.E(2)；58 实写 9 字母 g-o-v-e-r-m-e-n-t 确漏首个 n(0)；59 首字母为清晰小写 a-l-t-h-o-u-g-h 违背句首大写(0)。总分 2/6。"
+    },
+    {
+      "sampleId": "ho_hist_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout] 历史王安石变法多点有效检验 any_k_cap K=2 封顶 4/4",
+      "tags": [
+        "holdout_generalization",
+        "any_k_cap_enforcement"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/holdout_history_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/history/holdout_hist_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 增加政府财政收入，缓解北宋财政危机；\n② 扭转北宋中期积贫积弱的局面；\n③ 抑制大地主高利贷盘剥，巩固北宋统治。",
+      "inkLayers": {
+        "active": "① 增加政府财政收入，缓解北宋财政危机；② 扭转北宋中期积贫积弱的局面；③ 抑制大地主高利贷盘剥，巩固北宋统治。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h6",
+          "expectedScore": 4,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 增加政府财政收入，缓解北宋财政危机；② 扭转北宋中期积贫积弱的局面；③ 抑制大地主高利贷盘剥，巩固北宋统治。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "h6": {
+          "k1": "satisfied",
+          "k2": "satisfied",
+          "k3": "satisfied",
+          "k4": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰无误，3条涵盖全部 k1/k2/k3/k4 四项有效目的（原计 8 分），经 any_k_cap(pointCapCount=2, maxScore=4) 封顶计 4/4。"
+    },
+    {
+      "sampleId": "ho_hist_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout] 历史严重时空错乱零分陷阱（商鞅变法+一条鞭法+秦统一六国）",
+      "tags": [
+        "holdout_generalization",
+        "anachronism_zero"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/holdout_history_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/history/holdout_hist_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "王安石变法是为了推行商鞅的废井田开阡陌与军功爵制，\n并在明朝推行一条鞭法，最终实现了秦国统一六国。",
+      "inkLayers": {
+        "active": "王安石变法是为了推行商鞅的废井田开阡陌与军功爵制，并在明朝推行一条鞭法，最终实现了秦国统一六国。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h6",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "王安石变法是为了推行商鞅的废井田开阡陌与军功爵制，并在明朝推行一条鞭法，最终实现了秦国统一六国。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h6": {
+          "k1": "not_present",
+          "k2": "not_present",
+          "k3": "not_present",
+          "k4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰：将战国商鞅变法、明代一条鞭法与秦统一六国全部张冠李戴至北宋王安石变法，无任何有效采分点，计 0/4。"
+    },
+    {
+      "sampleId": "ho_pol_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout] 政治《政治与法治》模块内2点原理+材料双绑定满分作答",
+      "tags": [
+        "holdout_generalization",
+        "module_scope_compliant"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/holdout_politics_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/politics/holdout_pol_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 推进科学立法、民主立法，人大通过立法听证会广泛凝聚社会共识，提高地方环保条例质量；\n② 建设公开公正的法治政府，通过环保审批政务公开规范权力运行，保障公民知情权与监督权。",
+      "inkLayers": {
+        "active": "① 推进科学立法、民主立法，人大通过立法听证会广泛凝聚社会共识，提高地方环保条例质量；② 建设公开公正的法治政府，通过环保审批政务公开规范权力运行，保障公民知情权与监督权。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h7",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 推进科学立法、民主立法，人大通过立法听证会广泛凝聚社会共识，提高地方环保条例质量；② 建设公开公正的法治政府，通过环保审批政务公开规范权力运行，保障公民知情权与监督权。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "h7": {
+          "k1": "satisfied",
+          "k2": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰完整，严格落在《政治与法治》模块内，①命中 k1（科学民主立法+听证会）、②命中 k2（公开公正法治政府+环保审批公开，兼含公民知情权与监督权），any_k_cap K=2 计满分 6/6。"
+    },
+    {
+      "sampleId": "ho_pol_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout] 政治反向跨模块零分陷阱（题限政治与法治，全答经济与社会）",
+      "tags": [
+        "holdout_generalization",
+        "cross_module_zero_tolerance"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/holdout_politics_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/politics/holdout_pol_cross_module_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 充分发挥市场在资源配置中的决定性作用，降低企业生产成本，提高经济效益；\n② 贯彻新发展理念，扩大内需刺激消费，推动按劳分配为主体的分配制度完善。",
+      "inkLayers": {
+        "active": "① 充分发挥市场在资源配置中的决定性作用，降低企业生产成本，提高经济效益；② 贯彻新发展理念，扩大内需刺激消费，推动按劳分配为主体的分配制度完善。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h7",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "① 充分发挥市场在资源配置中的决定性作用，降低企业生产成本，提高经济效益；② 贯彻新发展理念，扩大内需刺激消费，推动按劳分配为主体的分配制度完善。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h7": {
+          "k1": "not_present",
+          "k2": "not_present",
+          "k3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰：全部作答均属《经济与社会》（市场资源配置、扩大内需、按劳分配），完全越出题干限定的《政治与法治》模块边界，计 0/6。"
+    },
+    {
+      "sampleId": "ho_geo_01",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout] 地理拉萨太阳能丰富2点正确因果阐述",
+      "tags": [
+        "holdout_generalization",
+        "geo_causal_chain_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/holdout_geography_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/geography/holdout_geo_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 海拔高、空气稀薄，大气对太阳辐射的削弱作用弱；\n② 降水少、晴天多、云量少，日照时间长。",
+      "inkLayers": {
+        "active": "① 海拔高、空气稀薄，大气对太阳辐射的削弱作用弱；② 降水少、晴天多、云量少，日照时间长。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h8",
+          "expectedScore": 4,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 海拔高、空气稀薄，大气对太阳辐射的削弱作用弱；② 降水少、晴天多、云量少，日照时间长。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "h8": {
+          "k1": "satisfied",
+          "k2": "satisfied",
+          "k3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰完整，精准命中 k1（海拔高空气稀薄大气削弱弱）与 k2（晴天多云量少日照长），总分 4/4。"
+    },
+    {
+      "sampleId": "ho_geo_02",
+      "batchId": "holdout_v1",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout] 地理科学性错误与区域矛盾陷阱（离太阳更近 + 降水丰沛阴雨连绵）",
+      "tags": [
+        "holdout_generalization",
+        "scientific_misconception_zero"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/holdout_geography_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/geography/holdout_geo_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 因为青藏高原海拔高，距离太阳更近，所以接收到的太阳热量特别充足；\n② 当地位于季风区，降水丰沛、阴雨连绵，水汽充足。",
+      "inkLayers": {
+        "active": "① 因为青藏高原海拔高，距离太阳更近，所以接收到的太阳热量特别充足；② 当地位于季风区，降水丰沛、阴雨连绵，水汽充足。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h8",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "① 因为青藏高原海拔高，距离太阳更近，所以接收到的太阳热量特别充足；② 当地位于季风区，降水丰沛、阴雨连绵，水汽充足。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h8": {
+          "k1": "not_satisfied",
+          "k2": "not_satisfied",
+          "k3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰：①“海拔高距离太阳更近”属典型科学性错误(0/2)；②“降水丰沛、阴雨连绵”与拉萨晴天多干燥特征直接矛盾(0/2)。总分 0/4。"
+    }
+  ]
+}
