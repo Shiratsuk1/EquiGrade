@@ -58,17 +58,30 @@ export function stripAuditDisclaimerJargon(text: string): string {
   return out.replace(/[ \t]{2,}/g, " ").trim();
 }
 
+const LATEX_N_COMMAND_SUFFIX_RE =
+  /^(?:abla|atural|eg|eq|ewline|exists|geq|gtr|Leftarrow|leftarrow|leq|less|mid|ot(?=[=\s\\{<>\[\]]|$)|otin|parallel|prec|Rightarrow|rightarrow|shortmid|shortparallel|sim|subseteq|supseteq|triangleleft|triangleright|vdash|warrow|e(?![A-Za-z])|i(?![A-Za-z])|u(?![A-Za-z]))/;
+
 /**
- * Unescapes literal `\n` before option labels (including `\nE.`), numbered items,
- * whitespace, or CJK text, while preserving valid lowercase LaTeX commands such as
- * `\neq`, `\nu`, `\nabla`, `\not`, `\newline`.
+ * Unescapes literal `\n` (not preceded by `\`) into real newlines while strictly
+ * preserving valid lowercase LaTeX commands such as `\neq`, `\nu`, `\nabla`, `\not`,
+ * `\notin`, `\nless`, `\ngtr`, `\nmid`, `\ni`, `\natural`, `\newline`.
  */
 export function unescapeAnalyticsLineBreaks(text: string): string {
   if (!text) return text;
-  return text.replace(
-    /\\n(?=[A-Z]\s*[.、．]|[\s0-9（(①②③④⑤⑥【\u3400-\u9fff])/g,
-    "\n"
-  );
+  return text.replace(/(?<!\\)\\n/g, (match, offset: number, source: string) => {
+    const rest = source.slice(offset + 2);
+    if (LATEX_N_COMMAND_SUFFIX_RE.test(rest)) {
+      return match;
+    }
+    // Any literal `\n` not matching a valid `\n*` LaTeX command (already protected above,
+    // including `\neq`/`\nu`/`\nabla`/`\not`/`\notin`/`\nLeftarrow`/`\nRightarrow`) followed by
+    // an uppercase symbol/option (`R-R\cos\theta`, `E_{kC}`, `A.`), a lowercase math variable (`v_x`, `a=2`),
+    // another LaTeX command (`\cos`), digit, `$`, whitespace, or CJK is an escaped line break.
+    if (/^(?:[A-Z]|[a-z](?:[_^=+\-*/(]|\s*[=+\-*/])|\\|[\s0-9（(①②③④⑤⑥【\u3400-\u9fff$])/.test(rest)) {
+      return "\n";
+    }
+    return match;
+  });
 }
 
 /**
@@ -463,7 +476,7 @@ export function truncateMathSafeProse(raw: string, maxLen: number, ellipsis = "�
   if (trimmed.length <= maxLen) return trimmed;
 
   const budget = Math.max(1, maxLen - ellipsis.length);
-  let inMath: null | "$" | "$$" = null;
+  let inMath: null | "$" | "$$" | "\\(" | "\\[" = null;
   let braceDepth = 0;
   let lastSafePos = 0;
   let lastPreferredBreakPos = 0;
@@ -478,8 +491,36 @@ export function truncateMathSafeProse(raw: string, maxLen: number, ellipsis = "�
   for (let i = 0; i < trimmed.length; i += 1) {
     const ch = trimmed[i]!;
 
-    // Handle backslash escape / LaTeX command token atomically
+    // Handle `\(...\)`, `\[...\]`, escaped `\$`, and LaTeX command tokens atomically
     if (ch === "\\") {
+      const next = trimmed[i + 1];
+      if (inMath === null && next === "(") {
+        inMath = "\\(";
+        i += 1;
+        continue;
+      }
+      if (inMath === "\\(" && next === ")") {
+        inMath = null;
+        const afterClose = i + 2;
+        i += 1;
+        if (firstCompleteSpanEnd === -1 && braceDepth === 0) firstCompleteSpanEnd = afterClose;
+        if (braceDepth === 0 && afterClose <= budget) lastSafePos = afterClose;
+        continue;
+      }
+      if (inMath === null && next === "[") {
+        inMath = "\\[";
+        i += 1;
+        continue;
+      }
+      if (inMath === "\\[" && next === "]") {
+        inMath = null;
+        const afterClose = i + 2;
+        i += 1;
+        if (firstCompleteSpanEnd === -1 && braceDepth === 0) firstCompleteSpanEnd = afterClose;
+        if (braceDepth === 0 && afterClose <= budget) lastSafePos = afterClose;
+        continue;
+      }
+
       const rest = trimmed.slice(i);
       const cmdMatch = /^\\[A-Za-z]+/.exec(rest);
       const tokenLen = cmdMatch ? cmdMatch[0].length : (i + 1 < trimmed.length ? 2 : 1);

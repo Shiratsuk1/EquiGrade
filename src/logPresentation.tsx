@@ -3,7 +3,7 @@ import { AlertTriangle } from "lucide-react";
 import { decodeSafeLatexTokens } from "../shared/formulaProtocol";
 import { systemLogScopeLabels } from "../shared/uiConstants";
 import type { ModelCallHistoryEntry, ModelCallLogDetails, SystemLogEntry } from "../shared/types";
-import { MathText } from "./Formula";
+import { MathText, RichFormulaText } from "./Formula";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -244,13 +244,17 @@ function displayableLogDetails(details?: Record<string, unknown>): Array<{ key: 
   });
 }
 
+const LOG_DETAIL_PROSE_KEYS = new Set(["reason", "error", "label"]);
+
 export function LogDetailsSummary({ details }: { details?: Record<string, unknown> }) {
   const fields = displayableLogDetails(details);
   if (!fields.length) return null;
   return <div className="log-detail-summary">
     {fields.map((field) => <div className="log-detail-chip" key={field.key}>
       <span>{field.label}</span>
-      <MathText value={field.value} formulaByDefault />
+      {LOG_DETAIL_PROSE_KEYS.has(field.key)
+        ? <MathText value={field.value} detectUnwrappedLatex />
+        : <span>{field.value}</span>}
     </div>)}
   </div>;
 }
@@ -280,16 +284,18 @@ function statusClass(status: string): string {
   return status.replace(/[^a-zA-Z0-9_-]/g, "-");
 }
 
-function ResultValue({ value }: { value: unknown }) {
+function ResultValue({ value, formula = false }: { value: unknown; formula?: boolean }) {
   const text = scalarText(value);
   if (text === null || !text.trim()) return null;
-  return <MathText value={text} formulaByDefault />;
+  return formula
+    ? <MathText value={text} formulaByDefault />
+    : <MathText value={text} detectUnwrappedLatex />;
 }
 
-function ResultField({ label, value }: { label: string; value: unknown }) {
+function ResultField({ label, value, formula = false }: { label: string; value: unknown; formula?: boolean }) {
   const text = scalarText(value);
   if (text === null || !text.trim()) return null;
-  return <div className="model-result-field"><span>{label}</span><div><ResultValue value={text} /></div></div>;
+  return <div className="model-result-field"><span>{label}</span><div><ResultValue value={text} formula={formula} /></div></div>;
 }
 
 function ResultItem({ item, kind }: { item: JsonRecord; kind: "answer" | "decision" | "review" | "deduction" }) {
@@ -305,11 +311,11 @@ function ResultItem({ item, kind }: { item: JsonRecord; kind: "answer" | "decisi
     <header><strong>{title}</strong>{status && <span className={`model-result-status ${statusClass(status)}`}>{statusLabel(status)}</span>}{scoreText && <b>{scoreText}</b>}{typeof item.confidence === "number" && <small>置信度 {Math.round(item.confidence * 100)}%</small>}</header>
     <div className="model-result-fields">
       {kind === "answer" && <>
-        <ResultField label="学生答案" value={item.studentAnswer} />
-        <ResultField label="参考答案" value={item.referenceAnswer} />
+        <ResultField label="学生答案" value={item.studentAnswer} formula />
+        <ResultField label="参考答案" value={item.referenceAnswer} formula />
       </>}
       {kind === "review" && <ResultField label="复核结果" value={item.result} />}
-      <ResultField label="卷面证据" value={item.evidenceQuote} />
+      <ResultField label="卷面证据" value={item.evidenceQuote} formula />
       <ResultField label="说明" value={item.reason} />
     </div>
   </article>;
@@ -396,7 +402,7 @@ function resultDecisions(result: JsonRecord, reviews: JsonRecord[]): JsonRecord[
 export function ModelResultSummary({ result }: { result: unknown }) {
   if (!isRecord(result)) {
     const text = scalarText(result);
-    return <div className="model-result-summary"><p className="model-result-empty">{text || "未提取到可展示的结构化结果"}</p></div>;
+    return <div className="model-result-summary">{text ? <RichFormulaText value={text} /> : <p className="model-result-empty">未提取到可展示的结构化结果</p>}</div>;
   }
   const finalAnswerJudgements = recordArray(result.finalAnswerJudgements);
   const answers = finalAnswerJudgements.length ? finalAnswerJudgements : recordArray(result.answers);
@@ -419,7 +425,7 @@ export function ModelResultSummary({ result }: { result: unknown }) {
     {deductions.length > 0 && <ResultSection title="扣分记录" count={deductions.length}><LimitedResultList items={deductions} render={(item) => <ResultItem item={item} kind="deduction" />} /></ResultSection>}
     {reviewResults.length > 0 && <ResultSection title="视觉复核结果" count={reviewResults.length}><LimitedResultList items={reviewResults} render={(item) => <ResultItem item={item} kind="review" />} /></ResultSection>}
     {reviewItems.length > 0 && <ResultSection title="复核事项" count={reviewItems.length}><LimitedResultList items={reviewItems} render={(item) => <ResultItem item={item} kind="review" />} /></ResultSection>}
-    {basis.length > 0 && <ResultSection title="最终采用依据" count={basis.length}><ul className="model-result-basis">{basis.map((item, index) => <li key={index}><MathText value={item} formulaByDefault /></li>)}</ul></ResultSection>}
+    {basis.length > 0 && <ResultSection title="最终采用依据" count={basis.length}><ul className="model-result-basis">{basis.map((item, index) => <li key={index}><RichFormulaText value={item} inline /></li>)}</ul></ResultSection>}
     {lines.length > 0 && <ResultSection title="卷面转录" count={lines.length}><LimitedResultList items={lines} render={transcriptionLineView} /></ResultSection>}
     {!hasSections && <p className="model-result-empty">已收到结构化返回，但没有可展示的摘要字段；原始内容仍保留在技术信息中。</p>}
   </div>;
@@ -444,7 +450,7 @@ function TechnicalDetails({ details }: { details: ModelCallLogDetails }) {
       <div className="model-call-payload"><strong>User Prompt</strong><pre>{details.request.userPrompt}</pre></div>
     </div>
     <div className="model-call-payload"><strong>模型原始 HTTP 返回</strong><pre>{response?.raw || "请求未收到 HTTP 响应。"}</pre></div>
-    {response?.reasoningContent && <div className="model-call-payload"><strong>提取出的思考链（Reasoning CoT）</strong><pre>{response.reasoningContent}</pre></div>}
+    {response?.reasoningContent && <div className="model-call-payload"><strong>提取出的思考链（Reasoning CoT）</strong><div className="model-call-reasoning-rich"><RichFormulaText value={response.reasoningContent} /></div></div>}
     {response?.content && <div className="model-call-payload"><strong>提取出的模型正文</strong><pre>{response.content}</pre></div>}
   </details>;
 }
@@ -493,7 +499,7 @@ export function ModelCallHistory({ calls }: { calls: ModelCallHistoryEntry[] }) 
       return <article key={call.id} className={`model-call-history-entry ${call.level}`}>
         <div>
           <span>调用 {index + 1}{concurrent ? "（并发）" : ""}</span>
-          <strong>{call.message}</strong>
+          <strong><MathText value={call.message} detectUnwrappedLatex /></strong>
           <small>
             {new Date(call.timestamp).toLocaleString("zh-CN", { hour12: false })}
             {duration > 0 ? ` · 耗时 ${(duration / 1000).toFixed(1)}s` : ""}

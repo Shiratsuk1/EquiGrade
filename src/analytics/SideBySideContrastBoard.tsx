@@ -15,6 +15,8 @@ import {
   type CohortAnalyticsPayload,
   type ScorePointDiagnostic
 } from "../../shared/types";
+import { truncateMathSafeProse } from "../../shared/analyticsProse";
+import { buildReadableFallbackText } from "../math";
 import { findClusterReview } from "./HandoutExporters";
 import {
   formatSubquestionHeading,
@@ -69,7 +71,7 @@ function firstSentence(text: string | undefined, maxLen = 68): string {
   if (!cleaned) return "";
   const stopIdx = cleaned.search(/[。！？；]/);
   const candidate = stopIdx > 8 ? cleaned.slice(0, stopIdx + 1) : cleaned;
-  return candidate.length <= maxLen ? candidate : `${candidate.slice(0, maxLen - 1)}…`;
+  return candidate.length <= maxLen ? candidate : truncateMathSafeProse(candidate, maxLen);
 }
 
 function safeAnonymousLabel(raw: string): string {
@@ -285,7 +287,7 @@ export function SideBySideContrastBoard({
               <Columns2 size={14} />
               左错右优 · 同屏对比投屏
             </span>
-            <h2 title={`${templateTitle} · ${current.subquestionBadge} ${current.subquestionTitle}`}>
+            <h2 title={`${buildReadableFallbackText(templateTitle)} · ${current.subquestionBadge} ${buildReadableFallbackText(current.subquestionTitle)}`}>
               {current.subquestionBadge}{" "}
               <PedagogicalMathProse value={current.subquestionTitle} inline />
             </h2>
@@ -399,8 +401,8 @@ export function SideBySideContrastBoard({
 
                 <div className="contrast-note-box is-wrong">
                   <div className="contrast-note-top">
-                    <span className="contrast-tag-pill is-wrong" title={current.wrongSide.shortErrorTag}>
-                      {current.wrongSide.shortErrorTag}
+                    <span className="contrast-tag-pill is-wrong" title={buildReadableFallbackText(current.wrongSide.shortErrorTag)}>
+                      <PedagogicalMathProse value={current.wrongSide.shortErrorTag} inline />
                     </span>
                     {current.wrongSide.observedExpression && (
                       <span className="contrast-expr-pill">
@@ -504,10 +506,10 @@ export function SideBySideContrastBoard({
                   <div className="contrast-note-top">
                     <span
                       className={`contrast-tag-pill ${current.rightSide.isAlternative ? "is-alt" : "is-exemplar"}`}
-                      title={current.rightSide.approachTag}
+                      title={buildReadableFallbackText(current.rightSide.approachTag)}
                     >
                       {current.rightSide.isAlternative ? <Sparkles size={12} /> : <Award size={12} />}
-                      <span className="tag-ellipsis">{current.rightSide.approachTag}</span>
+                      <span className="tag-ellipsis"><PedagogicalMathProse value={current.rightSide.approachTag} inline /></span>
                     </span>
                     {current.rightSide.observedExpression && (
                       <span className="contrast-expr-pill">
@@ -530,7 +532,12 @@ export function SideBySideContrastBoard({
                   <div className="contrast-ref-fallback-box">
                     <span>标准参考答案</span>
                     <div className="ref-math-line">
-                      <PedagogicalMathProse value={current.referenceAnswers.join(" / ")} preferFormulaWhenPure />
+                      {current.referenceAnswers.map((ans, aIdx) => (
+                        <span key={`${aIdx}-${ans}`}>
+                          {aIdx > 0 ? " / " : ""}
+                          <PedagogicalMathProse value={ans} preferFormulaWhenPure inline />
+                        </span>
+                      ))}
                     </div>
                   </div>
                 )}

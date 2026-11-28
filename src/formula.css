@@ -1,0 +1,326 @@
+/* ==========================================================================
+   Unified Formula & Rich Markdown+LaTeX Typography Layer (Single Source of Truth)
+   Imported last in src/main.tsx to guarantee baseline alignment, zero vertical
+   clipping, graceful horizontal scroll, narrow-viewport (1180x720) resilience,
+   zero-red-box fallback, and clean A4 print behavior across the entire app.
+   ========================================================================== */
+
+/* 1. Inline Formula: natural typographic baseline with Chinese/Latin prose */
+.formula-rendered:not(.display) {
+  display: inline;
+  max-width: 100%;
+  vertical-align: baseline;
+  line-height: inherit;
+  white-space: normal;
+}
+
+.formula-rendered:not(.display) .katex {
+  font-size: 1.06em;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+/* 2. Display Formula: spacious vertical breathing room + smooth horizontal scroll */
+.formula-rendered.display {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 6px 0;
+  padding: 10px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+}
+
+.formula-rendered.display .katex-display {
+  margin: 0;
+  padding: 2px 0;
+  overflow: visible;
+  text-align: left;
+}
+
+.formula-rendered.display .katex-display > .katex {
+  display: inline-block;
+  text-align: left;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+
+/* Protect KaTeX internal sub/superscript & fraction ratios from legacy `.katex *` overrides */
+.katex .sizing,
+.katex .fontsize-ensurer,
+.katex .msupsub,
+.katex .mfrac .frac-line,
+.katex .mfrac .mspace,
+.katex .op-limits {
+  line-height: normal;
+}
+
+/* 3. Graceful Tier-3 Fallback & Streaming Pending Tail (Zero red error chrome) */
+.formula-fallback {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(100, 116, 139, 0.24);
+  background: rgba(241, 245, 249, 0.72);
+  color: inherit;
+  font-family: "Cambria Math", "STIX Two Math", "Segoe UI Variable Text", "Noto Sans SC", serif;
+  font-size: 0.96em;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.formula-fallback.display {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-left: 2.5px solid rgba(59, 91, 219, 0.45);
+  border-radius: 0 6px 6px 0;
+}
+
+.formula-streaming-tail {
+  display: inline;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(59, 91, 219, 0.06);
+  color: rgba(51, 65, 85, 0.86);
+  font-family: "Cascadia Mono", "Consolas", "Noto Sans SC", monospace;
+  font-size: 0.92em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.formula-streaming-tail.display {
+  display: block;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-left: 2px dashed rgba(59, 91, 219, 0.4);
+  border-radius: 0 6px 6px 0;
+}
+
+/* 4. Inline & Fenced Code Isolation */
+.formula-inline-code {
+  display: inline;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(241, 245, 249, 0.85);
+  color: #1e293b;
+  font-family: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rich-formula-code-block {
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-family: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+/* 5. Unified Rich Markdown + LaTeX Document Container */
+.rich-formula-md {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.75;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.rich-formula-md > :first-child {
+  margin-top: 0;
+}
+
+.rich-formula-md > :last-child {
+  margin-bottom: 0;
+}
+
+.rich-formula-p {
+  margin: 0 0 0.55em;
+  line-height: 1.78;
+}
+
+.rich-formula-heading {
+  margin: 0.8em 0 0.4em;
+  font-weight: 700;
+  line-height: 1.45;
+  color: inherit;
+}
+
+.rich-formula-h1 { font-size: 1.24em; }
+.rich-formula-h2 { font-size: 1.14em; }
+.rich-formula-h3 { font-size: 1.06em; }
+.rich-formula-h4 { font-size: 1em; }
+
+.rich-formula-math-block {
+  max-width: 100%;
+  min-width: 0;
+  margin: 6px 0;
+}
+
+.rich-formula-blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid rgba(59, 91, 219, 0.45);
+  border-radius: 0 6px 6px 0;
+  background: rgba(248, 250, 252, 0.85);
+  color: inherit;
+}
+
+.rich-formula-list {
+  margin: 4px 0 8px;
+  padding-left: 1.45em;
+}
+
+.rich-formula-list li {
+  margin: 3px 0;
+  line-height: 1.75;
+}
+
+.rich-formula-hr {
+  border: 0;
+  border-top: 1px solid rgba(148, 163, 184, 0.35);
+  margin: 10px 0;
+}
+
+.rich-formula-link {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Formula-aware scrollable GFM tables (narrow-viewport safe) */
+.rich-formula-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rich-formula-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+  line-height: 1.65;
+}
+
+.rich-formula-table th,
+.rich-formula-table td {
+  padding: 7px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  vertical-align: middle;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+
+.rich-formula-table th {
+  background: rgba(241, 245, 249, 0.9);
+  font-weight: 700;
+}
+
+/* Table cells containing formulas: prevent overflow or clipping */
+td .formula-rendered.display,
+th .formula-rendered.display {
+  margin: 2px 0;
+  padding: 4px 8px;
+}
+
+/* 6. MathText & PedagogicalMathProse vertical line-height safety for tall fractions/roots */
+.math-text,
+.pedagogical-math-prose {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.76;
+}
+
+.chalkboard-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.chalkboard-line {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  padding: 2px 0;
+  line-height: 1.75;
+  overflow-wrap: break-word;
+}
+
+.chalkboard-line .katex,
+.a4-print-chalkboard-body .katex,
+.a4-report-sheet .formula-rendered .katex {
+  white-space: normal;
+}
+
+.a4-print-chalkboard-body .chalkboard-lines,
+.a4-print-chalkboard-body .chalkboard-line {
+  overflow: visible !important;
+}
+
+/* 7. Narrow Desktop Viewport (<= 1220px, including 1180x720 minimum window) */
+@media (max-width: 1220px) {
+  .formula-rendered.display {
+    padding: 8px 10px;
+  }
+
+  .formula-rendered.display .katex {
+    font-size: 1.08em;
+  }
+
+  .rich-formula-table th,
+  .rich-formula-table td {
+    padding: 5px 8px;
+  }
+}
+
+/* 8. Print & Headless PDF Media (A4 publication, zero truncation, zero split blocks) */
+@media print {
+  .formula-rendered.display,
+  .rich-formula-math-block,
+  .rich-formula-code-block,
+  .rich-formula-table-wrap,
+  .chalkboard-line {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    overflow: visible !important;
+  }
+
+  .formula-rendered.display .katex-display > .katex {
+    white-space: normal;
+    word-break: break-word;
+  }
+
+  .formula-rendered:not(.display) .katex {
+    white-space: normal;
+  }
+
+  .formula-fallback {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+  }
+}

@@ -555,7 +555,7 @@ function renderStudentSheetSection(
             ${reportCoverCrestHtml}
             <span class="institution-badge">${escapeHtml(report.institutionName)}</span>
           </div>
-          <h1>${escapeHtml(report.examTitle)} · 逐生原卷红框诊断单</h1>
+          <h1>${renderOfflineMathHtml(report.examTitle)} · 逐生原卷红框诊断单</h1>
           <div class="masthead-sub">
             ${report.className ? `<span>班级：<strong>${escapeHtml(report.className)}</strong></span>` : ""}
             <span>姓名 / 编号：<strong>${escapeHtml(sheet.studentDisplayName)}</strong></span>

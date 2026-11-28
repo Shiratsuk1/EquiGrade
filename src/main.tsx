@@ -7,7 +7,17 @@ import "./styles.css";
 import "./desktop.css";
 import ZhixueMockPage from "./ZhixueMockPage";
 import "./zhixueMock.css";
+import "./formula.css";
 import { AnalyticsPrintReportPage, parseAnalyticsPrintRoute } from "./analytics/AnalyticsPrintReportPage";
+
+if (typeof document !== "undefined" && "fonts" in document) {
+  void Promise.allSettled([
+    document.fonts.load("400 1em KaTeX_Main"),
+    document.fonts.load("400 1em KaTeX_Math"),
+    document.fonts.load("400 1em KaTeX_Size1"),
+    document.fonts.load("400 1em KaTeX_Size2")
+  ]);
+}
 
 /**
  * Web 版（App.tsx）已随桌面工作台合并下线：批改入口统一走 Electron 桌面端。

@@ -65,8 +65,8 @@ import { LogsObservatory } from "./LogsObservatory";
 import { WorkbenchPageBoundary } from "./WorkbenchPageBoundary";
 import { AmbientMonitorView } from "./AmbientMonitorView";
 import { buildLogsObservatoryModel } from "./logsObservatoryModel";
-import { MaterialFormulaPreview, MathText } from "./Formula";
-import { formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
+import { MaterialFormulaPreview, MathText, RichFormulaText } from "./Formula";
+import { buildReadableFallbackText, formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
 import { ScorePointGuidance } from "./ScorePointGuidance";
 import { directionFromPopState, pushRoute, replaceRoute, runRouteTransition } from "./navigation";
 import {
@@ -348,7 +348,7 @@ function StartGradingConfirmModal({
         <div className="pipeline-start-modal-context">
           <div>
             <span>当前标准</span>
-            <strong title={rubricTitle}>{rubricTitle}</strong>
+            <strong title={buildReadableFallbackText(rubricTitle)}><MathText value={rubricTitle} detectUnwrappedLatex /></strong>
           </div>
           {totalScore !== undefined && <b>满分 {totalScore} 分</b>}
         </div>
@@ -1338,7 +1338,7 @@ function TemplateInspector({
   useLayoutEffect(() => { if (inspectorScroll.current) inspectorScroll.current.scrollTop = 0; }, [inspectedRow?.record.id]);
   const emptyState = <div className="desktop-inspector-empty teacher-setup-empty"><BookOpenCheck size={26} /><strong>开始一次自动阅卷</strong><span>选择本次题目的评分标准，在左侧打开阅卷页面即可连续批改。</span><a className="desktop-save-button" href="/templates?electron=1">选择评分标准<ChevronRight size={15} /></a><a href="/jobs/new?electron=1">首次使用？进入任务配置</a></div>;
   return <aside id="workbench-rubric-anchor" className="desktop-template-inspector">
-    <div className="desktop-inspector-head"><div><span>{activeTab === "review" && inspectedRow ? `评分标准 v${inspectedRow.record.result.rubricVersion}` : "当前评分标准"}</span><strong title={activeTab === "review" && inspectedRow ? inspectedRow.templateTitle : template?.title}>{activeTab === "review" && inspectedRow ? inspectedRow.templateTitle : template?.title || "未选择评分标准"}</strong></div>{activeTab !== "review" && <b>{template?.rubric.totalScore ?? "--"} 分</b>}</div>
+    <div className="desktop-inspector-head"><div><span>{activeTab === "review" && inspectedRow ? `评分标准 v${inspectedRow.record.result.rubricVersion}` : "当前评分标准"}</span><strong title={buildReadableFallbackText((activeTab === "review" && inspectedRow ? inspectedRow.templateTitle : template?.title) ?? "")}><MathText value={activeTab === "review" && inspectedRow ? inspectedRow.templateTitle : template?.title || "未选择评分标准"} detectUnwrappedLatex subject={activeTab === "review" && inspectedRow ? inspectedRow.rubric.subject : template?.rubric.subject} /></strong></div>{activeTab !== "review" && <b>{template?.rubric.totalScore ?? "--"} 分</b>}</div>
     <div className="desktop-segmented" role="tablist">
       <button type="button" className={activeTab === "rubric" ? "active" : ""} onClick={() => onTabChange("rubric")}>题目与标准</button>
       <button type="button" className={activeTab === "review" ? "active" : ""} onClick={() => onTabChange("review")}>判分与复核</button>
@@ -1384,7 +1384,7 @@ function TemplateInspector({
           {template.questionText && (
             <details className="optical-question-fold">
               <summary><span>题目原文（点击展开）</span><ChevronDown size={14} /></summary>
-              <div className="desktop-question-copy"><MathText value={template.questionText} formulaByDefault /></div>
+              <div className="desktop-question-copy"><RichFormulaText value={template.questionText} subject={template.rubric.subject} /></div>
             </details>
           )}
           <div className="desktop-rubric-copy">
@@ -1392,7 +1392,7 @@ function TemplateInspector({
               <details className="rubric-subq-card" key={question.id} open>
                 <summary className="rubric-subq-summary">
                   <div className="rubric-subq-title-group">
-                    <strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, template.rubric.questionType))} /></strong>
+                    <strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, template.rubric.questionType))} detectUnwrappedLatex subject={template.rubric.subject} /></strong>
                     <span className="rubric-subq-meta">{question.scorePoints.length} 个评分点</span>
                   </div>
                   <b className="rubric-subq-score">{question.maxScore} 分</b>
@@ -1404,23 +1404,23 @@ function TemplateInspector({
                     <li className="rubric-point-card" key={point.id}>
                       <div className="rubric-point-head">
                         <span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span>
-                        <strong className="rubric-point-title"><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>
+                        <strong className="rubric-point-title"><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={template.rubric.subject} /></strong>
                         <b className="rubric-point-score">{point.score} 分</b>
                       </div>
                       {point.description && (
                         <div className="rubric-point-desc">
-                          <MathText value={point.description} formulaByDefault />
+                          <RichFormulaText value={point.description} subject={template.rubric.subject} />
                         </div>
                       )}
                       {point.expected && (
                         <div className="desktop-rubric-expected">
                           <span className="rubric-expected-label">判分依据</span>
                           <div className="rubric-expected-formula">
-                            <MathText value={point.expected} formulaByDefault />
+                            <MathText value={point.expected} formulaByDefault subject={template.rubric.subject} />
                           </div>
                         </div>
                       )}
-                      <ScorePointGuidance point={point} />
+                      <ScorePointGuidance point={point} subject={template.rubric.subject} />
                     </li>
                   ))}
                 </ol>
@@ -1586,7 +1586,7 @@ function ActiveJobPage({ browser, summary, template, diagOpen, startRequestSeq =
     <header className="desktop-workbench-cockpit">
       <div className="desktop-workbench-identity">
         <span>当前阅卷任务</span>
-        <strong>{template?.title || browser.plugin.questionLabel || "选择评分标准并打开智学网阅卷题目"}</strong>
+        <strong><MathText value={template?.title || browser.plugin.questionLabel || "选择评分标准并打开智学网阅卷题目"} detectUnwrappedLatex subject={template?.rubric.subject} /></strong>
         {template && <small>
           {browser.plugin.questionLabel ? `题目：${browser.plugin.questionLabel}` : "等待识别网页题目"}
           {template ? ` · 满分 ${template.rubric.totalScore} 分 (v${template.rubric.version})` : ""}
@@ -2080,7 +2080,7 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone
     <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>状态</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th>{!commercialStandalone && <th>当前任务</th>}<th /></tr></thead><tbody>
     {visibleTemplates.map((item) => {
       const active = !commercialStandalone && activeTemplateId === item.id;
-      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}>{item.title}</strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
+      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}><MathText value={item.title} detectUnwrappedLatex /></strong></td><td><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
     })}
     {!visibleTemplates.length && <tr><td colSpan={commercialStandalone ? 8 : 9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : (
       <div className="brand-table-empty">
@@ -2894,7 +2894,7 @@ function ExamPaperBatchImportPanel() {
           </div>
 
           <div className="paper-review-summary-strip">
-            <strong className="paper-review-title">{parsed.paperTitle || parsed.fileName}</strong>
+            <strong className="paper-review-title"><MathText value={parsed.paperTitle || parsed.fileName} detectUnwrappedLatex /></strong>
             <span className="paper-review-stat-pill">
               卷内题号：{formatQuestionNumberSummary(parsed.availableQuestionNumbers)}
             </span>
@@ -2927,7 +2927,7 @@ function ExamPaperBatchImportPanel() {
                 <div>
                   <strong>试卷解析提示</strong>
                   {visibleWarnings.map((warning, idx) => (
-                    <p key={`${warning}-${idx}`}>{warning}</p>
+                    <p key={`${warning}-${idx}`}><MathText value={warning} detectUnwrappedLatex /></p>
                   ))}
                 </div>
               </div>
@@ -3035,7 +3035,7 @@ function ExamPaperBatchImportPanel() {
                       {question.warnings.length > 0 && (
                         <div className="paper-question-warnings">
                           {question.warnings.map((warning, idx) => (
-                            <span key={`${warning}-${idx}`}>提示：{warning}</span>
+                            <span key={`${warning}-${idx}`}>提示：<MathText value={warning} detectUnwrappedLatex /></span>
                           ))}
                         </div>
                       )}
@@ -3059,7 +3059,7 @@ function ExamPaperBatchImportPanel() {
                                 </>
                               ) : (
                                 <div className={`paper-formula-surface ${draft.questionText.trim() ? "" : "is-empty"}`}>
-                                  <MathText value={draft.questionText.trim() || "（暂未提取到题干文字）"} />
+                                  <RichFormulaText value={draft.questionText.trim() || "（暂未提取到题干文字）"} />
                                 </div>
                               )}
                             </div>
@@ -3080,7 +3080,7 @@ function ExamPaperBatchImportPanel() {
                                 </>
                               ) : (
                                 <div className={`paper-formula-surface ${draft.referenceText.trim() ? "" : "is-empty"}`}>
-                                  <MathText value={draft.referenceText.trim() || "（未匹配到参考答案，可点击右上角“编辑文本”手动补充）"} />
+                                  <RichFormulaText value={draft.referenceText.trim() || "（未匹配到参考答案，可点击右上角“编辑文本”手动补充）"} />
                                 </div>
                               )}
                             </div>
@@ -3211,7 +3211,7 @@ function ExamPaperBatchImportPanel() {
                   <div className="paper-result-item-body">
                     <strong>
                       {item.status === "imported" && item.template
-                        ? item.template.title
+                        ? <MathText value={item.template.title} detectUnwrappedLatex />
                         : `第 ${item.questionNumber} 题导入失败`}
                     </strong>
                     {item.status === "imported" && item.template ? (
@@ -3228,7 +3228,7 @@ function ExamPaperBatchImportPanel() {
                       <p className="paper-result-item-error">{item.error || "生成或保存评分标准时出现异常"}</p>
                     )}
                     {item.warnings.length > 0 && (
-                      <p className="paper-result-item-warnings">提示：{item.warnings.join("；")}</p>
+                      <p className="paper-result-item-warnings">提示：<MathText value={item.warnings.join("；")} detectUnwrappedLatex /></p>
                     )}
                   </div>
                 </div>
@@ -3682,7 +3682,7 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
     {createMode === "paper" ? <ExamPaperBatchImportPanel /> : <>
     <nav className="desktop-template-create-progress" aria-label="新建评分标准进度"><span className="complete"><Check size={14} />1 导入材料</span><i /><span className={rubric ? "complete" : materialReady ? "active" : ""}>{rubric ? <Check size={14} /> : "2"} 生成与核对命名/细则</span><i /><span className={rubric ? "active" : ""}>3 保存{canBindCurrentPage ? "并用于阅卷" : ""}</span></nav>
     {error && <div className="desktop-error-state"><AlertTriangle size={17} /><span>{error}</span>{/模型配置|API Key|模型/.test(error) && <a href="/models?electron=1">检查教师模型</a>}</div>}
-    {docWarnings.length > 0 && <div className="desktop-template-warning desktop-doc-warning"><AlertTriangle size={17} /><div><strong>文档导入提示</strong>{docWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div><button type="button" className="desktop-secondary-action" onClick={() => setDocWarnings([])}>知道了</button></div>}
+    {docWarnings.length > 0 && <div className="desktop-template-warning desktop-doc-warning"><AlertTriangle size={17} /><div><strong>文档导入提示</strong>{docWarnings.map((warning) => <p key={warning}><MathText value={warning} detectUnwrappedLatex /></p>)}</div><button type="button" className="desktop-secondary-action" onClick={() => setDocWarnings([])}>知道了</button></div>}
     <section className="desktop-section desktop-template-import-section">
       <div className="desktop-section-heading"><div><span>步骤 1</span><h2>导入题目与评分依据</h2><p className="desktop-section-description">系统自动提取题号并生成规范名称（格式：<strong>题号.题目考察内容的简要总结</strong>，如 <code>11.悬绳摆动、传送带传动与平抛落圆弧综合问题</code>）。</p></div><span className="desktop-status-label">支持单张综合图 · 拖拽 · Ctrl+V 截图</span></div>
       <div className="desktop-template-meta-bar">
@@ -3780,17 +3780,23 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
           <div className="desktop-stored-text-pane">
             <span>统一题干文本</span>
             {previewStoredText ? (
-              <MathText value={storedQuestionText || "（未识别到题干文本，可点击右上角切换编辑补充）"} formulaByDefault />
+              <RichFormulaText value={storedQuestionText || "（未识别到题干文本，可点击右上角切换编辑补充）"} subject={rubric.subject} />
             ) : (
-              <textarea value={storedQuestionText} placeholder="在此核对或修正统一存储的题干文字（公式用 $...$ 或 $$...$$）" onChange={(event) => setStoredQuestionText(event.target.value)} />
+              <>
+                <textarea value={storedQuestionText} placeholder="在此核对或修正统一存储的题干文字（公式用 $...$ 或 $$...$$）" onChange={(event) => setStoredQuestionText(event.target.value)} />
+                <MaterialFormulaPreview text={storedQuestionText} subject={rubric.subject} />
+              </>
             )}
           </div>
           <div className="desktop-stored-text-pane">
             <span>统一参考答案与评分标准文本</span>
             {previewStoredText ? (
-              <MathText value={storedReferenceText || "（未识别到参考答案文本，可点击右上角切换编辑补充）"} formulaByDefault />
+              <RichFormulaText value={storedReferenceText || "（未识别到参考答案文本，可点击右上角切换编辑补充）"} subject={rubric.subject} />
             ) : (
-              <textarea value={storedReferenceText} placeholder="在此核对或修正统一存储的参考答案与评分细则文字" onChange={(event) => setStoredReferenceText(event.target.value)} />
+              <>
+                <textarea value={storedReferenceText} placeholder="在此核对或修正统一存储的参考答案与评分细则文字" onChange={(event) => setStoredReferenceText(event.target.value)} />
+                <MaterialFormulaPreview text={storedReferenceText} subject={rubric.subject} />
+              </>
             )}
           </div>
         </div>
@@ -3805,8 +3811,8 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
         />
       </section>
       <details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求（支持自然语言改分值、拆空与增补解法）<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} allowStructureAdjustment message={busy === "refine" ? `正在按要求更新草稿 · 已用时 ${elapsedSeconds}s` : refinementMessage} onRefine={refine} /></details>
-      {rubric.warnings.length > 0 && <div className="desktop-template-warning"><AlertTriangle size={17} /><div><strong>保存前请检查以下提示</strong>{rubric.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
-      {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>{point.description && <div className="rubric-point-desc"><MathText value={point.description} formulaByDefault /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault /></div></div>}<ScorePointGuidance point={point} defaultOpen /></div>{quickScoreEdit ? <label className="desktop-inline-score-edit"><input type="number" min={0.5} max={200} step={0.5} aria-label={`${point.title}分值`} value={point.score} onChange={(event) => updatePointScore(subIdx, ptIdx, event.target.value)} /><span>分</span></label> : <b>{point.score} 分</b>}</article>)}</div>)}</div>}
+      {rubric.warnings.length > 0 && <div className="desktop-template-warning"><AlertTriangle size={17} /><div><strong>保存前请检查以下提示</strong>{rubric.warnings.map((warning) => <p key={warning}><MathText value={warning} detectUnwrappedLatex subject={rubric.subject} /></p>)}</div></div>}
+      {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={rubric.subject} /></strong>{point.description && <div className="rubric-point-desc"><RichFormulaText value={point.description} subject={rubric.subject} /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault subject={rubric.subject} /></div></div>}<ScorePointGuidance point={point} subject={rubric.subject} defaultOpen /></div>{quickScoreEdit ? <label className="desktop-inline-score-edit"><input type="number" min={0.5} max={200} step={0.5} aria-label={`${point.title}分值`} value={point.score} onChange={(event) => updatePointScore(subIdx, ptIdx, event.target.value)} /><span>分</span></label> : <b>{point.score} 分</b>}</article>)}</div>)}</div>}
     </section>}
     </>}
   </div>;
@@ -4232,6 +4238,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
                     placeholder="填写或修正统一存储的题干文字（公式用 $...$ 或 $$...$$）"
                     onChange={(event) => setEditQuestionText(event.target.value)}
                   />
+                  <MaterialFormulaPreview text={editQuestionText} subject={rubric.subject} />
                 </div>
                 <div className="desktop-stored-text-pane">
                   <span>统一参考答案与评分标准文本</span>
@@ -4241,6 +4248,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
                     placeholder="填写或修正统一存储的参考答案与评分细则文字"
                     onChange={(event) => setEditReferenceText(event.target.value)}
                   />
+                  <MaterialFormulaPreview text={editReferenceText} subject={rubric.subject} />
                 </div>
               </div>
               <QuestionFiguresStrip
@@ -4278,7 +4286,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
           ) : (
             <div className="desktop-two-columns">
               <section>
-                {displayQuestionText ? <MathText value={displayQuestionText} formulaByDefault /> : <p className="teacher-template-archive-note">暂无题干文字</p>}
+                {displayQuestionText ? <RichFormulaText value={displayQuestionText} subject={rubric.subject} /> : <p className="teacher-template-archive-note">暂无题干文字</p>}
                 {isFiguresOnly
                   ? template.questionImages.map((image) => <img key={image.id} src={image.url} alt={`纯题图 ${image.fileName}`} />)
                   : template.questionImages.map((image) => (
@@ -4289,7 +4297,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
                   ))}
               </section>
               <section>
-                {displayReferenceText ? <MathText value={displayReferenceText} formulaByDefault /> : <p className="teacher-template-archive-note">暂无参考答案文字</p>}
+                {displayReferenceText ? <RichFormulaText value={displayReferenceText} subject={rubric.subject} /> : <p className="teacher-template-archive-note">暂无参考答案文字</p>}
                 {isLegacyFullPages && template.referenceImages.map((image) => (
                   <figure key={image.id}>
                     <img src={image.url} alt="旧版参考答案存档图" />
@@ -4303,7 +4311,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
       );
     })()}
 
-    <section className="desktop-section"><div className="desktop-section-heading"><div><span>逐点给分</span><h2>评分标准</h2></div></div><details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} /></details>{editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>{point.description && <div className="rubric-point-desc"><MathText value={point.description} formulaByDefault /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault /></div></div>}<ScorePointGuidance point={point} /></div><b>{point.score} 分</b></article>)}</div>)}</div>}</section>
+    <section className="desktop-section"><div className="desktop-section-heading"><div><span>逐点给分</span><h2>评分标准</h2></div></div><details className="teacher-rubric-refinement"><summary><Sparkles size={14} />补充或调整评分要求<ChevronDown size={14} /></summary><RubricRefinement busy={busy === "refine"} message={refinementMessage} onRefine={refine} /></details>{editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} detectUnwrappedLatex subject={rubric.subject} /></strong>{point.description && <div className="rubric-point-desc"><RichFormulaText value={point.description} subject={rubric.subject} /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault subject={rubric.subject} /></div></div>}<ScorePointGuidance point={point} subject={rubric.subject} /></div><b>{point.score} 分</b></article>)}</div>)}</div>}</section>
   </div>;
 }
 
@@ -5059,7 +5067,7 @@ function HistoryPage({
     {!loading && selectedTemplateCard && cohortStats.sampleCount === 0 && (
       <section className="desktop-section history-empty-cohort-bar">
         <span>
-          当前选定评分标准「<strong>{selectedTemplateCard.title}</strong>」（满分 {selectedTemplateCard.totalScore} 分）暂无有效批改答卷
+          当前选定评分标准「<strong><MathText value={selectedTemplateCard.title} detectUnwrappedLatex /></strong>」（满分 {selectedTemplateCard.totalScore} 分）暂无有效批改答卷
           {statsScopeHint ? `（受限于${statsScopeHint.replace(/^ · /, "")}条件）` : ""}。
         </span>
         <div>
@@ -5400,20 +5408,21 @@ function HistoryPage({
                         const isZero = sq.score <= 0;
                         const qType = effectiveRubric?.questionType ?? selectedTemplateCard.questionType;
                         const shortTitle = formatSubquestionShortLabel(sq.title, sq.id, qType) || `(${sqIdx + 1})`;
+                        const readableShortLen = buildReadableFallbackText(shortTitle).length;
                         return (
                           <span
                             key={sq.id || sqIdx}
                             className={`history-subq-mini-chip ${isFull ? "full" : isZero ? "zero" : "partial"}`}
-                            title={`${sq.title || `第(${sqIdx + 1})问`}：${sq.score} / ${sq.maxScore} 分`}
+                            title={`${buildReadableFallbackText(sq.title || `第(${sqIdx + 1})问`)}：${sq.score} / ${sq.maxScore} 分`}
                           >
-                            <em>{shortTitle.length > 6 ? `(${sqIdx + 1})` : shortTitle}</em>
+                            <em>{readableShortLen > 6 ? `(${sqIdx + 1})` : <MathText value={shortTitle} detectUnwrappedLatex />}</em>
                             <b>{sq.score}/{sq.maxScore}</b>
                           </span>
                         );
                       })}
                     </div>
                   ) : (
-                    <span>{templateTitle}</span>
+                    <span><MathText value={templateTitle} detectUnwrappedLatex /></span>
                   )}
                 </td>
                 <td>
@@ -5454,11 +5463,11 @@ function HistoryPage({
                       </div>
                     )}
                     {pendingReview && highRisk.isHighRisk ? (
-                      <small className="desktop-history-high-risk-summary" title={highRisk.items.map((i: { reason: string }) => i.reason).join("\n")}>
-                        {highRisk.shortSummary}
+                      <small className="desktop-history-high-risk-summary" title={highRisk.items.map((i: { reason: string }) => buildReadableFallbackText(i.reason)).join("\n")}>
+                        <MathText value={highRisk.shortSummary} detectUnwrappedLatex />
                       </small>
                     ) : pendingReview ? (
-                      <small>{humanizeTeacherPendingReason(record.result.reviewReasons)}</small>
+                      <small><MathText value={humanizeTeacherPendingReason(record.result.reviewReasons)} detectUnwrappedLatex /></small>
                     ) : null}
                   </div>
                 </td>
@@ -5730,7 +5739,7 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         {nextException && <button className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(`/history/${encodeURIComponent(nextException)}?electron=1`)}>下一份待复核</button>}
       </div>
     </nav>
-    <div className="teacher-record-context"><strong>{templateTitle}</strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
+    <div className="teacher-record-context"><strong><MathText value={templateTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
     <div className="teacher-record-grid">
       <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
       <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && <AiDecisionProcessPanel key={record.id} row={{ record, templateId, templateTitle, rubric }} commercialStandalone={commercialStandalone} onUpdated={(updated) => { setRecord(updated.record); setRubric(updated.rubric); setRecordOrder((items) => items.map((item) => item.id === updated.record.id ? updated.record : item)); }} onJumpToBrowser={commercialStandalone ? undefined : () => pushRoute("/jobs/current?electron=1")} />}</section>

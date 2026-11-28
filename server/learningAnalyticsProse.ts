@@ -1,5 +1,6 @@
 import katex from "katex";
-import { decodeSafeLatexTokens, splitFormulaTextBlocks } from "../shared/formulaProtocol.js";
+import "katex/contrib/mhchem";
+import { decodeSafeLatexTokens, splitFormulaTextBlocks, tokenizeFormulaText } from "../shared/formulaProtocol.js";
 import {
   extractSafeLatexProcessQuote,
   sanitizeShortTagDisplay,
@@ -41,13 +42,15 @@ const PLAIN_UNIT_DIVISION_RE = new RegExp(
 );
 
 const LATEX_TEXT_GROUP_RE =
-  /\\(?:text|textbf|textrm|textit|textsf|texttt|mathrm)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g;
+  /\\(?:ce|pu|text|textbf|textrm|textit|textsf|texttt|textup|textnormal|mathrm)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g;
+
+const SNAKE_CASE_IDENTIFIER_RE = /\b[A-Za-z][A-Za-z0-9]{1,}(?:_[A-Za-z0-9]{2,})+\b/g;
 
 const PROSE_SPLIT_BOUNDARY_RE =
   /(\r?\n|\uE200\d+\uE201|[\u3400-\u9fff\u3040-\u30ff]+|[，。；：、！？“”‘’「」『』【】（）《》—…①②③④⑤⑥⑦⑧⑨⑩]+|;|\*\*+|`+)/g;
 
 const EXPLICIT_MATH_TRIGGER_RE =
-  /\\[A-Za-z]+|(?:[A-Za-z0-9)\]}\u0391-\u03C9])\s*[_^]\s*(?:\{[^{}]+\}|[+-]?[A-Za-z0-9\\])/u;
+  /\\[A-Za-z]+|(?:(?<![A-Za-z0-9_])[A-Za-z\u0391-\u03C9]|\d+|[)\]}])\s*[_^]\s*(?:\{[^{}]+\}|[+-]?[A-Za-z0-9\\])/u;
 
 function countUnescapedChar(str: string, ch: string): number {
   let count = 0;
@@ -112,7 +115,8 @@ function normalizeAsciiMathInsideCandidate(core: string): string {
 }
 
 function hasMathOrGreekSignal(value: string): boolean {
-  return EXPLICIT_MATH_TRIGGER_RE.test(value) || STANDALONE_ASCII_GREEK_TEST_RE.test(value);
+  const withoutIdentifiers = value.replace(SNAKE_CASE_IDENTIFIER_RE, "");
+  return EXPLICIT_MATH_TRIGGER_RE.test(withoutIdentifiers) || STANDALONE_ASCII_GREEK_TEST_RE.test(withoutIdentifiers);
 }
 
 function wrapSingleMathCandidateSegment(rawSeg: string): string {
@@ -218,7 +222,8 @@ function wrapSingleMathCandidateSegment(rawSeg: string): string {
   // Escape ASCII Greek words & trig functions ONLY inside the candidate core;
   // if KaTeX validation fails, return the untouched `rawSeg` without leaking raw `\theta` / `\sigma`.
   const normalizedCore = normalizeAsciiMathInsideCandidate(rawCore);
-  if (!normalizedCore || !EXPLICIT_MATH_TRIGGER_RE.test(normalizedCore)) {
+  const normalizedWithoutIdentifiers = normalizedCore.replace(SNAKE_CASE_IDENTIFIER_RE, "");
+  if (!normalizedCore || !EXPLICIT_MATH_TRIGGER_RE.test(normalizedWithoutIdentifiers)) {
     return rawSeg;
   }
   if (!canKatexParseInline(normalizedCore)) {
@@ -273,17 +278,20 @@ function processPlainProseChunkForMath(chunk: string): string {
 export function wrapUndelimitedLatexInProse(text: string): string {
   if (!text) return text;
   const decoded = decodeSafeLatexTokens(text);
-  const blocks = splitFormulaTextBlocks(decoded);
-  return blocks
-    .map((block) => {
-      if (block.type === "math") {
-        const braced = block.value.replace(
+  const tokens = tokenizeFormulaText(decoded);
+  return tokens
+    .map((tok) => {
+      if (tok.type === "math") {
+        const braced = tok.value.replace(
           /_(AB|BC|CD|AC|OA|OB|OC|By|Bx|Ay|Ax|Cy|Cx|min|max)(?![A-Za-z0-9])/g,
           "_{$1}"
         );
-        return block.display ? `$$${braced}$$` : `$${braced}$`;
+        return tok.display ? `$$${braced}$$` : `$${braced}$`;
       }
-      return processPlainProseChunkForMath(block.value);
+      if (tok.type === "code" || tok.type === "math-pending") {
+        return tok.raw;
+      }
+      return processPlainProseChunkForMath(tok.value);
     })
     .join("");
 }

@@ -42,6 +42,7 @@ import {
   type SystemLogSnapshot
 } from "../shared/types";
 import { AmbientMonitorView } from "./AmbientMonitorView";
+import { MathText, RichFormulaText } from "./Formula";
 import { formatLiveStreamPhaseLabel } from "./ambient/ambientWorldModel";
 import {
   extractStructuredModelResult,
@@ -698,7 +699,7 @@ function UserLiveView({
                       </div>
                     </header>
 
-                    <p className="obs-story-summary">{trace.friendlySummary}</p>
+                    <p className="obs-story-summary"><MathText value={trace.friendlySummary} detectUnwrappedLatex /></p>
 
                     {/* Visual Stage Stepper Track */}
                     {trace.stageNodes.length > 1 && (
@@ -800,9 +801,12 @@ function UserLiveView({
                         <time>{formatClockTime(span.endMs)}</time>
                         <strong>{span.friendlyStep}</strong>
                         <span className="obs-tl-msg">
-                          {span.repeatCount > 1
-                            ? `${formatTeacherLogText(span.cleanMessage)}（连续执行 ${span.repeatCount} 次）`
-                            : formatTeacherLogText(span.cleanMessage)}
+                          <MathText
+                            value={span.repeatCount > 1
+                              ? `${formatTeacherLogText(span.cleanMessage)}（连续执行 ${span.repeatCount} 次）`
+                              : formatTeacherLogText(span.cleanMessage)}
+                            detectUnwrappedLatex
+                          />
                         </span>
                         {span.durationMs > 0 && <em>{formatDurationCompact(span.durationMs)}</em>}
                       </li>
@@ -889,7 +893,7 @@ function SpanInspector({
             <code>{activeSpan?.step ?? trace?.category}</code>
             {modelDetails?.model && <span className="obs-model-pill"><Cpu size={11} />{modelDetails.model}</span>}
           </div>
-          <h3>{activeSpan ? activeSpan.cleanMessage : trace?.title}</h3>
+          <h3><MathText value={activeSpan ? activeSpan.cleanMessage : (trace?.title ?? "")} detectUnwrappedLatex /></h3>
           <div className="obs-inspector-ids">
             <span>Trace: <code>{(trace?.operationId ?? activeSpan?.operationId ?? "").slice(0, 12)}</code></span>
             <CopyButton text={trace?.operationId ?? activeSpan?.operationId ?? ""} label="复制 ID" />
@@ -1055,7 +1059,12 @@ function SpanInspector({
                 <strong>Reasoning CoT</strong>
                 <CopyButton text={modelDetails.response.reasoningContent} />
               </header>
-              <pre className="obs-prose-pre">{modelDetails.response.reasoningContent}</pre>
+              <div className="obs-prose-pre obs-reasoning-rich">
+                <RichFormulaText
+                  value={modelDetails.response.reasoningContent}
+                  streaming={Boolean(activeOp)}
+                />
+              </div>
             </div>
           </div>
         )}

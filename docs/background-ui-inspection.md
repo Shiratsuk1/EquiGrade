@@ -25,6 +25,35 @@ npm run ui:inspect -- stop
 
 输出位于 `tmp/ui-inspection/<session>/<启动时间>/`，包含 `ready.json`、`connection.json`、`screenshots/`、`scan.json`、API/Electron/worker 日志、独立数据及浏览器 profile。`tmp/` 已被 Git 忽略。排查启动错误先读本目录的 `error.json` 和日志。`start` 可能需要复制较多历史图片；启动未完成时继续检查该进程的输出，勿重复启动同名会话。
 
+### Windows 非持久 Shell 防 Job Object 回收与 Worktree 隔离说明
+
+- **防后台 worker 被 Windows Job Object 提前回收**：在部分 Agent 执行器或短生命周期 PowerShell 会话中，普通命令退出时操作系统会通过 Job Object 自动终止其派生子进程，导致 `ui:inspect start` 返回后立刻出现 `fetch failed`。此时请改用**常驻后台任务（daemon）**启动并在同一进程内托举等待 `$ready.workerPid`（示例如下），后续所有 `status`/`navigate`/`evaluate`/`screenshot`/`stop` 命令按常规执行，调用 `ui:inspect -- stop` 后该托举进程自动干净退出、零孤儿进程：
+
+```powershell
+# 在 daemon / 常驻终端中运行，直到另行执行 ui:inspect -- stop
+$out = npm run ui:inspect -- start --session my-review --data-dir tmp/formula-stress-data | Out-String
+$ready = ($out -split "`r?`n" | Where-Object { $_.Trim().StartsWith('{') } | Select-Object -Last 1) | ConvertFrom-Json
+if ($ready.workerPid) { Wait-Process -Id $ready.workerPid }
+```
+
+- **Git Worktree 独立依赖**：在新建的隔离 worktree 中运行 `ui:inspect` 前，若该目录缺少 `node_modules`（报找不到 `tsc` 等），先在当前 worktree 执行 `npm ci --prefer-offline` 独立安装，严禁跨目录修改主仓文件。
+
+### 全系统公式渲染压测数据集巡检指引
+
+如需在零触碰主仓 `.data/` 的前提下系统巡检复杂数学、物理、化学（`\ce`/`\pu`）、Markdown GFM 表格、货币/代码隔离、历史脏数据与 A4 打印排版，可先生成隔离压测数据集再启动巡检：
+
+```powershell
+node scripts/seed-formula-stress-data.mjs
+npm run ui:inspect -- start --session formula-verify --data-dir tmp/formula-stress-data
+```
+
+- **建议必检路由与双视口**（标准桌面视口 + `1180×720` 最小窗口）：
+  - `/`、`/templates`、`/templates/f0000000-0000-4000-a000-000000000001`（含进入编辑态验证 `<MaterialFormulaPreview />`）；
+  - `/history`、`/history/f0000000-0000-4000-b000-000000000001`、`/history/f0000000-0000-4000-b000-000000000002`、`/history/1b7424ee-475c-4a80-8f08-6f2dcb4bfebc`；
+  - `/analytics`、`/analytics/f0000000-0000-4000-a000-000000000001`（含「左错右优对比」与「课堂投屏」弹窗）、`/analytics/b8670dcb-8e3d-4f8e-8ee2-9e39ab066ffb`；
+  - `/analytics-print/f0000000-0000-4000-a000-000000000001/full_report`、`/analytics-print/b8670dcb-8e3d-4f8e-8ee2-9e39ab066ffb/full_report`、`/logs`。
+- **公式专项硬门禁**：DOM 核验 `.katex-error === 0`、无异常裸露 LaTeX 源码（`$...$`/`\frac`/`\sqrt`）、无英文/标识符（如 `snake_case_id`、`and/or`、`$10`）被误送入 KaTeX、A4 打印与黑板板书零滚动条且零截切、首屏无 `KaTeX_Main` FOIT 缺字，并且必须逐张打开真实 PNG 截图肉眼复核。
+
 ## 单页截图与尺寸检查
 
 ```powershell

@@ -30,6 +30,8 @@ import {
   X
 } from "lucide-react";
 import type { AnalyticsPdfExportMode, ElectronHostBridge } from "../shared/electron";
+import { truncateMathSafeProse } from "../shared/analyticsProse";
+import { buildReadableFallbackText } from "./math";
 import {
   WRONG_ANSWER_CATEGORY_LABELS,
   type AnalyticsEvidenceSample,
@@ -81,7 +83,6 @@ import {
   SideBySideContrastBoard
 } from "./analytics/SideBySideContrastBoard";
 import { api } from "./api";
-import { MathText } from "./Formula";
 import { pushRoute } from "./navigation";
 
 export { buildMarkdownHandout, buildPrintableHtmlHandout };
@@ -110,6 +111,7 @@ export function buildProjectorDeck(payload: CohortAnalyticsPayload | null): Proj
           kind: "wrong",
           subquestionTitle: cleanSubqTitle,
           referenceText: refText,
+          referenceAnswers: sq.referenceAnswers,
           headlineLatex: sample.observedExpression || cluster.displayExpression,
           subtitle: `占本问错答 ${pct(cluster.shareOfWrong)} · 占全批 ${pct(cluster.shareOfCohort)}`,
           whyWrong: review?.whyWrong,
@@ -121,7 +123,7 @@ export function buildProjectorDeck(payload: CohortAnalyticsPayload | null): Proj
     }
     for (const [pIdx, wp] of sq.wrongProcessClusters.slice(0, HANDOUT_PROCESS_CLUSTER_LIMIT).entries()) {
       const pReview = findProcessReview(sqInsight, pIdx + 1, wp.quoteLatex);
-      const shortPtTitle = wp.pointTitle.trim().slice(0, 5) || "方程错例";
+      const shortPtTitle = truncateMathSafeProse(wp.pointTitle.trim(), 6, "") || "方程错例";
       for (const sample of wp.samples.slice(0, HANDOUT_SAMPLES_PER_GROUP)) {
         const shortAnon = sample.anonymousCode.replace(/^样本\s*/, "");
         deck.push({
@@ -130,6 +132,7 @@ export function buildProjectorDeck(payload: CohortAnalyticsPayload | null): Proj
           kind: "wrong",
           subquestionTitle: cleanSubqTitle,
           referenceText: refText,
+          referenceAnswers: sq.referenceAnswers,
           headlineLatex: wp.quoteLatex,
           subtitle: "大题关键物理方程典型错例",
           whyWrong: pReview?.whyWrong,
@@ -150,6 +153,7 @@ export function buildProjectorDeck(payload: CohortAnalyticsPayload | null): Proj
         kind: "exemplar",
         subquestionTitle: cleanSubqTitle,
         referenceText: refText,
+        referenceAnswers: sq.referenceAnswers,
         headlineLatex: sample.observedExpression,
         subtitle: sample.solutionApproachHighlight
           ? humanizeAnalyticsSchemaLeaks(sample.solutionApproachHighlight)
@@ -249,7 +253,7 @@ function buildCompactPillTag(
 ): string {
   if (shortErrorTag) {
     const clean = humanizeAnalyticsSchemaLeaks(shortErrorTag).replace(/[“”"'\s]/g, "");
-    return clean.length <= 8 ? clean : `${clean.slice(0, 7)}…`;
+    return clean.length <= 8 ? clean : truncateMathSafeProse(clean, 8);
   }
   const cleanExpr = displayExpression.trim();
   if (cleanExpr.length > 0 && cleanExpr.length <= 5 && !/[\\{}]/.test(cleanExpr)) {
@@ -265,10 +269,7 @@ function isDescriptiveChineseClusterPhrase(expr: string): boolean {
 }
 
 function renderClusterExpression(expr: string) {
-  if (/[\u3400-\u9fff]/.test(expr) && !/\\text/.test(expr)) {
-    return <PedagogicalMathProse value={expr} inline />;
-  }
-  return <MathText value={expr} formulaByDefault />;
+  return <PedagogicalMathProse value={expr} preferFormulaWhenPure inline />;
 }
 
 function VariantExerciseCard({
@@ -327,12 +328,20 @@ function ClusterTraceList({ traces }: { traces: readonly ClusterStudentProcessTr
             <strong>{tr.anonymousCode}</strong>
             <span>本问 {tr.subquestionScore}/{tr.subquestionMaxScore} 分</span>
             {tr.matchedSteps.length > 0 && (
-              <em className="trace-ok">已写对：{tr.matchedSteps.join("、")}</em>
+              <em className="trace-ok">
+                已写对：
+                {tr.matchedSteps.map((step, sIdx) => (
+                  <span key={`${sIdx}-${step}`}>
+                    {sIdx > 0 ? "、" : ""}
+                    <PedagogicalMathProse value={step} inline />
+                  </span>
+                ))}
+              </em>
             )}
           </div>
           {tr.failedSteps.map((fs) => (
             <div key={`${tr.recordId}-${fs.pointId}`} className="trace-fail">
-              <span className="trace-step-name">{fs.pointTitle}：</span>
+              <span className="trace-step-name"><PedagogicalMathProse value={fs.pointTitle} inline />：</span>
               {fs.studentEquation && (
                 <code className="trace-eq">
                   <PedagogicalMathProse value={fs.studentEquation} preferFormulaWhenPure inline />
@@ -348,7 +357,16 @@ function ClusterTraceList({ traces }: { traces: readonly ClusterStudentProcessTr
               <span className="trace-raw-label">卷面推导摘录：</span>
               <PedagogicalMathProse value={tr.rawTranscriptSnippet} inline />
               {tr.failedSteps.length === 0 && tr.omittedSteps.length > 0 && (
-                <span className="trace-omitted">（未切入：{tr.omittedSteps.slice(0, 3).join("、")}）</span>
+                <span className="trace-omitted">
+                  （未切入：
+                  {tr.omittedSteps.slice(0, 3).map((step, sIdx) => (
+                    <span key={`${sIdx}-${step}`}>
+                      {sIdx > 0 ? "、" : ""}
+                      <PedagogicalMathProse value={step} inline />
+                    </span>
+                  ))}
+                  ）
+                </span>
               )}
             </div>
           )}
@@ -360,7 +378,16 @@ function ClusterTraceList({ traces }: { traces: readonly ClusterStudentProcessTr
           )}
           {tr.failedSteps.length === 0 && !tr.rawTranscriptSnippet && !tr.finalAnswerNote && tr.omittedSteps.length > 0 && (
             <div className="trace-raw trace-bare">
-              <span>卷面仅写出最终答案，未列出过程方程（缺：{tr.omittedSteps.slice(0, 3).join("、")}）。</span>
+              <span>
+                卷面仅写出最终答案，未列出过程方程（缺：
+                {tr.omittedSteps.slice(0, 3).map((step, sIdx) => (
+                  <span key={`${sIdx}-${step}`}>
+                    {sIdx > 0 ? "、" : ""}
+                    <PedagogicalMathProse value={step} inline />
+                  </span>
+                ))}
+                ）。
+              </span>
             </div>
           )}
         </li>
@@ -571,9 +598,12 @@ function SubquestionDiagnosticCard({
                           </div>
                           {!isDescriptiveChineseClusterPhrase(cluster.displayExpression) && (
                             <span className={`analytics-cat-pill ${categoryTone(cluster.category)}`}>
-                              {review
-                                ? humanizeAnalyticsSchemaLeaks(review.shortErrorTag)
-                                : (cluster.evidenceTag || WRONG_ANSWER_CATEGORY_LABELS[cluster.category])}
+                              <PedagogicalMathProse
+                                value={review
+                                  ? humanizeAnalyticsSchemaLeaks(review.shortErrorTag)
+                                  : (cluster.evidenceTag || WRONG_ANSWER_CATEGORY_LABELS[cluster.category])}
+                                inline
+                              />
                             </span>
                           )}
                         </div>
@@ -738,10 +768,10 @@ function SubquestionDiagnosticCard({
                         <div className="approach-card-head">
                           <span
                             className={`approach-tag-pill ${approach.isAlternative ? "is-alt" : "is-std"}`}
-                            title={cleanLabel}
+                            title={buildReadableFallbackText(cleanLabel)}
                           >
                             {approach.isAlternative ? <Sparkles size={11} /> : <Award size={11} />}
-                            <span className="approach-tag-text">{cleanLabel}</span>
+                            <span className="approach-tag-text"><PedagogicalMathProse value={cleanLabel} inline /></span>
                           </span>
                           <span className="approach-count">
                             {approach.count} 人（占满分 {pct(approach.shareOfFullScore, 0)}）
@@ -1413,9 +1443,9 @@ export function LearningAnalyticsPage({
                     aria-selected={active}
                     className={`handout-cohort-item ${active ? "active" : ""} ${item.sampleCount === 0 ? "empty" : ""}`}
                     onClick={() => selectTemplate(item.templateId)}
-                    title={item.title}
+                    title={buildReadableFallbackText(item.title)}
                   >
-                    <div className="cohort-item-title">{item.title}</div>
+                    <div className="cohort-item-title"><PedagogicalMathProse value={item.title} inline /></div>
                     <div className="cohort-item-meta">
                       <span className={`qtype ${item.questionType}`}>
                         {item.questionType === "small" ? "小题" : "大题"}
@@ -1462,10 +1492,10 @@ export function LearningAnalyticsPage({
                               key={rc.templateId}
                               type="button"
                               className={`radar-link-btn ${rc.templateId === selectedId ? "active" : ""}`}
-                              title={`${rc.templateTitle}：${rc.specificSummary}`}
+                              title={`${buildReadableFallbackText(rc.templateTitle)}：${buildReadableFallbackText(rc.specificSummary)}`}
                               onClick={() => selectTemplate(rc.templateId)}
                             >
-                              <span className="radar-link-title">{rc.templateTitle}</span>
+                              <span className="radar-link-title"><PedagogicalMathProse value={rc.templateTitle} inline /></span>
                               <em>{rc.affectedCount}人</em>
                               <ArrowRight size={10} />
                             </button>
@@ -1780,7 +1810,7 @@ export function LearningAnalyticsPage({
                   </div>
                 </div>
 
-                <h1 className="handout-doc-title">{l1.templateTitle}</h1>
+                <h1 className="handout-doc-title"><PedagogicalMathProse value={l1.templateTitle} inline /></h1>
 
                 {payload?.batchSlice && payload.batchSlice.batches.length > 0 && (
                   <BatchSliceSelector
@@ -2168,7 +2198,16 @@ export function LearningAnalyticsPage({
                                   return (
                                     <div key={sq.subquestionId} className="ref-fallback-row">
                                       <strong>{h.badge} <PedagogicalMathProse value={h.displayTitle} inline />：</strong>
-                                      <PedagogicalMathProse value={sq.referenceAnswers.join(" / ") || "见评分细则"} preferFormulaWhenPure inline />
+                                      {sq.referenceAnswers.length > 0 ? (
+                                        sq.referenceAnswers.map((ans, aIdx) => (
+                                          <span key={`${aIdx}-${ans}`}>
+                                            {aIdx > 0 ? " / " : ""}
+                                            <PedagogicalMathProse value={ans} preferFormulaWhenPure inline />
+                                          </span>
+                                        ))
+                                      ) : (
+                                        <span>见评分细则</span>
+                                      )}
                                     </div>
                                   );
                                 })}

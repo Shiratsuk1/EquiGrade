@@ -73,8 +73,11 @@ describe("safe formula protocol", () => {
     expect(parsed.note).toBe("line1\nnot matching");
   });
 
-  it("skips $$ when searching for a closing inline $ delimiter", () => {
+  it("skips $$ when searching for a closing inline $ delimiter and still parses following $$...$$ blocks", () => {
     const source = String.raw`未闭合 $a + b 接着独立公式 $$c = d$$`;
-    expect(splitFormulaTextBlocks(source)).toEqual([{ type: "text", value: source }]);
+    expect(splitFormulaTextBlocks(source)).toEqual([
+      { type: "text", value: "未闭合 $a + b 接着独立公式 " },
+      { type: "math", value: "c = d", display: true }
+    ]);
   });
 });

@@ -300,6 +300,7 @@ const MTCODE_MAP: Record<number, string> = {
   0x2026: "\\ldots ",
   0x2032: "'",
   0x2033: "''",
+  0x2103: "^{\\circ}\\mathrm{C}",
   0x210f: "\\hbar ",
   0x2113: "\\ell ",
   0x2126: "\\Omega ",
@@ -309,6 +310,9 @@ const MTCODE_MAP: Record<number, string> = {
   0x2192: "\\to ",
   0x2193: "\\downarrow ",
   0x2194: "\\leftrightarrow ",
+  0x2195: "\\updownarrow ",
+  0x21c4: "\\rightleftharpoons ",
+  0x21cc: "\\rightleftharpoons ",
   0x21d0: "\\Leftarrow ",
   0x21d2: "\\Rightarrow ",
   0x21d4: "\\Leftrightarrow ",
@@ -442,7 +446,7 @@ function applyEmbellishments(base: string, embells: number[]): string {
       case 21: out = `\\overline{${out}}`; break;
       case 22: out = `\\underline{${out}}`; break;
       case 23: out = `\\underline{\\underline{${out}}}`; break;
-      case 24: out = `\\utilde{${out}}`; break;
+      case 24: out = `\\underset{\\sim}{${out}}`; break;
       case 25: out = `\\underrightarrow{${out}}`; break;
       case 26: out = `\\underleftarrow{${out}}`; break;
       case 27: out = `\\underleftrightarrow{${out}}`; break;
@@ -682,7 +686,7 @@ class MtefReader {
         const isTop = (variation & 0x01) !== 0;
         return isTop ? `\\overbrace{${s(0)}}^{${s(1)}}` : `\\underbrace{${s(0)}}_{${s(1)}}`;
       }
-      case 25: return `\\overbracket{${s(0)}}`;
+      case 25: return `\\overline{${s(0)}}`;
       case 26: return `\\frac{${s(0)}}{${s(1)}}`;
       case 27: { // tmSUB
         const sub = s(0);

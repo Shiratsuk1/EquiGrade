@@ -10,6 +10,7 @@ import {
   XCircle
 } from "lucide-react";
 import type { PluginStatus } from "../shared/electron";
+import { MathText } from "./Formula";
 import type {
   ActiveOperation,
   LiveModelStreamTelemetry,
@@ -471,8 +472,8 @@ export function AmbientMonitorView({
                 transform: `translate3d(${tooltipPosRef.current.x}px, ${tooltipPosRef.current.y}px, 0)`
               }}
             >
-              <strong>{hoveredHit.tooltipTitle}</strong>
-              <span>{hoveredHit.tooltipBody}</span>
+              <strong><MathText value={hoveredHit.tooltipTitle} detectUnwrappedLatex /></strong>
+              <span><MathText value={hoveredHit.tooltipBody} detectUnwrappedLatex /></span>
             </div>
           )}
         </div>
@@ -581,7 +582,7 @@ export function AmbientMonitorView({
                 {activeOperations.slice(0, 2).map((op) => (
                   <div key={op.id} className="amb-bg-op-row">
                     <LoaderCircle className="spin" size={13} />
-                    <span>{op.label}</span>
+                    <span><MathText value={op.label} detectUnwrappedLatex /></span>
                     {op.cancellable && (
                       <button
                         type="button"
