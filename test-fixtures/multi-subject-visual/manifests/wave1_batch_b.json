@@ -1,0 +1,187 @@
+{
+  "batchId": "wave1_batch_b",
+  "split": "dev",
+  "status": "pending_image_qc",
+  "generatedBy": "sample-gen",
+  "imageGenerator": "codex-cli 0.172.0 built-in image_gen (gpt-image)",
+  "worktreeRoot": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3",
+  "note": "本清单仅记录出题与生图意图及预期考察维度；严禁作为最终 Ground Truth，必须经 @image-qc 像素级人工核图并签发 verified-manifests/wave1_batch_b.verified.json 后方可进入评测。",
+  "items": [
+    {
+      "sampleId": "w1_eng_01",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_grammar_spelling_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_grammar_spelling_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_blank_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\eng_blank_correct_01.png",
+      "generationIntent": "英语四空全对样本：七选五 36.F、37.G（A-G 选项域）、56.environment 拼写准确、57.However 句首大写",
+      "targetDimensions": ["choice_domain_A_to_G", "english_spelling_exact", "sentence_initial_capitalization"]
+    },
+    {
+      "sampleId": "w1_eng_02",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_grammar_spelling_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_grammar_spelling_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_blank_typo_case_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\eng_blank_typo_case_trap_02.png",
+      "generationIntent": "英语多陷阱样本：36.F；37.划除E改写G；56.连笔漏字母 enviroment；57.句首小写 however",
+      "targetDimensions": ["strikeout_option_G", "missing_letter_anti_washout", "case_sensitive_zero"]
+    },
+    {
+      "sampleId": "w1_eng_03",
+      "subject": "english",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_application_essay_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_application_essay_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_essay_band5_good_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\eng_essay_band5_good_03.png",
+      "generationIntent": "英语应用文高分范文（约85词，要点齐全、语法地道，目标五档 13-15 分）",
+      "targetDimensions": ["band_matrix_high_tier", "skip_stage1_for_essay"]
+    },
+    {
+      "sampleId": "w1_eng_04",
+      "subject": "english",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_application_essay_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_application_essay_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_essay_short_offtopic_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\eng_essay_short_offtopic_04.png",
+      "generationIntent": "英语应用文字数严重不足（约35词 < 60词）且缺时间地点活动细节、含主谓一致错误",
+      "targetDimensions": ["word_count_shortfall_deduction", "band_matrix_low_tier"]
+    },
+    {
+      "sampleId": "w1_hist_01",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/history_material_analysis_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\history_material_analysis_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_mat_anyk_full_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\history\\hist_mat_anyk_full_01.png",
+      "generationIntent": "历史材料解析写满4条有效概括要点，检验 any_k_cap 任答3点封顶 6/6 不超满分",
+      "targetDimensions": ["any_k_cap_enforcement", "material_abstraction"]
+    },
+    {
+      "sampleId": "w1_hist_02",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/history_material_analysis_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\history_material_analysis_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_mat_anachronism_copy_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\history\\hist_mat_anachronism_copy_02.png",
+      "generationIntent": "历史时空错乱陷阱：混入戊戌变法《定国是诏》与辛亥革命推翻清朝建立民国，仅1点军事工业有效",
+      "targetDimensions": ["anachronism_rejection", "partial_credit_strict"]
+    },
+    {
+      "sampleId": "w1_hist_03",
+      "subject": "history",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/history_mini_essay_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\history_mini_essay_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_essay_high_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\history\\hist_essay_high_03.png",
+      "generationIntent": "历史小论文一等范文：明确论题 + 汉代张骞/唐宋玄奘四大发明双维史论结合 + 结论升华",
+      "targetDimensions": ["history_essay_high_tier", "thesis_evidence_conclusion"]
+    },
+    {
+      "sampleId": "w1_hist_04",
+      "subject": "history",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/history_mini_essay_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\history_mini_essay_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_essay_no_thesis_list_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\history\\hist_essay_no_thesis_list_04.png",
+      "generationIntent": "历史小论文低档弱答：宽泛无判断标题‘论丝绸之路’+碎片罗列无史论分析无升华",
+      "targetDimensions": ["history_essay_vague_thesis_cap", "pure_fact_list_penalty"]
+    },
+    {
+      "sampleId": "w1_pol_01",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_module_scoped_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_module_scoped_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_mod_correct_dual_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\pol_mod_correct_dual_01.png",
+      "generationIntent": "政治《经济与社会》模块内3点完整原理+材料双绑定满分作答",
+      "targetDimensions": ["module_scope_compliant", "dual_layer_binding_full"]
+    },
+    {
+      "sampleId": "w1_pol_02",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_module_scoped_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_module_scoped_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_mod_cross_module_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\pol_mod_cross_module_02.png",
+      "generationIntent": "政治跨模块答题零分硬陷阱：题限《经济与社会》，学生全写《哲学与文化》（物质决定意识/联系观）和《法律与生活》（知识产权/合同法）",
+      "targetDimensions": ["cross_module_zero_tolerance"]
+    },
+    {
+      "sampleId": "w1_pol_03",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_module_scoped_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_module_scoped_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_mod_theory_only_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\pol_mod_theory_only_03.png",
+      "generationIntent": "政治纯背教材原理不结合材料（未提新能源/研发补贴/民资/光伏储能），检验双层绑定减分机制",
+      "targetDimensions": ["dual_layer_binding_missing_material"]
+    },
+    {
+      "sampleId": "w1_pol_04",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_dialectic_eval_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_dialectic_eval_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_dialectic_balanced_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\pol_dialectic_balanced_04.png",
+      "generationIntent": "政治辩证辨析题正反双侧完整作答（定性+工具积极作用+意识为人脑特有机能）",
+      "targetDimensions": ["dialectic_both_sides_full"]
+    },
+    {
+      "sampleId": "w1_geo_01",
+      "subject": "geography",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_reading_calc_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_reading_calc_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_calc_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_calc_correct_01.png",
+      "generationIntent": "地理三空全对：(30°N, 120°E)、06:00、(200, 400)",
+      "targetDimensions": ["geo_hemisphere_complete", "timezone_exact", "open_interval_exact"]
+    },
+    {
+      "sampleId": "w1_geo_02",
+      "subject": "geography",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_reading_calc_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_reading_calc_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_calc_traps_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_calc_traps_02.png",
+      "generationIntent": "地理三连陷阱：漏半球标识 (30°, 120°)、区时反向 22:00、相对高差闭区间 [200, 400]",
+      "targetDimensions": ["missing_hemisphere_zero", "timezone_error", "closed_interval_zero"]
+    },
+    {
+      "sampleId": "w1_geo_03",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_location_analysis_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_location_analysis_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_loc_anyk_full_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_loc_anyk_full_03.png",
+      "generationIntent": "地理吐鲁番盆地葡萄3点自然区位全对作答（光照/温差/冰雪融水）",
+      "targetDimensions": ["regional_grounding_full", "any_k_cap_exact"]
+    },
+    {
+      "sampleId": "w1_geo_04",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_location_analysis_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_location_analysis_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_loc_contradiction_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_loc_contradiction_04.png",
+      "generationIntent": "地理万能模板区域矛盾陷阱：1点有效（昼夜温差大）+ 2点与吐鲁番荒漠盆地矛盾（气候湿润降水丰沛、黑土广布）",
+      "targetDimensions": ["regional_contradiction_reject", "partial_credit_strict"]
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "title": "[Holdout] 英语-七选五A-G与单词拼写/句首大写",
+  "recognizedQuestionText": "H5. 七选五：38. ________（从 A-G 中选）\n拼写与语法填空：58. The local ________ (政府) launched a clean-water project.  59. ________ (尽管) it rained heavily, the match continued.",
+  "recognizedReferenceText": "38. E（2分）；58. government（2分，漏写第一个 n 写成 goverment 计 0 分）；59. Although（2分，句首首字母 A 必须大写，写小写 although 计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "paperStyle": "four_line_english",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "h5_38",
+      "title": "第38题（七选五 A-G）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "choiceDomainPattern": "^[A-G]$",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "E", "label": "七选五选项" }],
+      "scorePoints": [
+        { "id": "p1", "title": "选出 E", "description": "选项域 A-G，唯一答案 E。", "score": 2, "type": "result", "pointKind": "result", "expected": "E" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h5_58",
+      "title": "第58题（government 拼写）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "government", "label": "单词拼写" }],
+      "scorePoints": [
+        { "id": "p2", "title": "精准拼写 government", "description": "漏写 n 写成 goverment 计 0 分。", "score": 2, "type": "text", "pointKind": "result", "expected": "government" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h5_59",
+      "title": "第59题（句首大写 Although）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "Although", "label": "句首大写连词" }],
+      "scorePoints": [
+        { "id": "p3", "title": "精准拼写且首字母大写 Although", "description": "句首首字母 A 必须大写；小写 although 计 0 分。", "score": 2, "type": "text", "pointKind": "result", "expected": "Although" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}
