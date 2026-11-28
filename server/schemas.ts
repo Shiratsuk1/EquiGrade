@@ -33,6 +33,8 @@ function cleanOptionalSemanticText(raw: string): string {
 }
 
 const optionalSemanticStringSchema = z.string().transform(cleanOptionalSemanticText).optional();
+const nullishOpt = <T extends z.ZodTypeAny>(schema: T) =>
+  schema.nullable().transform((v): z.infer<T> | undefined => (v === null ? undefined : v)).optional();
 
 const scorePointSchema = z.object({
   id: z.string().trim().min(1),
@@ -44,13 +46,13 @@ const scorePointSchema = z.object({
   commonResponses: z.array(z.string()).default([]),
   alternativeMethods: z.array(z.string()).default([]),
   acceptedEquivalents: z.array(z.string()).default([]),
-  pointKind: z.enum(SCORE_POINT_KINDS).optional(),
-  pathId: z.string().trim().min(1).optional(),
-  requiredPremises: z.array(z.string()).optional(),
-  requiredModuleScope: z.string().trim().min(1).optional(),
-  sourceRequirement: z.enum(["from_material", "from_knowledge", "combined"]).optional(),
-  antiVerbatimCopy: z.boolean().optional(),
-  dualLayerBinding: z.boolean().optional()
+  pointKind: nullishOpt(z.enum(SCORE_POINT_KINDS)),
+  pathId: nullishOpt(z.string().trim().min(1)),
+  requiredPremises: nullishOpt(z.array(z.string())),
+  requiredModuleScope: nullishOpt(z.string().trim().min(1)),
+  sourceRequirement: nullishOpt(z.enum(["from_material", "from_knowledge", "combined"])),
+  antiVerbatimCopy: nullishOpt(z.boolean()),
+  dualLayerBinding: nullishOpt(z.boolean())
 });
 
 const generationScorePointSchema = scorePointSchema.extend({
@@ -96,15 +98,15 @@ const bandDefinitionSchema = z.object({
   minScore: z.number().nonnegative(),
   maxScore: z.number().nonnegative(),
   criteriaSummary: z.string(),
-  anchorDescriptors: z.array(z.string()).optional()
+  anchorDescriptors: nullishOpt(z.array(z.string()))
 });
 
 const globalDeductionRuleSchema = z.object({
   id: z.string().trim().min(1),
   kind: z.enum(["word_count_shortfall", "missing_title", "typo_per_char", "off_topic_cap", "custom"]),
   description: z.string(),
-  params: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).optional(),
-  maxDeduct: z.number().nonnegative().optional()
+  params: nullishOpt(z.record(z.string(), z.union([z.number(), z.string(), z.boolean()]))),
+  maxDeduct: nullishOpt(z.number().nonnegative())
 });
 
 export const rubricSchema = z.object({
@@ -114,15 +116,15 @@ export const rubricSchema = z.object({
   version: z.number().int().positive().default(1),
   status: z.enum(["draft", "saved", "locked"]).default("draft"),
   questionType: z.enum(["large", "small"]).default("large"),
-  subject: z.enum(SUBJECT_IDS).optional(),
-  gradeLevel: z.enum(GRADE_LEVELS).optional(),
-  gradingParadigm: z.enum(GRADING_PARADIGMS).optional(),
-  paperStyle: z.enum(PAPER_STYLES).optional(),
-  anchorCalibrationSamples: z.array(z.object({
+  subject: nullishOpt(z.enum(SUBJECT_IDS)),
+  gradeLevel: nullishOpt(z.enum(GRADE_LEVELS)),
+  gradingParadigm: nullishOpt(z.enum(GRADING_PARADIGMS)),
+  paperStyle: nullishOpt(z.enum(PAPER_STYLES)),
+  anchorCalibrationSamples: nullishOpt(z.array(z.object({
     sampleId: z.string().trim().min(1),
     targetBandOrScore: z.string(),
     rationale: z.string()
-  })).optional(),
+  }))),
   totalScore: z.number().nonnegative(),
   subquestions: z.array(z.object({
     id: z.string().trim().min(1),
@@ -137,17 +139,17 @@ export const rubricSchema = z.object({
       deduct: z.number().nonnegative(),
       exclusiveGroup: z.string().trim().min(1)
     })).default([]),
-    scoringAggregation: z.enum(SCORING_AGGREGATIONS).optional(),
-    pointCapCount: z.number().int().positive().optional(),
-    alternativePaths: z.array(alternativeSolutionPathSchema).optional(),
-    bandDefinitions: z.array(bandDefinitionSchema).optional(),
-    globalDeductions: z.array(globalDeductionRuleSchema).optional(),
-    literalMatchPolicy: z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"]).optional(),
-    choiceDomainPattern: z.string().trim().min(1).optional(),
-    mathAnswerKind: z.enum(["scalar", "interval", "set", "tuple", "inequality"]).optional(),
-    requiredModuleScope: z.string().trim().min(1).optional(),
-    paperStyle: z.enum(PAPER_STYLES).optional(),
-    controlledVariantWhitelist: z.array(z.array(z.string())).optional()
+    scoringAggregation: nullishOpt(z.enum(SCORING_AGGREGATIONS)),
+    pointCapCount: nullishOpt(z.number().int().positive()),
+    alternativePaths: nullishOpt(z.array(alternativeSolutionPathSchema)),
+    bandDefinitions: nullishOpt(z.array(bandDefinitionSchema)),
+    globalDeductions: nullishOpt(z.array(globalDeductionRuleSchema)),
+    literalMatchPolicy: nullishOpt(z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"])),
+    choiceDomainPattern: nullishOpt(z.string().trim().min(1)),
+    mathAnswerKind: nullishOpt(z.enum(["scalar", "interval", "set", "tuple", "inequality"])),
+    requiredModuleScope: nullishOpt(z.string().trim().min(1)),
+    paperStyle: nullishOpt(z.enum(PAPER_STYLES)),
+    controlledVariantWhitelist: nullishOpt(z.array(z.array(z.string())))
   })),
   warnings: z.array(z.string()).default([])
 });
@@ -178,16 +180,16 @@ export const rubricGenerationSchema = z.object({
   questionNumber: z.string().default(""),
   topicSummary: z.string().default(""),
   title: z.string().trim().min(1),
-  subject: z.enum(SUBJECT_IDS).optional(),
-  gradeLevel: z.enum(GRADE_LEVELS).optional(),
-  gradingParadigm: z.enum(GRADING_PARADIGMS).optional(),
-  paperStyle: z.enum(PAPER_STYLES).optional(),
+  subject: nullishOpt(z.enum(SUBJECT_IDS)),
+  gradeLevel: nullishOpt(z.enum(GRADE_LEVELS)),
+  gradingParadigm: nullishOpt(z.enum(GRADING_PARADIGMS)),
+  paperStyle: nullishOpt(z.enum(PAPER_STYLES)),
   totalScore: z.number().positive("评分标准总分必须大于0"),
   subquestions: z.array(z.object({
     id: z.string().trim().min(1),
     title: z.string().trim().min(1),
     maxScore: z.number().positive("每个小问满分必须大于0"),
-    finalAnswerPolicy: z.enum(["full_credit", "process_required"]).optional(),
+    finalAnswerPolicy: nullishOpt(z.enum(["full_credit", "process_required"])),
     finalAnswers: z.array(finalAnswerRuleSchema),
     scorePoints: z.array(generationScorePointSchema).min(1, "每个小问至少需要一个评分点"),
     deductions: z.array(z.object({
@@ -196,16 +198,16 @@ export const rubricGenerationSchema = z.object({
       deduct: z.number().nonnegative(),
       exclusiveGroup: z.string().trim().min(1)
     })).default([]),
-    scoringAggregation: z.enum(SCORING_AGGREGATIONS).optional(),
-    pointCapCount: z.number().int().positive().optional(),
-    alternativePaths: z.array(alternativeSolutionPathSchema).optional(),
-    bandDefinitions: z.array(bandDefinitionSchema).optional(),
-    globalDeductions: z.array(globalDeductionRuleSchema).optional(),
-    literalMatchPolicy: z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"]).optional(),
-    choiceDomainPattern: z.string().trim().min(1).optional(),
-    mathAnswerKind: z.enum(["scalar", "interval", "set", "tuple", "inequality"]).optional(),
-    requiredModuleScope: z.string().trim().min(1).optional(),
-    paperStyle: z.enum(PAPER_STYLES).optional()
+    scoringAggregation: nullishOpt(z.enum(SCORING_AGGREGATIONS)),
+    pointCapCount: nullishOpt(z.number().int().positive()),
+    alternativePaths: nullishOpt(z.array(alternativeSolutionPathSchema)),
+    bandDefinitions: nullishOpt(z.array(bandDefinitionSchema)),
+    globalDeductions: nullishOpt(z.array(globalDeductionRuleSchema)),
+    literalMatchPolicy: nullishOpt(z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"])),
+    choiceDomainPattern: nullishOpt(z.string().trim().min(1)),
+    mathAnswerKind: nullishOpt(z.enum(["scalar", "interval", "set", "tuple", "inequality"])),
+    requiredModuleScope: nullishOpt(z.string().trim().min(1)),
+    paperStyle: nullishOpt(z.enum(PAPER_STYLES))
   })).min(1, "至少需要一个小题"),
   warnings: z.array(z.string()).default([])
 });
@@ -1003,7 +1005,24 @@ export const rubricGenerationJsonSchema = {
 const multiSubjectScorePointJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "title", "description", "score", "type", "expected", "commonResponses", "alternativeMethods", "acceptedEquivalents"],
+  required: [
+    "id",
+    "title",
+    "description",
+    "score",
+    "type",
+    "expected",
+    "commonResponses",
+    "alternativeMethods",
+    "acceptedEquivalents",
+    "pointKind",
+    "pathId",
+    "requiredPremises",
+    "requiredModuleScope",
+    "sourceRequirement",
+    "antiVerbatimCopy",
+    "dualLayerBinding"
+  ],
   properties: {
     id: { type: "string" },
     title: { type: "string" },
@@ -1014,13 +1033,13 @@ const multiSubjectScorePointJsonSchema = {
     commonResponses: { type: "array", items: { type: "string" } },
     alternativeMethods: { type: "array", items: { type: "string" } },
     acceptedEquivalents: { type: "array", items: { type: "string" } },
-    pointKind: { type: "string", enum: [...SCORE_POINT_KINDS] },
-    pathId: { type: "string" },
-    requiredPremises: { type: "array", items: { type: "string" } },
-    requiredModuleScope: { type: "string" },
-    sourceRequirement: { type: "string", enum: ["from_material", "from_knowledge", "combined"] },
-    antiVerbatimCopy: { type: "boolean" },
-    dualLayerBinding: { type: "boolean" }
+    pointKind: { type: ["string", "null"], enum: [...SCORE_POINT_KINDS, null] },
+    pathId: { type: ["string", "null"] },
+    requiredPremises: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] },
+    requiredModuleScope: { type: ["string", "null"] },
+    sourceRequirement: { type: ["string", "null"], enum: ["from_material", "from_knowledge", "combined", null] },
+    antiVerbatimCopy: { type: ["boolean", "null"] },
+    dualLayerBinding: { type: ["boolean", "null"] }
   }
 } as const;
 
@@ -1031,72 +1050,114 @@ const multiSubjectSubquestionJsonProperties = {
     type: "array",
     items: multiSubjectScorePointJsonSchema
   },
-  scoringAggregation: { type: "string", enum: [...SCORING_AGGREGATIONS] },
-  pointCapCount: { type: "number" },
+  scoringAggregation: { type: ["string", "null"], enum: [...SCORING_AGGREGATIONS, null] },
+  pointCapCount: { type: ["number", "null"] },
   alternativePaths: {
-    type: "array",
-    items: {
-      type: "object",
-      additionalProperties: false,
-      required: ["pathId", "title", "scorePointIds"],
-      properties: {
-        pathId: { type: "string" },
-        title: { type: "string" },
-        scorePointIds: { type: "array", items: { type: "string" } }
-      }
-    }
+    anyOf: [
+      {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["pathId", "title", "scorePointIds"],
+          properties: {
+            pathId: { type: "string" },
+            title: { type: "string" },
+            scorePointIds: { type: "array", items: { type: "string" } }
+          }
+        }
+      },
+      { type: "null" }
+    ]
   },
   bandDefinitions: {
-    type: "array",
-    items: {
-      type: "object",
-      additionalProperties: false,
-      required: ["bandId", "label", "minScore", "maxScore", "criteriaSummary"],
-      properties: {
-        bandId: { type: "string" },
-        label: { type: "string" },
-        minScore: { type: "number" },
-        maxScore: { type: "number" },
-        criteriaSummary: { type: "string" },
-        anchorDescriptors: { type: "array", items: { type: "string" } }
-      }
-    }
+    anyOf: [
+      {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["bandId", "label", "minScore", "maxScore", "criteriaSummary", "anchorDescriptors"],
+          properties: {
+            bandId: { type: "string" },
+            label: { type: "string" },
+            minScore: { type: "number" },
+            maxScore: { type: "number" },
+            criteriaSummary: { type: "string" },
+            anchorDescriptors: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }] }
+          }
+        }
+      },
+      { type: "null" }
+    ]
   },
   globalDeductions: {
-    type: "array",
-    items: {
-      type: "object",
-      additionalProperties: false,
-      required: ["id", "kind", "description"],
-      properties: {
-        id: { type: "string" },
-        kind: { type: "string", enum: ["word_count_shortfall", "missing_title", "typo_per_char", "off_topic_cap", "custom"] },
-        description: { type: "string" },
-        maxDeduct: { type: "number" }
-      }
-    }
+    anyOf: [
+      {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "kind", "description", "maxDeduct"],
+          properties: {
+            id: { type: "string" },
+            kind: { type: "string", enum: ["word_count_shortfall", "missing_title", "typo_per_char", "off_topic_cap", "custom"] },
+            description: { type: "string" },
+            maxDeduct: { type: ["number", "null"] }
+          }
+        }
+      },
+      { type: "null" }
+    ]
   },
-  literalMatchPolicy: { type: "string", enum: ["strict_literal", "semantic_or_math", "case_sensitive_literal"] },
-  choiceDomainPattern: { type: "string" },
-  mathAnswerKind: { type: "string", enum: ["scalar", "interval", "set", "tuple", "inequality"] },
-  requiredModuleScope: { type: "string" },
-  paperStyle: { type: "string", enum: [...PAPER_STYLES] }
+  literalMatchPolicy: { type: ["string", "null"], enum: ["strict_literal", "semantic_or_math", "case_sensitive_literal", null] },
+  choiceDomainPattern: { type: ["string", "null"] },
+  mathAnswerKind: { type: ["string", "null"], enum: ["scalar", "interval", "set", "tuple", "inequality", null] },
+  requiredModuleScope: { type: ["string", "null"] },
+  paperStyle: { type: ["string", "null"], enum: [...PAPER_STYLES, null] }
 } as const;
+
+const MULTI_SUBJECT_SUBQUESTION_REQUIRED = [
+  "id",
+  "title",
+  "maxScore",
+  "finalAnswerPolicy",
+  "finalAnswers",
+  "scorePoints",
+  "deductions",
+  "scoringAggregation",
+  "pointCapCount",
+  "alternativePaths",
+  "bandDefinitions",
+  "globalDeductions",
+  "literalMatchPolicy",
+  "choiceDomainPattern",
+  "mathAnswerKind",
+  "requiredModuleScope",
+  "paperStyle"
+] as const;
 
 export const multiSubjectRubricGenerationJsonSchema = {
   ...rubricGenerationJsonSchema,
+  required: [
+    ...rubricGenerationJsonSchema.required,
+    "subject",
+    "gradeLevel",
+    "gradingParadigm",
+    "paperStyle"
+  ],
   properties: {
     ...rubricGenerationJsonSchema.properties,
-    subject: { type: "string", enum: [...SUBJECT_IDS] },
-    gradeLevel: { type: "string", enum: [...GRADE_LEVELS] },
-    gradingParadigm: { type: "string", enum: [...GRADING_PARADIGMS] },
-    paperStyle: { type: "string", enum: [...PAPER_STYLES] },
+    subject: { type: ["string", "null"], enum: [...SUBJECT_IDS, null] },
+    gradeLevel: { type: ["string", "null"], enum: [...GRADE_LEVELS, null] },
+    gradingParadigm: { type: ["string", "null"], enum: [...GRADING_PARADIGMS, null] },
+    paperStyle: { type: ["string", "null"], enum: [...PAPER_STYLES, null] },
     subquestions: {
       type: "array",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "title", "maxScore", "finalAnswerPolicy", "finalAnswers", "scorePoints", "deductions"],
+        required: MULTI_SUBJECT_SUBQUESTION_REQUIRED,
         properties: multiSubjectSubquestionJsonProperties
       }
     }
@@ -1105,18 +1166,25 @@ export const multiSubjectRubricGenerationJsonSchema = {
 
 export const multiSubjectRubricJsonSchema = {
   ...rubricJsonSchema,
+  required: [
+    ...rubricJsonSchema.required,
+    "subject",
+    "gradeLevel",
+    "gradingParadigm",
+    "paperStyle"
+  ],
   properties: {
     ...rubricJsonSchema.properties,
-    subject: { type: "string", enum: [...SUBJECT_IDS] },
-    gradeLevel: { type: "string", enum: [...GRADE_LEVELS] },
-    gradingParadigm: { type: "string", enum: [...GRADING_PARADIGMS] },
-    paperStyle: { type: "string", enum: [...PAPER_STYLES] },
+    subject: { type: ["string", "null"], enum: [...SUBJECT_IDS, null] },
+    gradeLevel: { type: ["string", "null"], enum: [...GRADE_LEVELS, null] },
+    gradingParadigm: { type: ["string", "null"], enum: [...GRADING_PARADIGMS, null] },
+    paperStyle: { type: ["string", "null"], enum: [...PAPER_STYLES, null] },
     subquestions: {
       type: "array",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["id", "title", "maxScore", "finalAnswerPolicy", "finalAnswers", "scorePoints", "deductions"],
+        required: MULTI_SUBJECT_SUBQUESTION_REQUIRED,
         properties: multiSubjectSubquestionJsonProperties
       }
     }

@@ -2,7 +2,16 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { assembleNextGenSystemPrompt, getBuiltInSystemPrompt } from "../../shared/modelPrompts.js";
 import {
+  BIOLOGY_SUBJECT_PACK,
+  CHEMISTRY_SUBJECT_PACK,
+  CHINESE_SUBJECT_PACK,
+  ENGLISH_SUBJECT_PACK,
+  GEOGRAPHY_SUBJECT_PACK,
+  HISTORY_SUBJECT_PACK,
+  MATH_SUBJECT_PACK,
   PHYSICS_SUBJECT_PACK,
+  POLITICS_SUBJECT_PACK,
+  SUBJECT_IDS,
   getSubjectPack,
   listSubjectPacks,
   registerSubjectPack,
@@ -10,7 +19,13 @@ import {
 } from "../../shared/subjectPacks.js";
 import type { AnswerEvidence, PikaSubjectPack, Rubric } from "../../shared/types.js";
 import { calculateGrade } from "../gradingEngine.js";
-import { assertRubricIntegrity, multiSubjectRubricGenerationJsonSchema, rubricSchema } from "../schemas.js";
+import {
+  assertRubricIntegrity,
+  multiSubjectRubricGenerationJsonSchema,
+  multiSubjectRubricJsonSchema,
+  rubricGenerationSchema,
+  rubricSchema
+} from "../schemas.js";
 import {
   computeQuoteOverlapRatio,
   detectBandScoreInconsistency,
@@ -23,8 +38,10 @@ import {
 import { buildNextGenDirectEvaluationJsonSchema, nextgenDirectEvaluationSchema } from "./schemas.js";
 import type { SymbolicPrecheckSummary } from "./types.js";
 import {
-  clearSubjectVerifierRegistryForTests,
+  getSubjectVerifier,
+  listSubjectVerifiers,
   registerSubjectVerifier,
+  resetSubjectVerifierRegistryForTests,
   runAtomicSubjectVerifier,
   runSubjectiveSubjectAuditor
 } from "./verifiers/registry.js";
@@ -52,10 +69,44 @@ const NEUTRAL_PRECHECK: SymbolicPrecheckSummary = {
 
 afterEach(() => {
   resetSubjectPackRegistryForTests();
-  clearSubjectVerifierRegistryForTests();
+  resetSubjectVerifierRegistryForTests();
 });
 
 describe("Pika modular SubjectPack registry & paradigm-scoped prompt assembly", () => {
+  it("mounts all 9 modular pika_v1 subject packs and 8 non-physics verifier plugins while keeping physics non-overriding", () => {
+    const expectedPacks = {
+      physics: PHYSICS_SUBJECT_PACK,
+      math: MATH_SUBJECT_PACK,
+      chemistry: CHEMISTRY_SUBJECT_PACK,
+      biology: BIOLOGY_SUBJECT_PACK,
+      chinese: CHINESE_SUBJECT_PACK,
+      english: ENGLISH_SUBJECT_PACK,
+      history: HISTORY_SUBJECT_PACK,
+      politics: POLITICS_SUBJECT_PACK,
+      geography: GEOGRAPHY_SUBJECT_PACK
+    } as const;
+
+    for (const id of SUBJECT_IDS) {
+      const pack = getSubjectPack(id);
+      expect(pack).toBe(expectedPacks[id]);
+      expect(pack.packVersion).toBe("pika_v1");
+      expect(pack.coreAxiom.trim().length).toBeGreaterThan(10);
+      expect(Object.keys(pack.stageAxiomsByParadigm ?? {}).length).toBeGreaterThan(0);
+
+      if (id === "physics") {
+        // Physics remains intentionally unregistered so teacher model verdicts are never locally overridden
+        expect(getSubjectVerifier("physics")).toBeUndefined();
+      } else {
+        const plugin = getSubjectVerifier(id);
+        expect(plugin).toBeDefined();
+        expect(plugin?.subject).toBe(id);
+        expect(Boolean(plugin?.verifyAtomicAnswer || plugin?.auditSubjectiveResponse)).toBe(true);
+      }
+    }
+
+    expect(listSubjectPacks()).toHaveLength(9);
+    expect(listSubjectVerifiers()).toHaveLength(8);
+  });
   it("exposes PHYSICS_SUBJECT_PACK as golden reference and supports dynamic runtime registration", () => {
     expect(PHYSICS_SUBJECT_PACK.id).toBe("physics");
     expect(PHYSICS_SUBJECT_PACK.packVersion).toBe("pika_v1");
@@ -248,7 +299,7 @@ describe("Deterministic gradingEngine band_matrix, GlobalDeductionRule, and sche
     expect(result.reviewReasons.some((r) => r.includes("band_score_inconsistency"))).toBe(true);
   });
 
-  it("validates bandDefinitions integrity and keeps multiSubjectRubricGenerationJsonSchema strict", () => {
+  it("validates bandDefinitions integrity and keeps multiSubject JSON Schemas OpenAI strict:true compliant", () => {
     const invalidBandRubric = rubricSchema.parse({
       ...buildEssayRubric(),
       subquestions: [{
@@ -259,7 +310,143 @@ describe("Deterministic gradingEngine band_matrix, GlobalDeductionRule, and sche
       }]
     });
     expect(() => assertRubricIntegrity(invalidBandRubric)).toThrow("最低分");
-    expect(multiSubjectRubricGenerationJsonSchema.additionalProperties).toBe(false);
+
+    const assertStrictSchemaNode = (node: unknown, path: string): void => {
+      if (!node || typeof node !== "object") return;
+      const rec = node as Record<string, unknown>;
+      if (rec.type === "object" && rec.properties && typeof rec.properties === "object") {
+        expect(rec.additionalProperties, `${path} must set additionalProperties=false`).toBe(false);
+        const propKeys = Object.keys(rec.properties as Record<string, unknown>).sort();
+        const reqKeys = Array.isArray(rec.required) ? [...(rec.required as string[])].sort() : [];
+        expect(reqKeys, `${path} required must match all properties for strict:true`).toEqual(propKeys);
+        for (const [k, child] of Object.entries(rec.properties as Record<string, unknown>)) {
+          assertStrictSchemaNode(child, `${path}.${k}`);
+        }
+      }
+      if (rec.items) {
+        assertStrictSchemaNode(rec.items, `${path}[]`);
+      }
+      if (Array.isArray(rec.anyOf)) {
+        rec.anyOf.forEach((branch, idx) => assertStrictSchemaNode(branch, `${path}.anyOf[${idx}]`));
+      }
+    };
+
+    assertStrictSchemaNode(multiSubjectRubricGenerationJsonSchema, "multiSubjectRubricGenerationJsonSchema");
+    assertStrictSchemaNode(multiSubjectRubricJsonSchema, "multiSubjectRubricJsonSchema");
+
+    // Verify Zod accepts explicit nulls returned by strict:true models
+    const parsedNulls = rubricGenerationSchema.parse({
+      title: "18.证明题",
+      totalScore: 6,
+      subject: "math",
+      gradeLevel: null,
+      gradingParadigm: "stepwise_derivation",
+      paperStyle: null,
+      subquestions: [{
+        id: "18-1",
+        title: "(1)证明",
+        maxScore: 6,
+        finalAnswerPolicy: "process_required",
+        finalAnswers: [],
+        scoringAggregation: null,
+        pointCapCount: null,
+        alternativePaths: null,
+        bandDefinitions: null,
+        globalDeductions: null,
+        literalMatchPolicy: null,
+        choiceDomainPattern: null,
+        mathAnswerKind: null,
+        requiredModuleScope: null,
+        paperStyle: null,
+        scorePoints: [{
+          id: "P1",
+          title: "证明步",
+          description: "关键推导",
+          score: 6,
+          type: "formula",
+          expected: "AE // OF",
+          pointKind: "proof_step",
+          pathId: null,
+          requiredPremises: null,
+          requiredModuleScope: null,
+          sourceRequirement: null,
+          antiVerbatimCopy: null,
+          dualLayerBinding: null
+        }],
+        deductions: []
+      }]
+    });
+    expect(parsedNulls.paperStyle).toBeUndefined();
+    expect(parsedNulls.subquestions[0]?.scorePoints[0]?.pointKind).toBe("proof_step");
+  });
+
+  it("ensures pointScoreCaps only caps higher scores down and never inflates 0-score points", () => {
+    const rubric = rubricSchema.parse({
+      title: "19.政治双层绑定封顶测试",
+      recognizedQuestionText: "结合材料分析",
+      version: 1,
+      status: "saved",
+      questionType: "large",
+      subject: "politics",
+      gradingParadigm: "point_matching",
+      totalScore: 8,
+      warnings: [],
+      subquestions: [{
+        id: "Q1",
+        title: "分析",
+        maxScore: 8,
+        finalAnswerPolicy: "process_required",
+        finalAnswers: [],
+        scorePoints: [
+          { id: "P1", title: "要点1", description: "原理+材料", score: 4, type: "text", expected: "要点1" },
+          { id: "P2", title: "要点2", description: "原理+材料", score: 4, type: "text", expected: "要点2" }
+        ],
+        deductions: []
+      }]
+    });
+
+    const evidence: AnswerEvidence = {
+      lines: [{ id: "L1", text: "只写了要点1原理未结合材料；要点2完全没写对", region: [0, 0, 500, 300], status: "active", confidence: 0.96 }],
+      finalAnswers: [],
+      ambiguities: []
+    };
+
+    const result = calculateGrade({
+      id: "point-cap-no-inflate",
+      studentId: "S-CAP-01",
+      fileName: "cap.png",
+      rubric,
+      evidence,
+      finalAnswerJudgements: [{
+        subquestionId: "Q1",
+        status: "incorrect",
+        evidenceLineIds: ["L1"],
+        studentAnswer: "",
+        referenceAnswer: "",
+        reason: "采点",
+        confidence: 0.95
+      }],
+      decisions: [
+        // P1 satisfied (4 pts) -> capped down to 2 pts
+        { subquestionId: "Q1", pointId: "P1", status: "satisfied", evidenceLineIds: ["L1"], evidenceQuote: "要点1原理", reason: "命中原理", confidence: 0.95, requiresReview: false },
+        // P2 not_satisfied (0 pts) -> cap of 2 MUST keep it at 0 pts, NEVER inflate to 2!
+        { subquestionId: "Q1", pointId: "P2", status: "not_satisfied", awardedScore: 0, evidenceLineIds: ["L1"], evidenceQuote: "要点2错", reason: "答错", confidence: 0.95, requiresReview: false }
+      ],
+      pointScoreCaps: new Map([
+        ["Q1:P1", 2],
+        ["Q1:P2", 2]
+      ]),
+      modelName: "test-pol",
+      durationMs: 12
+    });
+
+    expect(result.score).toBe(2);
+    const p1 = result.subquestions[0]!.decisions.find((d) => d.pointId === "P1")!;
+    const p2 = result.subquestions[0]!.decisions.find((d) => d.pointId === "P2")!;
+    expect(p1.awardedScore).toBe(2);
+    expect(p1.scoringDisposition).toBe("partially_awarded");
+    expect(p2.awardedScore).toBe(0);
+    expect(p2.scoringDisposition).toBe("not_awarded");
   });
 });
 
@@ -712,7 +899,7 @@ describe("NextGen 5-paradigm conflict triggers, visual grid handling, and Subjec
       durationMs: 25,
       initialReviewReasons: reconciled.extraReviewReasons,
       subquestionScoreCaps: reconciled.subquestionScoreCaps,
-      pointScoreOverrides: reconciled.pointScoreOverrides
+      pointScoreCaps: reconciled.pointScoreCaps
     });
 
     expect(graded.score).toBe(4); // Capped from 8 down to 4 by verifier plugin!

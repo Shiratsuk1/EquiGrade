@@ -173,7 +173,9 @@ function buildCompactRubricForPrompt(
         maxScore: sq.maxScore,
         finalAnswerPolicy: sq.finalAnswerPolicy,
         finalAnswers: sq.finalAnswers,
-        ...(questionType === "small" && isDiagramSubquestionSpec(sq, rubric) ? { modalityCue: "作图/图解题" } : {}),
+        ...(questionType === "small" && isDiagramSubquestionSpec(sq, rubric)
+          ? { modalityCue: profile.isExplicitMultiSubject ? "作图/图解题" : "实验作图题" }
+          : {}),
         ...(sq.scoringAggregation ? { scoringAggregation: sq.scoringAggregation } : {}),
         ...(sq.pointCapCount !== undefined ? { pointCapCount: sq.pointCapCount } : {}),
         ...(sq.alternativePaths?.length ? { alternativePaths: sq.alternativePaths } : {}),
@@ -1198,7 +1200,7 @@ async function gradeWithNextGenDirectPipeline(
     initialReviewReasons: reconciled.extraReviewReasons,
     ...(reconciled.bandAssessments ? { bandAssessments: reconciled.bandAssessments } : {}),
     ...(reconciled.subquestionScoreCaps ? { subquestionScoreCaps: reconciled.subquestionScoreCaps } : {}),
-    ...(reconciled.pointScoreOverrides ? { pointScoreOverrides: reconciled.pointScoreOverrides } : {})
+    ...(reconciled.pointScoreCaps ? { pointScoreCaps: reconciled.pointScoreCaps } : {})
   });
 
   result.gradingPipeline = pipelineTag;
@@ -1796,7 +1798,7 @@ export async function gradeWithNextGenPipeline(
     initialReviewReasons: reconciled.extraReviewReasons,
     ...(reconciled.bandAssessments ? { bandAssessments: reconciled.bandAssessments } : {}),
     ...(reconciled.subquestionScoreCaps ? { subquestionScoreCaps: reconciled.subquestionScoreCaps } : {}),
-    ...(reconciled.pointScoreOverrides ? { pointScoreOverrides: reconciled.pointScoreOverrides } : {})
+    ...(reconciled.pointScoreCaps ? { pointScoreCaps: reconciled.pointScoreCaps } : {})
   });
 
   result.gradingPipeline = pipelineTag;

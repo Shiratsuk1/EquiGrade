@@ -544,7 +544,7 @@ export interface ReconcileAllSubquestionsResult {
   extraReviewReasons: string[];
   bandAssessments?: SubquestionBandAssessment[];
   subquestionScoreCaps?: Map<string, { maxScore: number; reason: string }>;
-  pointScoreOverrides?: Map<string, number>;
+  pointScoreCaps?: Map<string, number>;
 }
 
 export function buildBlankFastExitArtifacts(params: {
@@ -975,7 +975,7 @@ export function reconcileNextGenGrading(params: {
   const extraReviewReasons: string[] = [];
   const bandAssessments: SubquestionBandAssessment[] = [];
   const subquestionScoreCaps = new Map<string, { maxScore: number; reason: string }>();
-  const pointScoreOverrides = new Map<string, number>();
+  const pointScoreCaps = new Map<string, number>();
 
   for (const sq of rubric.subquestions) {
     const r = regionMap.get(sq.id);
@@ -1201,9 +1201,9 @@ export function reconcileNextGenGrading(params: {
         }
         if (finding.pointScoreCap) {
           const ptKey = `${sq.id}:${finding.pointScoreCap.pointId}`;
-          const prevPtCap = pointScoreOverrides.get(ptKey);
+          const prevPtCap = pointScoreCaps.get(ptKey);
           if (prevPtCap === undefined || finding.pointScoreCap.maxScore < prevPtCap) {
-            pointScoreOverrides.set(ptKey, Math.max(0, finding.pointScoreCap.maxScore));
+            pointScoreCaps.set(ptKey, Math.max(0, finding.pointScoreCap.maxScore));
           }
         }
       }
@@ -1530,6 +1530,6 @@ export function reconcileNextGenGrading(params: {
     extraReviewReasons: [...new Set(extraReviewReasons)],
     ...(bandAssessments.length > 0 ? { bandAssessments } : {}),
     ...(subquestionScoreCaps.size > 0 ? { subquestionScoreCaps } : {}),
-    ...(pointScoreOverrides.size > 0 ? { pointScoreOverrides } : {})
+    ...(pointScoreCaps.size > 0 ? { pointScoreCaps } : {})
   };
 }

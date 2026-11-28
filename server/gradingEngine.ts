@@ -252,6 +252,8 @@ export function calculateGrade(input: {
   evidenceValidationMode?: "extracted_text" | "direct_visual";
   gradingMode?: GradingMode;
   pointScoreOverrides?: ReadonlyMap<string, number> | Readonly<Record<string, number>>;
+  /** Optional deterministic per-point upper-bound caps from subject verifier audits (never inflates a lower score). */
+  pointScoreCaps?: ReadonlyMap<string, number> | Readonly<Record<string, number>>;
   initialReviewReasons?: string[];
   /** Optional essay/holistic band assessments for `band_matrix` & `GlobalDeductionRule` scoring. */
   bandAssessments?: readonly SubquestionBandAssessment[];
@@ -263,6 +265,13 @@ export function calculateGrade(input: {
   const bandAssessmentBySubquestion = new Map<string, SubquestionBandAssessment>(
     (input.bandAssessments ?? []).map((item) => [item.subquestionId, item])
   );
+  const getPointScoreCap = (pointKey: string): number | undefined => {
+    if (!input.pointScoreCaps) return undefined;
+    const raw = "get" in input.pointScoreCaps
+      ? (input.pointScoreCaps as ReadonlyMap<string, number>).get(pointKey)
+      : (input.pointScoreCaps as Readonly<Record<string, number>>)[pointKey];
+    return typeof raw === "number" && Number.isFinite(raw) ? Math.max(0, raw) : undefined;
+  };
   const getSubquestionCap = (subquestionId: string): { maxScore: number; reason: string } | undefined => {
     if (!input.subquestionScoreCaps) return undefined;
     if ("get" in input.subquestionScoreCaps) {
@@ -432,7 +441,7 @@ export function calculateGrade(input: {
       const modelScore = hasModelScore
         ? roundScore(Math.max(0, Math.min(point.score, Number(decision.awardedScore))))
         : undefined;
-      const awardedScore = roundScore(
+      const rawAwardedScore = roundScore(
         grantsFullCredit
           ? point.score
           : confirmedNoEffectiveAnswer
@@ -445,17 +454,24 @@ export function calculateGrade(input: {
                   ? (modelScore ?? 0)
                   : 0
       );
+      const pointCap = !grantsFullCredit ? getPointScoreCap(pointKey) : undefined;
+      const wasCappedByPointCap = pointCap !== undefined && rawAwardedScore > pointCap + 1e-9;
+      const awardedScore = wasCappedByPointCap
+        ? roundScore(Math.min(rawAwardedScore, pointCap))
+        : rawAwardedScore;
       const scoringDisposition: ScoringDisposition = grantsFullCredit
         ? "not_deducted_by_final_answer"
         : confirmedNoEffectiveAnswer
           ? "not_awarded"
-          : reviewedScore !== undefined
-            ? reviewedScore > 0 ? "awarded_by_visual_review" : "not_awarded_by_visual_review"
-            : decision.status === "satisfied"
-              ? "awarded"
-              : decision.status === "not_satisfied" && modelScore !== undefined
-                ? modelScore > 0 && modelScore < point.score ? "partially_awarded" : modelScore > 0 ? "awarded" : "not_awarded"
-                : "not_awarded";
+          : wasCappedByPointCap
+            ? (awardedScore > 0 ? "partially_awarded" : "not_awarded")
+            : reviewedScore !== undefined
+              ? reviewedScore > 0 ? "awarded_by_visual_review" : "not_awarded_by_visual_review"
+              : decision.status === "satisfied"
+                ? "awarded"
+                : decision.status === "not_satisfied" && modelScore !== undefined
+                  ? modelScore > 0 && modelScore < point.score ? "partially_awarded" : modelScore > 0 ? "awarded" : "not_awarded"
+                  : "not_awarded";
       if (requiresReview) reviewReasons.add(decision.reviewReason || `${point.title}需要人工复核`);
       return {
         ...decision,

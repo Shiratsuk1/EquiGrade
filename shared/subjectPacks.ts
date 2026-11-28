@@ -31,6 +31,14 @@ export type {
 } from "./subjectPacks/types.js";
 
 export { PHYSICS_SUBJECT_PACK } from "./subjectPacks/packs/physics.js";
+export { MATH_SUBJECT_PACK } from "./subjectPacks/packs/math.js";
+export { CHEMISTRY_SUBJECT_PACK } from "./subjectPacks/packs/chemistry.js";
+export { BIOLOGY_SUBJECT_PACK } from "./subjectPacks/packs/biology.js";
+export { CHINESE_SUBJECT_PACK } from "./subjectPacks/packs/chinese.js";
+export { ENGLISH_SUBJECT_PACK } from "./subjectPacks/packs/english.js";
+export { HISTORY_SUBJECT_PACK } from "./subjectPacks/packs/history.js";
+export { POLITICS_SUBJECT_PACK } from "./subjectPacks/packs/politics.js";
+export { GEOGRAPHY_SUBJECT_PACK } from "./subjectPacks/packs/geography.js";
 
 export {
   SUBJECT_PACKS,
