@@ -13,6 +13,7 @@ import type {
 } from "../../shared/learningAnalyticsTypes";
 import { truncateMathSafeProse } from "../../shared/analyticsProse";
 import { formatSubquestionHeading, PedagogicalMathProse } from "./PedagogicalMathProse";
+import { isPhysicsSubject, SampleReliabilityStrip } from "./DeepDiagnosisView";
 import { ScorePointMasteryTable } from "./ScorePointMasteryTable";
 import {
   SwingBeltFlightAnimation,
@@ -95,9 +96,12 @@ export function CohortEvidenceReport({
     quote: string;
     meaning: string;
     lead: string;
+    subquestionId?: string;
+    isMaterialImage?: boolean;
   }) => void;
 }) {
-  const hasBuiltInSim = l1.templateId === BUILTIN_SWING_BELT_TEMPLATE_ID;
+  const isPhysics = isPhysicsSubject(l1.subjectId);
+  const hasBuiltInSim = isPhysics && l1.templateId === BUILTIN_SWING_BELT_TEMPLATE_ID;
   const [rightTab, setRightTab] = useState<"diagram" | "rubric">("diagram");
   const [hoverPreview, setHoverPreview] = useState<{ src: string; title: string; quote: string } | null>(null);
   const [simModalRequest, setSimModalRequest] = useState<MotionSimRequest | null>(null);
@@ -180,7 +184,8 @@ export function CohortEvidenceReport({
         group: `${groupTitle} · ${finding.title}`,
         quote: example.quote,
         meaning: example.meaning,
-        lead: finding.classroomQuestion
+        lead: finding.classroomQuestion,
+        subquestionId: resolveFindingSubqId(finding, firstSubqId)
       });
     } else {
       window.open(example.photoUrl, "_blank", "noopener,noreferrer");
@@ -264,6 +269,8 @@ export function CohortEvidenceReport({
           )}
         </div>
 
+        <SampleReliabilityStrip l1={l1} deepDiagnosis={briefing.deepDiagnosis} />
+
         {pacingPlan.length > 0 && (
           <div className="cer-pacing-ribbon" aria-label="建议讲评节奏">
             {pacingPlan.map((step, idx) => (
@@ -343,7 +350,7 @@ export function CohortEvidenceReport({
                 className={`cer-tab-btn ${rightTab === "diagram" ? "active" : ""}`}
                 onClick={() => setRightTab("diagram")}
               >
-                {materials.diagramAsset ? "原题物理装置图" : "原题配图"}
+                {materials.diagramAsset ? (isPhysics ? "原题物理装置图" : "原题示意图") : "原题配图"}
               </button>
               <button
                 type="button"
@@ -367,7 +374,7 @@ export function CohortEvidenceReport({
                         if (event.pointerType === "mouse") {
                           setHoverPreview({
                             src: primaryDiagram.url,
-                            title: materials.diagramAsset ? "原题物理装置图" : "原题配图",
+                            title: materials.diagramAsset ? (isPhysics ? "原题物理装置图" : "原题示意图") : "原题配图",
                             quote: l1.templateTitle
                           });
                         }
@@ -378,18 +385,19 @@ export function CohortEvidenceReport({
                         if (onInspectEvidencePhoto) {
                           onInspectEvidencePhoto({
                             photoUrl: primaryDiagram.url,
-                            title: materials.diagramAsset ? "原题物理装置图" : "原题配图",
+                            title: materials.diagramAsset ? (isPhysics ? "原题物理装置图" : "原题示意图") : "原题配图",
                             group: l1.templateTitle,
                             quote: `满分 ${l1.totalScore} 分`,
-                            meaning: "已保留清晰原题装置图，供课堂白板对照讲解。",
-                            lead: "结合物理装置图核对各阶段专有符号与几何边界。"
+                            meaning: "已保留清晰原题示意图，供课堂白板对照讲解。",
+                            lead: "结合原题配图核对各阶段专有符号与已知条件。",
+                            isMaterialImage: true
                           });
                         } else {
                           window.open(primaryDiagram.url, "_blank", "noopener,noreferrer");
                         }
                       }}
                     >
-                      <img src={primaryDiagram.url} alt="原题物理装置示意图" />
+                      <img src={primaryDiagram.url} alt={isPhysics ? "原题物理装置示意图" : "原题配图"} />
                     </button>
                     <div className="cer-scan-caption">
                       <span>{materials.diagramAsset ? "纯装置示意图 · 移入自动放大" : "原题扫描配图 · 移入自动放大"}</span>
@@ -441,7 +449,8 @@ export function CohortEvidenceReport({
                                 group: l1.templateTitle,
                                 quote: "原始评分标准扫描图",
                                 meaning: "用于核对原始纸面评分标准与采分细则。",
-                                lead: "日常讲评推荐直接使用上方结构化转写公式。"
+                                lead: "日常讲评推荐直接使用上方结构化转写公式。",
+                                isMaterialImage: true
                               });
                             } else {
                               window.open(refImg.url, "_blank", "noopener,noreferrer");
@@ -465,40 +474,42 @@ export function CohortEvidenceReport({
           </div>
         </div>
 
-        <div id="handout-motion">
-          {hasBuiltInSim && (
-            <div className="pds-mode-switch">
-              <div className="pds-mode-tabs" role="tablist" aria-label="物理动态演示模式切换">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={diagramMode === "library"}
-                  className={`pds-mode-tab ${diagramMode === "library" ? "is-active" : ""}`}
-                  onClick={() => setDiagramMode("library")}
-                >
-                  高频物理母题模板库（5 套）
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={diagramMode === "builtin"}
-                  className={`pds-mode-tab ${diagramMode === "builtin" ? "is-active" : ""}`}
-                  onClick={() => setDiagramMode("builtin")}
-                >
-                  本卷定制三段仿真
-                </button>
+        {isPhysics && (
+          <div id="handout-motion">
+            {hasBuiltInSim && (
+              <div className="pds-mode-switch">
+                <div className="pds-mode-tabs" role="tablist" aria-label="物理动态演示模式切换">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={diagramMode === "library"}
+                    className={`pds-mode-tab ${diagramMode === "library" ? "is-active" : ""}`}
+                    onClick={() => setDiagramMode("library")}
+                  >
+                    高频物理母题模板库（5 套）
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={diagramMode === "builtin"}
+                    className={`pds-mode-tab ${diagramMode === "builtin" ? "is-active" : ""}`}
+                    onClick={() => setDiagramMode("builtin")}
+                  >
+                    本卷定制三段仿真
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
-          {hasBuiltInSim && diagramMode === "builtin" ? (
-            <SwingBeltFlightAnimation onOpenModal={(req) => setSimModalRequest(req)} />
-          ) : (
-            <PhysicsDiagramStage
-              questionContext={diagramQuestionContext}
-              onOpenModal={(tplId) => setDiagramModalTemplate(tplId)}
-            />
-          )}
-        </div>
+            )}
+            {hasBuiltInSim && diagramMode === "builtin" ? (
+              <SwingBeltFlightAnimation onOpenModal={(req) => setSimModalRequest(req)} />
+            ) : (
+              <PhysicsDiagramStage
+                questionContext={diagramQuestionContext}
+                onOpenModal={(tplId) => setDiagramModalTemplate(tplId)}
+              />
+            )}
+          </div>
+        )}
       </section>
 
       {/* 三、逐问卷面实证与课堂引回 */}
@@ -619,13 +630,15 @@ export function CohortEvidenceReport({
         />
       )}
 
-      {/* 参数化高频物理母题中央投屏模态框 */}
-      <PhysicsDiagramModal
-        open={diagramModalTemplate !== null}
-        initialTemplateId={diagramModalTemplate ?? undefined}
-        questionContext={diagramQuestionContext}
-        onClose={() => setDiagramModalTemplate(null)}
-      />
+      {/* 参数化高频物理母题中央投屏模态框（仅物理学科挂载） */}
+      {isPhysics && (
+        <PhysicsDiagramModal
+          open={diagramModalTemplate !== null}
+          initialTemplateId={diagramModalTemplate ?? undefined}
+          questionContext={diagramQuestionContext}
+          onClose={() => setDiagramModalTemplate(null)}
+        />
+      )}
     </div>
   );
 }

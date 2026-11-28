@@ -1,4 +1,13 @@
 import {
+  DEEP_DIAGNOSIS_ANCHOR_ROLE_LABELS,
+  DEEP_DIAGNOSIS_BLINDSPOT_LABELS,
+  DEEP_DIAGNOSIS_CATEGORY_LABELS,
+  DEEP_DIAGNOSIS_CONFIDENCE_LABELS,
+  DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS,
+  DEEP_DIAGNOSIS_RELIABILITY_LABELS,
+  DEEP_DIAGNOSIS_SCOPE_LABELS,
+  DEEP_DIAGNOSIS_TIER_LABELS,
+  DEEP_DIAGNOSIS_VERDICT_LABELS,
   PHYSICS_COMPETENCY_KEYS,
   PHYSICS_COMPETENCY_LABELS,
   WRONG_ANSWER_CATEGORIES,
@@ -19,13 +28,62 @@ const AUDIT_DISCLAIMER_PATTERNS: readonly RegExp[] = [
   /衔接比例取同一份卷上有明确步骤证据的记录[，,。.]?\s*/g,
   /另看全班逐卷归纳[，,]?\s*/g,
   /全班逐卷归纳中[，,]?\s*/g,
-  /逐卷归纳有\s*/g
+  /逐卷归纳有\s*/g,
+  /(?:故|因此)?终审裁决(?:判定|裁定)?(?:为)?(?:错误|不正确|正确|缺失|待核)?(?:[（(]\s*(?:incorrect|correct|missing|uncertain)\s*[)）])?[。.]?\s*[)）]?\s*/gi,
+  /终审裁定[^。；\n]*[。；]?\s*/g,
+  /终审裁决\s*[（(]/g,
+  /(?:故|因此)?(?:判定|裁定)为\s*(?:incorrect|correct|missing|uncertain)\s*[。.）)]?\s*/gi,
+  /[（(]\s*(?:incorrect|correct|missing|uncertain)\s*[)）]/gi,
+  /本空参考答案及评分标准明确要求为[^，。；\n]*[，。；]\s*/g
 ];
 
 const ENUM_LABEL_EXACT_MAP = new Map<string, string>([
   ...Object.entries(PHYSICS_COMPETENCY_LABELS),
-  ...Object.entries(WRONG_ANSWER_CATEGORY_LABELS)
+  ...Object.entries(WRONG_ANSWER_CATEGORY_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_VERDICT_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_SCOPE_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_CONFIDENCE_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_CATEGORY_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_BLINDSPOT_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_ANCHOR_ROLE_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_RELIABILITY_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS),
+  ...Object.entries(DEEP_DIAGNOSIS_TIER_LABELS)
 ]);
+
+const DEEP_V3_SNAKE_ENUM_TRANSLATIONS: ReadonlyArray<[string, string]> = [
+  ["same_score_different_cause", "同分异因隐性分层"],
+  ["same_score_divergence", "同分异因对照"],
+  ["cross_subq_propagation", "跨问误差传导"],
+  ["cross_step_propagation", "跨问误差传导链"],
+  ["high_scorer_bottleneck", "高分段隐性盲区"],
+  ["high_scorer_blindspot", "高分段隐性盲区"],
+  ["low_scorer_high_leverage", "低分段高杠杆提分点"],
+  ["low_scorer_leverage", "低分段高杠杆提分点"],
+  ["strategy_path_divergence", "解法路径分化"],
+  ["effort_score_paradox", "动笔受阻未结题"],
+  ["standard_weakness", "主干共性卡点"],
+  ["surface_execution", "表层执行与规范失误"],
+  ["deep_cognitive", "深层概念与建模缺陷"],
+  ["strategy_divergence", "解题路径与策略分化"],
+  ["structural_blindspot", "跨问结构与隐性盲区"],
+  ["insufficient_evidence", "证据不足暂不归因"],
+  ["low_sample_exploratory", "小样本探索"],
+  ["individual_case", "零星个案观察"],
+  ["near_miss_vs_full", "临门一脚与满分对照"],
+  ["tier_watershed", "梯队分水岭对照"],
+  ["cross_question_transfer", "跨问传导对照"],
+  ["error_vs_exemplar", "典型错例与规范范例对照"],
+  ["contrast_positive", "正面规范对照"],
+  ["contrast_negative", "典型偏离对照"],
+  ["strong_propagation_candidate", "跨问强关联候选"],
+  ["decoupled_or_independent", "跨问统计独立"],
+  ["inverse_immune_notable", "存在明显前错后对免疫现象"],
+  ["zero_variance", "单侧零变异"],
+  ["needs_review", "待人工复核"],
+  ["low_confidence_review", "低置信复核卷"],
+  ["prior_anchor_flip", "锚点复核分歧"]
+];
 
 function formatZeroToOneRateAsPercent(rawNum: string, explicitPercent?: string): string {
   const num = Number(rawNum);
@@ -66,7 +124,7 @@ export function stripAuditDisclaimerJargon(text: string): string {
 export function unescapeAnalyticsLineBreaks(text: string): string {
   if (!text) return text;
   return text.replace(
-    /\\n(?=[A-Z]\s*[.、．]|[\s0-9（(①②③④⑤⑥【\u3400-\u9fff])/g,
+    /\\n(?!(?:eq|u|abla|ot|atural|less|gtr|i|mid|parallel|sim|cong|approx|ewline|otin|otsubset)\b)(?=[A-Z]\s*[.、．]|[\s0-9（(①②③④⑤⑥【$\u3400-\u9fff]|[a-zA-Z]\s*[=_])/g,
     "\n"
   );
 }
@@ -246,6 +304,24 @@ export function translateLeakedAnalyticsKeysAndEnums(text: string): string {
     out = out.replace(compRe, label);
   }
 
+  // Translate leaked Deep Diagnosis V3 snake_case enum tokens (UX Gate 1: zero internal enum leaks)
+  for (const [token, label] of DEEP_V3_SNAKE_ENUM_TRANSLATIONS) {
+    const tokenRe = new RegExp(
+      `(?:\\b(?:verdict|scope|category|blindspotType|reliabilityLevel|contrastKind|relationKind|role)\\s*[=:：]\\s*)?["']?\\b${token}\\b["']?(?:类|项|型)?`,
+      "g"
+    );
+    out = out.replace(tokenRe, label);
+  }
+
+  // Translate leaked prefixed verdict/scope/confidence pairs (e.g. `verdict=confirmed`, `scope: cohort`)
+  out = out
+    .replace(/\bverdict\s*[=:：]\s*["']?(?:confirmed|CONFIRMED)["']?/g, "卷面实证确立")
+    .replace(/\bverdict\s*[=:：]\s*["']?(?:refined|REFINED)["']?/g, "反例修正后确立")
+    .replace(/\bverdict\s*[=:：]\s*["']?(?:falsified|FALSIFIED)["']?/g, "经反例证伪剔除")
+    .replace(/\bscope\s*[=:：]\s*["']?cohort["']?/g, "全班共性规律")
+    .replace(/\bscope\s*[=:：]\s*["']?subgroup["']?/g, "特定群体分层现象")
+    .replace(/\bconfidence\s*[=:：]\s*["']?abstain["']?/g, "诚实弃权");
+
   // Standalone fallback if any bare camelCase statistical key remains without `= value`
   const standaloneFallbacks: ReadonlyArray<[RegExp, string]> = [
     [/\bmasteryRate\b/g, "做对率"],
@@ -272,7 +348,24 @@ export function translateLeakedAnalyticsKeysAndEnums(text: string): string {
     [/\bisSteepDropoff\b/g, "关键薄弱环节"],
     [/\bsolutionApproachTag\b/g, "解法思路标签"],
     [/\bsolutionApproaches\b/g, "一题多解归类"],
-    [/\bbatchSlice\b/g, "班级批次切片"]
+    [/\bbatchSlice\b/g, "班级批次切片"],
+    [/\bpFailGivenFail\b/g, "前问失分时后问失分率"],
+    [/\bpFailGivenPass\b/g, "前问满分时后问失分率"],
+    [/\bfisherPValue\b/g, "精确检验显著性水平"],
+    [/\bisZeroVariance\b/g, "单侧零变异状态"],
+    [/\baffectedRecordIds\b/g, "受影响答卷清单"],
+    [/\bdenominatorCount\b/g, "统计分母人数"],
+    [/\breportedAffectedCount\b/g, "受影响人数"],
+    [/\bblindspotType\b/g, "盲区类型"],
+    [/\brecordIdA\b/g, "对照样本甲"],
+    [/\brecordIdB\b/g, "对照样本乙"],
+    [/\brecordId\b/g, "答卷编号"],
+    [/\bsubquestionId\b/g, "小问编号"],
+    [/\bscorePointId\b/g, "得分点编号"],
+    [/\bdeepDiagnosis\b/g, "深度诊断"],
+    [/\bverifiedFindings\b/g, "已核验发现"],
+    [/\bhiddenSubgroups\b/g, "隐性分层"],
+    [/\bcontrastPairs\b/g, "并排对照样本"]
   ];
 
   for (const [re, cn] of standaloneFallbacks) {
@@ -376,12 +469,15 @@ function repairUnbalancedLatexBracesAndDollars(raw: string): string {
  */
 export function extractSafeLatexProcessQuote(rawQuote: string, maxLen = 150): string {
   if (!rawQuote) return "";
-  const firstLine = rawQuote
+  const firstLineRaw = rawQuote
     .trim()
     .split(/\r?\n/)
     .map((l) => l.trim())
     .find((l) => l.length > 0);
-  if (!firstLine) return "";
+  if (!firstLineRaw) return "";
+  const firstLine = firstLineRaw
+    .replace(/([_^])\{\s*([\u3400-\u9fff]{1,6})\s*\}/g, "$1{\\text{$2}}")
+    .replace(/([_^])([\u3400-\u9fff]{1,3})/g, "$1{\\text{$2}}");
 
   if (firstLine.length <= maxLen) {
     if (isBalancedLatexCandidate(firstLine)) {
@@ -530,7 +626,9 @@ export function truncateMathSafeProse(raw: string, maxLen: number, ellipsis = "�
     if (ch === "}") {
       if (braceDepth > 0) braceDepth -= 1;
       const afterClose = i + 1;
-      if (inMath === null && braceDepth === 0) {
+      const nextNonWs = trimmed.slice(afterClose).trimStart()[0];
+      const danglingFracArg = /\\(?:frac|dfrac|tfrac)\s*\{[^{}]*\}\s*$/.test(trimmed.slice(0, afterClose)) || nextNonWs === "{";
+      if (inMath === null && braceDepth === 0 && !danglingFracArg) {
         if (firstCompleteSpanEnd === -1) firstCompleteSpanEnd = afterClose;
         if (afterClose <= budget && !isTrailingUnsafeStart(afterClose)) {
           lastSafePos = afterClose;

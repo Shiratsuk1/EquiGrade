@@ -44,7 +44,7 @@ const LATEX_TEXT_GROUP_RE =
   /\\(?:text|textbf|textrm|textit|textsf|texttt|mathrm)\s*\{(?:[^{}]|\{[^{}]*\})*\}/g;
 
 const PROSE_SPLIT_BOUNDARY_RE =
-  /(\r?\n|\uE200\d+\uE201|[\u3400-\u9fff\u3040-\u30ff]+|[，。；：、！？“”‘’「」『』【】（）《》—…①②③④⑤⑥⑦⑧⑨⑩]+|;|\*\*+|`+)/g;
+  /(\r?\n|\uE200\d+\uE201|[\u3400-\u9fff\u3040-\u30ff]+|[，。；：、！？“”‘’「」『』【】（）《》—…①②③④⑤⑥⑦⑧⑨⑩]+|(?<!\\);|\*\*+|`+)/g;
 
 const EXPLICIT_MATH_TRIGGER_RE =
   /\\[A-Za-z]+|(?:[A-Za-z0-9)\]}\u0391-\u03C9])\s*[_^]\s*(?:\{[^{}]+\}|[+-]?[A-Za-z0-9\\])/u;
@@ -98,9 +98,21 @@ function canKatexParseInline(candidate: string): boolean {
   }
 }
 
+/**
+ * Converts bare CJK subscripts/superscripts such as `v_共`, `v_{共}`, `F_合`, `m_物`
+ * into KaTeX-safe `v_{\text{共}}`, `F_{\text{合}}`, `m_{\text{物}}` so KaTeX never fails parsing
+ * and `wrapUndelimitedLatexInProse` never leaves raw LaTeX unwrapped.
+ */
+export function normalizeCjkScriptsInLatex(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/([_^])\{\s*([\u3400-\u9fff]{1,6})\s*\}/g, "$1{\\text{$2}}")
+    .replace(/([_^])([\u3400-\u9fff]{1,3})/g, "$1{\\text{$2}}");
+}
+
 function normalizeAsciiMathInsideCandidate(core: string): string {
   const masked: string[] = [];
-  const working = core.replace(LATEX_TEXT_GROUP_RE, (match) => {
+  const working = normalizeCjkScriptsInLatex(core).replace(LATEX_TEXT_GROUP_RE, (match) => {
     const idx = masked.push(match) - 1;
     return `\uE150${idx}\uE151`;
   });
@@ -178,7 +190,7 @@ function wrapSingleMathCandidateSegment(rawSeg: string): string {
       continue;
     }
 
-    const trailPunctMatch = /[,.:;!?~=]+$/.exec(slice);
+    const trailPunctMatch = /(?<!\\)[,.:;!?~=]+$/.exec(slice);
     if (trailPunctMatch) {
       end -= trailPunctMatch[0].length;
       changed = true;
@@ -272,12 +284,15 @@ function processPlainProseChunkForMath(chunk: string): string {
  */
 export function wrapUndelimitedLatexInProse(text: string): string {
   if (!text) return text;
-  const decoded = decodeSafeLatexTokens(text);
+  const decoded = normalizeCjkScriptsInLatex(decodeSafeLatexTokens(text)).replace(
+    /(\$[^$\n]+?)\$\$([^$\n]+?\$)/g,
+    "$1$ $2"
+  );
   const blocks = splitFormulaTextBlocks(decoded);
   return blocks
     .map((block) => {
       if (block.type === "math") {
-        const braced = block.value.replace(
+        const braced = normalizeCjkScriptsInLatex(block.value).replace(
           /_(AB|BC|CD|AC|OA|OB|OC|By|Bx|Ay|Ax|Cy|Cx|min|max)(?![A-Za-z0-9])/g,
           "_{$1}"
         );
@@ -285,7 +300,7 @@ export function wrapUndelimitedLatexInProse(text: string): string {
       }
       return processPlainProseChunkForMath(block.value);
     })
-    .join("");
+    .reduce((acc, part) => (acc.endsWith("$") && part.startsWith("$") ? `${acc} ${part}` : `${acc}${part}`), "");
 }
 
 function wrapBareCjkInLatexLine(line: string): string {

@@ -69,5 +69,21 @@ describe("shared/analyticsProse pure prose & math-safe utilities", () => {
 
   it("sanitizes short tag displays without leaving raw dollar signs or leaked enums", () => {
     expect(sanitizeShortTagDisplay("blank_abandoned类：theta漏写")).toBe("未动笔空白放弃：θ漏写");
+    expect(sanitizeShortTagDisplay("same_score_divergence")).toBe("同分异因对照");
+    expect(sanitizeShortTagDisplay("deep_cognitive")).toBe("深层概念与建模缺陷");
+    expect(sanitizeShortTagDisplay("insufficient_evidence")).toBe("证据不足暂不归因");
+  });
+
+  it("translates Deep Diagnosis V3 internal enums and camelCase keys with zero leaks", () => {
+    const leaked =
+      "blindspotType=same_score_different_cause，category=surface_execution，verdict=refined，recordId与fisherPValue待核验，needs_review 3份";
+    const cleaned = translateLeakedAnalyticsKeysAndEnums(leaked);
+    expect(cleaned).not.toMatch(
+      /\b(?:same_score_different_cause|surface_execution|blindspotType|recordId|fisherPValue|needs_review|verdict)\b/
+    );
+    expect(cleaned).toContain("同分异因隐性分层");
+    expect(cleaned).toContain("表层执行与规范失误");
+    expect(cleaned).toContain("反例修正后确立");
+    expect(cleaned).toContain("待人工复核");
   });
 });

@@ -49,10 +49,16 @@
 - 挂载于 `/api/batch-slicing/*`（模板几何预检 `validate-template`、批次创建 `batches`、切片查询 `slices`、切片资源 `assets/:fileName`、加密脱敏映射查询 `pii-mapping`、匿名判分结果回填 `backfill`、批次删除）。
 - 支持多页 PDF/图片按区域框（`region_boxes`）或页码映射（`page_mapping`）并行切题与页眉/指定区域打码；学生真实信息仅以 AES-256-GCM 加密落盘至本地 PII Vault（复用 `.data/master.key`），强制校验防止真实姓名/学号/考号泄露至外部公共载荷。
 
-### 2.5 批后学情洞察、动态物理图与商业交付报告
-- **学情分析引擎（`server/learningAnalytics.ts`、`src/LearningAnalyticsPage.tsx`、`src/analytics/`）**：支持班级共性错因聚簇、解题策略路径标签（Solution Approach Tags）、平行班批次切片与并列对比板（`BatchSliceSelector.tsx`、`SideBySideContrastBoard.tsx`）、课堂投屏弹窗与打印讲义导出（`electron/analyticsPdfExport.ts`、独立打印路由 `/analytics-print/:templateId/:mode`）。
-- **参数化高中物理动态图模板库（`src/analytics/physicsDiagrams/`）**：内置 5 套可交互参数化物理模型模板——传送带（`conveyorBelt.ts`）、平抛/斜抛轨迹（`projectileArc.ts`）、磁场偏转（`magneticDeflection.ts`）、弹簧滑块耦合（`springBlockCoupling.ts`）与电磁导轨感应（`emRailInduction.ts`），由 `registry.ts` 的 `matchPhysicsDiagramTemplate` 基于题干与评分标准关键词自动推荐，并支持实时调参与课堂投屏展示。
-- **商业交付报告导出（`server/reports/reportRoutes.ts`）**：挂载 `/api/templates/:id/reports/student-diagnosis/records`、`/api/templates/:id/reports/student-diagnosis`（逐生原图红框诊断单）与 `/api/templates/:id/reports/class-misconception-deck`（班级匿名错题投屏包）。
+### 2.5 批后学情洞察（Deep Diagnosis V3）、动态物理图与商业交付报告
+- **学情分析三核融合引擎（`EquiGrade Deep Diagnosis V3`，`server/learningAnalytics.ts`、`server/learningAnalytics/*`、`shared/learningAnalyticsTypes.ts`）**：
+  - 保留既有 L1/L2 路由、SSE 契约与 v2 旧缓存读兼容，增量引入 `schemaVersion: 2 | 3` 与可选字段 `deepDiagnosis?: DeepCohortDiagnosisV3`（及 L1 确定性增强字段 `crossSubquestionDependencies`、`sameScoreDivergentClusters`、`sampleQualitySignals`、`subjectId`、`gradingParadigm`）。
+  - 模块化架构解耦落盘于 `server/learningAnalytics/`：`deterministicProber.ts`（双侧 Fisher 精确检验 + 零变异保护、同分异因 2-Medoid 拆群、历史合空总分守恒、噪声/白卷/拆空迁移质量信号、规范高失分主问槽位）、`contrastivePairer.ts`（四类严格 `recordIdA !== recordIdB` 零自配对跨卷对比构建器，小题优先高频错答簇）、`deepDiagnosisEngine.ts`（短编号账本 + 主动反例证伪审计 `CONFIRMED / REFINED / FALSIFIED / INSUFFICIENT_EVIDENCE` + 课堂作战图与分层换参微练合成，只读消费 `shared/subjectPacks.ts` `resolveRubricProfile` 适配多学科，单点路由提示词注册于 `shared/modelPrompts.ts`）、`evidenceGate.ts`（确定性反幻觉水合闸门、读写双向净词与零内部枚举过滤、平行班切片确定性成员投影 `projectDeepDiagnosisToSlice`）。
+  - 同步根治多变量答案 `buildWrongAnswerClusterKey` 截断碰撞与分班切片丢弃 `evidenceEdition` 问题；公式与净词清洗统一收口于 `shared/analyticsProse.ts` 与 `server/learningAnalyticsProse.ts`（含中文下标 `v_共` → `v_{\text{共}}` 规范化、防 `\frac` 截断与判分审计词剥离）。
+- **前端学情工作台、对比投屏与打印导出（`src/LearningAnalyticsPage.tsx`、`src/analytics/`）**：
+  - 新增 `DeepDiagnosisView.tsx` / `deepDiagnosis.css` 呈现可靠度与诚实弃权边界条、深度认知发现（区分表面失误与深层心智模型）、隐性分层与跨问链路、分层换参变式微练；`SideBySideContrastBoard.tsx` 优先消费零自配对 `deepDiagnosis.contrastPairs`（支持同分异因与左错右优双模式，旧 v2 平滑回退）；`ProjectorModals.tsx` 采用纯 CSS + 原生 `<img>` 光学裁切与真实样本池解析（彻底杜绝 `score: 0` 假样本与 Electron 离屏画布白图）；所有公式严格经既有 `PedagogicalMathProse.tsx` 渲染。
+  - `BatchSliceSelector.tsx` 联动 V3 子集投影重算；`HandoutExporters.ts` 与独立打印路由 `/analytics-print/:templateId/:mode`（`AnalyticsPrintReportPage.tsx`、`electron/analyticsPdfExport.ts`）同步支持 V3 教师详案与学生无答案微练单，并将新增锚点/对比切图全量纳入 `waitForDomImageReady` → `dataset.pdfReady = "true"` 握手链。
+- **参数化高中物理动态图模板库（`src/analytics/physicsDiagrams/`）**：内置 5 套可交互参数化物理模型模板——传送带（`conveyorBelt.ts`）、平抛/斜抛轨迹（`projectileArc.ts`）、磁场偏转（`magneticDeflection.ts`）、弹簧滑块耦合（`springBlockCoupling.ts`）与电磁导轨感应（`emRailInduction.ts`），由 `registry.ts` 的 `matchPhysicsDiagramTemplate` 基于题干与评分标准关键词自动推荐，并受多学科门控约束（仅 `subject === "physics"` 或兼容未标注物理题挂载）。
+- **商业交付报告导出（`server/reports/reportRoutes.ts`、`studentDiagnosisReport.ts`、`classMisconceptionDeck.ts`、`reportCommon.ts`）**：挂载 `/api/templates/:id/reports/student-diagnosis/records`、`/api/templates/:id/reports/student-diagnosis`（逐生原图红框诊断单，透传 V3 深度机理/隐性分层/分层微练替代静态模板）与 `/api/templates/:id/reports/class-misconception-deck`（班级匿名错题投屏包，优先消费零自配对 `contrastPairs` + 双重零 PII 护栏与离线 `renderOfflineMathHtml` 零裸露 LaTeX 渲染）。
 
 ### 2.6 实时流式遥测与本地 AGY ACP 通道
 - **实时流式遥测（`model_stream_telemetry`）**：通过 `GET /api/logs/stream` SSE 推送内存态实时推理/正文流进度，联动桌面端 `src/AmbientMonitorView.tsx`（`/ambient`）、`src/ambient/` 零空转实时监控视图与 `src/LogsObservatory.tsx`（`/logs`）。

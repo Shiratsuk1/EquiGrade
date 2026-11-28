@@ -1,3 +1,4 @@
+import type { GradingParadigm, SubjectId } from "./subjectPacks.js";
 import type { QuestionType, SavedAsset, ScorePoint } from "./types.js";
 
 export const PHYSICS_COMPETENCY_KEYS = [
@@ -301,6 +302,86 @@ export interface CohortAnalyticsL1Report {
   }>;
   primaryBottleneckSummary: string;
   subquestions: SubquestionDiagnostic[];
+  /** 跨小问/跨步骤条件失分矩阵（含双侧 Fisher 精确检验与零变异保护，零 LLM 成本） */
+  crossSubquestionDependencies?: CrossSubquestionDependencyEdge[];
+  /** 同分异因得分向量子群拆解（穿透平均分与同分假象，零 LLM 成本） */
+  sameScoreDivergentClusters?: SameScoreDivergentGroup[];
+  /** 样本噪声、白卷、拆空迁移与统计可靠度信号 */
+  sampleQualitySignals?: CohortSampleQualitySignals;
+  /** 多学科元数据（由 resolveRubricProfile 只读注入） */
+  subjectId?: SubjectId;
+  gradingParadigm?: GradingParadigm;
+}
+
+export interface CrossSubquestionDependencyEdge {
+  fromId: string;
+  fromTitle: string;
+  toId: string;
+  toTitle: string;
+  /** 前问失分时后问失分率 P(fail_to | fail_from) */
+  pFailGivenFail: number;
+  /** 前问满分时后问失分率 P(fail_to | pass_from) */
+  pFailGivenPass: number;
+  /** 条件失分差值 Δ = pFailGivenFail - pFailGivenPass */
+  conditionalDelta: number;
+  /** 2×2 列联表 Phi 相关系数（零变异时为 0） */
+  phi: number;
+  /** 双侧 Fisher 精确检验 p 值（零变异时为 1） */
+  fisherPValue: number;
+  /** 双问同失分人数 */
+  bothFailedCount: number;
+  /** 逆序免疫人数（前问失分但后问拿满分） */
+  inverseImmuneCount: number;
+  /** 仅后问失分人数（前问满分但后问失分） */
+  onlyTargetFailedCount: number;
+  /** 双问同满分人数 */
+  bothPassedCount: number;
+  /** 同时包含两问有效判分记录的配对样本数 */
+  sampleDenom: number;
+  /** 是否存在边际零变异（单侧全对或全错） */
+  isZeroVariance: boolean;
+  /** 确定性关联类型（统计先验，非直接因果） */
+  relationKind:
+    | "strong_propagation_candidate"
+    | "decoupled_or_independent"
+    | "inverse_immune_notable"
+    | "zero_variance";
+}
+
+export interface SameScoreDivergentSubgroup {
+  subgroupKey: string;
+  /** 面向教师的清晰中文分群概括 */
+  label: string;
+  /** 得分向量签名，如 "1:4|2:2|3:0" */
+  vectorSignature: string;
+  count: number;
+  recordIds: string[];
+  anonymousCodes: string[];
+  representativeSamples?: AnalyticsEvidenceSample[];
+}
+
+export interface SameScoreDivergentGroup {
+  scoreBandLabel: string;
+  scoreValue: number;
+  maxScore: number;
+  totalAtScore: number;
+  /** 同分档内部路径分裂度（0..1） */
+  divergenceIndex: number;
+  subgroups: SameScoreDivergentSubgroup[];
+}
+
+export type CohortSampleReliabilityTier = "high" | "moderate" | "low" | "insufficient";
+
+export interface CohortSampleQualitySignals {
+  noiseRecordCount: number;
+  noiseRecordIds: string[];
+  needsReviewCount: number;
+  pureBlankSheetCount: number;
+  pureBlankRecordIds: string[];
+  schemaMigratedSubqIds: string[];
+  schemaMigrationNotes: string[];
+  reliabilityTier: CohortSampleReliabilityTier;
+  teacherCautionNotes: string[];
 }
 
 export interface CohortCommonWeaknessItem {
@@ -351,8 +432,231 @@ export interface SubquestionPedagogicalInsight {
   processReviews: ProcessPedagogicalReview[];
 }
 
+export const DEEP_DIAGNOSIS_VERDICT_LABELS = {
+  confirmed: "卷面实证确立",
+  refined: "反例修正后确立",
+  insufficient_evidence: "证据不足暂不外推"
+} as const;
+export type DeepDiagnosisVerdict = keyof typeof DEEP_DIAGNOSIS_VERDICT_LABELS;
+
+export const DEEP_DIAGNOSIS_SCOPE_LABELS = {
+  cohort: "全班共性规律",
+  subgroup: "特定群体分层现象",
+  individual_case: "零星个案观察",
+  insufficient_evidence: "证据不足留白"
+} as const;
+export type DeepDiagnosisScope = keyof typeof DEEP_DIAGNOSIS_SCOPE_LABELS;
+
+export const DEEP_DIAGNOSIS_CONFIDENCE_LABELS = {
+  high: "高确信度",
+  medium: "中等确信度",
+  low: "初步线索",
+  abstain: "诚实弃权"
+} as const;
+export type DeepDiagnosisConfidence = keyof typeof DEEP_DIAGNOSIS_CONFIDENCE_LABELS;
+
+export const DEEP_DIAGNOSIS_CATEGORY_LABELS = {
+  surface_execution: "表层执行与规范失误",
+  deep_cognitive: "深层概念与建模缺陷",
+  strategy_divergence: "解题路径与策略分化",
+  structural_blindspot: "跨问结构与隐性盲区",
+  insufficient_evidence: "证据不足暂不归因",
+  mixed: "复合型失分机制"
+} as const;
+export type DeepDiagnosisCategory = keyof typeof DEEP_DIAGNOSIS_CATEGORY_LABELS;
+
+export const DEEP_DIAGNOSIS_BLINDSPOT_LABELS = {
+  same_score_different_cause: "同分异因隐性分层",
+  cross_step_propagation: "跨问误差传导链",
+  high_scorer_bottleneck: "高分段隐性盲区",
+  low_scorer_high_leverage: "低分段高杠杆提分点",
+  strategy_path_divergence: "解法路径分化",
+  effort_score_paradox: "动笔受阻未结题",
+  standard_weakness: "主干共性卡点",
+  other: "其他专项发现"
+} as const;
+export type DeepDiagnosisBlindspotType = keyof typeof DEEP_DIAGNOSIS_BLINDSPOT_LABELS;
+
+export const DEEP_DIAGNOSIS_ANCHOR_ROLE_LABELS = {
+  supporting: "核心实证样本",
+  contrast_positive: "正面规范对照",
+  contrast_negative: "典型偏离对照",
+  counterexample: "反例与免疫对照"
+} as const;
+export type DeepDiagnosisAnchorRole = keyof typeof DEEP_DIAGNOSIS_ANCHOR_ROLE_LABELS;
+
+export const DEEP_DIAGNOSIS_RELIABILITY_LABELS = {
+  robust: "样本充足 · 可支撑全班讲评定调",
+  moderate: "样本适中 · 结论聚焦已核验群体",
+  low_sample_exploratory: "小样本探索 · 仅作个案参考，严禁外推全班",
+  insufficient: "有效证据不足 · 仅如实呈现卷面边界"
+} as const;
+export type DeepDiagnosisReliabilityLevel = keyof typeof DEEP_DIAGNOSIS_RELIABILITY_LABELS;
+
+export const DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS = {
+  same_score_divergence: "同分异因对照",
+  near_miss_vs_full: "临门一脚 vs 满分规范",
+  tier_watershed: "梯队分水岭对照",
+  cross_question_transfer: "跨问传导 vs 免疫对照",
+  error_vs_exemplar: "典型错例 vs 规范范例"
+} as const;
+export type DeepDiagnosisContrastKind = keyof typeof DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS;
+
+export const DEEP_DIAGNOSIS_TIER_LABELS = {
+  foundation: "基础保底组",
+  breakthrough: "关键突破组",
+  extension: "拔尖清雷组"
+} as const;
+export type DeepDiagnosisTierKind = keyof typeof DEEP_DIAGNOSIS_TIER_LABELS;
+
+export interface DeepDiagnosisSampleScopeAssessment {
+  sampleCount: number;
+  reliabilityLevel: DeepDiagnosisReliabilityLevel;
+  generalizationPolicy: string;
+  honestBoundaryNote?: string;
+}
+
+export interface DeepDiagnosisEvidenceAnchor {
+  recordId: string;
+  resultId?: string;
+  anonymousCode: string;
+  subquestionId: string;
+  pointId?: string;
+  quote: string;
+  studentTotalScore: number;
+  totalMaxScore: number;
+  subquestionScore: number;
+  subquestionMaxScore: number;
+  role: DeepDiagnosisAnchorRole;
+  note?: string;
+  cropImageUrl?: string;
+  fullImageUrl?: string;
+  focusBoxNormalized?: [number, number, number, number];
+}
+
+export interface DeepDiagnosisVerifiedFinding {
+  findingId: string;
+  title: string;
+  verdict: DeepDiagnosisVerdict;
+  scope: DeepDiagnosisScope;
+  confidence: DeepDiagnosisConfidence;
+  category: DeepDiagnosisCategory;
+  blindspotType: DeepDiagnosisBlindspotType;
+  /** 多学科开放式中文学科能力短签 */
+  domainSkillTag?: string;
+  subquestionIds: string[];
+  scorePointIds: string[];
+  reportedAffectedCount: number;
+  denominatorCount: number;
+  denominatorLabel: string;
+  affectedRecordIds: string[];
+  claim: string;
+  mechanismAnalysis: string;
+  surfaceVsDeepDistinction?: string;
+  evidenceAnchors: DeepDiagnosisEvidenceAnchor[];
+  counterexamplesOrLimits: string;
+}
+
+export interface DeepDiagnosisHiddenSubgroup {
+  subgroupId: string;
+  label: string;
+  subgroupKind?: "same_score_divergence" | "high_scorer_blindspot" | "low_scorer_leverage" | "strategy_path" | "other";
+  scoreRangeDescription: string;
+  recordIds: string[];
+  anonymousCodes?: string[];
+  reportedCount: number;
+  distinguishingMechanism: string;
+  contrastsWithSubgroupId?: string;
+  stratifiedStrategy?: string;
+  representativeAnchors?: DeepDiagnosisEvidenceAnchor[];
+}
+
+export interface DeepDiagnosisContrastPair {
+  pairId: string;
+  contrastKind: DeepDiagnosisContrastKind;
+  title: string;
+  subquestionId: string;
+  pointId?: string;
+  recordIdA: string;
+  anonymousCodeA: string;
+  roleA: string;
+  quoteA: string;
+  scoreA: number;
+  subquestionScoreA: number;
+  subquestionMaxScore: number;
+  totalMaxScore: number;
+  cropImageUrlA?: string;
+  fullImageUrlA?: string;
+  focusBoxNormalizedA?: [number, number, number, number];
+  recordIdB: string;
+  anonymousCodeB: string;
+  roleB: string;
+  quoteB: string;
+  scoreB: number;
+  subquestionScoreB: number;
+  cropImageUrlB?: string;
+  fullImageUrlB?: string;
+  focusBoxNormalizedB?: [number, number, number, number];
+  divergenceSummary: string;
+  teachingPrompt: string;
+  counterexampleHint?: string;
+}
+
+export interface DeepDiagnosisLectureStep {
+  order: number;
+  title: string;
+  minutes: number;
+  priority: "critical" | "moderate" | "brief";
+  targetFindingIds: string[];
+  contrastPairIds?: string[];
+  contrastExampleRecordIds: string[];
+  classroomQuestion: string;
+  boardAction: string;
+}
+
+export interface DeepDiagnosisStratifiedIntervention {
+  tierKind?: DeepDiagnosisTierKind;
+  targetGroupLabel: string;
+  targetMechanism: string;
+  targetRecordIds: string[];
+  interventionGoal: string;
+  variantTaskPrompt: string;
+  expectedCheck: string;
+  /** 教师详案参考解析与核验要点（学生无答案单自动剥离） */
+  referenceSolution?: string;
+}
+
+export interface DeepDiagnosisAbstentionItem {
+  topic: string;
+  reason: string;
+  affectedRecordIds: string[];
+  sampleSizeWarning: boolean;
+}
+
+export interface DeepCohortDiagnosisV3 {
+  version: 3;
+  subjectId?: SubjectId;
+  gradingParadigm?: GradingParadigm;
+  sampleScopeAssessment: DeepDiagnosisSampleScopeAssessment;
+  openingEntryPoint: string;
+  verifiedFindings: DeepDiagnosisVerifiedFinding[];
+  hiddenSubgroups: DeepDiagnosisHiddenSubgroup[];
+  contrastPairs: DeepDiagnosisContrastPair[];
+  lectureSteps: DeepDiagnosisLectureStep[];
+  stratifiedInterventions: DeepDiagnosisStratifiedIntervention[];
+  abstentionsAndLimitations: DeepDiagnosisAbstentionItem[];
+  /** 内部运行元信息（仅用于日志/版本追踪，严禁泄露到教师可见正文） */
+  engineMeta?: {
+    architectureId: string;
+    stagesRun: string[];
+    falsifiedCount?: number;
+    filteredAnchorCount?: number;
+    isSliceProjected?: boolean;
+  };
+}
+
 export interface CohortAnalyticsL2Briefing {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   templateId: string;
   generatedAt: string;
   basedOnSampleCount: number;
@@ -385,6 +689,8 @@ export interface CohortAnalyticsL2Briefing {
     referenceAnswerLatex: string;
     keyAnalysisLatex: string;
   }>;
+  /** EquiGrade Deep Diagnosis V3 三核融合深度诊断包（旧版 v2 缓存缺省时平滑降级） */
+  deepDiagnosis?: DeepCohortDiagnosisV3;
 }
 
 export interface CohortAnalyticsOverviewItem {

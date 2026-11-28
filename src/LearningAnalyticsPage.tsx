@@ -39,6 +39,8 @@ import {
   type CohortAnalyticsOverviewResponse,
   type CohortAnalyticsPayload,
   type CrossCohortWeaknessSummaryItem,
+  type DeepDiagnosisEvidenceAnchor,
+  type DeepDiagnosisVerifiedFinding,
   type DiscriminationTier,
   type SubquestionDiagnostic,
   type SubquestionPedagogicalInsight,
@@ -50,6 +52,15 @@ import {
 } from "./analytics/AnalyticsPrintReportPage";
 import "./analytics/analyticsPrint.css";
 import { CohortEvidenceReport } from "./analytics/CohortEvidenceReport";
+import {
+  buildRealSampleLookup,
+  DeepDiagnosisView,
+  getSubjectDisplayName,
+  resolveRealSampleFromAnchor,
+  resolveRealSampleFromEvidencePhoto,
+  SampleReliabilityStrip,
+  sanitizeDeepDiagnosisDisplayText
+} from "./analytics/DeepDiagnosisView";
 import { ScorePointMasteryTable } from "./analytics/ScorePointMasteryTable";
 import {
   buildMarkdownHandout,
@@ -1089,11 +1100,107 @@ export function LearningAnalyticsPage({
 
   const projectorDeck = useMemo(() => buildProjectorDeck(payload), [payload]);
   const contrastCases = useMemo(() => buildSideBySideContrastCases(payload), [payload]);
+  const sampleLookup = useMemo(() => buildRealSampleLookup(payload), [payload]);
 
   const openSampleInProjector = useCallback((sample: AnalyticsEvidenceSample) => {
-    const initialIndex = projectorDeck.findIndex((item) => item.sample === sample);
-    if (initialIndex >= 0) setProjectorState({ deck: projectorDeck, initialIndex });
-  }, [projectorDeck]);
+    const initialIndex = projectorDeck.findIndex(
+      (item) => item.sample === sample || (sample.recordId && item.sample.recordId === sample.recordId)
+    );
+    if (initialIndex >= 0) {
+      setProjectorState({ deck: projectorDeck, initialIndex });
+      return;
+    }
+    if (!payload) return;
+    const fallbackItem: ProjectorDeckItem = {
+      pillLabel: sample.anonymousCode || "匿名样本",
+      groupLabel: "卷面实证原卷",
+      kind: sample.subquestionMaxScore > 0 && sample.subquestionScore >= sample.subquestionMaxScore ? "exemplar" : "wrong",
+      subquestionTitle: payload.l1.templateTitle,
+      referenceText: "",
+      headlineLatex: sample.observedExpression,
+      subtitle: `本问 ${sample.subquestionScore}/${sample.subquestionMaxScore} 分 · 总分 ${sample.totalScore}/${sample.totalMaxScore} 分`,
+      sample
+    };
+    setProjectorState({ deck: [fallbackItem, ...projectorDeck], initialIndex: 0 });
+  }, [projectorDeck, payload]);
+
+  const openAnchorInProjector = useCallback((
+    anchor: DeepDiagnosisEvidenceAnchor,
+    finding: DeepDiagnosisVerifiedFinding
+  ) => {
+    if (!payload) return;
+    const deep = payload.l2?.deepDiagnosis;
+    const resolveLeadBackForAnchor = (
+      a: DeepDiagnosisEvidenceAnchor,
+      f: DeepDiagnosisVerifiedFinding
+    ): string | undefined => {
+      const matchedStep = deep?.lectureSteps?.find(
+        (step) => step.targetFindingIds.includes(f.findingId) || step.contrastExampleRecordIds.includes(a.recordId)
+      );
+      if (matchedStep?.classroomQuestion?.trim()) {
+        return sanitizeDeepDiagnosisDisplayText(matchedStep.classroomQuestion);
+      }
+      if (matchedStep?.boardAction?.trim()) {
+        return sanitizeDeepDiagnosisDisplayText(matchedStep.boardAction);
+      }
+      const matchedPair = deep?.contrastPairs?.find(
+        (pair) => pair.recordIdA === a.recordId || pair.recordIdB === a.recordId || pair.subquestionId === a.subquestionId
+      );
+      if (matchedPair?.teachingPrompt?.trim()) {
+        return sanitizeDeepDiagnosisDisplayText(matchedPair.teachingPrompt);
+      }
+      const matchedIntervention = deep?.stratifiedInterventions?.find(
+        (inv) => inv.targetRecordIds.includes(a.recordId)
+      );
+      if (matchedIntervention?.interventionGoal?.trim()) {
+        return sanitizeDeepDiagnosisDisplayText(
+          `${matchedIntervention.interventionGoal}${matchedIntervention.expectedCheck ? `；验收要点：${matchedIntervention.expectedCheck}` : ""}`
+        );
+      }
+      const sqInsight = payload.l2?.subquestionInsights.find((s) => s.subquestionId === a.subquestionId);
+      const leadCandidate =
+        sqInsight?.clusterReviews[0]?.howToLeadBack
+        || sqInsight?.stepBottleneckGuidance
+        || payload.l2?.commonWeaknesses[0]?.teachingPrescription;
+      return leadCandidate ? sanitizeDeepDiagnosisDisplayText(leadCandidate) : undefined;
+    };
+
+    const anchorDeck: ProjectorDeckItem[] = [];
+    for (const f of deep?.verifiedFindings ?? [finding]) {
+      for (const a of f.evidenceAnchors) {
+        const realSample = resolveRealSampleFromAnchor(a, payload.l1, sampleLookup);
+        if (!realSample.cropImageUrl && !realSample.fullImageUrl) continue;
+        const sqIdx = payload.l1.subquestions.findIndex((s) => s.subquestionId === a.subquestionId);
+        const sq = sqIdx >= 0 ? payload.l1.subquestions[sqIdx] : undefined;
+        const heading = sq ? formatSubquestionHeading(sq.title, sqIdx) : formatSubquestionHeading(a.subquestionId, 0);
+        const sanitizedQuote = sanitizeDeepDiagnosisDisplayText(a.quote || realSample.observedExpression);
+        anchorDeck.push({
+          pillLabel: `${heading.badge} ${realSample.anonymousCode.replace(/^样本\s*/, "")}`,
+          groupLabel: sanitizeDeepDiagnosisDisplayText(f.title),
+          kind: a.role === "contrast_positive" ? "exemplar" : "wrong",
+          subquestionTitle: `${heading.badge} ${heading.displayTitle}`,
+          referenceText: sq?.referenceAnswers.join(" / ") ?? "",
+          headlineLatex: sanitizedQuote,
+          subtitle: `覆盖 ${f.reportedAffectedCount}/${f.denominatorCount} 人（${sanitizeDeepDiagnosisDisplayText(f.denominatorLabel)}）`,
+          whyWrong: a.note
+            ? sanitizeDeepDiagnosisDisplayText(a.note)
+            : sanitizeDeepDiagnosisDisplayText(f.mechanismAnalysis),
+          howToLeadBack: resolveLeadBackForAnchor(a, f),
+          sample: realSample
+        });
+      }
+    }
+    const sanitizedTargetQuote = sanitizeDeepDiagnosisDisplayText(anchor.quote);
+    const targetIdx = anchorDeck.findIndex(
+      (item) => item.sample.recordId === anchor.recordId && item.headlineLatex === (sanitizedTargetQuote || item.sample.observedExpression)
+    );
+    if (targetIdx >= 0) {
+      setProjectorState({ deck: anchorDeck, initialIndex: targetIdx });
+      return;
+    }
+    const resolved = resolveRealSampleFromAnchor(anchor, payload.l1, sampleLookup);
+    openSampleInProjector(resolved);
+  }, [payload, sampleLookup, openSampleInProjector]);
 
   const openContrastForSubq = useCallback((subquestionId?: string) => {
     if (contrastCases.length === 0) return;
@@ -1102,6 +1209,16 @@ export function LearningAnalyticsPage({
       : 0;
     setContrastBoardState({ initialIndex: foundIdx >= 0 ? foundIdx : 0 });
   }, [contrastCases]);
+
+  const openContrastByPairId = useCallback((pairId: string, fallbackSubquestionId?: string) => {
+    if (contrastCases.length === 0) return;
+    const byPair = contrastCases.findIndex((c) => c.pairId === pairId);
+    if (byPair >= 0) {
+      setContrastBoardState({ initialIndex: byPair });
+      return;
+    }
+    openContrastForSubq(fallbackSubquestionId);
+  }, [contrastCases, openContrastForSubq]);
 
   const triggerExportPdf = async (mode: AnalyticsPdfExportMode) => {
     if (!payload || exportingPdfMode) return;
@@ -1215,6 +1332,12 @@ export function LearningAnalyticsPage({
   const l1 = payload?.l1;
   const l2 = payload?.l2 ?? null;
   const evidenceEdition = payload?.evidenceEdition?.generatedAt === l2?.generatedAt ? payload?.evidenceEdition : undefined;
+  const hasDeepDiagnosisSection = Boolean(
+    l2?.deepDiagnosis
+    || (l1?.sameScoreDivergentClusters && l1.sameScoreDivergentClusters.length > 0)
+    || (l1?.crossSubquestionDependencies?.some((edge) => !edge.isZeroVariance && edge.sampleDenom > 0))
+  );
+  const subjectDisplayName = getSubjectDisplayName(l1?.subjectId);
   const materials = payload?.materials;
   const hasMaterials = Boolean(
     materials && (materials.questionText.trim() || materials.referenceText.trim() || materials.questionImages.length || materials.referenceImages.length)
@@ -1314,6 +1437,9 @@ export function LearningAnalyticsPage({
           {l1 && l1.sampleCount > 0 && (
             <nav className="handout-narrow-toc" aria-label="讲义章节快捷跳转">
               <button type="button" onClick={() => jumpToSection("handout-sec-overview")}>一 定调</button>
+              {hasDeepDiagnosisSection && (
+                <button type="button" onClick={() => jumpToSection("handout-sec-deep-diagnosis")}>深诊</button>
+              )}
               {hasMaterials && (
                 <button type="button" onClick={() => jumpToSection("handout-sec-question")}>二 原题</button>
               )}
@@ -1336,6 +1462,13 @@ export function LearningAnalyticsPage({
                     一、学情定调与讲评主线
                   </button>
                 </li>
+                {hasDeepDiagnosisSection && (
+                  <li>
+                    <button type="button" onClick={() => jumpToSection("handout-sec-deep-diagnosis")}>
+                      深度认知诊断与隐性分层
+                    </button>
+                  </li>
+                )}
                 {hasMaterials && (
                   <li>
                     <button type="button" onClick={() => jumpToSection("handout-sec-question")}>
@@ -1494,7 +1627,7 @@ export function LearningAnalyticsPage({
                 <div className="handout-masthead-top">
                   <div className="handout-eyebrow">
                     <span className="pill-brand">
-                      {l1.questionType === "small" ? "物理选择 / 实验 / 填空题" : "物理多问推导解答大题"}
+                      {l1.questionType === "small" ? `${subjectDisplayName}选择 / 实验 / 填空题` : `${subjectDisplayName}多问推导解答大题`}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{l1.identityBoundaryNote}</span>
@@ -1525,7 +1658,11 @@ export function LearningAnalyticsPage({
                         >
                           <span>
                             {!selectedBriefingVersion || selectedBriefingVersion === publishedPayload.l2?.generatedAt
-                              ? (publishedPayload.evidenceEdition?.generatedAt === publishedPayload.l2?.generatedAt ? "最新版 · 卷面证据讲评" : "最新版 · 逐卷诊断")
+                              ? (publishedPayload.evidenceEdition?.generatedAt === publishedPayload.l2?.generatedAt
+                                ? "最新版 · 卷面证据讲评"
+                                : publishedPayload.l2?.deepDiagnosis
+                                  ? "最新版 · 深度融合诊断"
+                                  : "最新版 · 逐卷诊断")
                               : `历史版 · ${new Intl.DateTimeFormat("zh-CN", {
                                   timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false
                                 }).format(new Date(selectedBriefingVersion))}`}
@@ -1896,75 +2033,97 @@ export function LearningAnalyticsPage({
               ) : (
                 <>
                   {evidenceEdition && materials && l2 ? (
-                    <CohortEvidenceReport
-                      edition={evidenceEdition}
-                      l1={l1}
-                      materials={materials}
-                      briefing={l2}
-                      isStale={Boolean(payload?.isL2Stale)}
-                      onInspectEvidencePhoto={(clicked) => {
-                        const editionDeck: ProjectorDeckItem[] = [];
-                        for (const f of evidenceEdition.findings) {
-                          for (const ex of f.examples) {
-                            if (!ex.photoUrl) continue;
-                            editionDeck.push({
-                              pillLabel: ex.label,
-                              groupLabel: f.title,
-                              kind: ex.tagTone === "ok" ? "exemplar" : "wrong",
-                              subquestionTitle: f.subquestionId ? `第(${f.subquestionId})问` : l1.templateTitle,
-                              referenceText: f.derivation,
-                              headlineLatex: ex.quote,
-                              subtitle: f.badgeText || `${f.count}/${f.denominator} 份`,
-                              whyWrong: ex.meaning,
-                              howToLeadBack: f.classroomQuestion,
-                              sample: {
-                                recordId: `${f.id}-${ex.label}`,
-                                resultId: `${f.id}-${ex.label}`,
-                                anonymousCode: ex.label,
-                                totalScore: 0,
-                                totalMaxScore: l1.totalScore,
-                                subquestionScore: 0,
-                                subquestionMaxScore: 0,
-                                observedExpression: ex.quote,
-                                confidence: 1,
-                                cropImageUrl: ex.photoUrl,
-                                fullImageUrl: ex.photoUrl
-                              }
-                            });
-                          }
-                        }
-                        const matchedIdx = editionDeck.findIndex((item) => item.sample.cropImageUrl === clicked.photoUrl && item.pillLabel === clicked.title);
-                        if (matchedIdx >= 0) {
-                          setProjectorState({ deck: editionDeck, initialIndex: matchedIdx });
-                        } else {
-                          const singleItem: ProjectorDeckItem = {
-                            pillLabel: clicked.title,
-                            groupLabel: clicked.group,
-                            kind: "exemplar",
-                            subquestionTitle: l1.templateTitle,
-                            referenceText: "",
-                            headlineLatex: clicked.quote,
-                            subtitle: clicked.group,
-                            whyWrong: clicked.meaning,
-                            howToLeadBack: clicked.lead,
-                            sample: {
-                              recordId: clicked.photoUrl,
-                              resultId: clicked.photoUrl,
-                              anonymousCode: clicked.title,
-                              totalScore: 0,
-                              totalMaxScore: l1.totalScore,
-                              subquestionScore: 0,
-                              subquestionMaxScore: 0,
-                              observedExpression: clicked.quote,
-                              confidence: 1,
-                              cropImageUrl: clicked.photoUrl,
-                              fullImageUrl: clicked.photoUrl
+                    <>
+                      <CohortEvidenceReport
+                        edition={evidenceEdition}
+                        l1={l1}
+                        materials={materials}
+                        briefing={l2}
+                        isStale={Boolean(payload?.isL2Stale)}
+                        onInspectEvidencePhoto={(clicked) => {
+                          const editionDeck: ProjectorDeckItem[] = [];
+                          for (const f of evidenceEdition.findings) {
+                            for (const ex of f.examples) {
+                              if (!ex.photoUrl) continue;
+                              const realSample = resolveRealSampleFromEvidencePhoto({
+                                photoUrl: ex.photoUrl,
+                                label: ex.label,
+                                quote: ex.quote,
+                                subquestionId: f.subquestionId,
+                                l1,
+                                lookup: sampleLookup,
+                                deepDiagnosis: l2.deepDiagnosis
+                              });
+                              editionDeck.push({
+                                pillLabel: ex.label,
+                                groupLabel: f.title,
+                                kind: ex.tagTone === "ok" ? "exemplar" : "wrong",
+                                subquestionTitle: f.subquestionId ? `第(${f.subquestionId})问` : l1.templateTitle,
+                                referenceText: f.derivation,
+                                headlineLatex: ex.quote,
+                                subtitle: f.badgeText || `${f.count}/${f.denominator} 份`,
+                                whyWrong: ex.meaning,
+                                howToLeadBack: f.classroomQuestion,
+                                sample: realSample
+                              });
                             }
-                          };
-                          setProjectorState({ deck: [singleItem, ...editionDeck], initialIndex: 0 });
-                        }
-                      }}
-                    />
+                          }
+                          const matchedIdx = editionDeck.findIndex(
+                            (item) => (item.sample.cropImageUrl === clicked.photoUrl || item.sample.fullImageUrl === clicked.photoUrl) && item.pillLabel === clicked.title
+                          );
+                          if (matchedIdx >= 0) {
+                            setProjectorState({ deck: editionDeck, initialIndex: matchedIdx });
+                          } else {
+                            const resolvedSingle = clicked.isMaterialImage
+                              ? {
+                                  recordId: clicked.photoUrl,
+                                  resultId: clicked.photoUrl,
+                                  anonymousCode: clicked.title,
+                                  totalScore: l1.totalScore,
+                                  totalMaxScore: l1.totalScore,
+                                  subquestionScore: l1.totalScore,
+                                  subquestionMaxScore: l1.totalScore,
+                                  observedExpression: clicked.quote,
+                                  confidence: 1,
+                                  cropImageUrl: clicked.photoUrl,
+                                  fullImageUrl: clicked.photoUrl
+                                }
+                              : resolveRealSampleFromEvidencePhoto({
+                                  photoUrl: clicked.photoUrl,
+                                  label: clicked.title,
+                                  quote: clicked.quote,
+                                  subquestionId: clicked.subquestionId,
+                                  l1,
+                                  lookup: sampleLookup,
+                                  deepDiagnosis: l2.deepDiagnosis
+                                });
+                            const singleItem: ProjectorDeckItem = {
+                              pillLabel: clicked.title,
+                              groupLabel: clicked.group,
+                              kind: "exemplar",
+                              subquestionTitle: l1.templateTitle,
+                              referenceText: "",
+                              headlineLatex: clicked.quote,
+                              subtitle: clicked.group,
+                              whyWrong: clicked.meaning,
+                              howToLeadBack: clicked.lead,
+                              sample: resolvedSingle
+                            };
+                            setProjectorState({ deck: [singleItem, ...editionDeck], initialIndex: 0 });
+                          }
+                        }}
+                      />
+                      {hasDeepDiagnosisSection && (
+                        <DeepDiagnosisView
+                          l1={l1}
+                          deepDiagnosis={l2.deepDiagnosis}
+                          sampleLookup={sampleLookup}
+                          onInspectAnchor={openAnchorInProjector}
+                          onInspectSample={openSampleInProjector}
+                          onOpenContrastPair={openContrastByPairId}
+                        />
+                      )}
+                    </>
                   ) : (
                   <>
                   {/* 一、学情定调与讲评主线（首屏核心阅读区） */}
@@ -1978,6 +2137,8 @@ export function LearningAnalyticsPage({
                         查看评分细则
                       </a>
                     </header>
+
+                    <SampleReliabilityStrip l1={l1} deepDiagnosis={l2?.deepDiagnosis} />
 
                     {payload?.isL2Stale && l2 && (
                       <div className="analytics-stale-banner">
@@ -2108,6 +2269,17 @@ export function LearningAnalyticsPage({
                       </div>
                     )}
                   </section>
+
+                  {hasDeepDiagnosisSection && (
+                    <DeepDiagnosisView
+                      l1={l1}
+                      deepDiagnosis={l2?.deepDiagnosis}
+                      sampleLookup={sampleLookup}
+                      onInspectAnchor={openAnchorInProjector}
+                      onInspectSample={openSampleInProjector}
+                      onOpenContrastPair={openContrastByPairId}
+                    />
+                  )}
 
                   {/* 二、原题题干与参考解答 */}
                   {hasMaterials && materials && (

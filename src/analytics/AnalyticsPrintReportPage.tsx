@@ -2,6 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ArrowLeft, Check, FolderOpen, LoaderCircle, Printer, X } from "lucide-react";
 import type { AnalyticsPdfExportMode, ElectronHostBridge } from "../../shared/electron";
 import {
+  DEEP_DIAGNOSIS_BLINDSPOT_LABELS,
+  DEEP_DIAGNOSIS_CATEGORY_LABELS,
+  DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS,
+  DEEP_DIAGNOSIS_RELIABILITY_LABELS,
+  DEEP_DIAGNOSIS_TIER_LABELS,
+  DEEP_DIAGNOSIS_VERDICT_LABELS,
   WRONG_ANSWER_CATEGORY_LABELS,
   type AnalyticsEvidenceSample,
   type CohortAnalyticsOverviewResponse,
@@ -15,6 +21,14 @@ import {
 import { api, authorizedFetch } from "../api";
 import { MathText } from "../Formula";
 import { pushRoute } from "../navigation";
+import {
+  buildRealSampleLookup,
+  getSubjectDisplayName,
+  humanizeGeneralizationPolicy,
+  isPhysicsSubject,
+  resolveRealSampleFromAnchor,
+  sanitizeDeepDiagnosisDisplayText
+} from "./DeepDiagnosisView";
 import { findClusterReview, findProcessReview } from "./HandoutExporters";
 import {
   ChalkboardFormula,
@@ -206,10 +220,11 @@ function renderClusterExpression(expr: string) {
   return <MathText value={expr} formulaByDefault />;
 }
 
-function collectVisibleEvidenceSamples(payload: CohortAnalyticsPayload): AnalyticsEvidenceSample[] {
+export function collectVisibleEvidenceSamples(payload: CohortAnalyticsPayload): AnalyticsEvidenceSample[] {
   const collected: AnalyticsEvidenceSample[] = [];
   const seen = new Set<string>();
   const pushSample = (sample: AnalyticsEvidenceSample) => {
+    if (!sample.cropImageUrl && !sample.fullImageUrl) return;
     const key = buildSampleRenderKey(sample);
     if (seen.has(key)) return;
     seen.add(key);
@@ -231,6 +246,54 @@ function collectVisibleEvidenceSamples(payload: CohortAnalyticsPayload): Analyti
       pushSample(sample);
     }
   }
+
+  // 将 V3 深度诊断新渲染的实证锚点切片与并排对比切图全部纳入预处理与 waitForDomImageReady 队列
+  const deep = payload.l2?.deepDiagnosis;
+  if (deep) {
+    const lookup = buildRealSampleLookup(payload);
+    for (const finding of deep.verifiedFindings) {
+      for (const anchor of finding.evidenceAnchors.slice(0, 2)) {
+        const resolved = resolveRealSampleFromAnchor(anchor, payload.l1, lookup);
+        pushSample(resolved);
+      }
+    }
+    for (const pair of deep.contrastPairs) {
+      if (!pair.recordIdA || !pair.recordIdB || pair.recordIdA === pair.recordIdB) continue;
+      if (pair.cropImageUrlA || pair.fullImageUrlA) {
+        pushSample({
+          recordId: pair.recordIdA,
+          resultId: pair.recordIdA,
+          anonymousCode: pair.anonymousCodeA,
+          totalScore: pair.scoreA,
+          totalMaxScore: pair.totalMaxScore || payload.l1.totalScore,
+          subquestionScore: pair.subquestionScoreA,
+          subquestionMaxScore: pair.subquestionMaxScore,
+          observedExpression: pair.quoteA,
+          confidence: 1,
+          cropImageUrl: pair.cropImageUrlA,
+          fullImageUrl: pair.fullImageUrlA || pair.cropImageUrlA || "",
+          focusBoxNormalized: pair.focusBoxNormalizedA
+        });
+      }
+      if (pair.cropImageUrlB || pair.fullImageUrlB) {
+        pushSample({
+          recordId: pair.recordIdB,
+          resultId: pair.recordIdB,
+          anonymousCode: pair.anonymousCodeB,
+          totalScore: pair.scoreB,
+          totalMaxScore: pair.totalMaxScore || payload.l1.totalScore,
+          subquestionScore: pair.subquestionScoreB,
+          subquestionMaxScore: pair.subquestionMaxScore,
+          observedExpression: pair.quoteB,
+          confidence: 1,
+          cropImageUrl: pair.cropImageUrlB,
+          fullImageUrl: pair.fullImageUrlB || pair.cropImageUrlB || "",
+          focusBoxNormalized: pair.focusBoxNormalizedB
+        });
+      }
+    }
+  }
+
   return collected;
 }
 
@@ -830,6 +893,8 @@ export function AnalyticsPrintDocumentView({
   stackMaterialsVertically = false
 }: AnalyticsPrintDocumentViewProps) {
   const { l1, l2, materials } = payload;
+  const subjectName = getSubjectDisplayName(l1.subjectId);
+  const isPhysics = isPhysicsSubject(l1.subjectId);
 
   if (mode === "student_worksheet") {
     const exercises = l2?.variantExercises ?? [];
@@ -854,8 +919,10 @@ export function AnalyticsPrintDocumentView({
         </header>
 
         <div className="a4-worksheet-norm-tip">
-          <strong>物理作答规范提醒：</strong>
-          ① 列物理方程前先明确研究对象与过程初末态正方向；② 实验读数严格对齐仪器最小分度下一位估读尾零，核查国际单位制与坐标轴数量级倍率；③ 选择题逐项核实物理定律适用前提条件。
+          <strong>{subjectName}作答规范提醒：</strong>
+          {isPhysics
+            ? "① 列物理方程前先明确研究对象与过程初末态正方向；② 实验读数严格对齐仪器最小分度下一位估读尾零，核查国际单位制与坐标轴数量级倍率；③ 选择题逐项核实物理定律适用前提条件。"
+            : `① 审清${subjectName}题干关键限定条件与隐含前提；② 规范书写关键步骤、公式符号与单位；③ 选择题逐项核验概念边界与逻辑对应关系。`}
         </div>
 
         {exercises.length === 0 ? (
@@ -878,7 +945,7 @@ export function AnalyticsPrintDocumentView({
                   <PedagogicalMathProse value={ex.problemStatementLatex} />
                 </div>
                 <div className="a4-worksheet-space">
-                  作答与关键物理方程书写区：
+                  {isPhysics ? "作答与关键物理方程书写区：" : "作答与关键步骤书写区："}
                 </div>
               </section>
             ))}
@@ -887,6 +954,19 @@ export function AnalyticsPrintDocumentView({
       </article>
     );
   }
+
+  const deep = l2?.deepDiagnosis;
+  const validDeepContrastPairs = (deep?.contrastPairs ?? []).filter(
+    (pair) => Boolean(pair.recordIdA && pair.recordIdB && pair.recordIdA !== pair.recordIdB)
+  );
+  const sampleLookup = buildRealSampleLookup(payload);
+  const showDeepBoundary = Boolean(
+    deep && (
+      deep.sampleScopeAssessment.reliabilityLevel !== "robust"
+      || deep.sampleScopeAssessment.honestBoundaryNote
+      || deep.abstentionsAndLimitations.length > 0
+    )
+  );
 
   const discInfo = discriminationBadge(l1.discriminationTier, l1.discriminationIndex);
   const maxBucketCount = Math.max(1, ...l1.scoreHistogram.map((b) => b.count));
@@ -914,7 +994,7 @@ export function AnalyticsPrintDocumentView({
         <div className="a4-cover-eyebrow">
           <div className="a4-cover-badges">
             <span className="a4-badge-qtype">
-              {l1.questionType === "small" ? "物理选择 / 实验 / 填空题" : "物理多问推导解答大题"}
+              {l1.questionType === "small" ? `${subjectName}选择 / 实验 / 填空题` : `${subjectName}多问推导解答大题`}
             </span>
             <span className="a4-badge-score">满分 {l1.totalScore} 分</span>
           </div>
@@ -1130,6 +1210,284 @@ export function AnalyticsPrintDocumentView({
           </div>
         )}
       </section>
+
+      {/* 深度认知诊断、隐性分层与分层处方（EquiGrade Deep Diagnosis V3 增补模块） */}
+      {deep && (
+        <section className="a4-section a4-deep-section">
+          <div className="a4-sec-heading">
+            <h2>深度认知洞察、隐性分层与分层教学处方</h2>
+            <span>经反例核验的认知机理 · 同分异因拆解 · 换参变式验收</span>
+          </div>
+
+          {showDeepBoundary && (
+            <div className="a4-deep-boundary">
+              <strong>
+                样本可靠度边界：{DEEP_DIAGNOSIS_RELIABILITY_LABELS[deep.sampleScopeAssessment.reliabilityLevel]}（有效样本 {deep.sampleScopeAssessment.sampleCount} 份）
+              </strong>
+              <p>
+                <PedagogicalMathProse value={humanizeGeneralizationPolicy(deep.sampleScopeAssessment.generalizationPolicy, deep.sampleScopeAssessment.reliabilityLevel)} />
+              </p>
+              {deep.sampleScopeAssessment.honestBoundaryNote && (
+                <p>
+                  <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(deep.sampleScopeAssessment.honestBoundaryNote)} />
+                </p>
+              )}
+            </div>
+          )}
+
+          {deep.openingEntryPoint && (
+            <div className="a4-summary-callout">
+              <span>前 5 分钟讲评破局切入点</span>
+              <p><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(deep.openingEntryPoint)} /></p>
+            </div>
+          )}
+
+          {deep.verifiedFindings.length > 0 && (
+            <div className="a4-deep-findings-list">
+              {deep.verifiedFindings.map((finding, idx) => {
+                const printableAnchors = finding.evidenceAnchors
+                  .slice(0, 2)
+                  .map((a) => ({
+                    anchor: a,
+                    sample: resolveRealSampleFromAnchor(a, l1, sampleLookup)
+                  }))
+                  .filter((item) => Boolean(item.sample.cropImageUrl || item.sample.fullImageUrl));
+
+                return (
+                  <article key={finding.findingId || idx} className="a4-deep-finding-card">
+                    <div className="a4-deep-finding-head">
+                      <div>
+                        <div className="a4-deep-badges">
+                          <span className="a4-deep-pill">{DEEP_DIAGNOSIS_CATEGORY_LABELS[finding.category]}</span>
+                          <span className="a4-deep-pill is-muted">{DEEP_DIAGNOSIS_BLINDSPOT_LABELS[finding.blindspotType]}</span>
+                          <span className="a4-deep-pill is-muted">{DEEP_DIAGNOSIS_VERDICT_LABELS[finding.verdict]}</span>
+                        </div>
+                        <h3><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.title)} inline /></h3>
+                      </div>
+                      <strong className="a4-deep-count">
+                        {finding.reportedAffectedCount}/{finding.denominatorCount} 人
+                        {finding.denominatorLabel ? `（${sanitizeDeepDiagnosisDisplayText(finding.denominatorLabel)}）` : ""}
+                      </strong>
+                    </div>
+
+                    <p className="a4-deep-claim">
+                      <strong>核心判断：</strong>
+                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.claim)} inline />
+                    </p>
+                    <p className="a4-deep-mech">
+                      <strong>错因机制：</strong>
+                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.mechanismAnalysis)} inline />
+                    </p>
+                    {finding.surfaceVsDeepDistinction && (
+                      <p className="a4-deep-distinction">
+                        <strong>表层失误 vs 深层缺陷：</strong>
+                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.surfaceVsDeepDistinction)} inline />
+                      </p>
+                    )}
+                    {finding.counterexamplesOrLimits && (
+                      <p className="a4-deep-limits">
+                        <strong>反例与边界：</strong>
+                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.counterexamplesOrLimits)} inline />
+                      </p>
+                    )}
+
+                    {printableAnchors.length > 0 && (
+                      <div className="a4-sample-grid">
+                        {printableAnchors.map(({ anchor, sample }, aIdx) => (
+                          <PrintSampleSliceCard
+                            key={`${finding.findingId || idx}-${sample.recordId}-${aIdx}`}
+                            sample={sample}
+                            kind={anchor.role === "contrast_positive" ? "exemplar" : "wrong_answer"}
+                            sampleDataUrls={sampleDataUrls}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {deep.hiddenSubgroups.length > 0 && (
+            <div>
+              <div className="a4-subblock-label">
+                <strong>隐性分层与同分异因子群</strong>
+                <span>穿透均分识别差异化失分路径</span>
+              </div>
+              <table className="a4-loss-table">
+                <thead>
+                  <tr>
+                    <th>隐性群体</th>
+                    <th>分数段与人数</th>
+                    <th>核心分叉机制</th>
+                    <th>针对性教学策略</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deep.hiddenSubgroups.map((sg, idx) => (
+                    <tr key={sg.subgroupId || idx}>
+                      <td><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.label)} inline /></td>
+                      <td><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.scoreRangeDescription)} inline />（{sg.reportedCount} 人）</td>
+                      <td><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.distinguishingMechanism)} /></td>
+                      <td>{sg.stratifiedStrategy ? <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.stratifiedStrategy)} /> : "按错因机制分步巩固"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {validDeepContrastPairs.length > 0 && (
+            <div>
+              <div className="a4-subblock-label">
+                <strong>课堂精选并排对比样例</strong>
+                <span>严格异生同问同步骤对照</span>
+              </div>
+              <div className="a4-deep-findings-list">
+                {validDeepContrastPairs.map((pair, idx) => {
+                  const sqIdx = l1.subquestions.findIndex((s) => s.subquestionId === pair.subquestionId);
+                  const sqBadge = sqIdx >= 0
+                    ? formatSubquestionHeading(l1.subquestions[sqIdx]!.title, sqIdx).badge
+                    : formatSubquestionHeading(pair.subquestionId, 0).badge;
+                  const sampleA: AnalyticsEvidenceSample | null = (pair.cropImageUrlA || pair.fullImageUrlA)
+                    ? {
+                        recordId: pair.recordIdA,
+                        resultId: pair.recordIdA,
+                        anonymousCode: pair.anonymousCodeA,
+                        totalScore: pair.scoreA,
+                        totalMaxScore: pair.totalMaxScore || l1.totalScore,
+                        subquestionScore: pair.subquestionScoreA,
+                        subquestionMaxScore: pair.subquestionMaxScore,
+                        observedExpression: pair.quoteA,
+                        confidence: 1,
+                        cropImageUrl: pair.cropImageUrlA,
+                        fullImageUrl: pair.fullImageUrlA || pair.cropImageUrlA || "",
+                        focusBoxNormalized: pair.focusBoxNormalizedA
+                      }
+                    : null;
+                  const sampleB: AnalyticsEvidenceSample | null = (pair.cropImageUrlB || pair.fullImageUrlB)
+                    ? {
+                        recordId: pair.recordIdB,
+                        resultId: pair.recordIdB,
+                        anonymousCode: pair.anonymousCodeB,
+                        totalScore: pair.scoreB,
+                        totalMaxScore: pair.totalMaxScore || l1.totalScore,
+                        subquestionScore: pair.subquestionScoreB,
+                        subquestionMaxScore: pair.subquestionMaxScore,
+                        observedExpression: pair.quoteB,
+                        confidence: 1,
+                        cropImageUrl: pair.cropImageUrlB,
+                        fullImageUrl: pair.fullImageUrlB || pair.cropImageUrlB || "",
+                        focusBoxNormalized: pair.focusBoxNormalizedB
+                      }
+                    : null;
+                  return (
+                    <article key={pair.pairId || idx} className="a4-deep-finding-card">
+                      <div className="a4-deep-finding-head">
+                        <div>
+                          <div className="a4-deep-badges">
+                            <span className="a4-deep-pill">{sqBadge} · {DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS[pair.contrastKind]}</span>
+                          </div>
+                          <h3><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.title)} inline /></h3>
+                        </div>
+                      </div>
+                      <p className="a4-deep-mech">
+                        <strong>{pair.anonymousCodeA}（{sanitizeDeepDiagnosisDisplayText(pair.roleA)}，{pair.subquestionScoreA}/{pair.subquestionMaxScore}分）：</strong>
+                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.quoteA)} inline />
+                        {"  vs  "}
+                        <strong>{pair.anonymousCodeB}（{sanitizeDeepDiagnosisDisplayText(pair.roleB)}，{pair.subquestionScoreB}/{pair.subquestionMaxScore}分）：</strong>
+                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.quoteB)} inline />
+                      </p>
+                      <p className="a4-deep-distinction">
+                        <strong>课堂追问：</strong>
+                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.teachingPrompt)} inline />
+                      </p>
+                      {(sampleA || sampleB) && (
+                        <div className="a4-sample-grid">
+                          {sampleA && (
+                            <PrintSampleSliceCard
+                              sample={sampleA}
+                              kind="wrong_answer"
+                              sampleDataUrls={sampleDataUrls}
+                            />
+                          )}
+                          {sampleB && (
+                            <PrintSampleSliceCard
+                              sample={sampleB}
+                              kind={pair.contrastKind === "same_score_divergence" ? "wrong_answer" : "exemplar"}
+                              sampleDataUrls={sampleDataUrls}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {deep.stratifiedInterventions.length > 0 && (
+            <div>
+              <div className="a4-subblock-label">
+                <strong>分层干预处方与换参变式微练</strong>
+                <span>共 {deep.stratifiedInterventions.length} 套分层训练方案</span>
+              </div>
+              <div className="a4-variants-list">
+                {deep.stratifiedInterventions.map((inv, idx) => (
+                  <article key={`${inv.targetGroupLabel}-${idx}`} className="a4-variant-card">
+                    <div className="a4-variant-head">
+                      <div className="a4-variant-head-title">
+                        <span className="a4-variant-badge">
+                          {inv.tierKind ? DEEP_DIAGNOSIS_TIER_LABELS[inv.tierKind] : `分层处方 ${idx + 1}`}
+                        </span>
+                        <h4><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(inv.targetGroupLabel)} inline /></h4>
+                      </div>
+                      <span className="a4-variant-target">
+                        靶向机制：<PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(inv.targetMechanism)} inline />
+                      </span>
+                    </div>
+                    <div className="a4-variant-stem">
+                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(inv.variantTaskPrompt)} />
+                    </div>
+                    <div className="a4-variant-solution">
+                      <div>
+                        <span>矫正目标与验收门槛</span>
+                        <div>
+                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(`${inv.interventionGoal}；${inv.expectedCheck}`)} />
+                        </div>
+                      </div>
+                      {inv.referenceSolution && (
+                        <div>
+                          <span>参考解答</span>
+                          <div>
+                            <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(inv.referenceSolution)} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {deep.abstentionsAndLimitations.length > 0 && (
+            <div className="a4-deep-boundary">
+              <strong>数据边界与不予过度外推说明</strong>
+              <ul className="a4-deep-abstentions">
+                {deep.abstentionsAndLimitations.map((item, idx) => (
+                  <li key={idx}>
+                    <strong><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(item.topic)} inline />：</strong>
+                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(item.reason)} inline />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 第二部分：原题题干、物理配图与标准参考解答（默认全展开） */}
       {hasAnyMaterialContent && (
