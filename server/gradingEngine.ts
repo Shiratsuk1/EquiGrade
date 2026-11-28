@@ -2,6 +2,7 @@ import { DEFAULT_UNREADABLE_REVIEW_THRESHOLD, resolveRubricProfile } from "../sh
 import type {
   AnswerEvidence,
   AppliedDeduction,
+  AppliedGlobalDeduction,
   FinalAnswerJudgement,
   GradingMode,
   GradingResult,
@@ -9,6 +10,8 @@ import type {
   RubricDecision,
   ScoringAggregation,
   ScoringDisposition,
+  SubquestionBandAssessment,
+  SubquestionBandResult,
   TeacherCommentary
 } from "../shared/types.js";
 import { logEvent } from "./systemLog.js";
@@ -250,9 +253,23 @@ export function calculateGrade(input: {
   gradingMode?: GradingMode;
   pointScoreOverrides?: ReadonlyMap<string, number> | Readonly<Record<string, number>>;
   initialReviewReasons?: string[];
+  /** Optional essay/holistic band assessments for `band_matrix` & `GlobalDeductionRule` scoring. */
+  bandAssessments?: readonly SubquestionBandAssessment[];
+  /** Optional deterministic subquestion-level score caps from subject verifier audits (e.g. missing control group / thesis). */
+  subquestionScoreCaps?: ReadonlyMap<string, { maxScore: number; reason: string }> | Readonly<Record<string, { maxScore: number; reason: string }>>;
 }): GradingResult {
   const reviewReasons = new Set<string>(input.initialReviewReasons ?? []);
   const deductions = input.appliedDeductions ?? [];
+  const bandAssessmentBySubquestion = new Map<string, SubquestionBandAssessment>(
+    (input.bandAssessments ?? []).map((item) => [item.subquestionId, item])
+  );
+  const getSubquestionCap = (subquestionId: string): { maxScore: number; reason: string } | undefined => {
+    if (!input.subquestionScoreCaps) return undefined;
+    if ("get" in input.subquestionScoreCaps) {
+      return (input.subquestionScoreCaps as ReadonlyMap<string, { maxScore: number; reason: string }>).get(subquestionId);
+    }
+    return (input.subquestionScoreCaps as Readonly<Record<string, { maxScore: number; reason: string }>>)[subquestionId];
+  };
   const configuredThreshold = Number(input.unreadableReviewThreshold);
   const unreadableScoreThreshold = Number.isFinite(configuredThreshold) && configuredThreshold >= 0.5
     ? configuredThreshold
@@ -496,6 +513,9 @@ export function calculateGrade(input: {
     let selectedPathId: string | undefined;
     let pathScores: Array<{ pathId: string; title: string; score: number; selected: boolean }> | undefined;
     let anyKCapApplied: { capCount?: number; awardedPointCount: number; cappedPointIds: string[] } | undefined;
+    let bandResult: SubquestionBandResult | undefined;
+    let bandHardScoreCap: number | undefined;
+    let globalDeductionTotal = 0;
 
     if (!grantsFullCredit && aggregationMode === "any_k_cap") {
       const capCount =
@@ -605,6 +625,178 @@ export function calculateGrade(input: {
 
         processScore = roundScore(Math.min(subquestion.maxScore, roundScore(sharedScore + bestPath.score)));
       }
+    } else if (
+      !grantsFullCredit
+      && (aggregationMode === "band_matrix"
+        || Boolean(subquestion.bandDefinitions?.length)
+        || Boolean(subquestion.globalDeductions?.length))
+    ) {
+      const bandAssessment = bandAssessmentBySubquestion.get(subquestion.id);
+      const rawScoreBeforeGlobalDeductions = roundScore(Math.max(0, Math.min(subquestion.maxScore, processScore)));
+      let bandConsistent = true;
+      let inconsistencyReason: string | undefined;
+      let selectedBandId = bandAssessment?.selectedBandId?.trim() || undefined;
+      let selectedBandLabel: string | undefined;
+      let expectedRange: [number, number] | undefined;
+
+      if (subquestion.bandDefinitions && subquestion.bandDefinitions.length > 0 && selectedBandId) {
+        const matchedBand = subquestion.bandDefinitions.find((b) => b.bandId === selectedBandId);
+        if (!matchedBand) {
+          bandConsistent = false;
+          inconsistencyReason = `${subquestion.title}所选档位 ID「${selectedBandId}」未在评分标准分档矩阵中定义（band_score_inconsistency），需人工复核。`;
+          reviewReasons.add(inconsistencyReason);
+        } else {
+          selectedBandLabel = matchedBand.label;
+          expectedRange = [matchedBand.minScore, matchedBand.maxScore];
+          if (
+            rawScoreBeforeGlobalDeductions < matchedBand.minScore - 1e-6
+            || rawScoreBeforeGlobalDeductions > matchedBand.maxScore + 1e-6
+          ) {
+            bandConsistent = false;
+            inconsistencyReason = `${subquestion.title}所选档位「${matchedBand.label}」（${matchedBand.minScore}–${matchedBand.maxScore}分）与各维度累计分 ${rawScoreBeforeGlobalDeductions} 分不一致（band_score_inconsistency），需人工复核。`;
+            reviewReasons.add(inconsistencyReason);
+          }
+        }
+      }
+
+      const appliedGlobalDeductions: AppliedGlobalDeduction[] = [];
+      let wordCountCapApplied: number | undefined;
+      let offTopicCapApplied: number | undefined;
+
+      if (!confirmedNoEffectiveAnswer && subquestion.globalDeductions && subquestion.globalDeductions.length > 0) {
+        for (const rule of subquestion.globalDeductions) {
+          const params = rule.params ?? {};
+          const maxDeduct =
+            typeof rule.maxDeduct === "number" && Number.isFinite(rule.maxDeduct) && rule.maxDeduct >= 0
+              ? rule.maxDeduct
+              : undefined;
+          const clampDeduct = (raw: number): number => {
+            const safe = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+            return roundScore(maxDeduct !== undefined ? Math.min(safe, maxDeduct) : safe);
+          };
+
+          if (rule.kind === "word_count_shortfall") {
+            const wc = bandAssessment?.estimatedWordCount;
+            if (typeof wc === "number" && Number.isFinite(wc) && wc >= 0) {
+              const floorCapWords = typeof params.floorCapWords === "number" ? params.floorCapWords : undefined;
+              const floorCapMaxScore = typeof params.floorCapMaxScore === "number" ? params.floorCapMaxScore : undefined;
+              if (
+                floorCapWords !== undefined
+                && Number.isFinite(floorCapWords)
+                && floorCapMaxScore !== undefined
+                && Number.isFinite(floorCapMaxScore)
+                && wc < floorCapWords
+              ) {
+                wordCountCapApplied = wordCountCapApplied === undefined
+                  ? roundScore(Math.max(0, floorCapMaxScore))
+                  : roundScore(Math.min(wordCountCapApplied, Math.max(0, floorCapMaxScore)));
+              }
+
+              const minWords = typeof params.minWords === "number" ? params.minWords : 0;
+              const stepWords = typeof params.stepWords === "number" && params.stepWords > 0 ? params.stepWords : 50;
+              const deductPerStep = typeof params.deductPerStep === "number" && params.deductPerStep >= 0 ? params.deductPerStep : 1;
+              if (minWords > 0 && wc < minWords) {
+                const shortfall = minWords - wc;
+                const steps = Math.ceil(shortfall / stepWords);
+                const deducted = clampDeduct(steps * deductPerStep);
+                if (deducted > 0) {
+                  appliedGlobalDeductions.push({
+                    ruleId: rule.id,
+                    kind: rule.kind,
+                    deductedScore: deducted,
+                    reason: `${rule.description}（实估 ${wc} 字/词，低于下限 ${minWords}，扣 ${deducted} 分）`
+                  });
+                }
+              }
+            }
+          } else if (rule.kind === "missing_title") {
+            if (bandAssessment?.missingTitle === true) {
+              const rawDeduct = typeof params.deduct === "number" ? params.deduct : (maxDeduct ?? 2);
+              const deducted = clampDeduct(rawDeduct);
+              if (deducted > 0) {
+                appliedGlobalDeductions.push({
+                  ruleId: rule.id,
+                  kind: rule.kind,
+                  deductedScore: deducted,
+                  reason: `${rule.description}（缺标题扣 ${deducted} 分）`
+                });
+              }
+            }
+          } else if (rule.kind === "typo_per_char") {
+            const typoCount = bandAssessment?.typoCount;
+            if (typeof typoCount === "number" && Number.isFinite(typoCount) && typoCount > 0) {
+              const perChar = typeof params.deductPerChar === "number" && params.deductPerChar >= 0 ? params.deductPerChar : 1;
+              const deducted = clampDeduct(Math.floor(typoCount) * perChar);
+              if (deducted > 0) {
+                appliedGlobalDeductions.push({
+                  ruleId: rule.id,
+                  kind: rule.kind,
+                  deductedScore: deducted,
+                  reason: `${rule.description}（错别字 ${Math.floor(typoCount)} 处，扣 ${deducted} 分）`
+                });
+              }
+            }
+          } else if (rule.kind === "off_topic_cap") {
+            const sev = bandAssessment?.offTopicSeverity;
+            const isOffTopic = bandAssessment?.offTopic === true || sev === "severe" || sev === "partial";
+            if (isOffTopic) {
+              const severeCap = typeof params.severeCapMaxScore === "number"
+                ? params.severeCapMaxScore
+                : (typeof params.capMaxScore === "number" ? params.capMaxScore : (typeof params.maxScore === "number" ? params.maxScore : subquestion.maxScore * 0.5));
+              const partialCap = typeof params.partialCapMaxScore === "number"
+                ? params.partialCapMaxScore
+                : (typeof params.capMaxScore === "number" ? params.capMaxScore : subquestion.maxScore * 0.7);
+              const capVal = roundScore(Math.max(0, sev === "partial" ? partialCap : severeCap));
+              offTopicCapApplied = offTopicCapApplied === undefined
+                ? capVal
+                : roundScore(Math.min(offTopicCapApplied, capVal));
+            }
+          } else if (rule.kind === "custom") {
+            if (params.triggered === true && typeof params.deduct === "number") {
+              const deducted = clampDeduct(params.deduct);
+              if (deducted > 0) {
+                appliedGlobalDeductions.push({
+                  ruleId: rule.id,
+                  kind: rule.kind,
+                  deductedScore: deducted,
+                  reason: rule.description
+                });
+              }
+            }
+          }
+        }
+      }
+
+      globalDeductionTotal = roundScore(appliedGlobalDeductions.reduce((sum, item) => sum + item.deductedScore, 0));
+      if (wordCountCapApplied !== undefined) {
+        bandHardScoreCap = bandHardScoreCap === undefined
+          ? wordCountCapApplied
+          : Math.min(bandHardScoreCap, wordCountCapApplied);
+      }
+      if (offTopicCapApplied !== undefined) {
+        bandHardScoreCap = bandHardScoreCap === undefined
+          ? offTopicCapApplied
+          : Math.min(bandHardScoreCap, offTopicCapApplied);
+      }
+
+      bandResult = {
+        ...(selectedBandId ? { selectedBandId } : {}),
+        ...(selectedBandLabel ? { selectedBandLabel } : {}),
+        ...(expectedRange ? { expectedRange } : {}),
+        rawScoreBeforeGlobalDeductions,
+        bandConsistent,
+        ...(inconsistencyReason ? { inconsistencyReason } : {}),
+        ...(wordCountCapApplied !== undefined ? { wordCountCapApplied } : {}),
+        ...(offTopicCapApplied !== undefined ? { offTopicCapApplied } : {}),
+        appliedGlobalDeductions
+      };
+    }
+
+    const externalCap = !grantsFullCredit ? getSubquestionCap(subquestion.id) : undefined;
+    if (externalCap && Number.isFinite(externalCap.maxScore) && externalCap.maxScore >= 0) {
+      bandHardScoreCap = bandHardScoreCap === undefined
+        ? roundScore(externalCap.maxScore)
+        : roundScore(Math.min(bandHardScoreCap, externalCap.maxScore));
     }
 
     const uncertainScore = 0;
@@ -631,7 +823,12 @@ export function calculateGrade(input: {
       ? []
       : auditDeductions.filter((deduction) => deduction.deductedScore > 0);
     const deductionTotal = roundScore(subDeductions.reduce((sum, item) => sum + item.deductedScore, 0));
-    const score = roundScore(Math.max(0, Math.min(subquestion.maxScore, roundScore(scoreBeforeDeduction - deductionTotal))));
+    const effectiveUpperBound = bandHardScoreCap !== undefined
+      ? Math.min(subquestion.maxScore, bandHardScoreCap)
+      : subquestion.maxScore;
+    const score = roundScore(
+      Math.max(0, Math.min(effectiveUpperBound, roundScore(scoreBeforeDeduction - deductionTotal - globalDeductionTotal)))
+    );
     const maximumPossibleScore = score;
     if (input.operationId) {
       logEvent(input.operationId, "scoring", "subquestion_score", `${subquestion.title}：${score}/${subquestion.maxScore}分`, {
@@ -680,6 +877,7 @@ export function calculateGrade(input: {
       ...(selectedPathId ? { selectedPathId } : {}),
       ...(pathScores ? { pathScores } : {}),
       ...(anyKCapApplied ? { anyKCapApplied } : {}),
+      ...(bandResult ? { bandResult } : {}),
       decisions: pointDecisions,
       deductions: subDeductions,
       auditDeductions
@@ -779,6 +977,9 @@ export function calculateGrade(input: {
     const reasons: string[] = [];
     if (subquestion.finalAnswerStatus === "uncertain") {
       reasons.push(`${subquestion.title}最终答案仍不确定，复核可能改变该小问得分`);
+    }
+    if (subquestion.bandResult && !subquestion.bandResult.bandConsistent) {
+      reasons.push(subquestion.bandResult.inconsistencyReason || `${subquestion.title}分档区间与维度得分不一致`);
     }
     for (const decision of subquestion.decisions) {
       if (decision.decisionSource === "synthetic_missing" && subquestion.answerPresence !== "no_effective_answer") {

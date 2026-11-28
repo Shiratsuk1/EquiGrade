@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { getBuiltInSystemPrompt } from "../../shared/modelPrompts.js";
+import { getBuiltInSystemPrompt, type BuiltInPromptOptions } from "../../shared/modelPrompts.js";
 import { isPlaceholderMaterialText } from "../../shared/rubricTitle.js";
-import { DEFAULT_QUESTION_TYPE } from "../../shared/types.js";
+import { DEFAULT_QUESTION_TYPE, getSubjectPack, resolveRubricProfile } from "../../shared/types.js";
 import type {
   GradingResult,
   ModelConfigInput,
   NextGenConflictTrigger,
   NextGenCropAudit,
   QuestionType,
+  Rubric,
   SubquestionRubric,
   TeacherReasoningEffort
 } from "../../shared/types.js";
@@ -23,18 +24,17 @@ import {
   detectSubquestionConflicts,
   isSheetConfirmedBlankByStage1,
   isSheetConfirmedExactFullCreditByStage1,
-  isSubquestionConfirmedExactByStage1,
   isSubquestionDeterministicallyLockedByStage1,
   reconcileNextGenGrading
 } from "./inkReconciler.js";
 import {
+  buildNextGenConflictArbiterJsonSchema,
+  buildNextGenDirectEvaluationJsonSchema,
+  buildNextGenRubricEvaluationJsonSchema,
   nextgenBlindPerceptionJsonSchema,
   nextgenBlindPerceptionSchema,
-  nextgenConflictArbiterJsonSchema,
   nextgenConflictArbiterSchema,
-  nextgenDirectEvaluationJsonSchema,
   nextgenDirectEvaluationSchema,
-  nextgenRubricEvaluationJsonSchema,
   nextgenRubricEvaluationSchema,
   type NextGenBlindPerception,
   type NextGenBlindRegion,
@@ -43,13 +43,16 @@ import {
   type NextGenSubquestionEvaluation
 } from "./schemas.js";
 import type {
+  AtomicAnswerVerifyOutput,
   ComposedVisualBundle,
   NextGenAblationOptions,
   NextGenImageAsset,
   NextGenPreparedStudentAnswer,
   NextGenStudentGradingInput,
+  SubjectivePointAuditOutput,
   SymbolicPrecheckSummary
 } from "./types.js";
+import { runAtomicSubjectVerifier, runSubjectiveSubjectAuditor } from "./verifiers/registry.js";
 import {
   composeExpandedArbiterCrop,
   composeNextGenVisuals,
@@ -57,29 +60,87 @@ import {
   decodeStudentPageContext,
   mapViewportBlindPerceptionToFullImage,
   prepareStage1ContentViewport,
+  resolveEffectivePaperStyle,
   type DecodedPageContext
 } from "./visualComposer.js";
 
-function isDiagramSubquestionSpec(sq: SubquestionRubric): boolean {
+function isDiagramSubquestionSpec(sq: SubquestionRubric, rubric?: Rubric): boolean {
+  if (rubric?.gradingParadigm === "visual_diagram") return true;
+  if (sq.scorePoints.some((p) => p.pointKind === "diagram_feature")) return true;
   const joinedRef = sq.finalAnswers.map((a) => a.expression).join(" ");
   const joinedDesc = `${sq.title} ${sq.scorePoints.map((p) => `${p.title} ${p.description} ${p.expected}`).join(" ")}`;
-  return /图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim());
+  if (/图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-G\s]+$/i.test(joinedRef.trim())) {
+    return true;
+  }
+  if (rubric?.subject && rubric.subject !== "physics") {
+    const keywords = getSubjectPack(rubric.subject).diagramKeywords ?? [];
+    if (keywords.length > 0 && keywords.some((kw) => joinedDesc.includes(kw)) && !/^[A-G\s]+$/i.test(joinedRef.trim())) {
+      return true;
+    }
+  }
+  return false;
 }
 
-function inferExpectedSlotModality(sq: SubquestionRubric, questionType: QuestionType): string {
+function isChoiceSubquestionSpec(sq: SubquestionRubric, rubric?: Rubric): boolean {
+  if (isDiagramSubquestionSpec(sq, rubric)) return false;
+  if (
+    rubric?.gradingParadigm === "point_matching"
+    || rubric?.gradingParadigm === "rubric_band_essay"
+    || rubric?.gradingParadigm === "visual_diagram"
+  ) {
+    return false;
+  }
+  const patternStr =
+    sq.choiceDomainPattern
+    ?? (rubric?.subject && rubric.subject !== "physics"
+      ? getSubjectPack(rubric.subject).verifierPolicy.defaultChoiceDomainPattern
+      : undefined);
+  const regex = (() => {
+    if (patternStr) {
+      try {
+        return new RegExp(patternStr, "i");
+      } catch {
+        // Fallback below
+      }
+    }
+    return /^[A-F]{1,6}$/i;
+  })();
+  return sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => regex.test(a.expression.trim()));
+}
+
+function inferExpectedSlotModality(sq: SubquestionRubric, questionType: QuestionType, rubric?: Rubric): string {
+  const profile = rubric ? resolveRubricProfile(rubric) : undefined;
+  const paradigm = profile?.gradingParadigm;
+  if (paradigm === "rubric_band_essay") {
+    return "整篇作文/观点论述";
+  }
+  if (paradigm === "point_matching") {
+    return "分段/分条文字作答";
+  }
+  if (paradigm === "visual_diagram" || isDiagramSubquestionSpec(sq, rubric)) {
+    return profile?.isExplicitMultiSubject ? `${profile.subjectPack.displayName}作图/结构图解` : "实验坐标作图/示意图";
+  }
   if (questionType === "large") {
-    return "多行物理推导与最终结论";
+    return profile?.isExplicitMultiSubject ? `多行${profile.subjectPack.displayName}推导与结论` : "多行物理推导与最终结论";
   }
-  if (isDiagramSubquestionSpec(sq)) {
-    return "实验坐标作图/示意图";
+  if (isChoiceSubquestionSpec(sq, rubric)) {
+    return sq.choiceDomainPattern && /T\|F|TRUE\|FALSE|对\|错/i.test(sq.choiceDomainPattern)
+      ? "判断标识（T/F）"
+      : "大写选项字母";
   }
-  if (sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => /^[A-F]{1,5}$/i.test(a.expression.trim()))) {
-    return "大写选项字母";
+  if (profile?.subject === "chinese") {
+    return "中文默写/字词（零容错逐字抄录）";
+  }
+  if (profile?.subject === "english") {
+    return "英文单词/词形填空（逐字母抄录）";
+  }
+  if (profile?.subject === "chemistry") {
+    return "化学式/方程式或化学专有名词";
   }
   if (sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => /^[\u4e00-\u9fa5]{1,10}$/.test(a.expression.trim()))) {
-    return "中文物理术语";
+    return profile?.isExplicitMultiSubject ? `中文${profile.subjectPack.displayName}术语` : "中文物理术语";
   }
-  return "数值或物理符号表达式";
+  return profile?.isExplicitMultiSubject ? "数值、区间集合或学科符号表达式" : "数值或物理符号表达式";
 }
 
 function sanitizeBlindSlotTitle(title: string, id: string): string {
@@ -95,27 +156,55 @@ function buildCompactRubricForPrompt(
   questionType: QuestionType,
   targetSubquestionIds?: readonly string[]
 ) {
+  const profile = resolveRubricProfile(rubric);
   const targetSet = targetSubquestionIds ? new Set(targetSubquestionIds) : null;
   const subquestions = rubric.subquestions
     .filter((sq) => !targetSet || targetSet.has(sq.id))
-    .map((sq) => ({
-      id: sq.id,
-      title: sq.title,
-      maxScore: sq.maxScore,
-      finalAnswerPolicy: sq.finalAnswerPolicy,
-      finalAnswers: sq.finalAnswers,
-      ...(questionType === "small" && isDiagramSubquestionSpec(sq) ? { modalityCue: "实验作图题" } : {}),
-      ...(questionType === "large"
-        ? {
-            scorePoints: sq.scorePoints,
-            ...(sq.deductions.length > 0 ? { deductions: sq.deductions } : {})
-          }
-        : {})
-    }));
+    .map((sq) => {
+      const includePoints =
+        questionType === "large"
+        || (profile.isExplicitMultiSubject && (
+          profile.gradingParadigm !== "atomic_blank"
+          || sq.finalAnswerPolicy === "process_required"
+        ));
+      return {
+        id: sq.id,
+        title: sq.title,
+        maxScore: sq.maxScore,
+        finalAnswerPolicy: sq.finalAnswerPolicy,
+        finalAnswers: sq.finalAnswers,
+        ...(questionType === "small" && isDiagramSubquestionSpec(sq, rubric) ? { modalityCue: "作图/图解题" } : {}),
+        ...(sq.scoringAggregation ? { scoringAggregation: sq.scoringAggregation } : {}),
+        ...(sq.pointCapCount !== undefined ? { pointCapCount: sq.pointCapCount } : {}),
+        ...(sq.alternativePaths?.length ? { alternativePaths: sq.alternativePaths } : {}),
+        ...(sq.bandDefinitions?.length ? { bandDefinitions: sq.bandDefinitions } : {}),
+        ...(sq.globalDeductions?.length ? { globalDeductions: sq.globalDeductions } : {}),
+        ...(sq.literalMatchPolicy ? { literalMatchPolicy: sq.literalMatchPolicy } : {}),
+        ...(sq.choiceDomainPattern ? { choiceDomainPattern: sq.choiceDomainPattern } : {}),
+        ...(sq.mathAnswerKind ? { mathAnswerKind: sq.mathAnswerKind } : {}),
+        ...(sq.requiredModuleScope ? { requiredModuleScope: sq.requiredModuleScope } : {}),
+        ...(sq.paperStyle ? { paperStyle: sq.paperStyle } : {}),
+        ...(includePoints
+          ? {
+              scorePoints: sq.scorePoints,
+              ...(sq.deductions.length > 0 ? { deductions: sq.deductions } : {})
+            }
+          : {})
+      };
+    });
   return {
     title: rubric.title,
     version: rubric.version,
     questionType,
+    ...(profile.isExplicitMultiSubject
+      ? {
+          subject: profile.subject,
+          gradeLevel: profile.gradeLevel,
+          gradingParadigm: profile.gradingParadigm,
+          ...(rubric.paperStyle ? { paperStyle: rubric.paperStyle } : {}),
+          ...(rubric.anchorCalibrationSamples?.length ? { anchorCalibrationSamples: rubric.anchorCalibrationSamples } : {})
+        }
+      : {}),
     totalScore: rubric.totalScore,
     subquestions
   };
@@ -134,11 +223,13 @@ function buildStage1BlindPrompt(
   questionType: QuestionType,
   ablation?: NextGenAblationOptions
 ): string {
+  const profile = resolveRubricProfile(rubric);
+  const subjectLabel = profile.isExplicitMultiSubject ? profile.subjectPack.displayName : "物理";
   const slotManifest = rubric.subquestions.map((sq, index) => ({
     order: index + 1,
     subquestionId: sq.id,
     slotCue: sanitizeBlindSlotTitle(sq.title, sq.id),
-    expectedForm: inferExpectedSlotModality(sq, questionType),
+    expectedForm: inferExpectedSlotModality(sq, questionType, rubric),
     ...(ablation?.leakReferenceToStage1
       ? {
           referenceAnswers: sq.finalAnswers.map((a) => (a.unit ? `${a.expression} ${a.unit}`.trim() : a.expression))
@@ -148,8 +239,8 @@ function buildStage1BlindPrompt(
 
   const sections: string[] = [
     ablation?.disableInkLayering
-      ? `请对这张预处理后的学生物理${questionType === "small" ? "小题" : "大题"}答卷执行单层扁平文本转录（不区分墨迹图层，仅输出每题单一字符串 effectiveTranscription），按顺序为以下每个 subquestionId 恰好返回一条 regions 项：`
-      : `请对这张预处理后的学生物理${questionType === "small" ? "小题" : "大题"}答卷执行零先验盲读，按顺序为以下每个 subquestionId 恰好返回一条 regions 项：`,
+      ? `请对这张预处理后的学生${subjectLabel}${questionType === "small" ? "小题" : "大题"}答卷执行单层扁平文本转录（不区分墨迹图层，仅输出每题单一字符串 effectiveTranscription），按顺序为以下每个 subquestionId 恰好返回一条 regions 项：`
+      : `请对这张预处理后的学生${subjectLabel}${questionType === "small" ? "小题" : "大题"}答卷执行零先验盲读，按顺序为以下每个 subquestionId 恰好返回一条 regions 项：`,
     JSON.stringify(slotManifest, null, 2)
   ];
 
@@ -213,9 +304,11 @@ function buildStablePromptCacheKey(
   routeTag: string,
   model?: string
 ): string {
+  const profile = resolveRubricProfile(rubric);
+  const subjectSuffix = profile.isExplicitMultiSubject ? `|${profile.subject}|${profile.gradingParadigm}` : "";
   const rubricFingerprint = createHash("sha1")
     .update(
-      `${rubric.title.trim()}|${rubric.questionType ?? DEFAULT_QUESTION_TYPE}|v${rubric.version}|${rubric.subquestions.map((s) => s.id).join(",")}|${(model ?? "").trim()}`
+      `${rubric.title.trim()}|${rubric.questionType ?? DEFAULT_QUESTION_TYPE}${subjectSuffix}|v${rubric.version}|${rubric.subquestions.map((s) => s.id).join(",")}|${(model ?? "").trim()}`
     )
     .digest("hex")
     .slice(0, 12);
@@ -267,26 +360,51 @@ function buildNeutralPrecheckSummary(subquestionId: string, effectiveExpression 
 }
 
 function buildStage2JudgePrompt(params: {
+  rubric: Rubric;
   questionType: QuestionType;
   targetSubquestions: readonly SubquestionRubric[];
   lockedSummaries?: readonly { subquestionId: string; status: string; answer: string }[];
   blindRegionsSummary: unknown;
+  atomicVerifications?: ReadonlyMap<string, AtomicAnswerVerifyOutput>;
 }): string {
   const {
+    rubric,
     questionType,
     targetSubquestions,
     lockedSummaries = [],
-    blindRegionsSummary
+    blindRegionsSummary,
+    atomicVerifications
   } = params;
+  const profile = resolveRubricProfile(rubric);
+  const subjectLabel = profile.isExplicitMultiSubject ? profile.subjectPack.displayName : "高中物理";
   const targetIds = targetSubquestions.map((s) => s.id);
   const sections: string[] = [
-    `请结合上方固定题干与完整评分标准，对当前这份高中物理${questionType === "small" ? "小题" : "大题"}答卷执行双视野准则判分，为以下待审 subquestionId（${targetIds.join(", ")}）逐一返回 evaluations 记录。`
+    `请结合上方固定题干与完整评分标准，对当前这份${subjectLabel}${questionType === "small" ? "小题" : "大题"}答卷执行双视野准则判分，为以下待审 subquestionId（${targetIds.join(", ")}）逐一返回 evaluations 记录。`
   ];
 
   if (lockedSummaries.length > 0) {
     sections.push(
       `【已由 Stage 1 零先验确认为纯空白未作答（无需重审）】\n${lockedSummaries.map((l) => `- ${l.subquestionId}: ${l.status} (${l.answer || "空白"})`).join("\n")}`
     );
+  }
+
+  if (atomicVerifications && atomicVerifications.size > 0) {
+    const advisoryLines: string[] = [];
+    for (const sq of targetSubquestions) {
+      const av = atomicVerifications.get(sq.id);
+      if (!av) continue;
+      const notes = [
+        ...(av.vetoReason ? [`本地硬规则提示：${av.vetoReason}`] : []),
+        ...(av.advisoryNotes ?? []),
+        ...(av.summary.effectiveReason ? [av.summary.effectiveReason] : [])
+      ].filter(Boolean);
+      if (notes.length > 0) {
+        advisoryLines.push(`- ${sq.id}: ${notes.join("；")}`);
+      }
+    }
+    if (advisoryLines.length > 0) {
+      sections.push(`【学科确定性校验器客观参考信号（须结合高清图复核笔画事实）】\n${advisoryLines.join("\n")}`);
+    }
   }
 
   sections.push(`【Stage 1 零先验空间墨迹分层盲读记录（待审项）】\n${JSON.stringify(blindRegionsSummary, null, 2)}`);
@@ -299,9 +417,15 @@ function buildDirectFirstJudgePrompt(params: {
   questionType: QuestionType;
 }): string {
   const { input, questionType } = params;
+  const profile = resolveRubricProfile(input.rubric);
+  const subjectLabel = profile.isExplicitMultiSubject ? profile.subjectPack.displayName : "高中物理";
   const targetIds = input.rubric.subquestions.map((sq) => sq.id).join(", ");
 
-  return `请结合上方固定题干、参考解答与完整评分标准，对这份高中物理${questionType === "small" ? "小题" : "大题"}答卷执行一轮直评，按顺序为以下每个 subquestionId 恰好返回一条 evaluations 记录：${targetIds}。`;
+  if (profile.gradingParadigm === "rubric_band_essay") {
+    return `请结合上方固定题干、锚卷标尺与完整分档评分标准，对这份${subjectLabel}作文/论述答卷执行整图直评（跳过逐字盲读，严禁将整篇作文逐行拆入 inkSegments），按顺序为以下每个 subquestionId 恰好返回一条 evaluations 记录（含完整 pointDecisions 与 bandAssessment）：${targetIds}。`;
+  }
+
+  return `请结合上方固定题干、参考解答与完整评分标准，对这份${subjectLabel}${questionType === "small" ? "小题" : "大题"}答卷执行一轮直评，按顺序为以下每个 subquestionId 恰好返回一条 evaluations 记录：${targetIds}。`;
 }
 
 const STAGE3_TRIGGER_EXPLANATIONS: Record<NextGenConflictTrigger, string> = {
@@ -310,8 +434,11 @@ const STAGE3_TRIGGER_EXPLANATIONS: Record<NextGenConflictTrigger, string> = {
   score_sensitive_ambiguity: "score_sensitive_ambiguity：候选字形中同时存在匹配与不匹配标答项",
   crop_truncation: "crop_truncation：此前局部切片偏空或贴边疑似截断",
   judge_uncertain_or_risk: "judge_uncertain_or_risk：前序显式标定结果不确定或存在视觉风险",
-  stroke_alteration_audit: "stroke_alteration_audit：检出疑似贯穿删除线或选择题非 [A-F] 异常字形（对照微距图与同卷校准拼版，按底层字母 + 外部删除线剥离）",
-  low_confidence_review: "low_confidence_review：前序识别置信度不足，需高清局部与同卷校准确认"
+  stroke_alteration_audit: "stroke_alteration_audit：检出疑似贯穿删除线或选项域外异常字形（对照微距图与同卷校准拼版，按底层字母 + 外部删除线剥离）",
+  low_confidence_review: "low_confidence_review：前序识别置信度不足，需高清局部与同卷校准确认",
+  keypoint_hallucination_audit: "keypoint_hallucination_audit：采点主观题中某 satisfied 采分点的原文摘录与卷面转录重合度过低，须对照高清图核实原文证据",
+  band_score_inconsistency: "band_score_inconsistency：作文/论述题所选档位区间与各维度累计分不一致，须重新核定分档与维度分",
+  word_count_threshold_audit: "word_count_threshold_audit：作文字/词数处于硬扣分临界区间，须核实字数并决定是否转人工复核"
 };
 
 function buildStage3ArbiterPrompt(params: {
@@ -330,17 +457,28 @@ function buildStage3ArbiterPrompt(params: {
 
   // De-anchored objective payload: strip Stage 2's `finalAnswerStatus` verdict and subjective `reason` / override prose
   // so Stage 3 inspects raw ink strokes independently without reference-anchoring washout bias.
+  const profile = resolveRubricProfile(input.rubric);
   const items = params.targetSubquestions.map((sq) => {
     const r = blindMap.get(sq.id);
     const s2 = stage2Map.get(sq.id);
     const cropAudit = params.cropsBySubquestion?.get(sq.id);
+    const includePoints =
+      params.questionType === "large"
+      || (profile.isExplicitMultiSubject && (profile.gradingParadigm !== "atomic_blank" || sq.finalAnswerPolicy === "process_required"));
     return {
       subquestion: {
         id: sq.id,
         title: sq.title,
         maxScore: sq.maxScore,
+        finalAnswerPolicy: sq.finalAnswerPolicy,
         finalAnswers: sq.finalAnswers,
-        ...(params.questionType === "large" ? { scorePoints: sq.scorePoints } : {})
+        ...(sq.scoringAggregation ? { scoringAggregation: sq.scoringAggregation } : {}),
+        ...(sq.bandDefinitions?.length ? { bandDefinitions: sq.bandDefinitions } : {}),
+        ...(sq.globalDeductions?.length ? { globalDeductions: sq.globalDeductions } : {}),
+        ...(sq.choiceDomainPattern ? { choiceDomainPattern: sq.choiceDomainPattern } : {}),
+        ...(sq.literalMatchPolicy ? { literalMatchPolicy: sq.literalMatchPolicy } : {}),
+        ...(sq.requiredModuleScope ? { requiredModuleScope: sq.requiredModuleScope } : {}),
+        ...(includePoints ? { scorePoints: sq.scorePoints } : {})
       },
       conflictTriggers: params.conflictsBySubquestion.get(sq.id) ?? [],
       deterministicPixelForensics: cropAudit
@@ -422,17 +560,14 @@ function withNextGenTokenBudget(
 
 function buildStructureSlotKindForDirect(
   sq: SubquestionRubric,
-  questionType: QuestionType
+  questionType: QuestionType,
+  rubric?: Rubric
 ): "plain" | "choice_set" | "diagram" {
-  if (questionType === "small") {
-    const joinedRef = sq.finalAnswers.map((a) => a.expression).join(" ");
-    const joinedDesc = `${sq.title} ${sq.scorePoints.map((p) => `${p.title} ${p.description} ${p.expected}`).join(" ")}`;
-    if (/图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim())) {
-      return "diagram";
-    }
-    if (sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => /^[A-F]{1,6}$/i.test(a.expression.trim()))) {
-      return "choice_set";
-    }
+  if (isDiagramSubquestionSpec(sq, rubric)) {
+    return "diagram";
+  }
+  if (questionType === "small" && isChoiceSubquestionSpec(sq, rubric)) {
+    return "choice_set";
   }
   return "plain";
 }
@@ -465,7 +600,7 @@ function projectDirectEvaluationToBlindAndStage2(
       presence: ev.presence,
       inkSegments: ev.inkSegments,
       structureSlots: {
-        kind: sq ? buildStructureSlotKindForDirect(sq, questionType) : "plain",
+        kind: sq ? buildStructureSlotKindForDirect(sq, questionType, rubric) : "plain",
         signOrDirection: "",
         primaryValueOrMantissa: effectiveObserved,
         radicandOrNumerator: "",
@@ -491,7 +626,8 @@ function projectDirectEvaluationToBlindAndStage2(
       reason: ev.reason,
       confidence: ev.confidence,
       pointDecisions: ev.pointDecisions,
-      appliedDeductions: ev.appliedDeductions
+      appliedDeductions: ev.appliedDeductions,
+      ...(ev.bandAssessment ? { bandAssessment: ev.bandAssessment } : {})
     });
   }
 
@@ -548,6 +684,10 @@ async function runNextGenStage3Arbiter(params: {
     return { stage3Map, stage3DurationMs, stage3ModelUsed, extraAgentArtifacts };
   }
 
+  const rubricProfile = resolveRubricProfile(input.rubric);
+  const promptOpts: BuiltInPromptOptions | undefined = rubricProfile.isExplicitMultiSubject
+    ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm }
+    : undefined;
   const stage3Route = resolveModelRoute(config, "nextgen_conflict_arbiter");
   stage3ModelUsed = stage3Route.model;
   const configuredArbiterEffort = config.modelRoutes?.nextgen_conflict_arbiter?.reasoningEffort;
@@ -564,7 +704,7 @@ async function runNextGenStage3Arbiter(params: {
   });
   const effectiveArbiterEffort: TeacherReasoningEffort =
     configuredArbiterEffort ?? (hasHighRiskArbiterTrigger ? "high" : "medium");
-  const stage3System = getBuiltInSystemPrompt("nextgen_conflict_arbiter", questionType);
+  const stage3System = getBuiltInSystemPrompt("nextgen_conflict_arbiter", questionType, promptOpts);
 
   const regionBySubquestion = new Map(blindPerceptionRegions.map((r) => [r.subquestionId, r]));
   const allSourceBoxes = [...visuals.crops.values()].map((c) => ({
@@ -575,10 +715,14 @@ async function runNextGenStage3Arbiter(params: {
   const isDiagramRubricSubquestion = (sq: SubquestionRubric): boolean => {
     const r = regionBySubquestion.get(sq.id);
     if (r?.structureSlots?.kind === "diagram") return true;
-    return isDiagramSubquestionSpec(sq);
+    return isDiagramSubquestionSpec(sq, input.rubric);
   };
   const isChoiceRubricSubquestion = (sq: SubquestionRubric): boolean =>
-    sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => /^[A-F]{1,6}$/i.test(a.expression.trim()));
+    isChoiceSubquestionSpec(sq, input.rubric);
+  const allowStrokeCalibrationCollage =
+    questionType === "small"
+    && rubricProfile.gradingParadigm !== "rubric_band_essay"
+    && rubricProfile.gradingParadigm !== "point_matching";
 
   const arbiterImageGroups = await Promise.all(conflictedSubquestions.map(async (sq) => {
     const baseCrop = visuals.crops.get(sq.id)!;
@@ -602,7 +746,7 @@ async function runNextGenStage3Arbiter(params: {
 
     const imagesForTarget: NextGenImageAsset[] = [expanded.image];
 
-    if (questionType === "small" && !isDiagramRubricSubquestion(sq)) {
+    if (allowStrokeCalibrationCollage && !isDiagramRubricSubquestion(sq)) {
       const allHealthyPeers = input.rubric.subquestions.filter((peerSq) => {
         if (peerSq.id === sq.id) return false;
         if (isDiagramRubricSubquestion(peerSq)) return false;
@@ -692,7 +836,7 @@ async function runNextGenStage3Arbiter(params: {
         }),
         images: stage3Images,
         schemaName: "nextgen_conflict_arbiter",
-        schema: nextgenConflictArbiterJsonSchema,
+        schema: buildNextGenConflictArbiterJsonSchema(rubricProfile.gradingParadigm),
         validate: (value) => nextgenConflictArbiterSchema.parse(value),
         reasoningEffort: effectiveArbiterEffort,
         operationId
@@ -721,7 +865,10 @@ async function gradeWithNextGenDirectPipeline(
 ): Promise<GradingResult> {
   const pipelineStart = performance.now();
   const questionType: QuestionType = input.rubric.questionType ?? DEFAULT_QUESTION_TYPE;
+  const rubricProfile = resolveRubricProfile(input.rubric);
+  const paperStyle = resolveEffectivePaperStyle(input.rubric);
   const pipelineTag = questionType === "small" ? "nextgen_small" : "nextgen_large";
+  const resolvedQuestionText = resolveNextGenQuestionText(input);
 
   // =========================================================================
   // DIRECT ROUND 1: Rubric + Student Page -> Spatial Ink + Grading + Confidence
@@ -729,21 +876,28 @@ async function gradeWithNextGenDirectPipeline(
   const directRoute = resolveModelRoute(config, "nextgen_rubric_judge");
   const effectiveDirectEffort: TeacherReasoningEffort =
     config.modelRoutes?.nextgen_rubric_judge?.reasoningEffort ?? "low";
-  const directSystem = getBuiltInSystemPrompt("nextgen_rubric_judge", questionType, { blindPerceptionEnabled: false });
+  const directSystem = getBuiltInSystemPrompt("nextgen_rubric_judge", questionType, {
+    blindPerceptionEnabled: false,
+    ...(rubricProfile.isExplicitMultiSubject
+      ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm }
+      : {})
+  });
 
   logProgress(operationId, "model", "nextgen_rubric_judge", `NextGen 一轮直评：正在直接比对评分标准与原卷并自检置信度（${directRoute.model}）`, {
     model: directRoute.model,
     routeKey: directRoute.routeKey,
     questionType,
+    ...(rubricProfile.isExplicitMultiSubject ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm } : {}),
     blindPerceptionBypassed: true,
     subquestionCount: input.rubric.subquestions.length
   });
 
-  const decodedPage = await decodeStudentPageContext(preparedStudentAnswer.preparation.buffer);
+  const decodedPage = await decodeStudentPageContext(preparedStudentAnswer.preparation.buffer, { paperStyle });
   const stage1Viewport = await prepareStage1ContentViewport(
     preparedStudentAnswer.preparation.buffer,
     preparedStudentAnswer.studentImage,
-    decodedPage
+    decodedPage,
+    { paperStyle }
   );
 
   const staticPrefixText = buildStaticGradingPrefixText(input, questionType);
@@ -768,7 +922,7 @@ async function gradeWithNextGenDirectPipeline(
       prompt: buildDirectFirstJudgePrompt({ input, questionType }),
       images: directImages,
       schemaName: "nextgen_direct_evaluation",
-      schema: nextgenDirectEvaluationJsonSchema,
+      schema: buildNextGenDirectEvaluationJsonSchema(rubricProfile.gradingParadigm),
       validate: (value) => nextgenDirectEvaluationSchema.parse(value),
       reasoningEffort: effectiveDirectEffort,
       operationId
@@ -913,14 +1067,54 @@ async function gradeWithNextGenDirectPipeline(
   }
 
   const prechecks = new Map<string, SymbolicPrecheckSummary>();
+  const atomicVerifications = new Map<string, AtomicAnswerVerifyOutput>();
+  const verifierAudits = new Map<string, SubjectivePointAuditOutput>();
+  const bypassDirectGuards = Boolean(input.ablation?.singlePassDirect || input.ablation?.disableReconcilerAndSymbolic);
+
   for (const sq of input.rubric.subquestions) {
-    prechecks.set(sq.id, buildNeutralPrecheckSummary(sq.id));
+    const directEval = directEvalById.get(sq.id);
+    if (!bypassDirectGuards && rubricProfile.subject !== "physics" && directEval) {
+      if (rubricProfile.gradingParadigm === "atomic_blank" && directEval.observedAnswer.trim()) {
+        const atomicRes = runAtomicSubjectVerifier({
+          subject: rubricProfile.subject,
+          gradingParadigm: rubricProfile.gradingParadigm,
+          studentExpr: directEval.observedAnswer.trim(),
+          ambiguousCandidates: directEval.ambiguousCandidates,
+          rules: sq.finalAnswers,
+          subquestion: sq,
+          questionText: resolvedQuestionText
+        });
+        if (atomicRes) {
+          atomicVerifications.set(sq.id, atomicRes);
+          prechecks.set(sq.id, atomicRes.summary);
+        }
+      }
+      const activeText = [
+        directEval.observedAnswer,
+        ...directEval.inkSegments.filter((s) => s.layer === "active").map((s) => s.text)
+      ].filter(Boolean).join("\n");
+      const subjAudit = runSubjectiveSubjectAuditor({
+        subject: rubricProfile.subject,
+        gradingParadigm: rubricProfile.gradingParadigm,
+        subquestion: sq,
+        rubric: input.rubric,
+        studentTranscription: activeText,
+        questionText: resolvedQuestionText,
+        pointDecisions: directEval.pointDecisions,
+        ...(directEval.bandAssessment ? { bandAssessment: directEval.bandAssessment } : {})
+      });
+      if (subjAudit) {
+        verifierAudits.set(sq.id, subjAudit);
+      }
+    }
+    if (!prechecks.has(sq.id)) {
+      prechecks.set(sq.id, buildNeutralPrecheckSummary(sq.id));
+    }
   }
 
   // =========================================================================
   // CONFIDENCE & ANTI-WASHOUT ESCALATION -> ON-DEMAND STAGE 3 ARBITER
   // =========================================================================
-  const bypassDirectGuards = Boolean(input.ablation?.singlePassDirect || input.ablation?.disableReconcilerAndSymbolic);
   const conflictsBySubquestion = new Map<string, NextGenConflictTrigger[]>();
   const conflictedSubquestions: SubquestionRubric[] = [];
   for (const sq of input.rubric.subquestions) {
@@ -931,7 +1125,10 @@ async function gradeWithNextGenDirectPipeline(
           questionType,
           directEval: directEvalById.get(sq.id),
           precheck: prechecks.get(sq.id)!,
-          cropAudit: visuals.crops.get(sq.id)?.cropAudit
+          cropAudit: visuals.crops.get(sq.id)?.cropAudit,
+          rubric: input.rubric,
+          verifierAudit: verifierAudits.get(sq.id),
+          atomicVerification: atomicVerifications.get(sq.id)
         });
     conflictsBySubquestion.set(sq.id, triggers);
     if (triggers.length > 0) {
@@ -973,7 +1170,9 @@ async function gradeWithNextGenDirectPipeline(
     conflictsBySubquestion,
     stage3Map,
     directFirstMode: true,
-    disableSymbolicOverride: bypassDirectGuards
+    disableSymbolicOverride: bypassDirectGuards,
+    ...(verifierAudits.size > 0 ? { verifierAudits } : {}),
+    ...(atomicVerifications.size > 0 ? { atomicVerifications } : {})
   });
 
   const totalDurationMs = Math.round(performance.now() - pipelineStart);
@@ -996,7 +1195,10 @@ async function gradeWithNextGenDirectPipeline(
     regradedAt: input.regradedAt,
     regradeReason: input.regradeReason,
     teacherJudgementVersion: "nextgen-sota-v2",
-    initialReviewReasons: reconciled.extraReviewReasons
+    initialReviewReasons: reconciled.extraReviewReasons,
+    ...(reconciled.bandAssessments ? { bandAssessments: reconciled.bandAssessments } : {}),
+    ...(reconciled.subquestionScoreCaps ? { subquestionScoreCaps: reconciled.subquestionScoreCaps } : {}),
+    ...(reconciled.pointScoreOverrides ? { pointScoreOverrides: reconciled.pointScoreOverrides } : {})
   });
 
   result.gradingPipeline = pipelineTag;
@@ -1004,6 +1206,13 @@ async function gradeWithNextGenDirectPipeline(
   result.nextgenAudit = {
     engineVersion: "nextgen_v2",
     questionType,
+    ...(rubricProfile.isExplicitMultiSubject
+      ? {
+          subject: rubricProfile.subject,
+          gradingParadigm: rubricProfile.gradingParadigm,
+          paperStyle
+        }
+      : {}),
     blindPerceptionBypassed: true,
     anchorMapArtifactFileName: visuals.anchorMapFileName,
     stage1DurationMs: 0,
@@ -1060,13 +1269,24 @@ export async function gradeWithNextGenPipeline(
   artifactSource: GradingArtifactSource
 ): Promise<GradingResult> {
   const ablation = input.ablation;
-  if (config.nextgenBlindPerceptionEnabled === false || ablation?.singlePassDirect) {
+  const rubricProfile = resolveRubricProfile(input.rubric);
+  // Holistic banded essays skip Stage 1 line-by-line blind transcription to prevent token overflow & truncation.
+  if (
+    config.nextgenBlindPerceptionEnabled === false
+    || ablation?.singlePassDirect
+    || rubricProfile.gradingParadigm === "rubric_band_essay"
+  ) {
     return gradeWithNextGenDirectPipeline(config, input, operationId, preparedStudentAnswer, artifactSource);
   }
   const disableReconcilerAndSymbolic = Boolean(ablation?.disableReconcilerAndSymbolic);
   const pipelineStart = performance.now();
   const questionType: QuestionType = input.rubric.questionType ?? DEFAULT_QUESTION_TYPE;
+  const paperStyle = resolveEffectivePaperStyle(input.rubric);
   const pipelineTag = questionType === "small" ? "nextgen_small" : "nextgen_large";
+  const resolvedQuestionText = resolveNextGenQuestionText(input);
+  const promptOpts: BuiltInPromptOptions | undefined = rubricProfile.isExplicitMultiSubject
+    ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm }
+    : undefined;
 
   // =========================================================================
   // STAGE 1: Zero-Prior Spatial Ink & Structure Blind Perception
@@ -1074,20 +1294,22 @@ export async function gradeWithNextGenPipeline(
   const stage1Route = resolveModelRoute(config, "nextgen_blind_perception");
   const effectiveStage1Effort: TeacherReasoningEffort =
     config.modelRoutes?.nextgen_blind_perception?.reasoningEffort ?? "low";
-  const stage1System = getBuiltInSystemPrompt("nextgen_blind_perception", questionType);
+  const stage1System = getBuiltInSystemPrompt("nextgen_blind_perception", questionType, promptOpts);
 
   logProgress(operationId, "model", "nextgen_blind_perception", `NextGen 阶段1：正在执行零先验空间墨迹分层盲读（${stage1Route.model}）`, {
     model: stage1Route.model,
     routeKey: stage1Route.routeKey,
     questionType,
+    ...(rubricProfile.isExplicitMultiSubject ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm } : {}),
     subquestionCount: input.rubric.subquestions.length
   });
 
-  const decodedPage = await decodeStudentPageContext(preparedStudentAnswer.preparation.buffer);
+  const decodedPage = await decodeStudentPageContext(preparedStudentAnswer.preparation.buffer, { paperStyle });
   const stage1Viewport = await prepareStage1ContentViewport(
     preparedStudentAnswer.preparation.buffer,
     preparedStudentAnswer.studentImage,
-    decodedPage
+    decodedPage,
+    { paperStyle }
   );
 
   const stage1Response = await callStructured(
@@ -1238,8 +1460,33 @@ export async function gradeWithNextGenPipeline(
 
   const regionBySubquestion = new Map(blindPerception.regions.map((r) => [r.subquestionId, r]));
   const prechecks = new Map<string, SymbolicPrecheckSummary>();
+  const atomicVerifications = new Map<string, AtomicAnswerVerifyOutput>();
   for (const sq of input.rubric.subquestions) {
-    prechecks.set(sq.id, buildNeutralPrecheckSummary(sq.id));
+    const blindRegion = regionBySubquestion.get(sq.id);
+    if (
+      !disableReconcilerAndSymbolic
+      && rubricProfile.subject !== "physics"
+      && rubricProfile.gradingParadigm === "atomic_blank"
+      && blindRegion
+      && blindRegion.effectiveTranscription.trim()
+    ) {
+      const atomicRes = runAtomicSubjectVerifier({
+        subject: rubricProfile.subject,
+        gradingParadigm: rubricProfile.gradingParadigm,
+        studentExpr: blindRegion.effectiveTranscription.trim(),
+        ambiguousCandidates: blindRegion.ambiguousCandidates,
+        rules: sq.finalAnswers,
+        subquestion: sq,
+        questionText: resolvedQuestionText
+      });
+      if (atomicRes) {
+        atomicVerifications.set(sq.id, atomicRes);
+        prechecks.set(sq.id, atomicRes.summary);
+      }
+    }
+    if (!prechecks.has(sq.id)) {
+      prechecks.set(sq.id, buildNeutralPrecheckSummary(sq.id));
+    }
   }
 
   // =========================================================================
@@ -1357,7 +1604,7 @@ export async function gradeWithNextGenPipeline(
     stage2ModelUsed = stage2Route.model;
     const effectiveStage2Effort: TeacherReasoningEffort =
       config.modelRoutes?.nextgen_rubric_judge?.reasoningEffort ?? "low";
-    const stage2System = getBuiltInSystemPrompt("nextgen_rubric_judge", questionType);
+    const stage2System = getBuiltInSystemPrompt("nextgen_rubric_judge", questionType, promptOpts);
 
     const pendingIdSet = new Set(pendingStage2Subquestions.map((s) => s.id));
     const staticPrefixText = buildStaticGradingPrefixText(input, questionType);
@@ -1367,7 +1614,7 @@ export async function gradeWithNextGenPipeline(
       ...pendingStage2Subquestions
         .filter((sq) => {
           const r = regionBySubquestion.get(sq.id);
-          const isDiagramSlot = r?.structureSlots?.kind === "diagram" || isDiagramSubquestionSpec(sq);
+          const isDiagramSlot = r?.structureSlots?.kind === "diagram" || isDiagramSubquestionSpec(sq, input.rubric);
           return !r || isDiagramSlot || r.presence !== "no_effective_answer" || r.hasHandwrittenInk;
         })
         .map((sq) => visuals.crops.get(sq.id)?.cropImage)
@@ -1398,16 +1645,18 @@ export async function gradeWithNextGenPipeline(
         ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
         promptCacheKey: buildStablePromptCacheKey(input.rubric, stage2Route.routeKey),
         prompt: buildStage2JudgePrompt({
+          rubric: input.rubric,
           questionType,
           targetSubquestions: pendingStage2Subquestions,
           lockedSummaries,
           blindRegionsSummary: blindPerception.regions
             .filter((r) => pendingIdSet.has(r.subquestionId))
-            .map(({ structureSlots: _omitSlots, ...rest }) => rest)
+            .map(({ structureSlots: _omitSlots, ...rest }) => rest),
+          ...(atomicVerifications.size > 0 ? { atomicVerifications } : {})
         }),
         images: stage2Images,
         schemaName: "nextgen_rubric_evaluation",
-        schema: nextgenRubricEvaluationJsonSchema,
+        schema: buildNextGenRubricEvaluationJsonSchema(rubricProfile.gradingParadigm),
         validate: (value) => nextgenRubricEvaluationSchema.parse(value),
         reasoningEffort: effectiveStage2Effort,
         operationId
@@ -1438,6 +1687,32 @@ export async function gradeWithNextGenPipeline(
   // =========================================================================
   // DETERMINISTIC RECONCILIATION GATE -> OPTIONAL STAGE 3 ARBITER
   // =========================================================================
+  const verifierAudits = new Map<string, SubjectivePointAuditOutput>();
+  if (!disableReconcilerAndSymbolic && rubricProfile.subject !== "physics") {
+    for (const sq of input.rubric.subquestions) {
+      const stage2Eval = stage2Map.get(sq.id);
+      const blindRegion = regionBySubquestion.get(sq.id);
+      if (!stage2Eval) continue;
+      const activeText = [
+        blindRegion?.effectiveTranscription ?? "",
+        ...(blindRegion?.inkSegments.filter((s) => s.layer === "active").map((s) => s.text) ?? [])
+      ].filter(Boolean).join("\n");
+      const subjAudit = runSubjectiveSubjectAuditor({
+        subject: rubricProfile.subject,
+        gradingParadigm: rubricProfile.gradingParadigm,
+        subquestion: sq,
+        rubric: input.rubric,
+        studentTranscription: activeText,
+        questionText: resolvedQuestionText,
+        pointDecisions: stage2Eval.pointDecisions,
+        ...(stage2Eval.bandAssessment ? { bandAssessment: stage2Eval.bandAssessment } : {})
+      });
+      if (subjAudit) {
+        verifierAudits.set(sq.id, subjAudit);
+      }
+    }
+  }
+
   const conflictsBySubquestion = new Map<string, NextGenConflictTrigger[]>();
   const conflictedSubquestions: SubquestionRubric[] = [];
 
@@ -1450,7 +1725,10 @@ export async function gradeWithNextGenPipeline(
           stage1Region: regionBySubquestion.get(sq.id),
           precheck: prechecks.get(sq.id)!,
           stage2Eval: stage2Map.get(sq.id),
-          cropAudit: visuals.crops.get(sq.id)?.cropAudit
+          cropAudit: visuals.crops.get(sq.id)?.cropAudit,
+          rubric: input.rubric,
+          verifierAudit: verifierAudits.get(sq.id),
+          atomicVerification: atomicVerifications.get(sq.id)
         });
     conflictsBySubquestion.set(sq.id, triggers);
     if (triggers.length > 0) {
@@ -1490,7 +1768,9 @@ export async function gradeWithNextGenPipeline(
     stage2Map,
     conflictsBySubquestion,
     stage3Map,
-    disableSymbolicOverride: disableReconcilerAndSymbolic
+    disableSymbolicOverride: disableReconcilerAndSymbolic,
+    ...(verifierAudits.size > 0 ? { verifierAudits } : {}),
+    ...(atomicVerifications.size > 0 ? { atomicVerifications } : {})
   });
 
   const totalDurationMs = Math.round(performance.now() - pipelineStart);
@@ -1513,7 +1793,10 @@ export async function gradeWithNextGenPipeline(
     regradedAt: input.regradedAt,
     regradeReason: input.regradeReason,
     teacherJudgementVersion: "nextgen-sota-v2",
-    initialReviewReasons: reconciled.extraReviewReasons
+    initialReviewReasons: reconciled.extraReviewReasons,
+    ...(reconciled.bandAssessments ? { bandAssessments: reconciled.bandAssessments } : {}),
+    ...(reconciled.subquestionScoreCaps ? { subquestionScoreCaps: reconciled.subquestionScoreCaps } : {}),
+    ...(reconciled.pointScoreOverrides ? { pointScoreOverrides: reconciled.pointScoreOverrides } : {})
   });
 
   result.gradingPipeline = pipelineTag;
@@ -1521,6 +1804,13 @@ export async function gradeWithNextGenPipeline(
   result.nextgenAudit = {
     engineVersion: "nextgen_v2",
     questionType,
+    ...(rubricProfile.isExplicitMultiSubject
+      ? {
+          subject: rubricProfile.subject,
+          gradingParadigm: rubricProfile.gradingParadigm,
+          paperStyle
+        }
+      : {}),
     anchorMapArtifactFileName: visuals.anchorMapFileName,
     stage1DurationMs: stage1Response.durationMs,
     visualComposeDurationMs: visuals.durationMs,

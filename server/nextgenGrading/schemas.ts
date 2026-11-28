@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { GradingParadigm } from "../../shared/types.js";
 
 const DEFAULT_ZERO_BOX: [number, number, number, number] = [0, 0, 0, 0];
 
@@ -373,6 +374,52 @@ const appliedDeductionsFallback = z
   .nullish()
   .transform((v) => v ?? []);
 
+export const nextgenBandAssessmentSchema = z.object({
+  selectedBandId: emptyStringFallback,
+  estimatedWordCount: z.number().nonnegative().nullish().transform((v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined)),
+  missingTitle: z.boolean().nullish().transform((v) => (typeof v === "boolean" ? v : undefined)),
+  typoCount: z.number().nonnegative().nullish().transform((v) => (typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : undefined)),
+  offTopic: z.boolean().nullish().transform((v) => (typeof v === "boolean" ? v : undefined)),
+  offTopicSeverity: z.enum(["none", "partial", "severe"]).nullish().transform((v) => v ?? undefined),
+  thesisSummary: emptyStringFallback,
+  structureOutline: emptyStringFallback,
+  highlightQuotes: stringArrayFallback
+});
+
+export type NextGenBandAssessment = z.infer<typeof nextgenBandAssessmentSchema>;
+
+const bandAssessmentJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "selectedBandId",
+    "estimatedWordCount",
+    "missingTitle",
+    "typoCount",
+    "offTopic",
+    "offTopicSeverity",
+    "thesisSummary",
+    "structureOutline",
+    "highlightQuotes"
+  ],
+  properties: {
+    selectedBandId: { type: "string" },
+    estimatedWordCount: { type: "number" },
+    missingTitle: { type: "boolean" },
+    typoCount: { type: "number" },
+    offTopic: { type: "boolean" },
+    offTopicSeverity: { type: "string", enum: ["none", "partial", "severe"] },
+    thesisSummary: { type: "string" },
+    structureOutline: { type: "string" },
+    highlightQuotes: { type: "array", items: { type: "string" } }
+  }
+} as const;
+
+const optionalBandAssessmentSchema = nextgenBandAssessmentSchema
+  .nullable()
+  .transform((v) => v ?? undefined)
+  .optional();
+
 export const nextgenSubquestionEvaluationSchema = z.object({
   subquestionId: z.string().trim().min(1),
   cropObservedAnswer: emptyStringFallback,
@@ -385,7 +432,8 @@ export const nextgenSubquestionEvaluationSchema = z.object({
   reason: emptyStringFallback,
   confidence: normalizedConfidenceSchema,
   pointDecisions: pointDecisionsFallback,
-  appliedDeductions: appliedDeductionsFallback
+  appliedDeductions: appliedDeductionsFallback,
+  bandAssessment: optionalBandAssessmentSchema
 });
 
 export const nextgenRubricEvaluationSchema = z.object({
@@ -536,7 +584,8 @@ export const nextgenDirectSubquestionEvaluationSchema = z.object({
   reason: emptyStringFallback,
   confidence: normalizedConfidenceSchema,
   pointDecisions: pointDecisionsFallback,
-  appliedDeductions: appliedDeductionsFallback
+  appliedDeductions: appliedDeductionsFallback,
+  bandAssessment: optionalBandAssessmentSchema
 });
 
 export const nextgenDirectEvaluationSchema = z.object({
@@ -633,7 +682,8 @@ export const nextgenConflictArbiterItemSchema = z.object({
   requiresHumanReview: z.boolean().default(false),
   reviewReason: emptyStringFallback,
   pointDecisions: pointDecisionsFallback,
-  appliedDeductions: appliedDeductionsFallback
+  appliedDeductions: appliedDeductionsFallback,
+  bandAssessment: optionalBandAssessmentSchema
 });
 
 export const nextgenConflictArbiterSchema = z.object({
@@ -716,3 +766,73 @@ export const nextgenConflictArbiterJsonSchema = {
     }
   }
 } as const;
+
+export function buildNextGenRubricEvaluationJsonSchema(paradigm?: GradingParadigm): Record<string, unknown> {
+  if (paradigm !== "rubric_band_essay") {
+    return nextgenRubricEvaluationJsonSchema;
+  }
+  const baseItem = nextgenRubricEvaluationJsonSchema.properties.evaluations.items;
+  return {
+    ...nextgenRubricEvaluationJsonSchema,
+    properties: {
+      evaluations: {
+        type: "array",
+        items: {
+          ...baseItem,
+          required: [...baseItem.required, "bandAssessment"],
+          properties: {
+            ...baseItem.properties,
+            bandAssessment: bandAssessmentJsonSchema
+          }
+        }
+      }
+    }
+  };
+}
+
+export function buildNextGenDirectEvaluationJsonSchema(paradigm?: GradingParadigm): Record<string, unknown> {
+  if (paradigm !== "rubric_band_essay") {
+    return nextgenDirectEvaluationJsonSchema;
+  }
+  const baseItem = nextgenDirectEvaluationJsonSchema.properties.evaluations.items;
+  return {
+    ...nextgenDirectEvaluationJsonSchema,
+    properties: {
+      ...nextgenDirectEvaluationJsonSchema.properties,
+      evaluations: {
+        type: "array",
+        items: {
+          ...baseItem,
+          required: [...baseItem.required, "bandAssessment"],
+          properties: {
+            ...baseItem.properties,
+            bandAssessment: bandAssessmentJsonSchema
+          }
+        }
+      }
+    }
+  };
+}
+
+export function buildNextGenConflictArbiterJsonSchema(paradigm?: GradingParadigm): Record<string, unknown> {
+  if (paradigm !== "rubric_band_essay") {
+    return nextgenConflictArbiterJsonSchema;
+  }
+  const baseItem = nextgenConflictArbiterJsonSchema.properties.resolutions.items;
+  return {
+    ...nextgenConflictArbiterJsonSchema,
+    properties: {
+      resolutions: {
+        type: "array",
+        items: {
+          ...baseItem,
+          required: [...baseItem.required, "bandAssessment"],
+          properties: {
+            ...baseItem.properties,
+            bandAssessment: bandAssessmentJsonSchema
+          }
+        }
+      }
+    }
+  };
+}

@@ -1,3 +1,4 @@
+import { getSubjectPack, resolveRubricProfile } from "../../shared/types.js";
 import type {
   AnswerEvidence,
   AnswerLine,
@@ -11,10 +12,13 @@ import type {
   NextGenSubquestionAudit,
   Rubric,
   RubricDecision,
+  SubquestionBandAssessment,
+  SubjectId,
   SubquestionRubric
 } from "../../shared/types.js";
 import { normalizeEvidenceReferences } from "../gradingEngine.js";
 import type {
+  NextGenBandAssessment,
   NextGenBlindPerception,
   NextGenBlindRegion,
   NextGenConflictArbiterItem,
@@ -23,11 +27,169 @@ import type {
 } from "./schemas.js";
 
 export const NEXTGEN_DIRECT_CONFIDENCE_THRESHOLD = 0.85;
-import type { ComposedSubquestionVisual, SymbolicPrecheckSummary } from "./types.js";
+import type {
+  AtomicAnswerVerifyOutput,
+  ComposedSubquestionVisual,
+  SubjectivePointAuditOutput,
+  SymbolicPrecheckSummary
+} from "./types.js";
 import { normalizedBoxToPixelRegion } from "./visualComposer.js";
 
 export type NextGenPointDecisionInput = z.infer<typeof import("./schemas.js").nextgenPointDecisionSchema>;
 import type { z } from "zod";
+
+function resolveChoicePatternForSubquestion(
+  subquestion: SubquestionRubric,
+  subject?: SubjectId
+): { ruleRegex: RegExp; isValidObservedToken: (text: string) => boolean } {
+  const explicitPattern =
+    subquestion.choiceDomainPattern
+    ?? (subject && subject !== "physics"
+      ? getSubjectPack(subject).verifierPolicy.defaultChoiceDomainPattern
+      : undefined);
+
+  if (!explicitPattern) {
+    return {
+      ruleRegex: /^[A-F]{1,6}$/i,
+      isValidObservedToken: (text) => /^[A-Fa-f\s,，、.;；]+$/.test(text)
+    };
+  }
+
+  let ruleRegex: RegExp;
+  try {
+    ruleRegex = new RegExp(explicitPattern, "i");
+  } catch {
+    return {
+      ruleRegex: /^[A-F]{1,6}$/i,
+      isValidObservedToken: (text) => /^[A-Fa-f\s,，、.;；]+$/.test(text)
+    };
+  }
+
+  const isBooleanPattern = /T\|F|TRUE\|FALSE|对\|错/i.test(explicitPattern);
+  return {
+    ruleRegex,
+    isValidObservedToken: (text) => {
+      const cleaned = text.normalize("NFKC").replace(/[\s,，、.;；()（）]/g, "");
+      if (!cleaned) return true;
+      if (isBooleanPattern) {
+        return /^(?:T|F|TRUE|FALSE|对|错|正确|错误|✓|✔|√|✗|✘|×)$/i.test(cleaned);
+      }
+      return ruleRegex.test(cleaned) || /^[A-Ga-g\s,，、.;；]+$/.test(text);
+    }
+  };
+}
+
+export function computeQuoteOverlapRatio(quote: string, sourceText: string): number {
+  const norm = (s: string) =>
+    s
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\s\p{P}\p{S}]+/gu, "");
+  const q = norm(quote);
+  const src = norm(sourceText);
+  if (!q) return 0;
+  if (!src) return 0;
+  if (src.includes(q)) return 1;
+  if (q.length <= 2) {
+    return src.includes(q) ? 1 : 0;
+  }
+  const bigrams = new Set<string>();
+  for (let i = 0; i < q.length - 1; i += 1) {
+    bigrams.add(q.slice(i, i + 2));
+  }
+  if (bigrams.size === 0) return 0;
+  let hits = 0;
+  for (const bg of bigrams) {
+    if (src.includes(bg)) hits += 1;
+  }
+  return hits / bigrams.size;
+}
+
+export function detectKeypointHallucination(params: {
+  pointDecisions: readonly NextGenPointDecisionInput[];
+  studentTranscription: string;
+}): boolean {
+  const { pointDecisions, studentTranscription } = params;
+  const satisfiedPoints = pointDecisions.filter((pt) => pt.status === "satisfied");
+  if (satisfiedPoints.length === 0) return false;
+
+  const trimmedSource = studentTranscription.trim();
+  for (const pt of satisfiedPoints) {
+    const quote = pt.evidenceQuote.trim();
+    if (!quote) {
+      return true;
+    }
+    if (trimmedSource.length >= 8 && quote.length >= 4) {
+      const overlap = computeQuoteOverlapRatio(quote, trimmedSource);
+      if (overlap < 0.22) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function detectBandScoreInconsistency(params: {
+  subquestion: SubquestionRubric;
+  pointDecisions: readonly NextGenPointDecisionInput[];
+  bandAssessment?: NextGenBandAssessment;
+}): boolean {
+  const { subquestion, pointDecisions, bandAssessment } = params;
+  if (!subquestion.bandDefinitions || subquestion.bandDefinitions.length === 0) return false;
+  const bandId = bandAssessment?.selectedBandId?.trim();
+  if (!bandId) return false;
+  const band = subquestion.bandDefinitions.find((b) => b.bandId === bandId);
+  if (!band) return true;
+
+  const pointById = new Map(subquestion.scorePoints.map((p) => [p.id, p]));
+  let rawSum = 0;
+  for (const dec of pointDecisions) {
+    const pt = pointById.get(dec.pointId);
+    if (!pt) continue;
+    if (dec.status === "satisfied") {
+      rawSum += pt.score;
+    } else if (dec.status === "not_satisfied" && dec.hasPartialScore) {
+      rawSum += Math.max(0, Math.min(pt.score, dec.awardedScore));
+    }
+  }
+  const roundedSum = Math.round(rawSum * 1000) / 1000;
+  return roundedSum < band.minScore - 1e-6 || roundedSum > band.maxScore + 1e-6;
+}
+
+export function detectWordCountThresholdAudit(params: {
+  subquestion: SubquestionRubric;
+  subject?: SubjectId;
+  bandAssessment?: NextGenBandAssessment;
+  computedWordCount?: number;
+}): boolean {
+  const { subquestion, subject, bandAssessment, computedWordCount } = params;
+  const wc = bandAssessment?.estimatedWordCount ?? computedWordCount;
+  if (typeof wc !== "number" || !Number.isFinite(wc) || wc <= 0) return false;
+
+  const thresholds: Array<{ target: number; margin: number }> = [];
+  for (const rule of subquestion.globalDeductions ?? []) {
+    if (rule.kind !== "word_count_shortfall") continue;
+    const p = rule.params ?? {};
+    const customMargin = typeof p.auditMarginWords === "number" && p.auditMarginWords > 0 ? p.auditMarginWords : undefined;
+    if (typeof p.minWords === "number" && p.minWords > 0) {
+      thresholds.push({ target: p.minWords, margin: customMargin ?? (p.minWords >= 300 ? 30 : 5) });
+    }
+    if (typeof p.floorCapWords === "number" && p.floorCapWords > 0) {
+      thresholds.push({ target: p.floorCapWords, margin: customMargin ?? (p.floorCapWords >= 300 ? 25 : 5) });
+    }
+  }
+
+  if (thresholds.length === 0 && subject && subquestion.scoringAggregation === "band_matrix") {
+    const packRules = Object.values(getSubjectPack(subject).defaultWordCountRules ?? {});
+    for (const r of packRules) {
+      if (!r) continue;
+      const margin = r.auditMarginWords ?? (r.minWords >= 300 ? 30 : 5);
+      thresholds.push({ target: r.minWords, margin });
+    }
+  }
+
+  return thresholds.some(({ target, margin }) => Math.abs(wc - target) <= margin);
+}
 
 function formatReferenceAnswers(subquestion: SubquestionRubric): string {
   return subquestion.finalAnswers
@@ -67,9 +229,15 @@ export function detectSubquestionConflicts(params: {
   precheck: SymbolicPrecheckSummary;
   stage2Eval: NextGenSubquestionEvaluation | undefined;
   cropAudit?: NextGenCropAudit;
+  rubric?: Rubric;
+  verifierAudit?: SubjectivePointAuditOutput;
+  atomicVerification?: AtomicAnswerVerifyOutput;
 }): NextGenConflictTrigger[] {
-  const { subquestion, questionType, stage1Region, precheck, stage2Eval, cropAudit } = params;
+  const { subquestion, questionType, stage1Region, precheck, stage2Eval, cropAudit, rubric, verifierAudit, atomicVerification } = params;
   const triggers = new Set<NextGenConflictTrigger>();
+  const rubricProfile = rubric ? resolveRubricProfile(rubric) : undefined;
+  const gradingParadigm = rubricProfile?.gradingParadigm;
+  const subject = rubricProfile?.subject;
 
   if (!stage1Region || !stage2Eval) {
     triggers.add("judge_uncertain_or_risk");
@@ -107,7 +275,10 @@ export function detectSubquestionConflicts(params: {
     .replace(/\\(?:quad|;|,|:|!)/g, "")
     .replace(/[\s$\\{},，;；、]/g, "")
     .toLowerCase();
-  const isProseDiagram = stage1Region.structureSlots?.kind === "diagram" || isDiagramSubquestionByRubric(subquestion);
+  const isProseDiagram =
+    gradingParadigm === "visual_diagram"
+    || stage1Region.structureSlots?.kind === "diagram"
+    || isDiagramSubquestionByRubric(subquestion, rubric);
   const stage2Observed = stage2Eval.cropObservedAnswer.trim();
   const stage1Observed = stage1Region.effectiveTranscription.trim();
   const visualTokensMatch =
@@ -151,36 +322,29 @@ export function detectSubquestionConflicts(params: {
   }
 
   // 4b. Unconditional Stroke-Alteration Audit (independent of Stage 1 reporting struck_out):
-  //     a) Choice-set domain violation (e.g. "&", "/", "\" instead of [A-F] / custom choice domain)
-  //     b) Deterministic local pixel diagonal strike-through / dense scribble detection
-  const choiceRuleRegex = (() => {
-    if (subquestion.choiceDomainPattern) {
-      try {
-        return new RegExp(subquestion.choiceDomainPattern, "i");
-      } catch {
-        // Fallback to default physics choice pattern
+  //     Disabled for visual_diagram / point_matching / rubric_band_essay so diagram lines are never flagged as choice slashes.
+  const isNonChoiceParadigm =
+    isProseDiagram
+    || gradingParadigm === "point_matching"
+    || gradingParadigm === "rubric_band_essay";
+  if (!isNonChoiceParadigm) {
+    const { ruleRegex, isValidObservedToken } = resolveChoicePatternForSubquestion(subquestion, subject);
+    const isChoiceDomain =
+      subquestion.finalAnswers.length > 0
+      && subquestion.finalAnswers.every((rule) => ruleRegex.test(rule.expression.trim()));
+    if (isChoiceDomain) {
+      const blindText = stage1Region.effectiveTranscription.trim();
+      const judgeText = stage2Eval.cropObservedAnswer.trim();
+      if (
+        (blindText !== "" && !isValidObservedToken(blindText))
+        || (judgeText !== "" && !isValidObservedToken(judgeText))
+      ) {
+        triggers.add("stroke_alteration_audit");
       }
     }
-    return /^[A-F]{1,6}$/i;
-  })();
-  const isChoiceDomain =
-    subquestion.finalAnswers.length > 0
-    && subquestion.finalAnswers.every((rule) => choiceRuleRegex.test(rule.expression.trim()));
-  if (isChoiceDomain) {
-    const choiceTokenPattern = subquestion.choiceDomainPattern
-      ? /^[A-Ga-gTtFf\s,，、.;；]+$/
-      : /^[A-Fa-f\s,，、.;；]+$/;
-    const blindText = stage1Region.effectiveTranscription.trim();
-    const judgeText = stage2Eval.cropObservedAnswer.trim();
-    if (
-      (blindText !== "" && !choiceTokenPattern.test(blindText))
-      || (judgeText !== "" && !choiceTokenPattern.test(judgeText))
-    ) {
+    if (cropAudit?.suspectedStrikeThrough === true && stage2Eval.finalAnswerStatus !== "missing") {
       triggers.add("stroke_alteration_audit");
     }
-  }
-  if (cropAudit?.suspectedStrikeThrough === true && stage2Eval.finalAnswerStatus !== "missing") {
-    triggers.add("stroke_alteration_audit");
   }
 
   // 5. Explicit Judge Uncertainty / Visual Risk:
@@ -198,6 +362,46 @@ export function detectSubquestionConflicts(params: {
     }
   }
 
+  // 6. Cross-Subject Multi-Paradigm Triggers (inactive on legacy physics rubrics):
+  if (gradingParadigm === "point_matching") {
+    const combinedStage1Text = [
+      stage1Region.effectiveTranscription,
+      ...activeSegments.map((s) => s.text)
+    ].filter(Boolean).join("\n");
+    if (detectKeypointHallucination({
+      pointDecisions: stage2Eval.pointDecisions,
+      studentTranscription: combinedStage1Text
+    })) {
+      triggers.add("keypoint_hallucination_audit");
+    }
+  }
+
+  if (gradingParadigm === "rubric_band_essay" || subquestion.scoringAggregation === "band_matrix") {
+    if (detectBandScoreInconsistency({
+      subquestion,
+      pointDecisions: stage2Eval.pointDecisions,
+      bandAssessment: stage2Eval.bandAssessment
+    })) {
+      triggers.add("band_score_inconsistency");
+    }
+    if (detectWordCountThresholdAudit({
+      subquestion,
+      subject,
+      bandAssessment: stage2Eval.bandAssessment,
+      computedWordCount: verifierAudit?.computedWordCount
+    })) {
+      triggers.add("word_count_threshold_audit");
+    }
+  }
+
+  for (const extra of atomicVerification?.extraConflictTriggers ?? []) {
+    triggers.add(extra);
+  }
+  for (const extra of verifierAudit?.extraConflictTriggers ?? []) {
+    triggers.add(extra);
+  }
+
+  void precheck;
   return [...triggers];
 }
 
@@ -207,9 +411,15 @@ export function detectDirectModeEscalations(params: {
   directEval: NextGenDirectSubquestionEvaluation | undefined;
   precheck: SymbolicPrecheckSummary;
   cropAudit?: NextGenCropAudit;
+  rubric?: Rubric;
+  verifierAudit?: SubjectivePointAuditOutput;
+  atomicVerification?: AtomicAnswerVerifyOutput;
 }): NextGenConflictTrigger[] {
-  const { subquestion, questionType, directEval, precheck, cropAudit } = params;
+  const { subquestion, questionType, directEval, precheck, cropAudit, rubric, verifierAudit, atomicVerification } = params;
   const triggers = new Set<NextGenConflictTrigger>();
+  const rubricProfile = rubric ? resolveRubricProfile(rubric) : undefined;
+  const gradingParadigm = rubricProfile?.gradingParadigm;
+  const subject = rubricProfile?.subject;
 
   if (!directEval) {
     triggers.add("judge_uncertain_or_risk");
@@ -266,26 +476,60 @@ export function detectDirectModeEscalations(params: {
   void precheck;
   const observedText = directEval.observedAnswer.trim();
 
-  const directChoiceRegex = (() => {
-    if (subquestion.choiceDomainPattern) {
-      try {
-        return new RegExp(subquestion.choiceDomainPattern, "i");
-      } catch {
-        // Fallback to default physics choice pattern
+  const isNonChoiceParadigm =
+    gradingParadigm === "visual_diagram"
+    || gradingParadigm === "point_matching"
+    || gradingParadigm === "rubric_band_essay"
+    || isDiagramSubquestionByRubric(subquestion, rubric);
+  if (!isNonChoiceParadigm) {
+    const { ruleRegex, isValidObservedToken } = resolveChoicePatternForSubquestion(subquestion, subject);
+    const isChoiceDomain =
+      subquestion.finalAnswers.length > 0
+      && subquestion.finalAnswers.every((rule) => ruleRegex.test(rule.expression.trim()));
+    if (isChoiceDomain && observedText !== "") {
+      if (!isValidObservedToken(observedText)) {
+        triggers.add("stroke_alteration_audit");
       }
     }
-    return /^[A-F]{1,6}$/i;
-  })();
-  const isChoiceDomain =
-    subquestion.finalAnswers.length > 0
-    && subquestion.finalAnswers.every((rule) => directChoiceRegex.test(rule.expression.trim()));
-  if (isChoiceDomain && observedText !== "") {
-    const choiceTokenPattern = subquestion.choiceDomainPattern
-      ? /^[A-Ga-gTtFf\s,，、.;；]+$/
-      : /^[A-Fa-f\s,，、.;；]+$/;
-    if (!choiceTokenPattern.test(observedText)) {
-      triggers.add("stroke_alteration_audit");
+  }
+
+  // Cross-Subject Multi-Paradigm Triggers (inactive on legacy physics rubrics)
+  if (gradingParadigm === "point_matching") {
+    const combinedDirectText = [
+      directEval.observedAnswer,
+      ...activeDirectSegs.map((s) => s.text)
+    ].filter(Boolean).join("\n");
+    if (detectKeypointHallucination({
+      pointDecisions: directEval.pointDecisions,
+      studentTranscription: combinedDirectText
+    })) {
+      triggers.add("keypoint_hallucination_audit");
     }
+  }
+
+  if (gradingParadigm === "rubric_band_essay" || subquestion.scoringAggregation === "band_matrix") {
+    if (detectBandScoreInconsistency({
+      subquestion,
+      pointDecisions: directEval.pointDecisions,
+      bandAssessment: directEval.bandAssessment
+    })) {
+      triggers.add("band_score_inconsistency");
+    }
+    if (detectWordCountThresholdAudit({
+      subquestion,
+      subject,
+      bandAssessment: directEval.bandAssessment,
+      computedWordCount: verifierAudit?.computedWordCount
+    })) {
+      triggers.add("word_count_threshold_audit");
+    }
+  }
+
+  for (const extra of atomicVerification?.extraConflictTriggers ?? []) {
+    triggers.add(extra);
+  }
+  for (const extra of verifierAudit?.extraConflictTriggers ?? []) {
+    triggers.add(extra);
   }
 
   return [...triggers];
@@ -298,6 +542,9 @@ export interface ReconcileAllSubquestionsResult {
   appliedDeductions: AppliedDeduction[];
   subquestionAudits: NextGenSubquestionAudit[];
   extraReviewReasons: string[];
+  bandAssessments?: SubquestionBandAssessment[];
+  subquestionScoreCaps?: Map<string, { maxScore: number; reason: string }>;
+  pointScoreOverrides?: Map<string, number>;
 }
 
 export function buildBlankFastExitArtifacts(params: {
@@ -383,10 +630,21 @@ export function buildBlankFastExitArtifacts(params: {
   };
 }
 
-function isDiagramSubquestionByRubric(sq: SubquestionRubric): boolean {
+function isDiagramSubquestionByRubric(sq: SubquestionRubric, rubric?: Rubric): boolean {
+  if (rubric?.gradingParadigm === "visual_diagram") return true;
+  if (sq.scorePoints.some((p) => p.pointKind === "diagram_feature")) return true;
   const joinedRef = sq.finalAnswers.map((a) => a.expression).join(" ");
   const joinedDesc = `${sq.title} ${sq.scorePoints.map((p) => `${p.title} ${p.description} ${p.expected}`).join(" ")}`;
-  return /图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim());
+  if (/图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-G\s]+$/i.test(joinedRef.trim())) {
+    return true;
+  }
+  if (rubric?.subject && rubric.subject !== "physics") {
+    const keywords = getSubjectPack(rubric.subject).diagramKeywords ?? [];
+    if (keywords.length > 0 && keywords.some((kw) => joinedDesc.includes(kw)) && !/^[A-G\s]+$/i.test(joinedRef.trim())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -685,6 +943,10 @@ export function reconcileNextGenGrading(params: {
   directFirstMode?: boolean;
   /** Controlled ablation option: bypass local deterministic symbolic equivalence override. */
   disableSymbolicOverride?: boolean;
+  /** Optional subject verifier subjective audit outputs by subquestionId. */
+  verifierAudits?: ReadonlyMap<string, SubjectivePointAuditOutput>;
+  /** Optional subject verifier atomic check outputs by subquestionId. */
+  atomicVerifications?: ReadonlyMap<string, AtomicAnswerVerifyOutput>;
 }): ReconcileAllSubquestionsResult {
   const {
     rubric,
@@ -696,9 +958,12 @@ export function reconcileNextGenGrading(params: {
     stage2Map,
     conflictsBySubquestion,
     stage3Map,
-    directFirstMode = false
+    directFirstMode = false,
+    verifierAudits,
+    atomicVerifications
   } = params;
 
+  const rubricProfile = resolveRubricProfile(rubric);
   const regionMap = new Map(blindPerception.regions.map((r) => [r.subquestionId, r]));
   const lines: AnswerLine[] = [];
   const finalAnswerEvidences: AnswerEvidence["finalAnswers"] = [];
@@ -708,6 +973,9 @@ export function reconcileNextGenGrading(params: {
   const appliedDeductions: AppliedDeduction[] = [];
   const subquestionAudits: NextGenSubquestionAudit[] = [];
   const extraReviewReasons: string[] = [];
+  const bandAssessments: SubquestionBandAssessment[] = [];
+  const subquestionScoreCaps = new Map<string, { maxScore: number; reason: string }>();
+  const pointScoreOverrides = new Map<string, number>();
 
   for (const sq of rubric.subquestions) {
     const r = regionMap.get(sq.id);
@@ -716,6 +984,9 @@ export function reconcileNextGenGrading(params: {
     const s2 = stage2Map.get(sq.id);
     const triggers = conflictsBySubquestion.get(sq.id) ?? [];
     const s3 = stage3Map.get(sq.id);
+    const verifierAudit = verifierAudits?.get(sq.id);
+    const atomicVerification = atomicVerifications?.get(sq.id);
+    void atomicVerification;
 
     const cropPixelRegion: [number, number, number, number] = crop
       ? [crop.cropAudit.pixelBox.left, crop.cropAudit.pixelBox.top, crop.cropAudit.pixelBox.width, crop.cropAudit.pixelBox.height]
@@ -802,11 +1073,52 @@ export function reconcileNextGenGrading(params: {
       ? "stage1_direct_judge"
       : "stage2_consensus";
 
-    const rawLargePtList: NextGenPointDecisionInput[] = rubric.questionType === "large"
+    const rawBandAssessment = s3?.bandAssessment ?? s2?.bandAssessment;
+    const resolvedBandAssessment: SubquestionBandAssessment | undefined = rawBandAssessment
+      ? {
+          subquestionId: sq.id,
+          ...(rawBandAssessment.selectedBandId.trim() ? { selectedBandId: rawBandAssessment.selectedBandId.trim() } : {}),
+          ...(rawBandAssessment.estimatedWordCount !== undefined
+            ? { estimatedWordCount: rawBandAssessment.estimatedWordCount }
+            : verifierAudit?.computedWordCount !== undefined
+              ? { estimatedWordCount: verifierAudit.computedWordCount }
+              : {}),
+          ...(rawBandAssessment.missingTitle !== undefined ? { missingTitle: rawBandAssessment.missingTitle } : {}),
+          ...(rawBandAssessment.typoCount !== undefined ? { typoCount: rawBandAssessment.typoCount } : {}),
+          ...(rawBandAssessment.offTopic !== undefined ? { offTopic: rawBandAssessment.offTopic } : {}),
+          ...(rawBandAssessment.offTopicSeverity ? { offTopicSeverity: rawBandAssessment.offTopicSeverity } : {}),
+          ...(rawBandAssessment.thesisSummary.trim() ? { thesisSummary: rawBandAssessment.thesisSummary.trim() } : {}),
+          ...(rawBandAssessment.structureOutline.trim() ? { structureOutline: rawBandAssessment.structureOutline.trim() } : {}),
+          ...(rawBandAssessment.highlightQuotes.length > 0 ? { highlightQuotes: rawBandAssessment.highlightQuotes } : {})
+        }
+      : undefined;
+    if (resolvedBandAssessment) {
+      bandAssessments.push(resolvedBandAssessment);
+    }
+
+    const usesPointByPointEvaluation =
+      rubric.questionType === "large"
+      || rubricProfile.gradingParadigm === "point_matching"
+      || rubricProfile.gradingParadigm === "rubric_band_essay"
+      || (rubricProfile.gradingParadigm === "visual_diagram" && sq.scorePoints.length > 1)
+      || (rubricProfile.isExplicitMultiSubject && sq.finalAnswerPolicy === "process_required" && sq.scorePoints.length > 1);
+
+    const allowsFullCreditPointShortcut =
+      !rubricProfile.isExplicitMultiSubject
+      || (
+        sq.finalAnswerPolicy === "full_credit"
+        && rubricProfile.gradingParadigm !== "point_matching"
+        && rubricProfile.gradingParadigm !== "rubric_band_essay"
+        && rubricProfile.gradingParadigm !== "visual_diagram"
+        && sq.scoringAggregation !== "any_k_cap"
+        && sq.scoringAggregation !== "band_matrix"
+      );
+
+    const rawLargePtList: NextGenPointDecisionInput[] = usesPointByPointEvaluation
       ? ((s3 && s3.pointDecisions.length > 0) ? s3.pointDecisions : (s2?.pointDecisions ?? []))
       : [];
     const hasSubstantiveLargeProcessDecision =
-      rubric.questionType === "large"
+      usesPointByPointEvaluation
       && rawLargePtList.some(
         (pt) => pt.status === "satisfied" || pt.status === "not_satisfied" || pt.status === "unreadable"
       );
@@ -867,6 +1179,44 @@ export function reconcileNextGenGrading(params: {
 
     // Teacher model verdicts are authoritative; local symbolic override is disabled.
     void precheck;
+
+    // Apply deterministic multi-subject verifier audit findings (review flags, score caps, point caps)
+    if (verifierAudit) {
+      for (const reason of verifierAudit.extraReviewReasons ?? []) {
+        if (reason.trim()) extraReviewReasons.push(reason.trim());
+      }
+      for (const finding of verifierAudit.findings) {
+        if (finding.requiresHumanReview || finding.severity === "review_required") {
+          requiresHumanReview = true;
+          if (!humanReviewReason) {
+            humanReviewReason = finding.reason;
+          }
+          extraReviewReasons.push(finding.reason);
+        }
+        if (typeof finding.capMaxScore === "number" && Number.isFinite(finding.capMaxScore) && finding.capMaxScore >= 0) {
+          const prevCap = subquestionScoreCaps.get(sq.id);
+          if (!prevCap || finding.capMaxScore < prevCap.maxScore) {
+            subquestionScoreCaps.set(sq.id, { maxScore: finding.capMaxScore, reason: finding.reason });
+          }
+        }
+        if (finding.pointScoreCap) {
+          const ptKey = `${sq.id}:${finding.pointScoreCap.pointId}`;
+          const prevPtCap = pointScoreOverrides.get(ptKey);
+          if (prevPtCap === undefined || finding.pointScoreCap.maxScore < prevPtCap) {
+            pointScoreOverrides.set(ptKey, Math.max(0, finding.pointScoreCap.maxScore));
+          }
+        }
+      }
+    }
+
+    if (triggers.includes("word_count_threshold_audit")) {
+      requiresHumanReview = true;
+      extraReviewReasons.push(`${sq.title}字数处于扣分临界边界（word_count_threshold_audit），建议人工核对字数。`);
+    }
+    if (triggers.includes("band_score_inconsistency")) {
+      requiresHumanReview = true;
+      extraReviewReasons.push(`${sq.title}分档区间与维度得分不一致（band_score_inconsistency），需人工复核。`);
+    }
 
     if (requiresHumanReview && humanReviewReason) {
       extraReviewReasons.push(humanReviewReason);
@@ -931,7 +1281,7 @@ export function reconcileNextGenGrading(params: {
     });
 
     // Build score point decisions
-    if (rubric.questionType === "small") {
+    if (!usesPointByPointEvaluation) {
       for (const pt of sq.scorePoints) {
         if (finalStatus === "correct") {
           decisions.push({
@@ -1027,7 +1377,7 @@ export function reconcileNextGenGrading(params: {
         for (const pt of sq.scorePoints) {
           const modelPt = rawPtMap.get(pt.id);
           if (!modelPt) {
-            if (finalStatus === "correct") {
+            if (finalStatus === "correct" && allowsFullCreditPointShortcut) {
               decisions.push({
                 subquestionId: sq.id,
                 pointId: pt.id,
@@ -1150,6 +1500,19 @@ export function reconcileNextGenGrading(params: {
           visualForensicSummary: s3.visualForensicSummary
         }
       } : {}),
+      ...(verifierAudit && verifierAudit.findings.length > 0 ? {
+        verifierAudit: {
+          subject: rubricProfile.subject,
+          findings: verifierAudit.findings.map((f) => ({
+            kind: f.kind,
+            severity: f.severity,
+            ...(f.pointId ? { pointId: f.pointId } : {}),
+            reason: f.reason
+          })),
+          ...(verifierAudit.computedWordCount !== undefined ? { computedWordCount: verifierAudit.computedWordCount } : {})
+        }
+      } : {}),
+      ...(resolvedBandAssessment ? { bandAssessment: resolvedBandAssessment } : {}),
       resolutionStage
     });
   }
@@ -1164,6 +1527,9 @@ export function reconcileNextGenGrading(params: {
     decisions,
     appliedDeductions,
     subquestionAudits,
-    extraReviewReasons
+    extraReviewReasons: [...new Set(extraReviewReasons)],
+    ...(bandAssessments.length > 0 ? { bandAssessments } : {}),
+    ...(subquestionScoreCaps.size > 0 ? { subquestionScoreCaps } : {}),
+    ...(pointScoreOverrides.size > 0 ? { pointScoreOverrides } : {})
   };
 }

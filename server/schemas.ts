@@ -4,6 +4,7 @@ import {
   FINAL_ANSWER_SIGN_POLICIES,
   GRADE_LEVELS,
   GRADING_PARADIGMS,
+  PAPER_STYLES,
   SCORE_POINT_KINDS,
   SCORING_AGGREGATIONS,
   SUBJECT_IDS
@@ -46,7 +47,10 @@ const scorePointSchema = z.object({
   pointKind: z.enum(SCORE_POINT_KINDS).optional(),
   pathId: z.string().trim().min(1).optional(),
   requiredPremises: z.array(z.string()).optional(),
-  requiredModuleScope: z.string().trim().min(1).optional()
+  requiredModuleScope: z.string().trim().min(1).optional(),
+  sourceRequirement: z.enum(["from_material", "from_knowledge", "combined"]).optional(),
+  antiVerbatimCopy: z.boolean().optional(),
+  dualLayerBinding: z.boolean().optional()
 });
 
 const generationScorePointSchema = scorePointSchema.extend({
@@ -113,6 +117,12 @@ export const rubricSchema = z.object({
   subject: z.enum(SUBJECT_IDS).optional(),
   gradeLevel: z.enum(GRADE_LEVELS).optional(),
   gradingParadigm: z.enum(GRADING_PARADIGMS).optional(),
+  paperStyle: z.enum(PAPER_STYLES).optional(),
+  anchorCalibrationSamples: z.array(z.object({
+    sampleId: z.string().trim().min(1),
+    targetBandOrScore: z.string(),
+    rationale: z.string()
+  })).optional(),
   totalScore: z.number().nonnegative(),
   subquestions: z.array(z.object({
     id: z.string().trim().min(1),
@@ -135,7 +145,9 @@ export const rubricSchema = z.object({
     literalMatchPolicy: z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"]).optional(),
     choiceDomainPattern: z.string().trim().min(1).optional(),
     mathAnswerKind: z.enum(["scalar", "interval", "set", "tuple", "inequality"]).optional(),
-    requiredModuleScope: z.string().trim().min(1).optional()
+    requiredModuleScope: z.string().trim().min(1).optional(),
+    paperStyle: z.enum(PAPER_STYLES).optional(),
+    controlledVariantWhitelist: z.array(z.array(z.string())).optional()
   })),
   warnings: z.array(z.string()).default([])
 });
@@ -166,11 +178,16 @@ export const rubricGenerationSchema = z.object({
   questionNumber: z.string().default(""),
   topicSummary: z.string().default(""),
   title: z.string().trim().min(1),
+  subject: z.enum(SUBJECT_IDS).optional(),
+  gradeLevel: z.enum(GRADE_LEVELS).optional(),
+  gradingParadigm: z.enum(GRADING_PARADIGMS).optional(),
+  paperStyle: z.enum(PAPER_STYLES).optional(),
   totalScore: z.number().positive("评分标准总分必须大于0"),
   subquestions: z.array(z.object({
     id: z.string().trim().min(1),
     title: z.string().trim().min(1),
     maxScore: z.number().positive("每个小问满分必须大于0"),
+    finalAnswerPolicy: z.enum(["full_credit", "process_required"]).optional(),
     finalAnswers: z.array(finalAnswerRuleSchema),
     scorePoints: z.array(generationScorePointSchema).min(1, "每个小问至少需要一个评分点"),
     deductions: z.array(z.object({
@@ -178,7 +195,17 @@ export const rubricGenerationSchema = z.object({
       reason: z.string(),
       deduct: z.number().nonnegative(),
       exclusiveGroup: z.string().trim().min(1)
-    })).default([])
+    })).default([]),
+    scoringAggregation: z.enum(SCORING_AGGREGATIONS).optional(),
+    pointCapCount: z.number().int().positive().optional(),
+    alternativePaths: z.array(alternativeSolutionPathSchema).optional(),
+    bandDefinitions: z.array(bandDefinitionSchema).optional(),
+    globalDeductions: z.array(globalDeductionRuleSchema).optional(),
+    literalMatchPolicy: z.enum(["strict_literal", "semantic_or_math", "case_sensitive_literal"]).optional(),
+    choiceDomainPattern: z.string().trim().min(1).optional(),
+    mathAnswerKind: z.enum(["scalar", "interval", "set", "tuple", "inequality"]).optional(),
+    requiredModuleScope: z.string().trim().min(1).optional(),
+    paperStyle: z.enum(PAPER_STYLES).optional()
   })).min(1, "至少需要一个小题"),
   warnings: z.array(z.string()).default([])
 });
@@ -780,6 +807,21 @@ export function assertRubricIntegrity(rubric: Rubric): void {
         }
       }
     }
+    if (subquestion.bandDefinitions && subquestion.bandDefinitions.length > 0) {
+      const bandIds = new Set<string>();
+      for (const band of subquestion.bandDefinitions) {
+        if (bandIds.has(band.bandId)) {
+          errors.push(`${subquestion.title}的分档ID重复：${band.bandId}`);
+        }
+        bandIds.add(band.bandId);
+        if (band.minScore > band.maxScore) {
+          errors.push(`${subquestion.title}的分档 ${band.bandId} 最低分（${band.minScore}）高于最高分（${band.maxScore}）`);
+        }
+        if (band.maxScore > subquestion.maxScore + 1e-9) {
+          errors.push(`${subquestion.title}的分档 ${band.bandId} 最高分（${band.maxScore}）超过小题满分（${subquestion.maxScore}）`);
+        }
+      }
+    }
 
     const deductionIds = new Set<string>();
     for (const deduction of subquestion.deductions) {
@@ -955,6 +997,129 @@ export const rubricGenerationJsonSchema = {
       }
     },
     warnings: { type: "array", items: { type: "string" } }
+  }
+} as const;
+
+const multiSubjectScorePointJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "title", "description", "score", "type", "expected", "commonResponses", "alternativeMethods", "acceptedEquivalents"],
+  properties: {
+    id: { type: "string" },
+    title: { type: "string" },
+    description: { type: "string" },
+    score: { type: "number", description: "分值(>0)" },
+    type: { type: "string", enum: ["formula", "substitution", "result", "text"] },
+    expected: { type: "string" },
+    commonResponses: { type: "array", items: { type: "string" } },
+    alternativeMethods: { type: "array", items: { type: "string" } },
+    acceptedEquivalents: { type: "array", items: { type: "string" } },
+    pointKind: { type: "string", enum: [...SCORE_POINT_KINDS] },
+    pathId: { type: "string" },
+    requiredPremises: { type: "array", items: { type: "string" } },
+    requiredModuleScope: { type: "string" },
+    sourceRequirement: { type: "string", enum: ["from_material", "from_knowledge", "combined"] },
+    antiVerbatimCopy: { type: "boolean" },
+    dualLayerBinding: { type: "boolean" }
+  }
+} as const;
+
+const multiSubjectSubquestionJsonProperties = {
+  ...rubricSubquestionItemJsonProperties,
+  finalAnswerPolicy: { type: "string", enum: ["full_credit", "process_required"] },
+  scorePoints: {
+    type: "array",
+    items: multiSubjectScorePointJsonSchema
+  },
+  scoringAggregation: { type: "string", enum: [...SCORING_AGGREGATIONS] },
+  pointCapCount: { type: "number" },
+  alternativePaths: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["pathId", "title", "scorePointIds"],
+      properties: {
+        pathId: { type: "string" },
+        title: { type: "string" },
+        scorePointIds: { type: "array", items: { type: "string" } }
+      }
+    }
+  },
+  bandDefinitions: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["bandId", "label", "minScore", "maxScore", "criteriaSummary"],
+      properties: {
+        bandId: { type: "string" },
+        label: { type: "string" },
+        minScore: { type: "number" },
+        maxScore: { type: "number" },
+        criteriaSummary: { type: "string" },
+        anchorDescriptors: { type: "array", items: { type: "string" } }
+      }
+    }
+  },
+  globalDeductions: {
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      required: ["id", "kind", "description"],
+      properties: {
+        id: { type: "string" },
+        kind: { type: "string", enum: ["word_count_shortfall", "missing_title", "typo_per_char", "off_topic_cap", "custom"] },
+        description: { type: "string" },
+        maxDeduct: { type: "number" }
+      }
+    }
+  },
+  literalMatchPolicy: { type: "string", enum: ["strict_literal", "semantic_or_math", "case_sensitive_literal"] },
+  choiceDomainPattern: { type: "string" },
+  mathAnswerKind: { type: "string", enum: ["scalar", "interval", "set", "tuple", "inequality"] },
+  requiredModuleScope: { type: "string" },
+  paperStyle: { type: "string", enum: [...PAPER_STYLES] }
+} as const;
+
+export const multiSubjectRubricGenerationJsonSchema = {
+  ...rubricGenerationJsonSchema,
+  properties: {
+    ...rubricGenerationJsonSchema.properties,
+    subject: { type: "string", enum: [...SUBJECT_IDS] },
+    gradeLevel: { type: "string", enum: [...GRADE_LEVELS] },
+    gradingParadigm: { type: "string", enum: [...GRADING_PARADIGMS] },
+    paperStyle: { type: "string", enum: [...PAPER_STYLES] },
+    subquestions: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "title", "maxScore", "finalAnswerPolicy", "finalAnswers", "scorePoints", "deductions"],
+        properties: multiSubjectSubquestionJsonProperties
+      }
+    }
+  }
+} as const;
+
+export const multiSubjectRubricJsonSchema = {
+  ...rubricJsonSchema,
+  properties: {
+    ...rubricJsonSchema.properties,
+    subject: { type: "string", enum: [...SUBJECT_IDS] },
+    gradeLevel: { type: "string", enum: [...GRADE_LEVELS] },
+    gradingParadigm: { type: "string", enum: [...GRADING_PARADIGMS] },
+    paperStyle: { type: "string", enum: [...PAPER_STYLES] },
+    subquestions: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "title", "maxScore", "finalAnswerPolicy", "finalAnswers", "scorePoints", "deductions"],
+        properties: multiSubjectSubquestionJsonProperties
+      }
+    }
   }
 } as const;
 
