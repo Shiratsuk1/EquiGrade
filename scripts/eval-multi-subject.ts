@@ -1272,6 +1272,10 @@ function computeCohortMetrics(outcomes: readonly EvalSampleOutcome[]): CohortMet
   const totalCachedPromptTokens = succeeded.reduce((s, o) => s + o.tokens.cachedPromptTokens, 0);
   const totalTokens = succeeded.reduce((s, o) => s + o.tokens.totalTokens, 0);
 
+  const cacheDenom = totalCachedPromptTokens > totalPromptTokens
+    ? totalPromptTokens + totalCachedPromptTokens
+    : totalPromptTokens;
+
   return {
     sampleCount,
     succeededCount,
@@ -1311,7 +1315,7 @@ function computeCohortMetrics(outcomes: readonly EvalSampleOutcome[]): CohortMet
     avgCompletionTokens: succeededCount > 0 ? Math.round(totalCompletionTokens / succeededCount) : 0,
     avgReasoningTokens: succeededCount > 0 ? Math.round(totalReasoningTokens / succeededCount) : 0,
     avgCachedPromptTokens: succeededCount > 0 ? Math.round(totalCachedPromptTokens / succeededCount) : 0,
-    cacheHitRatePct: totalPromptTokens > 0 ? round((totalCachedPromptTokens / totalPromptTokens) * 100, 2) : 0
+    cacheHitRatePct: cacheDenom > 0 ? round((totalCachedPromptTokens / cacheDenom) * 100, 2) : 0
   };
 }
 
