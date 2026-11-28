@@ -13,11 +13,25 @@ import type {
   NextGenSubquestionAudit,
   NextGenVisualClarity,
   PaddleOcrAudit,
+  PaperStyle,
   QuestionType,
-  Rubric
+  Rubric,
+  SubquestionBandAssessment
 } from "../../shared/types.js";
 import type { PhysicsAnswerComparisonStatus } from "../physicsAnswerEquivalence.js";
 import type { StudentAnswerImagePreparation } from "../imagePreprocess.js";
+
+export type {
+  AtomicAnswerVerifyInput,
+  AtomicAnswerVerifyOutput,
+  SubjectVerifierPlugin,
+  SubjectiveAuditFindingKind,
+  SubjectiveBandAssessmentSnapshot,
+  SubjectivePointAuditFinding,
+  SubjectivePointAuditInput,
+  SubjectivePointAuditOutput,
+  SubjectivePointDecisionSnapshot
+} from "./verifiers/types.js";
 
 export type {
   AnswerPresence,
@@ -33,8 +47,10 @@ export type {
   NextGenStructureSlots,
   NextGenSubquestionAudit,
   NextGenVisualClarity,
+  PaperStyle,
   QuestionType,
-  Rubric
+  Rubric,
+  SubquestionBandAssessment
 };
 
 export interface NextGenImageAsset {

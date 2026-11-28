@@ -1,0 +1,84 @@
+{
+  "title": "历史-开放性历史小论文（论题+史论结合+升华 band_matrix）",
+  "recognizedQuestionText": "21. 围绕“丝绸之路与中外文明互鉴”主题，自拟一个明确论题，并结合中国古代史至少两个具体史实予以阐述。（12分：论题明确 0-2 分，史论结合阐述 0-8 分，结论升华 0-2 分）",
+  "recognizedReferenceText": "论题（0-2分）：必须为明确可辩护的中心判断句（仅写宽泛话题如“论丝绸之路”最多1分，无明确论题0分）。\n史论结合阐述（0-8分）：至少举出两个具体古代史实（如张骞通西域与丝绸西传/西域物产东来、玄奘西行与佛教艺术融合、唐宋海上丝路与四大发明外传等）并围绕论题进行因果阐释；纯史实罗列无分析或空喊口号无具体史实最多给3-4分。\n结论升华（0-2分）：首尾呼应并升华至文明交流规律或时代意义。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "history",
+  "gradeLevel": "high",
+  "gradingParadigm": "rubric_band_essay",
+  "totalScore": 12,
+  "subquestions": [
+    {
+      "id": "q21",
+      "title": "第21题（历史小论文）",
+      "maxScore": 12,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "band_matrix",
+      "finalAnswers": [],
+      "bandDefinitions": [
+        {
+          "bandId": "band_1",
+          "label": "一等（10-12分）",
+          "minScore": 10,
+          "maxScore": 12,
+          "criteriaSummary": "论题明确有见地；结合两例及以上准确古代史实充分做到史论结合；结论自然升华，逻辑严密。"
+        },
+        {
+          "bandId": "band_2",
+          "label": "二等（7-9分）",
+          "minScore": 7,
+          "maxScore": 9,
+          "criteriaSummary": "论题较明确；能举出相关史实并有一定阐释，但论证深度或双维展开略有不足；有基本结论。"
+        },
+        {
+          "bandId": "band_3",
+          "label": "三等（4-6分）",
+          "minScore": 4,
+          "maxScore": 6,
+          "criteriaSummary": "论题宽泛或不够明确；史实单一、存在纯罗列缺乏分析，或空泛议论缺少具体史实支撑。"
+        },
+        {
+          "bandId": "band_4",
+          "label": "四等（0-3分）",
+          "minScore": 0,
+          "maxScore": 3,
+          "criteriaSummary": "无明确论题或严重偏离主题，史实严重错误或几乎无有效论述。"
+        }
+      ],
+      "globalDeductions": [],
+      "scorePoints": [
+        {
+          "id": "d_thesis",
+          "title": "论题明确度",
+          "description": "形成清晰、具体、可辩护的中心判断句。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "明确论题（如“丝绸之路促进了东西方物质与精神文明的双向互鉴”）"
+        },
+        {
+          "id": "d_arg",
+          "title": "多维史论结合阐述",
+          "description": "至少两项准确古代史实（如汉代张骞通西域、唐代玄奘/鉴真或造纸术西传）并紧扣论题展开因果阐释。",
+          "score": 8,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "两例及以上准确史实与紧扣论题的深度阐释"
+        },
+        {
+          "id": "d_concl",
+          "title": "总结与规律升华",
+          "description": "首尾呼应并提炼文明交流互鉴的历史规律或启示。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "总结呼应论题并升华历史规律"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

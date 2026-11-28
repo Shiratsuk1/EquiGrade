@@ -1,0 +1,107 @@
+{
+  "title": "数学-立体几何线面平行证明（process_required + best_of_paths）",
+  "recognizedQuestionText": "18.（1）如图，在正方体 $ABCD-A_1B_1C_1D_1$ 中，$E, F$ 分别为棱 $BB_1, CC_1$ 的中点，求证：$AE \\parallel$ 平面 $BDF$。（6分）",
+  "recognizedReferenceText": "路径A（几何法）：因为 $E, F$ 分别为棱 $BB_1, CC_1$ 的中点，所以 $EF \\parallel BC$ 且 $EF=BC$。又正方体中 $AD \\parallel BC$ 且 $AD=BC$，故 $EF \\parallel AD$ 且 $EF=AD$，四边形 $AEFD$ 为平行四边形，因此 $AE \\parallel DF$。又 $DF \\subset$ 平面 $BDF$，$AE \\not\\subset$ 平面 $BDF$，所以 $AE \\parallel$ 平面 $BDF$。\n路径B（向量法）：以 $D$ 为原点建立空间直角坐标系 $D-xyz$，设棱长为 2，得 $A(2,0,0), B(2,2,0), D(0,0,0), E(2,2,1), F(0,2,1)$，求平面 $BDF$ 法向量 $\\vec{n}=(1,-1,2)$，验证 $\\overrightarrow{AE}\\cdot\\vec{n}=0$ 且 $A \\notin$ 平面 $BDF$，得证。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "math",
+  "gradeLevel": "high",
+  "gradingParadigm": "stepwise_derivation",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q18_1",
+      "title": "第18题第（1）问（线面平行证明）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "best_of_paths",
+      "alternativePaths": [
+        {
+          "pathId": "path_geom",
+          "title": "路径A：纯几何平行四边形法",
+          "scorePointIds": ["g1", "g2", "g3"]
+        },
+        {
+          "pathId": "path_vector",
+          "title": "路径B：空间向量坐标法",
+          "scorePointIds": ["v1", "v2", "v3"]
+        }
+      ],
+      "finalAnswers": [
+        {
+          "expression": "AE // 平面 BDF",
+          "label": "待证结论（严禁仅凭结论短路给分）"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "g1",
+          "title": "证明 EF 平行且等于 AD（构造平行四边形 AEFD）",
+          "description": "由 E、F 为棱 BB1、CC1 中点推出 EF // BC 且 EF = BC，结合 AD // BC 且 AD = BC 得到四边形 AEFD 为平行四边形。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "proof_step",
+          "pathId": "path_geom",
+          "expected": "EF // AD 且 EF = AD，故四边形 AEFD 为平行四边形",
+          "requiredPremises": ["E、F为中点得EF平行且等于BC", "AD平行且等于BC"]
+        },
+        {
+          "id": "g2",
+          "title": "推出关键线线平行 AE // DF",
+          "description": "由平行四边形 AEFD 性质得出 AE // DF。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "proof_step",
+          "pathId": "path_geom",
+          "expected": "AE // DF",
+          "requiredPremises": ["四边形AEFD为平行四边形"]
+        },
+        {
+          "id": "g3",
+          "title": "线面平行判定定理三要素完整（线在面内、线在面外、线线平行）",
+          "description": "明确写明 DF ⊂ 平面 BDF 且 AE ⊄ 平面 BDF，结合 AE // DF 证得 AE // 平面 BDF；若漏写“线在面外”或“线在面内”则该点不得分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "proof_step",
+          "pathId": "path_geom",
+          "expected": "DF ⊂ 平面 BDF，AE ⊄ 平面 BDF，故 AE // 平面 BDF",
+          "requiredPremises": ["AE // DF", "DF ⊂ 平面 BDF", "AE ⊄ 平面 BDF"]
+        },
+        {
+          "id": "v1",
+          "title": "建立空间直角坐标系并写出关键点坐标",
+          "description": "说明两两垂直并正确建立空间直角坐标系，写出 A、B、D、E、F 坐标及向量 AE、DB、DF。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "proof_step",
+          "pathId": "path_vector",
+          "expected": "正确建系并写出 A、B、D、E、F 坐标"
+        },
+        {
+          "id": "v2",
+          "title": "正确求出平面 BDF 的一个法向量",
+          "description": "联立 n·DB=0 与 n·DF=0 正确解得平面 BDF 的一个非零法向量。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "proof_step",
+          "pathId": "path_vector",
+          "expected": "求出平面 BDF 法向量 n（如 (1,-1,2) 或其非零倍数）"
+        },
+        {
+          "id": "v3",
+          "title": "验证数量积为零且线在面外得出结论",
+          "description": "计算 AE·n = 0 并指明 AE ⊄ 平面 BDF（或 A ∉ 平面 BDF），得出 AE // 平面 BDF。",
+          "score": 2,
+          "type": "result",
+          "pointKind": "proof_step",
+          "pathId": "path_vector",
+          "expected": "AE·n = 0 且 AE ⊄ 平面 BDF，故 AE // 平面 BDF",
+          "requiredPremises": ["AE·n = 0", "AE ⊄ 平面 BDF"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

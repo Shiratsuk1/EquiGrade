@@ -1,0 +1,63 @@
+{
+  "title": "化学-工业流程提高浸出率措施（any_k_cap 封顶累加）",
+  "recognizedQuestionText": "16.（1）在硫酸酸浸废旧锂电池正极材料工序中，写出提高金属离子浸出率的两种可行措施。（4分）",
+  "recognizedReferenceText": "任答以下两条即可得满分4分（每点2分）：①将正极材料粉碎（增大固体接触面积）；②适当升高反应温度；③适当增大硫酸浓度；④充分搅拌。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "chemistry",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "q16_1",
+      "title": "第16题第（1）问（提高浸出率措施）",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 2,
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "粉碎固体/增大接触面积",
+          "description": "提出将原料粉碎、研磨或减小颗粒粒径以增大固液接触面积。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "将原料粉碎（增大接触面积）"
+        },
+        {
+          "id": "k2",
+          "title": "适当升高温度/加热",
+          "description": "提出适当升高浸出温度或加热加快反应速率。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "适当升高温度"
+        },
+        {
+          "id": "k3",
+          "title": "适当增大硫酸浓度",
+          "description": "提出适当提高浸出液（硫酸）浓度。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "适当增大硫酸浓度"
+        },
+        {
+          "id": "k4",
+          "title": "充分搅拌",
+          "description": "提出通过充分搅拌促进固液混合传质。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "充分搅拌"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

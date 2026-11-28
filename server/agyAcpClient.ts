@@ -28,6 +28,7 @@ export interface AgyAcpSpawnOptions {
   stdio: ["pipe", "pipe", "pipe"];
   shell: false;
   windowsHide: true;
+  env: NodeJS.ProcessEnv;
 }
 
 export type AgyAcpSpawner = (
@@ -146,6 +147,23 @@ function resolveAgyBinary(): string {
     }
   }
   return "agy";
+}
+
+const STRIPPED_AGY_SPAWN_ENV_KEYS = new Set([
+  "AGY_ACP_FORCE_FILE_STORAGE",
+  "SSH_CONNECTION",
+  "SSH_CLIENT",
+  "SSH_TTY",
+  "GEMINI_HOME"
+]);
+
+export function buildAgyAcpSpawnEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (STRIPPED_AGY_SPAWN_ENV_KEYS.has(key.toUpperCase())) continue;
+    sanitized[key] = value;
+  }
+  return sanitized;
 }
 
 const defaultSpawner: AgyAcpSpawner = (command, args, options) => {
@@ -564,7 +582,8 @@ function startDaemonInitialization(): Promise<void> {
         cwd: os.tmpdir(),
         stdio: ["pipe", "pipe", "pipe"],
         shell: false,
-        windowsHide: true
+        windowsHide: true,
+        env: buildAgyAcpSpawnEnv()
       });
     } catch (error) {
       throw formatSpawnError(error instanceof Error ? error : new Error(String(error)), binary);

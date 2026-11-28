@@ -7,16 +7,21 @@ import type {
   ExtractedQuestionFigure,
   FinalAnswerJudgement,
   FinalAnswerPrecisionPolicy,
+  GradeLevel,
   GradingHistoryRecord,
+  GradingParadigm,
   GradingResult,
   OcrTranscription,
   OcrTranscriptionLine,
   PaddleOcrAudit,
+  PaperStyle,
   Rubric,
   RubricCalibrationProposal,
   RubricDecision,
   ScorePoint,
   StructuredRubricResult,
+  SubjectId,
+  SubquestionRubric,
   TeacherCommentary
 } from "../shared/types.js";
 import sharp from "sharp";
@@ -38,6 +43,8 @@ import {
   unreadableLocalReviewJsonSchema,
   unreadableLocalReviewSchema,
   assertRubricIntegrity,
+  multiSubjectRubricGenerationJsonSchema,
+  multiSubjectRubricJsonSchema,
   rubricGenerationJsonSchema,
   rubricGenerationSchema,
   rubricJsonSchema,
@@ -45,7 +52,13 @@ import {
   validateRubricTotals
 } from "./schemas.js";
 import type { GradingMode, ModelConfigInput } from "../shared/types.js";
-import { DEFAULT_GRADING_MODE, DEFAULT_QUESTION_TYPE, FINAL_ANSWER_PRECISION_POLICIES, FINAL_ANSWER_SIGN_POLICIES } from "../shared/types.js";
+import {
+  DEFAULT_GRADING_MODE,
+  DEFAULT_QUESTION_TYPE,
+  FINAL_ANSWER_PRECISION_POLICIES,
+  FINAL_ANSWER_SIGN_POLICIES,
+  resolveRubricProfile
+} from "../shared/types.js";
 import {
   COMPACT_SCORE_POINT_EVIDENCE_PROTOCOL,
   getBuiltInSystemPrompt,
@@ -682,6 +695,45 @@ function normalizeSingleFinalAnswerExpression(expression: string): string {
   return trimmed;
 }
 
+function resolveSubquestionFinalAnswerPolicy(params: {
+  isExplicitMultiSubject: boolean;
+  gradingParadigm: GradingParadigm;
+  defaultPolicy: "full_credit" | "process_required";
+  candidatePolicy?: "full_credit" | "process_required";
+  originalPolicy?: "full_credit" | "process_required";
+  subquestion: Pick<SubquestionRubric, "title" | "scoringAggregation" | "scorePoints">;
+  questionText?: string;
+}): "full_credit" | "process_required" {
+  const {
+    isExplicitMultiSubject,
+    gradingParadigm,
+    defaultPolicy,
+    candidatePolicy,
+    originalPolicy,
+    subquestion,
+    questionText = ""
+  } = params;
+  // Preserve historical untyped physics full-credit normalization for legacy workflows
+  if (!isExplicitMultiSubject) {
+    return "full_credit";
+  }
+  if (
+    gradingParadigm === "point_matching"
+    || gradingParadigm === "rubric_band_essay"
+    || gradingParadigm === "visual_diagram"
+    || subquestion.scoringAggregation === "any_k_cap"
+    || subquestion.scoringAggregation === "band_matrix"
+  ) {
+    return "process_required";
+  }
+  const hasProofPoint = subquestion.scorePoints.some((pt) => pt.pointKind === "proof_step");
+  const hasProofCue = /(?:求证|证明|推证)\s*[：:]?/.test(`${subquestion.title} ${questionText}`);
+  if (hasProofPoint || (gradingParadigm === "stepwise_derivation" && hasProofCue)) {
+    return "process_required";
+  }
+  return candidatePolicy ?? originalPolicy ?? defaultPolicy;
+}
+
 export async function structureRubric(config: ModelConfigInput, input: {
   questionText: string;
   referenceText: string;
@@ -689,11 +741,21 @@ export async function structureRubric(config: ModelConfigInput, input: {
   referenceImages: Express.Multer.File[];
   figureImages?: Express.Multer.File[];
   questionType?: Rubric["questionType"];
+  subject?: SubjectId;
+  gradeLevel?: GradeLevel;
+  gradingParadigm?: GradingParadigm;
+  paperStyle?: PaperStyle;
   questionNumberHint?: string;
   pageQuestionLabel?: string;
   expectedTotalScore?: number;
 }): Promise<StructuredRubricResult> {
   const questionType = input.questionType ?? DEFAULT_QUESTION_TYPE;
+  const rubricProfile = resolveRubricProfile({
+    questionType,
+    subject: input.subject,
+    gradeLevel: input.gradeLevel,
+    gradingParadigm: input.gradingParadigm
+  });
   const rawQuestionText = input.questionText.trim();
   const rawReferenceText = input.referenceText.trim();
   const figureFiles = input.figureImages ?? [];
@@ -780,9 +842,15 @@ export async function structureRubric(config: ModelConfigInput, input: {
     const result = await callStructured<unknown>(route.config, {
       model,
       routeKey: route.routeKey,
-      system: getBuiltInSystemPrompt(route.routeKey, questionType),
+      system: getBuiltInSystemPrompt(
+        route.routeKey,
+        questionType,
+        rubricProfile.isExplicitMultiSubject
+          ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm }
+          : undefined
+      ),
       prompt: questionType === "small"
-        ? `将以下高中物理小题（填空/选择/实验小题）材料拆解为结构化原子评分标准，并输出统一存储用的题干文本、参考答案文本与纯题图裁剪坐标。标记为[源图 i · 题目图片]的内容属于题目，标记为[源图 i · 参考答案图片]的内容属于参考答案，[已单独上传的纯题图]为教师额外附带的题图（若单张综合图同时印有题目与答案，请一并读取，不得臆造图中不存在的信息）。无法辨认处写作[无法辨认]并加入 warnings。
+        ? `将以下${rubricProfile.isExplicitMultiSubject ? `${rubricProfile.subjectPack.displayName}（${rubricProfile.gradingParadigm}）` : "高中物理"}小题（填空/选择/实验小题）材料拆解为结构化原子评分标准，并输出统一存储用的题干文本、参考答案文本与纯题图裁剪坐标。标记为[源图 i · 题目图片]的内容属于题目，标记为[源图 i · 参考答案图片]的内容属于参考答案，[已单独上传的纯题图]为教师额外附带的题图（若单张综合图同时印有题目与答案，请一并读取，不得臆造图中不存在的信息）。无法辨认处写作[无法辨认]并加入 warnings。
 严格按命名公理提取 questionNumber 与 topicSummary，并将 title 写为“题号.题目考察内容的简要总结”（例如“11.光电效应实验观测与规律分析”）。
 每个空格必须独立拆分为一个 subquestion（一空一问），拥有大于 0 的独立 maxScore、专属 finalAnswers 与 scorePoints，且各点分值之和严格等于 maxScore、各小问 maxScore 之和严格等于 totalScore。文档未明确的信息写入 warnings。${directiveSection}
 题目材料：
@@ -790,17 +858,17 @@ ${questionBlock}
 
 参考答案与评分标准材料：
 ${referenceBlock}`
-        : `将以下高中物理大题材料拆解为结构化原子评分标准，并输出统一存储用的题干文本、参考答案文本与纯题图裁剪坐标。标记为[源图 i · 题目图片]的内容属于题目，标记为[源图 i · 参考答案图片]的内容属于参考答案，[已单独上传的纯题图]为教师额外附带的题图（若单张综合图同时印有题目与详解赋分，请一并读取，读取图中物理量标注、方向与几何关系，不得自行补充图中不存在的信息）。无法辨认处写作[无法辨认]并加入 warnings。
+        : `将以下${rubricProfile.isExplicitMultiSubject ? `${rubricProfile.subjectPack.displayName}（${rubricProfile.gradingParadigm}）` : "高中物理"}大题材料拆解为结构化原子评分标准，并输出统一存储用的题干文本、参考答案文本与纯题图裁剪坐标。标记为[源图 i · 题目图片]的内容属于题目，标记为[源图 i · 参考答案图片]的内容属于参考答案，[已单独上传的纯题图]为教师额外附带的题图（若单张综合图同时印有题目与详解赋分，请一并读取，读取图中关键标注、方向与几何/逻辑关系，不得自行补充图中不存在的信息）。无法辨认处写作[无法辨认]并加入 warnings。
 严格按命名公理提取 questionNumber 与 topicSummary，并将 title 写为“题号.题目考察内容的简要总结”（例如“11.悬绳摆动、传送带传动与平抛落圆弧综合问题”）。
-每个 finalAnswers 对象表示一套完整可接受的最终答案；一道小问要求多个物理量时，把多个等式放在同一个 expression 中并分别使用 $...$ 分隔。必须按证据对象准确设置评分点 type：要求写出字母关系或原理用 formula，要求把数据代入关系用 substitution，要求最终值、单位或方向用 result，要求文字解释用 text；不得把“列公式”和“代入计算”混为同一个类型。本系统规定：最终答案经教师模型确认正确时，该小问过程审验不得降低得分；仍须完整保留过程评分点（各评分点分值必须大于 0，各点之和严格等于小问 maxScore，所有小问 maxScore 之和严格等于 totalScore），并在大题各 scorePoints 中积极归纳常见等价物理建模方程填入 alternativeMethods、合法移项换元与等价单位填入 acceptedEquivalents、常见标准写法填入 commonResponses。文档未明确的信息写入 warnings。${directiveSection}
+每个 finalAnswers 对象表示一套完整可接受的最终答案；一道小问要求多个物理量时，把多个等式放在同一个 expression 中并分别使用 $...$ 分隔。必须按证据对象准确设置评分点 type：要求写出字母关系或原理用 formula，要求把数据代入关系用 substitution，要求最终值、单位或方向用 result，要求文字解释用 text；不得把“列公式”和“代入计算”混为同一个类型。${rubricProfile.isExplicitMultiSubject ? "请按学科与范式准确设置 finalAnswerPolicy（证明/材料采点/作图/作文必须为 process_required）、scoringAggregation（sum_points/any_k_cap/best_of_paths/band_matrix）及相关字段，并确保所有小问 maxScore 之和严格等于 totalScore。" : "本系统规定：最终答案经教师模型确认正确时，该小问过程审验不得降低得分；仍须完整保留过程评分点（各评分点分值必须大于 0，各点之和严格等于小问 maxScore，所有小问 maxScore 之和严格等于 totalScore），并在大题各 scorePoints 中积极归纳常见等价物理建模方程填入 alternativeMethods、合法移项换元与等价单位填入 acceptedEquivalents、常见标准写法填入 commonResponses。"}文档未明确的信息写入 warnings。${directiveSection}
 题目材料：
 ${questionBlock}
 
 参考答案与评分标准材料：
 ${referenceBlock}`,
       images,
-      schemaName: "physics_rubric",
-      schema: rubricGenerationJsonSchema,
+      schemaName: rubricProfile.isExplicitMultiSubject ? `${rubricProfile.subject}_rubric` : "physics_rubric",
+      schema: rubricProfile.isExplicitMultiSubject ? multiSubjectRubricGenerationJsonSchema : rubricGenerationJsonSchema,
       validate: (value) => {
         const parsed = rubricGenerationSchema.parse(value);
         if (expectedScore !== undefined && Math.abs(parsed.totalScore - expectedScore) > 1e-6) {
@@ -813,11 +881,26 @@ ${referenceBlock}`,
           version: 1,
           status: "draft",
           questionType,
+          ...(rubricProfile.isExplicitMultiSubject
+            ? {
+                subject: rubricProfile.subject,
+                gradeLevel: rubricProfile.gradeLevel,
+                gradingParadigm: rubricProfile.gradingParadigm,
+                ...(input.paperStyle || parsed.paperStyle ? { paperStyle: input.paperStyle ?? parsed.paperStyle } : {})
+              }
+            : {}),
           totalScore: parsed.totalScore,
           warnings: parsed.warnings,
           subquestions: parsed.subquestions.map((sq) => ({
             ...sq,
-            finalAnswerPolicy: "full_credit" as const
+            finalAnswerPolicy: resolveSubquestionFinalAnswerPolicy({
+              isExplicitMultiSubject: rubricProfile.isExplicitMultiSubject,
+              gradingParadigm: rubricProfile.gradingParadigm,
+              defaultPolicy: rubricProfile.subjectPack.defaultFinalAnswerPolicy,
+              candidatePolicy: sq.finalAnswerPolicy,
+              subquestion: sq,
+              questionText: parsed.recognizedQuestionText || rawQuestionText
+            })
           }))
         });
         return parsed;
@@ -848,7 +931,14 @@ ${referenceBlock}`,
       : [];
     const normalizedSubquestions = parsedRubric.subquestions.map((subquestion) => ({
       ...subquestion,
-      finalAnswerPolicy: "full_credit" as const,
+      finalAnswerPolicy: resolveSubquestionFinalAnswerPolicy({
+        isExplicitMultiSubject: rubricProfile.isExplicitMultiSubject,
+        gradingParadigm: rubricProfile.gradingParadigm,
+        defaultPolicy: rubricProfile.subjectPack.defaultFinalAnswerPolicy,
+        candidatePolicy: subquestion.finalAnswerPolicy,
+        subquestion,
+        questionText: cleanedRecognizedQuestionText
+      }),
       finalAnswers: subquestion.finalAnswers.map((ans) => ({
         ...ans,
         expression: normalizeSingleFinalAnswerExpression(ans.expression)
@@ -880,6 +970,14 @@ ${referenceBlock}`,
       recognizedQuestionText: cleanedRecognizedQuestionText,
       ...(cleanedRecognizedReferenceText ? { recognizedReferenceText: cleanedRecognizedReferenceText } : {}),
       questionType,
+      ...(rubricProfile.isExplicitMultiSubject
+        ? {
+            subject: rubricProfile.subject,
+            gradeLevel: rubricProfile.gradeLevel,
+            gradingParadigm: rubricProfile.gradingParadigm,
+            ...(input.paperStyle || parsedRubric.paperStyle ? { paperStyle: input.paperStyle ?? parsedRubric.paperStyle } : {})
+          }
+        : {}),
       status: "draft" as const,
       version: 1,
       totalScore: parsedRubric.totalScore,
@@ -963,17 +1061,24 @@ export async function refineRubric(
     const draftFlexibilityNote = allowStructure
       ? `\n【新建草稿灵活调整模式】：当前评分标准尚未锁定保存，若教师补充要求中明确要求修改总分、各空/各问分值、拆分空格或增删评分点，允许按要求调整分值与小问/评分点结构，但必须保证 questionType 保持 "${original.questionType}" 不变，且调整后各评分点分值之和严格等于对应小问 maxScore、所有小问 maxScore 之和严格等于 totalScore。\n`
       : "";
+    const originalProfile = resolveRubricProfile(original);
     const response = await callStructured<unknown>(route.config, {
       model: route.model,
       routeKey: route.routeKey,
-      system: `${getBuiltInSystemPrompt(route.routeKey, original.questionType)}${draftFlexibilityNote}`,
+      system: `${getBuiltInSystemPrompt(
+        route.routeKey,
+        original.questionType,
+        originalProfile.isExplicitMultiSubject
+          ? { subject: originalProfile.subject, gradingParadigm: originalProfile.gradingParadigm }
+          : undefined
+      )}${draftFlexibilityNote}`,
       prompt: `教师补充要求：
 ${instruction}
 
 当前完整评分标准 JSON：
 ${JSON.stringify(original, null, 2)}`,
-      schemaName: "physics_rubric_refinement",
-      schema: rubricJsonSchema,
+      schemaName: originalProfile.isExplicitMultiSubject ? `${originalProfile.subject}_rubric_refinement` : "physics_rubric_refinement",
+      schema: originalProfile.isExplicitMultiSubject ? multiSubjectRubricJsonSchema : rubricJsonSchema,
       validate: (value) => {
         const parsed = rubricSchema.parse(value);
         if (allowStructure) {
@@ -994,20 +1099,43 @@ ${JSON.stringify(original, null, 2)}`,
     } else if (candidate.questionType !== original.questionType) {
       throw new Error("教师模型修改了受保护的评分结构（题型；题型保存后不可修改），本次修改已拒绝");
     }
-    const normalizedSubquestions = candidate.subquestions.map((subquestion) => ({
-      ...subquestion,
-      finalAnswerPolicy: "full_credit" as const,
-      finalAnswers: subquestion.finalAnswers.map((ans) => ({
-        ...ans,
-        expression: normalizeSingleFinalAnswerExpression(ans.expression)
-      })),
-      scorePoints: subquestion.scorePoints.map((point) => ({
-        ...point,
-        commonResponses: normalizeStringList(point.commonResponses),
-        alternativeMethods: normalizeStringList(point.alternativeMethods),
-        acceptedEquivalents: normalizeStringList(point.acceptedEquivalents)
-      }))
-    }));
+    const origSubById = new Map(original.subquestions.map((s) => [s.id, s]));
+    const normalizedSubquestions = candidate.subquestions.map((subquestion) => {
+      const origSub = origSubById.get(subquestion.id);
+      return {
+        ...(origSub?.scoringAggregation ? { scoringAggregation: origSub.scoringAggregation } : {}),
+        ...(origSub?.pointCapCount !== undefined ? { pointCapCount: origSub.pointCapCount } : {}),
+        ...(origSub?.alternativePaths ? { alternativePaths: origSub.alternativePaths } : {}),
+        ...(origSub?.bandDefinitions ? { bandDefinitions: origSub.bandDefinitions } : {}),
+        ...(origSub?.globalDeductions ? { globalDeductions: origSub.globalDeductions } : {}),
+        ...(origSub?.literalMatchPolicy ? { literalMatchPolicy: origSub.literalMatchPolicy } : {}),
+        ...(origSub?.choiceDomainPattern ? { choiceDomainPattern: origSub.choiceDomainPattern } : {}),
+        ...(origSub?.mathAnswerKind ? { mathAnswerKind: origSub.mathAnswerKind } : {}),
+        ...(origSub?.requiredModuleScope ? { requiredModuleScope: origSub.requiredModuleScope } : {}),
+        ...(origSub?.paperStyle ? { paperStyle: origSub.paperStyle } : {}),
+        ...(origSub?.controlledVariantWhitelist ? { controlledVariantWhitelist: origSub.controlledVariantWhitelist } : {}),
+        ...subquestion,
+        finalAnswerPolicy: resolveSubquestionFinalAnswerPolicy({
+          isExplicitMultiSubject: originalProfile.isExplicitMultiSubject,
+          gradingParadigm: originalProfile.gradingParadigm,
+          defaultPolicy: originalProfile.subjectPack.defaultFinalAnswerPolicy,
+          candidatePolicy: subquestion.finalAnswerPolicy,
+          originalPolicy: origSub?.finalAnswerPolicy,
+          subquestion,
+          questionText: candidate.recognizedQuestionText || original.recognizedQuestionText
+        }),
+        finalAnswers: subquestion.finalAnswers.map((ans) => ({
+          ...ans,
+          expression: normalizeSingleFinalAnswerExpression(ans.expression)
+        })),
+        scorePoints: subquestion.scorePoints.map((point) => ({
+          ...point,
+          commonResponses: normalizeStringList(point.commonResponses),
+          alternativeMethods: normalizeStringList(point.alternativeMethods),
+          acceptedEquivalents: normalizeStringList(point.acceptedEquivalents)
+        }))
+      };
+    });
     const canonicalTitle = composeCanonicalRubricTitle({
       rawTitle: candidate.title,
       recognizedQuestionText: candidate.recognizedQuestionText || original.recognizedQuestionText,
@@ -1021,6 +1149,11 @@ ${JSON.stringify(original, null, 2)}`,
       || original.recognizedReferenceText?.trim()
       || "";
     const refined = validateRubricTotals({
+      ...(original.subject ? { subject: original.subject } : {}),
+      ...(original.gradeLevel ? { gradeLevel: original.gradeLevel } : {}),
+      ...(original.gradingParadigm ? { gradingParadigm: original.gradingParadigm } : {}),
+      ...(original.paperStyle ? { paperStyle: original.paperStyle } : {}),
+      ...(original.anchorCalibrationSamples ? { anchorCalibrationSamples: original.anchorCalibrationSamples } : {}),
       ...candidate,
       ...(preservedRecognizedReferenceText ? { recognizedReferenceText: preservedRecognizedReferenceText } : {}),
       title: canonicalTitle,
@@ -1304,12 +1437,19 @@ function reconcileCalibratedProposal(
   ]);
 
   // Reconcile proposedRubric while 100% locking original scoring structure (auto-correcting any score/ID drift)
+  const originalProfile = resolveRubricProfile(original);
   const reconciledDraft: z.infer<typeof rubricSchema> = {
     title: original.title,
     recognizedQuestionText: original.recognizedQuestionText,
+    ...(original.recognizedReferenceText ? { recognizedReferenceText: original.recognizedReferenceText } : {}),
     version: original.version,
     status: "draft" as const,
     questionType: original.questionType,
+    ...(original.subject ? { subject: original.subject } : {}),
+    ...(original.gradeLevel ? { gradeLevel: original.gradeLevel } : {}),
+    ...(original.gradingParadigm ? { gradingParadigm: original.gradingParadigm } : {}),
+    ...(original.paperStyle ? { paperStyle: original.paperStyle } : {}),
+    ...(original.anchorCalibrationSamples ? { anchorCalibrationSamples: structuredClone(original.anchorCalibrationSamples) } : {}),
     totalScore: original.totalScore,
     warnings: mergedWarnings,
     subquestions: original.subquestions.map((origSub) => {
@@ -1354,6 +1494,7 @@ function reconcileCalibratedProposal(
           .map((item) => item.recommendedAddition);
 
         return {
+          ...origPt,
           id: origPt.id,
           title: origPt.title,
           description: candPt?.description?.trim() || origPt.description,
@@ -1375,10 +1516,11 @@ function reconcileCalibratedProposal(
       });
 
       return {
+        ...origSub,
         id: origSub.id,
         title: origSub.title,
         maxScore: origSub.maxScore,
-        finalAnswerPolicy: "full_credit" as const,
+        finalAnswerPolicy: originalProfile.isExplicitMultiSubject ? origSub.finalAnswerPolicy : ("full_credit" as const),
         finalAnswers,
         scorePoints,
         deductions: structuredClone(origSub.deductions)
@@ -1435,7 +1577,14 @@ export async function calibrateRubricFromSamples(
       sampleCount: selectedSamples.length
     });
 
-    const calibrationSystemPrompt = `${getBuiltInSystemPrompt(route.routeKey, input.rubric.questionType)}\n\n${RUBRIC_SAMPLE_CALIBRATION_ADDENDUM}`;
+    const rubricProfile = resolveRubricProfile(input.rubric);
+    const calibrationSystemPrompt = `${getBuiltInSystemPrompt(
+      route.routeKey,
+      input.rubric.questionType,
+      rubricProfile.isExplicitMultiSubject
+        ? { subject: rubricProfile.subject, gradingParadigm: rubricProfile.gradingParadigm }
+        : undefined
+    )}\n\n${RUBRIC_SAMPLE_CALIBRATION_ADDENDUM}`;
 
     const response = await callStructured<z.infer<typeof rubricCalibrationResponseSchema>>(route.config, {
       model: route.model,

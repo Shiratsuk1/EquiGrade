@@ -1,0 +1,61 @@
+{
+  "title": "[Holdout] 思想政治-《政治与法治》模块限定（跨模块零分检验）",
+  "recognizedQuestionText": "H7. 某地人大在制定地方环保条例前广泛召开立法听证会，同时政府全面推行环保审批政务公开。请运用《政治与法治》中“全面依法治国”的知识，分析上述举措的积极意义。（6分，任答2点得满分；跨模块作答《经济与社会》或《哲学与文化》原理不得分）",
+  "recognizedReferenceText": "【模块硬隔离：仅限《政治与法治》】任答2点得满分6分（每点3分）：①推进科学立法、民主立法，广泛凝聚社会共识，提高立法质量；②推进政务公开，建设公开公正、权责法定的法治政府，提高行政公信力；③保障人民当家作主，维护公民知情权与参与权，推进全过程人民民主。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "politics",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "h7",
+      "title": "第H7题（《政治与法治》立法听证与政务公开意义）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 2,
+      "requiredModuleScope": "政治与法治",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "推进科学立法、民主立法 + 结合立法听证会分析",
+          "description": "指出坚持科学立法、民主立法，结合人大召开立法听证会广泛听取民意分析。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "政治与法治",
+          "dualLayerBinding": true,
+          "expected": "推进科学立法与民主立法，提高地方环保条例质量"
+        },
+        {
+          "id": "k2",
+          "title": "推进政务公开、建设法治政府 + 结合环保审批公开分析",
+          "description": "指出建设公开公正的法治政府、规范权力运行，结合环保审批政务公开分析。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "政治与法治",
+          "dualLayerBinding": true,
+          "expected": "建设公开公正的法治政府，增强政府公信力"
+        },
+        {
+          "id": "k3",
+          "title": "保障人民当家作主与公民参与权/监督权",
+          "description": "指出践行全过程人民民主，保障公民知情权、参与权和监督权。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "政治与法治",
+          "dualLayerBinding": true,
+          "expected": "保障人民当家作主与公民知情参与监督权"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

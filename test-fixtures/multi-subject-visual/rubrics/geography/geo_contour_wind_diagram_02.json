@@ -1,0 +1,44 @@
+{
+  "title": "地理-北半球近地面等压线风向作图（visual_diagram 箭头朝向）",
+  "recognizedQuestionText": "26. 下图为北半球近地面等压线分布图（上方等压线为 1020 hPa，下方等压线为 1010 hPa）。请在 A 点画出：\n（1）水平气压梯度力（用虚线箭头标注 F1）；\n（2）近地面风向（用实线箭头标注“风向”）。（4分）",
+  "recognizedReferenceText": "①水平气压梯度力 F1：由高压（1020 hPa，上）垂直等压线指向低压（1010 hPa，下），即竖直向下箭头（2分）；②北半球近地面风向：受向右地转偏向力与摩擦力共同作用，相对水平气压梯度力向右偏转约 30°-45°（斜向左下方，即东北风），与等压线斜交（2分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "geography",
+  "gradeLevel": "high",
+  "gradingParadigm": "visual_diagram",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "q26",
+      "title": "第26题（气压梯度力与风向作图）",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "df1",
+          "title": "水平气压梯度力 F1 垂直等压线由高压指向低压",
+          "description": "过 A 点作垂直于等压线、由 1020 hPa 指向 1010 hPa（竖直向下）的箭头并标注 F1。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "竖直向下垂直等压线的 F1 箭头"
+        },
+        {
+          "id": "df2",
+          "title": "北半球近地面风向向右偏转与等压线斜交",
+          "description": "面对气压梯度力方向（向下）向右偏转 30°-45°（即指向左下方/东北风）并与等压线斜交；若错向左偏（指向右下方）或画成与等压线平行的高空风均不得分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "斜向左下方的近地面风向实线箭头"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,72 @@
+{
+  "title": "思想政治-《经济与社会》模块限定材料分析（跨模块零分+原理材料双绑定）",
+  "recognizedQuestionText": "材料：某市通过设立新能源研发专项补贴、引导民营资本参与动力电池产业链建设、依托市场竞争淘汰落后产能并推动光伏储能绿色转型，成功建成全国领先的新能源产业集群。\n问题：运用《经济与社会》的知识，分析该市推动新能源产业高质量发展的举措。（9分，任答3点得满分；每点须包含核心教材原理+结合材料分析，跨模块运用《哲学与文化》或《法律与生活》原理不得分）",
+  "recognizedReferenceText": "【模块边界硬隔离：仅限《经济与社会》】任答以下3点得满分9分（每点3分，仅背原理不结合材料或仅抄材料无原理至多给1-1.5分）：\n①坚持创新发展理念，加大研发投入突破核心技术；\n②充分发挥市场在资源配置中的决定性作用，通过市场竞争淘汰落后产能、引导社会资本参与；\n③更好发挥政府作用，实施科学宏观调控（财政专项补贴引导产业发展）；\n④坚持绿色发展理念与供给侧结构性改革，推动产业绿色低碳转型升级。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "politics",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 9,
+  "subquestions": [
+    {
+      "id": "q22",
+      "title": "第22题（《经济与社会》举措分析）",
+      "maxScore": 9,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 3,
+      "requiredModuleScope": "经济与社会",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "pol1",
+          "title": "坚持创新发展理念 + 研发补贴材料分析",
+          "description": "指出贯彻创新发展理念（坚持创新驱动），并结合材料“设立新能源研发专项补贴”进行分析。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "经济与社会",
+          "dualLayerBinding": true,
+          "expected": "贯彻创新发展理念，设立研发补贴推动技术创新"
+        },
+        {
+          "id": "pol2",
+          "title": "发挥市场决定性作用 + 市场竞争与民资参与分析",
+          "description": "指出充分发挥市场在资源配置中的决定性作用（或鼓励支持引导非公有制经济发展），结合材料引导民营资本参与和竞争淘汰落后产能分析。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "经济与社会",
+          "dualLayerBinding": true,
+          "expected": "发挥市场决定性作用（及激发民营经济活力），优化资源配置"
+        },
+        {
+          "id": "pol3",
+          "title": "更好发挥政府作用/科学宏观调控 + 专项补贴分析",
+          "description": "指出更好发挥政府作用、履行经济职能、实施科学宏观调控（财政政策），结合材料专项补贴政策引导分析。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "经济与社会",
+          "dualLayerBinding": true,
+          "expected": "更好发挥政府作用，运用财政补贴实施科学宏观调控"
+        },
+        {
+          "id": "pol4",
+          "title": "绿色发展理念/供给侧结构性改革 + 光伏储能转型分析",
+          "description": "指出坚持绿色发展理念或推进供给侧结构性改革/建设现代化产业体系，结合材料光伏储能绿色转型分析。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "经济与社会",
+          "dualLayerBinding": true,
+          "expected": "贯彻绿色发展理念，推动产业转型升级"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

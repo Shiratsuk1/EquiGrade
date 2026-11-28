@@ -1,0 +1,67 @@
+{
+  "title": "[Holdout] 历史-北宋王安石变法理财措施目的（any_k_cap + 时空防错位）",
+  "recognizedQuestionText": "H6. 结合所学知识，概括北宋王安石变法推行青苗法、募役法等理财措施的主要目的。（4分，任答2点即可）",
+  "recognizedReferenceText": "任答2点得满分4分（每点2分）：①增加政府财政收入，缓解财政危机（富国）；②改变北宋积贫积弱的局面；③限制大地主和高利贷者兼并盘剥、缓和社会矛盾；④巩固北宋封建统治。混入商鞅变法“废井田”或明代张居正“一条鞭法”不得分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "history",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h6",
+      "title": "第H6题（王安石变法目的）",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 2,
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "增加政府财政收入/缓解财政危机（富国）",
+          "description": "指出增加国家财政收入、解决冗官冗兵冗费导致的财政危机。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "from_knowledge",
+          "expected": "增加政府财政收入，缓解财政危机"
+        },
+        {
+          "id": "k2",
+          "title": "改变北宋积贫积弱局面",
+          "description": "指出扭转北宋中期积贫积弱的社会危机。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "from_knowledge",
+          "expected": "改变北宋积贫积弱局面"
+        },
+        {
+          "id": "k3",
+          "title": "抑制地主高利贷盘剥、缓和社会矛盾",
+          "description": "指出限制官僚大地主特权或高利贷盘剥，减轻农民负担以缓和阶级矛盾。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "from_knowledge",
+          "expected": "抑制高利贷兼并，缓和社会矛盾"
+        },
+        {
+          "id": "k4",
+          "title": "巩固北宋封建统治",
+          "description": "指出根本目的在于巩固北宋王朝统治。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "sourceRequirement": "from_knowledge",
+          "expected": "巩固北宋封建统治"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

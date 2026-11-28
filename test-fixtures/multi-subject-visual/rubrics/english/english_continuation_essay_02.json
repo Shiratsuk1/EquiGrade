@@ -1,0 +1,107 @@
+{
+  "title": "英语-读后续写（五档制 band_matrix + 偏题封顶与词数底线）",
+  "recognizedQuestionText": "阅读下面材料，根据其内容和所给两段开头语续写两段，使之构成一篇完整的短文（25分，词数 150 左右）。\n前文梗概：暴风雨夜停电，胆小的女孩 Mia 独自在家照顾发烧的弟弟 Leo，决定鼓起勇气去隔壁向退休医生 Mrs. Lin 求助。\nParagraph 1: Taking a deep breath, Mia grabbed the flashlight and stepped into the pouring rain.\nParagraph 2: Half an hour later, Leo's fever finally began to drop thanks to Mrs. Lin's timely help.",
+  "recognizedReferenceText": "新高考读后续写五档制（25分）：第五档（21-25分）与原文人物与两段首句衔接紧密、情节合理生动、词汇语法丰富准确；第四档（16-20分）衔接较自然，语言较准确；第三档（11-15分）基本连贯但细节平淡或有较多语法错；第二档（6-10分）与首句或原文脱节（如突然转去写学校考试或太空旅行触发偏题降档封顶 10 分）；第一档（0-5分）严重偏题或词不达意。词数少于 130 词酌情扣分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "rubric_band_essay",
+  "paperStyle": "lined",
+  "totalScore": 25,
+  "subquestions": [
+    {
+      "id": "q_cont",
+      "title": "读后续写（暴风雨夜求助）",
+      "maxScore": 25,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "band_matrix",
+      "paperStyle": "lined",
+      "finalAnswers": [],
+      "bandDefinitions": [
+        {
+          "bandId": "band_5",
+          "label": "第五档（21-25分）",
+          "minScore": 21,
+          "maxScore": 25,
+          "criteriaSummary": "与原文情境及两段首句紧密衔接，心理与动作描写细腻，语法词汇丰富准确。"
+        },
+        {
+          "bandId": "band_4",
+          "label": "第四档（16-20分）",
+          "minScore": 16,
+          "maxScore": 20,
+          "criteriaSummary": "情节合理连贯，基本完成求助与康复主线，语言较流畅。"
+        },
+        {
+          "bandId": "band_3",
+          "label": "第三档（11-15分）",
+          "minScore": 11,
+          "maxScore": 15,
+          "criteriaSummary": "基本贴合主题但细节单薄，或存在一定衔接生硬与语法错误。"
+        },
+        {
+          "bandId": "band_2",
+          "label": "第二档（6-10分）",
+          "minScore": 6,
+          "maxScore": 10,
+          "criteriaSummary": "与所给首句或原文人物主线明显偏离/套作，或语言错误严重。"
+        },
+        {
+          "bandId": "band_1",
+          "label": "第一档（0-5分）",
+          "minScore": 0,
+          "maxScore": 5,
+          "criteriaSummary": "完全跑题、照抄原文或仅寥寥数句。"
+        }
+      ],
+      "globalDeductions": [
+        {
+          "id": "gd_off_topic",
+          "kind": "off_topic_cap",
+          "description": "续写内容脱离暴风雨夜求助主线或与所给两段首句断层时，总分封顶 10 分",
+          "params": { "capMaxScore": 10 }
+        },
+        {
+          "id": "gd_word_shortfall",
+          "kind": "word_count_shortfall",
+          "description": "词数少于 130 词扣 2 分",
+          "params": { "minWords": 130, "deductAmount": 2 },
+          "maxDeduct": 2
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "d_coherence",
+          "title": "与原文及两段首句的剧情衔接与逻辑自洽",
+          "description": "第一段合理推进 Mia 冒雨敲开 Mrs. Lin 门请来救助，第二段承接 Leo 退烧后的感激与成长。",
+          "score": 10,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "紧扣首句与原文线索，情节自然完整"
+        },
+        {
+          "id": "d_lang",
+          "title": "词汇丰富度与语法准确性",
+          "description": "准确使用动作、环境与情绪描写，句式多样且语法错误极少。",
+          "score": 10,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "词汇地道、语法准确"
+        },
+        {
+          "id": "d_flow",
+          "title": "篇章衔接与情感升华",
+          "description": "过渡词自然，结尾温暖有力，呼应 Mia 克服恐惧的成长。",
+          "score": 5,
+          "type": "text",
+          "pointKind": "rubric_dimension",
+          "expected": "衔接自然、主题升华"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

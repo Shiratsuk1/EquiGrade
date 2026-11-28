@@ -1,0 +1,44 @@
+{
+  "title": "数学-分段函数草图作图题（visual_diagram 关键点与凹凸性核验）",
+  "recognizedQuestionText": "14. 在给定平面直角坐标系中作出分段函数 $f(x)=\\begin{cases} x^2, & -1 \\le x \\le 1 \\\\ 2-x, & 1 < x \\le 3 \\end{cases}$ 的图像（4分），须标明关键坐标点及区间端点特征。",
+  "recognizedReferenceText": "①在 [-1, 1] 上为开口向上的抛物线片段，过 (-1,1)、原点 (0,0)、(1,1) 且端点为实心点（2分）；②在 (1, 3] 上为斜率 -1 的下降直线段，从 (1,1) 延至 (3,-1)，过 x 轴交点 (2,0) 且右端点 (3,-1) 为实心点（2分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "math",
+  "gradeLevel": "high",
+  "gradingParadigm": "visual_diagram",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "q14",
+      "title": "第14题（分段函数作图）",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "df1",
+          "title": "[-1, 1] 抛物线片段形状与关键点准确",
+          "description": "在 [-1, 1] 上呈开口向上 U 形抛物线，最低点在原点 (0,0)，两端经过 (-1,1) 与 (1,1) 且左端点为实心点。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "开口向上抛物线过 (-1,1)、(0,0)、(1,1)"
+        },
+        {
+          "id": "df2",
+          "title": "(1, 3] 线性下降段与零点 (2,0)、终点 (3,-1) 准确",
+          "description": "在 (1, 3] 上从 (1,1) 向右下方倾斜成直线，过 (2,0) 并止于实心点 (3,-1)。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "直线段从 (1,1) 经 (2,0) 至实心终点 (3,-1)"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

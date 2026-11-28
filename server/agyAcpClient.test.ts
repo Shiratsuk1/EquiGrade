@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveModelStreamTelemetry, ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
 import {
+  buildAgyAcpSpawnEnv,
   callAgyAcpStructuredAttempt,
   resolveAgyAcpModelId,
   setAgyAcpSpawnerForTests,
@@ -12,6 +13,7 @@ import {
   validateStrictJsonSchema,
   warmupAgyAcpDaemon,
   type AgyAcpChildProcess,
+  type AgyAcpSpawnOptions,
   type AgyAcpSpawner
 } from "./agyAcpClient.js";
 import { callStructured } from "./modelClient.js";
@@ -1106,6 +1108,92 @@ describe("agyAcpClient resident daemon", () => {
       expect(streamingEv.firstContentMs).toBe(streamingEv.ttfbMs);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it("strips host SSH / file-storage / GEMINI_HOME env vars before spawning agy.exe while preserving other env vars", async () => {
+    const strippedKeys = [
+      "AGY_ACP_FORCE_FILE_STORAGE",
+      "SSH_CONNECTION",
+      "SSH_CLIENT",
+      "SSH_TTY",
+      "GEMINI_HOME"
+    ] as const;
+
+    const unitEnv = buildAgyAcpSpawnEnv({
+      PATH: "C:\\Windows\\System32",
+      LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      SSH_CONNECTION: "10.0.0.1 50000 10.0.0.2 22",
+      SSH_CLIENT: "10.0.0.1 50000 22",
+      SSH_TTY: "/dev/pts/0",
+      GEMINI_HOME: "C:\\Users\\Test\\.t3\\gemini"
+    });
+    expect(unitEnv.PATH).toBe("C:\\Windows\\System32");
+    expect(unitEnv.LOCALAPPDATA).toBe("C:\\Users\\Test\\AppData\\Local");
+    for (const key of strippedKeys) {
+      expect(unitEnv).not.toHaveProperty(key);
+    }
+
+    const previousValues = new Map<string, string | undefined>();
+    const preservedKey = "HENGZHUN_AGY_ENV_TEST_KEEP";
+    previousValues.set(preservedKey, process.env[preservedKey]);
+    process.env[preservedKey] = "keep-me";
+    for (const key of strippedKeys) {
+      previousValues.set(key, process.env[key]);
+      process.env[key] = `injected-${key}`;
+    }
+
+    let capturedOptions: AgyAcpSpawnOptions | undefined;
+    try {
+      const spawner = vi.fn<AgyAcpSpawner>((_cmd, _args, options) => {
+        capturedOptions = options;
+        return new FakeAgyAcpProcess((msg, p) => {
+          if (msg.id === undefined) return;
+          if (msg.method === "initialize") {
+            p.replySuccess(msg.id, { protocolVersion: 1 });
+          } else if (msg.method === "session/new") {
+            p.replySuccess(msg.id, {
+              sessionId: "ses_env_clean",
+              models: { availableModels: DEFAULT_TEST_MODELS, currentModelId: "gemini-4-neon-low" }
+            });
+          } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+            p.replySuccess(msg.id, {});
+          } else if (msg.method === "session/prompt") {
+            p.emitSessionUpdate("ses_env_clean", "agent_message_chunk", '{"ok":true}');
+            p.replySuccess(msg.id, { stopReason: "end_turn" });
+          }
+        });
+      });
+      setAgyAcpSpawnerForTests(spawner);
+
+      const res = await callAgyAcpStructuredAttempt({
+        model: "gemini-4-neon-low",
+        system: "JSON",
+        prompt: "env check",
+        schemaName: "env_check",
+        schema: { type: "object" },
+        timeoutMs: 5_000
+      });
+      expect(res.content).toBe('{"ok":true}');
+      expect(capturedOptions).toBeDefined();
+      expect(capturedOptions?.env?.[preservedKey]).toBe("keep-me");
+      for (const key of strippedKeys) {
+        expect(capturedOptions?.env).not.toHaveProperty(key);
+        expect(Object.keys(capturedOptions?.env ?? {}).some((k) => k.toUpperCase() === key)).toBe(false);
+      }
+      // Parent process.env must remain untouched.
+      for (const key of strippedKeys) {
+        expect(process.env[key]).toBe(`injected-${key}`);
+      }
+    } finally {
+      for (const [key, prev] of previousValues.entries()) {
+        if (prev === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = prev;
+        }
+      }
     }
   });
 });

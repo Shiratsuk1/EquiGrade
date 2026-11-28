@@ -1,0 +1,67 @@
+{
+  "title": "[Holdout] 语文-《赤壁赋》古诗文名句默写（粟/栗形近字零容错）",
+  "recognizedQuestionText": "H4. 苏轼《赤壁赋》中以蜉蝣与沧海作比，感叹人生短暂、个体渺小的两句是：________________，________________。（2分）",
+  "recognizedReferenceText": "寄蜉蝣于天地，渺沧海之一粟。（每空1分，错字/别字/漏字该空即计0分；将“粟”错写为“栗”计0分。）",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chinese",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 2,
+  "subquestions": [
+    {
+      "id": "h4_1",
+      "title": "第一空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "寄蜉蝣于天地",
+          "label": "第一空名句"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "精准默写“寄蜉蝣于天地”",
+          "description": "逐字零容错。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "寄蜉蝣于天地"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h4_2",
+      "title": "第二空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "渺沧海之一粟",
+          "label": "第二空名句"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "精准默写“渺沧海之一粟”",
+          "description": "末尾为“粟”（下为米），错写为“栗”（下为木）该空计 0 分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "渺沧海之一粟"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

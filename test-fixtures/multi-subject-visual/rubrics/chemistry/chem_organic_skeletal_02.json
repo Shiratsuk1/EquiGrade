@@ -1,0 +1,44 @@
+{
+  "title": "化学-有机结构简式/键线式作图（visual_diagram 苯环与官能团朝向）",
+  "recognizedQuestionText": "18. 写出邻羟基苯甲酸（水杨酸）的结构简式或键线式。（4分）",
+  "recognizedReferenceText": "苯环（必须画内部圆圈或交替三双键，画成环己烷不得分）上相邻 1,2 位分别连接羟基 (-OH，氧连苯环) 与羧基 (-COOH，碳连苯环)。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chemistry",
+  "gradeLevel": "high",
+  "gradingParadigm": "visual_diagram",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "q18",
+      "title": "第18题（水杨酸结构式）",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "df1",
+          "title": "正确绘制苯环（含内部圆圈或凯库勒三双键）",
+          "description": "六元环内部必须有芳香圆圈或三条共轭双键；若漏画圆圈/双键成为环己烷骨架不得分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "带内部圆圈或交替双键的苯环"
+        },
+        {
+          "id": "df2",
+          "title": "相邻（邻位）正确连接 -OH 与 -COOH 且连接原子方向无误",
+          "description": "1,2-邻位分别连 -OH（-O-H 中氧原子直接连苯环，若写成 HO- 在左侧亦正确）和 -COOH（羧基碳连苯环）；若画成间位/对位或写成 -CHO 均不得分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "邻位连接 -OH 与 -COOH"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

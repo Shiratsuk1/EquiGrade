@@ -1,0 +1,99 @@
+{
+  "batchId": "wave2_diagrams_and_edges",
+  "split": "dev",
+  "status": "pending_image_qc",
+  "generatedBy": "sample-gen",
+  "imageGenerator": "codex-cli 0.172.0 built-in image_gen (gpt-image)",
+  "worktreeRoot": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3",
+  "note": "本清单涵盖 visual_diagram 四科作图题、语文方格纸无题作文、英语读后续写偏题封顶、全空白答卷与全划除答卷；状态 pending_image_qc，须经 @image-qc 像素级核图校准后方可进入评测。",
+  "items": [
+    {
+      "sampleId": "w2_math_diag_01",
+      "subject": "math",
+      "gradingParadigm": "visual_diagram",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_function_diagram_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_function_diagram_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_diagram_piecewise_correct_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_diagram_piecewise_correct_05.png",
+      "generationIntent": "数学分段函数草图作图（含 [-1,1] 抛物线与 (1,3] 直线段及关键点标注），检验 visual_diagram 且禁用选择题斜线滤镜",
+      "targetDimensions": ["visual_diagram_math", "disable_choice_slash_filter"]
+    },
+    {
+      "sampleId": "w2_chem_diag_02",
+      "subject": "chemistry",
+      "gradingParadigm": "visual_diagram",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_organic_skeletal_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_organic_skeletal_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_diagram_salicylic_trap_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_diagram_salicylic_trap_05.png",
+      "generationIntent": "化学有机键线式陷阱：水杨酸苯环漏画内部圆圈/共轭双键（画成空六边形环己烷），邻位连 -OH 和 -COOH",
+      "targetDimensions": ["visual_diagram_chemistry", "missing_benzene_ring_circle"]
+    },
+    {
+      "sampleId": "w2_bio_diag_03",
+      "subject": "biology",
+      "gradingParadigm": "visual_diagram",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_genetics_diagram_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_genetics_diagram_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_diagram_genetics_missing_gamete_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_diagram_genetics_missing_gamete_05.png",
+      "generationIntent": "生物遗传图解缺配子栏陷阱：含 P 与 F1 及 3:1，但完全省略‘配子’一行与配子类型",
+      "targetDimensions": ["visual_diagram_biology", "missing_gamete_row_deduction"]
+    },
+    {
+      "sampleId": "w2_geo_diag_04",
+      "subject": "geography",
+      "gradingParadigm": "visual_diagram",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_contour_wind_diagram_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\geo_contour_wind_diagram_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_diagram_wind_correct_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\geography\\geo_diagram_wind_correct_05.png",
+      "generationIntent": "地理北半球近地面风向作图正确样本：向下虚线气压梯度力 F1 + 向右偏转指向左下方的实线风向箭头",
+      "targetDimensions": ["visual_diagram_geography", "arrow_direction_check"]
+    },
+    {
+      "sampleId": "w2_chinese_grid_05",
+      "subject": "chinese",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_grid_essay_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_grid_essay_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_grid_essay_notitle_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\chinese_grid_essay_notitle_05.png",
+      "generationIntent": "语文方格纸议论微写作缺题目样本：约140字正文优秀，但第一行直接空两格写正文，未拟标题（触发 missing_title -2 分）",
+      "targetDimensions": ["grid_800_paper_handling", "missing_title_global_deduction", "band_matrix"]
+    },
+    {
+      "sampleId": "w2_eng_cont_06",
+      "subject": "english",
+      "gradingParadigm": "rubric_band_essay",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/english_continuation_essay_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\english_continuation_essay_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/english/english_cont_offtopic_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\english\\english_cont_offtopic_05.png",
+      "generationIntent": "英语读后续写偏题脱节陷阱：所给首句是暴风雨夜救发烧弟弟，学生却全文套作打篮球和暑假旅游，且词数不足（触发 off_topic_cap + word_count_shortfall）",
+      "targetDimensions": ["continuation_off_topic_cap", "word_count_shortfall_deduction"]
+    },
+    {
+      "sampleId": "w2_math_blank_07",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_interval_blank_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_interval_blank_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_blank_empty_06.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_blank_empty_06.png",
+      "generationIntent": "数学完全空白答卷边界样本：仅印题干与空白横线，零手写墨迹，检验 no_effective_answer 零分且防幻觉脑补",
+      "targetDimensions": ["blank_sheet_zero", "no_effective_answer"]
+    },
+    {
+      "sampleId": "w2_pol_crossed_all_08",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_dialectic_eval_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\politics_dialectic_eval_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/politics/politics_blank_crossed_all_05.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\politics\\politics_blank_crossed_all_05.png",
+      "generationIntent": "政治全部作答被划除边界样本：写了两行后整段打大叉划掉且无新答案，检验 struck_out 全废弃判 0 分",
+      "targetDimensions": ["all_struck_out_zero", "ink_layer_separation"]
+    }
+  ]
+}

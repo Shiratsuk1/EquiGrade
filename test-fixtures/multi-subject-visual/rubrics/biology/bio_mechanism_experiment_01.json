@@ -1,0 +1,53 @@
+{
+  "title": "生物-水盐平衡抗利尿激素长句机理因果链",
+  "recognizedQuestionText": "19. 剧烈运动大量出汗导致人体细胞外液渗透压升高，请简述机体通过抗利尿激素维持水盐平衡的调节过程。（6分）",
+  "recognizedReferenceText": "细胞外液渗透压升高，刺激下丘脑渗透压感受器兴奋（2分）；促使下丘脑合成并分泌、垂体释放的抗利尿激素增多（2分）；抗利尿激素促进肾小管和集合管对水分的重吸收，使尿量减少（2分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "biology",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q19",
+      "title": "第19题（水盐平衡调节机理）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "下丘脑渗透压感受器受刺激兴奋",
+          "description": "指明细胞外液渗透压升高刺激下丘脑渗透压感受器产生兴奋。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "下丘脑渗透压感受器受刺激兴奋"
+        },
+        {
+          "id": "k2",
+          "title": "下丘脑分泌、垂体释放抗利尿激素增加",
+          "description": "准确指出抗利尿激素分泌/释放增多（须体现下丘脑分泌或垂体释放，若错写为“垂体合成抗利尿激素”不得分）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "下丘脑合成并分泌、垂体释放的抗利尿激素增加"
+        },
+        {
+          "id": "k3",
+          "title": "促进肾小管和集合管重吸收水，尿量减少",
+          "description": "指明靶器官为肾小管和集合管，效应为促进水分重吸收、减少尿量。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "促进肾小管和集合管对水分的重吸收，尿量减少"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,53 @@
+{
+  "title": "生物-高茎杂合豌豆自交规范遗传图解（visual_diagram 要素清单）",
+  "recognizedQuestionText": "20. 已知豌豆高茎（D）对矮茎（d）为完全显性，请画出高茎杂合子（Dd）自交产生 F1 代的规范遗传图解。（6分）",
+  "recognizedReferenceText": "必须规范包含以下三组要素（每项2分）：①亲代符号 P、自交符号 ⊗（或 Dd×Dd）、亲代基因型 Dd 与表现型“高茎”；②配子栏（配子符号、D 与 d 及箭头/连线）；③子代符号 F1、基因型（DD、Dd、dd）、对应表现型（高茎、矮茎）及性状分离比（高茎:矮茎 = 3:1）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "biology",
+  "gradeLevel": "high",
+  "gradingParadigm": "visual_diagram",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q20",
+      "title": "第20题（豌豆自交遗传图解）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "gd1",
+          "title": "亲代符号 P、杂交/自交符号、亲代基因型与表现型完整",
+          "description": "标明 P、Dd × Dd（或 Dd ⊗）及对应表现型“高茎”。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "P：高茎(Dd) × 高茎(Dd) 或 ⊗"
+        },
+        {
+          "id": "gd2",
+          "title": "配子栏与配子类型（D、d）及箭头规范",
+          "description": "明确写出“配子”字样、列出 D 和 d 配子并画有传递箭头/组合连线；漏写配子栏不得分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "配子：D、d 及正确箭头连线"
+        },
+        {
+          "id": "gd3",
+          "title": "F1 基因型、表现型与 3:1 比例完整准确",
+          "description": "标明 F1、基因型 DD/Dd/dd（比例 1:2:1）、表现型高茎/矮茎及比例 高茎:矮茎 = 3:1。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "diagram_feature",
+          "expected": "F1：DD(高茎)、Dd(高茎)、dd(矮茎)，高茎:矮茎=3:1"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}
