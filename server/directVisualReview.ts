@@ -1,5 +1,11 @@
 
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版大题局部视觉复核模块已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import sharp from "sharp";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import { getBuiltInSystemPrompt } from "../shared/modelPrompts.js";
 import type {
   DirectVisualReviewAudit,
@@ -229,13 +235,13 @@ export async function createDirectBlockReviewImage(
   const width = right - left;
   const height = bottom - top;
   if (width <= 0 || height <= 0) return null;
-  const scale = Math.min(4, 2400 / width, 2400 / height);
+  const scale = Math.min(4, 1800 / width, 1800 / height);
   const reviewBuffer = await sharp(imageBuffer)
     .extract({ left, top, width, height })
     .resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), fit: "fill" })
-    .png()
+    .webp({ quality: 90 })
     .toBuffer();
-  return { mimeType: "image/png", base64: reviewBuffer.toString("base64"), label: "[局部复核 " + reviewId + " / " + block.blockId + "]" };
+  return { mimeType: "image/webp", base64: reviewBuffer.toString("base64"), label: "[局部复核 " + reviewId + " / " + block.blockId + "]" };
 }
 
 function escapeSvgText(value: string): string {
@@ -267,29 +273,31 @@ export async function createDirectOcrBlockIndexImage(
   if (!sourceWidth || !sourceHeight) return null;
   const ocrWidth = ocr.imageWidth && ocr.imageWidth > 0 ? ocr.imageWidth : sourceWidth;
   const ocrHeight = ocr.imageHeight && ocr.imageHeight > 0 ? ocr.imageHeight : sourceHeight;
-  const scaleX = sourceWidth / ocrWidth;
-  const scaleY = sourceHeight / ocrHeight;
+  const maxDimension = 1400;
+  const scale = Math.min(1, maxDimension / sourceWidth, maxDimension / sourceHeight);
+  const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
+  const targetHeight = Math.max(1, Math.round(sourceHeight * scale));
+  const scaleX = targetWidth / ocrWidth;
+  const scaleY = targetHeight / ocrHeight;
   const colors = ["#ef4444", "#2563eb", "#16a34a", "#d97706", "#9333ea", "#0891b2"];
   const overlays = blocks.map((block, index) => {
     const [rawX1, rawY1, rawX2, rawY2] = block.coordinate;
-    const x1 = Math.max(0, Math.min(sourceWidth - 1, Math.min(rawX1, rawX2) * scaleX));
-    const y1 = Math.max(0, Math.min(sourceHeight - 1, Math.min(rawY1, rawY2) * scaleY));
-    const x2 = Math.max(x1 + 1, Math.min(sourceWidth, Math.max(rawX1, rawX2) * scaleX));
-    const y2 = Math.max(y1 + 1, Math.min(sourceHeight, Math.max(rawY1, rawY2) * scaleY));
+    const x1 = Math.max(0, Math.min(targetWidth - 1, Math.min(rawX1, rawX2) * scaleX));
+    const y1 = Math.max(0, Math.min(targetHeight - 1, Math.min(rawY1, rawY2) * scaleY));
+    const x2 = Math.max(x1 + 1, Math.min(targetWidth, Math.max(rawX1, rawX2) * scaleX));
+    const y2 = Math.max(y1 + 1, Math.min(targetHeight, Math.max(rawY1, rawY2) * scaleY));
     const color = colors[index % colors.length]!;
     const text = escapeSvgText(block.blockId);
     const textY = Math.max(16, y1 - 2);
     return `<rect x="${x1}" y="${y1}" width="${x2 - x1}" height="${y2 - y1}" fill="none" stroke="${color}" stroke-width="3"/><rect x="${x1}" y="${textY - 14}" width="${Math.max(48, text.length * 9 + 8)}" height="16" fill="${color}" opacity="0.9"/><text x="${x1 + 3}" y="${textY - 2}" font-size="13" font-family="Arial, sans-serif" font-weight="bold" fill="white">${text}</text>`;
   }).join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${sourceWidth}" height="${sourceHeight}"><rect width="100%" height="100%" fill="transparent"/>${overlays}</svg>`;
-  const maxDimension = 1800;
-  const scale = Math.min(1, maxDimension / sourceWidth, maxDimension / sourceHeight);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetWidth}" height="${targetHeight}"><rect width="100%" height="100%" fill="transparent"/>${overlays}</svg>`;
   const indexed = await sharp(imageBuffer)
+    .resize({ width: targetWidth, height: targetHeight, fit: "fill" })
     .composite([{ input: Buffer.from(svg), blend: "over" }])
-    .resize({ width: Math.max(1, Math.round(sourceWidth * scale)), height: Math.max(1, Math.round(sourceHeight * scale)), fit: "fill" })
-    .png()
+    .webp({ quality: 86 })
     .toBuffer();
-  return { mimeType: "image/png", base64: indexed.toString("base64"), label };
+  return { mimeType: "image/webp", base64: indexed.toString("base64"), label };
 }
 
 function uncertainResult(reviewId: string, reason: string): DirectVisualReviewResult {
@@ -307,6 +315,7 @@ export async function runDirectVisualReview(
   finalAnswerJudgements: FinalAnswerJudgement[],
   preCroppedImages?: Map<string, GradingImage>
 ): Promise<DirectVisualReviewOutcome> {
+  assertLegacyPipelineDisabled("旧版大题局部视觉复核 (runDirectVisualReview)");
   const startedAt = performance.now();
   const reviewReasons = [...plan.reasons];
   const results: DirectVisualReviewResult[] = [];

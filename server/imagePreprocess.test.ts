@@ -148,7 +148,7 @@ describe("student answer image preprocessing", () => {
     expect(outMeta.height).toBe(120);
   });
 
-  it("falls back to PNG while preserving exact geometry when dimensions exceed WebP 16383px limit", async () => {
+  it("scales images exceeding the 16383px WebP dimension limit down proportionally to WebP instead of crashing", async () => {
     vi.stubEnv("HENGZHUN_STUDENT_IMAGE_PREPROCESSING", "enhanced");
     const oversizedStrip = await sharp({
       create: { width: 17000, height: 8, channels: 3, background: { r: 240, g: 240, b: 240 } }
@@ -157,15 +157,14 @@ describe("student answer image preprocessing", () => {
     const result = await preprocessStudentAnswerImage({ imageBuffer: oversizedStrip, mimeType: "image/png" });
     const outMeta = await sharp(result.buffer).metadata();
 
-    expect(result.mimeType).toBe("image/png");
-    expect(outMeta.format).toBe("png");
+    expect(result.mimeType).toBe("image/webp");
+    expect(outMeta.format).toBe("webp");
     expect(result.audit.applied).toBe(true);
-    expect(result.audit.outputMimeType).toBe("image/png");
-    expect(result.audit.geometryPreserved).toBe(true);
-    expect(result.audit.width).toBe(17000);
-    expect(result.audit.height).toBe(8);
-    expect(outMeta.width).toBe(17000);
-    expect(outMeta.height).toBe(8);
+    expect(result.audit.outputMimeType).toBe("image/webp");
+    expect(result.audit.geometryPreserved).toBe(false);
+    expect(result.audit.operations).toContain("resize_max_dim");
+    expect(result.audit.width).toBeLessThanOrEqual(2400);
+    expect(outMeta.width).toBeLessThanOrEqual(2400);
   });
 });
 
@@ -227,9 +226,44 @@ describe("Responses Agent image preprocessing", () => {
 
     expect(result.mimeType).toBe("image/webp");
     expect(outMeta.format).toBe("webp");
-    expect(outMeta.width).toBeLessThanOrEqual(16383);
+    expect(outMeta.width).toBeLessThanOrEqual(2048);
     expect(result.audit.geometryPreserved).toBe(false);
     expect(result.audit.operations).toContain("resize_webp_limit");
     expect(result.audit.operations).not.toContain("normalize_contrast");
+  });
+
+  it("caps student answer sheets exceeding 2400px proportionally while encoding WebP", async () => {
+    const largeScan = await sharp({
+      create: { width: 3000, height: 4000, channels: 3, background: { r: 250, g: 250, b: 250 } }
+    }).png().toBuffer();
+
+    const result = await preprocessStudentAnswerImage({ imageBuffer: largeScan, mimeType: "image/png" });
+    const outMeta = await sharp(result.buffer).metadata();
+
+    expect(result.mimeType).toBe("image/webp");
+    expect(outMeta.format).toBe("webp");
+    expect(result.audit.width).toBe(1800);
+    expect(result.audit.height).toBe(2400);
+    expect(outMeta.width).toBe(1800);
+    expect(outMeta.height).toBe(2400);
+    expect(result.audit.geometryPreserved).toBe(false);
+    expect(result.audit.operations).toContain("resize_max_dim");
+  });
+
+  it("caps Responses Agent images at 2048px by default and supports env override", async () => {
+    const photo = await sharp({
+      create: { width: 3000, height: 4000, channels: 3, background: { r: 245, g: 245, b: 245 } }
+    }).png().toBuffer();
+
+    const defaultRes = await preprocessResponsesAgentImage({ imageBuffer: photo, mimeType: "image/png", grayscale: true });
+    expect(defaultRes.audit.width).toBe(1536);
+    expect(defaultRes.audit.height).toBe(2048);
+    expect(defaultRes.audit.geometryPreserved).toBe(false);
+
+    vi.stubEnv("HENGZHUN_RESPONSES_IMAGE_MAX_DIM", "1024");
+    const customRes = await preprocessResponsesAgentImage({ imageBuffer: photo, mimeType: "image/png", grayscale: false });
+    expect(customRes.audit.width).toBe(768);
+    expect(customRes.audit.height).toBe(1024);
+    vi.unstubAllEnvs();
   });
 });

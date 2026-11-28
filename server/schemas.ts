@@ -796,9 +796,9 @@ export function assertRubricIntegrity(rubric: Rubric): void {
 }
 
 const rubricSubquestionItemJsonProperties = {
-  id: { type: "string", description: "稳定简短的小问或单空标识，如 '1'、'2_1'、'2_2'" },
-  title: { type: "string", description: "小问或单空标题，如 '(1)'、'(2)第1空'" },
-  maxScore: { type: "number", description: "该小问或单空满分（必须大于0，且严格等于下属 scorePoints 分值之和）" },
+  id: { type: "string", description: "小问/单空ID，如'1','2_1'" },
+  title: { type: "string", description: "标题，如'(1)','(2)第1空'" },
+  maxScore: { type: "number", description: "满分(>0，等于scorePoints之和)" },
   finalAnswers: {
     type: "array",
     items: {
@@ -806,14 +806,14 @@ const rubricSubquestionItemJsonProperties = {
       additionalProperties: false,
       required: ["expression", "unit", "label", "signPolicy", "precisionPolicy", "positiveDirection", "subject", "signConvention"],
       properties: {
-        expression: { type: "string", description: "纯最终答案表达式或选项（无单位时填纯值，多量并列时用 $...$ 分隔）" },
-        unit: { type: "string", description: "物理单位（无单位或纯比例/选项时填 ''，切勿填'无'）" },
-        label: { type: "string", description: "所求物理量简短中文名（如'细线最大拉力'；无特定名称时填 ''）" },
+        expression: { type: "string", description: "纯最终答案表达式/选项" },
+        unit: { type: "string", description: "单位(无填'')" },
+        label: { type: "string", description: "物理量名(无填'')" },
         signPolicy: { type: "string", enum: [...FINAL_ANSWER_SIGN_POLICIES] },
         precisionPolicy: { type: "string", enum: [...FINAL_ANSWER_PRECISION_POLICIES] },
-        positiveDirection: { type: "string", description: "正方向说明（不适用时填 ''）" },
-        subject: { type: "string", description: "作用主体说明（不适用时填 ''）" },
-        signConvention: { type: "string", description: "正负号约定说明（不适用时填 ''）" }
+        positiveDirection: { type: "string", description: "正方向(无填'')" },
+        subject: { type: "string", description: "作用主体(无填'')" },
+        signConvention: { type: "string", description: "符号约定(无填'')" }
       }
     }
   },
@@ -827,7 +827,7 @@ const rubricSubquestionItemJsonProperties = {
         id: { type: "string" },
         title: { type: "string" },
         description: { type: "string" },
-        score: { type: "number", description: "该评分点分值（必须大于0）" },
+        score: { type: "number", description: "分值(>0)" },
         type: { type: "string", enum: ["formula", "substitution", "result", "text"] },
         expected: { type: "string" },
         commonResponses: { type: "array", items: { type: "string" } },
@@ -859,7 +859,7 @@ export const rubricJsonSchema = {
   properties: {
     title: {
       type: "string",
-      description: "严格格式为“题号.题目考察内容的简要总结”，例如“11.悬绳摆动、传送带传动与平抛落圆弧综合问题”"
+      description: "格式：题号.考察内容总结"
     },
     recognizedQuestionText: { type: "string" },
     version: { type: "number" },
@@ -899,15 +899,15 @@ export const rubricGenerationJsonSchema = {
   properties: {
     recognizedQuestionText: {
       type: "string",
-      description: "忠实转录的完整题干原文（保留原题题号、小问序号与单位；行内公式用 $...$，独立公式用 $$...$$）"
+      description: "完整题干原文"
     },
     recognizedReferenceText: {
       type: "string",
-      description: "忠实整合后的完整参考答案与评分详解原文（行内公式用 $...$，独立公式用 $$...$$；无答案材料填 ''）"
+      description: "参考答案与详解原文(无填'')"
     },
     detectedFigures: {
       type: "array",
-      description: "仅提取嵌入在[源图 i · ...]中的物理题图/装置图/电路图/坐标图归一化外框；无题图填 []",
+      description: "源图中的物理题图归一化框(无填[])",
       items: {
         type: "object",
         additionalProperties: false,
@@ -931,19 +931,19 @@ export const rubricGenerationJsonSchema = {
     },
     questionNumber: {
       type: "string",
-      description: "阿拉伯数字题号（如 '11'、'15'；中文题号转为阿拉伯数字；无任何题号时填 ''）"
+      description: "阿拉伯数字题号(无填'')"
     },
     topicSummary: {
       type: "string",
-      description: "8～24字题目考察内容简要总结（不含题号、不含'高三物理解答题：'等套话前缀、不含 $ 或 LaTeX 命令，如'悬绳摆动、传送带传动与平抛落圆弧综合问题'）"
+      description: "8-24字纯中文考察内容总结(无题号/套话/LaTeX)"
     },
     title: {
       type: "string",
-      description: "严格按'题号.题目考察内容的简要总结'拼接的名称，例如'11.悬绳摆动、传送带传动与平抛落圆弧综合问题'"
+      description: "格式：题号.考察内容总结"
     },
     totalScore: {
       type: "number",
-      description: "全题总分（必须大于0，且严格等于所有小问 maxScore 之和）"
+      description: "总分(>0，等于subquestions.maxScore之和)"
     },
     subquestions: {
       type: "array",
@@ -1054,7 +1054,7 @@ export const largeQuestionAnswerTriageJsonSchema = {
             items: { type: "number", minimum: 0, maximum: 1000 },
             minItems: 4,
             maxItems: 4,
-            description: "该小问最终答案在预处理答卷图上的 0..1000 归一化矩形边界框 [x1, y1, x2, y2]；未作答或未找到填 null"
+            description: "0..1000坐标[x1,y1,x2,y2]，未作答填null"
           },
           confidence: { type: "number", minimum: 0, maximum: 1 },
           reason: { type: "string" }

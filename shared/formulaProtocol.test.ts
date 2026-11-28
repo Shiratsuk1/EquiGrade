@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   SAFE_LATEX_BACKSLASH_TOKEN,
+  SAFE_LATEX_PROTOCOL_INSTRUCTION,
   decodeSafeLatexTokens,
   findDamagedLatexControlPath,
   hasUnsafeLatexJsonEscape,
@@ -9,6 +10,15 @@ import {
 } from "./formulaProtocol.js";
 
 describe("safe formula protocol", () => {
+  it("keeps SAFE_LATEX_PROTOCOL_INSTRUCTION compact (<=130 chars) with all four core constraints", () => {
+    expect(SAFE_LATEX_PROTOCOL_INSTRUCTION.length).toBeLessThanOrEqual(130);
+    expect(SAFE_LATEX_PROTOCOL_INSTRUCTION).toContain("LaTeX");
+    expect(SAFE_LATEX_PROTOCOL_INSTRUCTION).toContain("双反斜杠");
+    expect(SAFE_LATEX_PROTOCOL_INSTRUCTION).toContain("$...$");
+    expect(SAFE_LATEX_PROTOCOL_INSTRUCTION).toContain("$$...$$");
+    expect(SAFE_LATEX_PROTOCOL_INSTRUCTION).toContain("expression");
+  });
+
   it("decodes safe backslash tokens recursively after JSON parsing", () => {
     const decoded = decodeSafeLatexTokens({
       text: `$${SAFE_LATEX_BACKSLASH_TOKEN}frac{1}{2}mv^2$`,

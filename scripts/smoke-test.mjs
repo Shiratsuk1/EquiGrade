@@ -86,45 +86,28 @@ async function runSmokeTests() {
   }
 
   // ---------------------------------------------------------
-  // 3. 图像切片与自适应墨迹分割算法真实冒烟 (STAB-05 验证)
+  // 3. 老链路废弃阻断守卫冒烟验证 (Legacy Pipeline Deprecation Guard)
   // ---------------------------------------------------------
   const step3Start = performance.now();
   try {
     const { robustPartitionedCrop } = await import("../dist-server/server/robustPartitionedCrop.js");
-    
-    // 3.1 测试空参数短路防御 (STAB-05)
-    const emptyResult = await robustPartitionedCrop(Buffer.alloc(0), []);
-    if (Object.keys(emptyResult).length !== 0) {
-      throw new Error("空参数时未成功短路返回空对象");
+    let blocked = false;
+    try {
+      await robustPartitionedCrop(Buffer.alloc(0), []);
+    } catch (err) {
+      blocked = String(err?.message ?? err).includes("[DEPRECATED]");
     }
-
-    // 3.2 真实学生试卷切片运行
-    const testAsset = path.join(PROJECT_ROOT, ".data", "history-assets", "fa8f8055-aec7-4ec7-956e-9bb2be632cf8", "answer-80c9a2c2-3bef-4c87-8a10-3cfbe9201618.png");
-    if (!fs.existsSync(testAsset)) {
-      throw new Error(`测试答卷图片缺失: ${testAsset}`);
+    if (!blocked) {
+      throw new Error("已废弃的老链路入口未按预期触发 [DEPRECATED] 阻断");
     }
-    const imgBuf = fs.readFileSync(testAsset);
-    const blanks = [
-      { subquestionId: "1", title: "(1)", coordinate: [116, 25, 292, 115] },
-      { subquestionId: "2_2", title: "(2) k值", coordinate: [34, 712, 211, 786] },
-      { subquestionId: "2_3", title: "(2) 原长", coordinate: [250, 712, 427, 786] }
-    ];
-    const cropRes = await robustPartitionedCrop(imgBuf, blanks);
-
-    const kBox = cropRes["2_2"];
-    const l0Box = cropRes["2_3"];
-    if (!kBox || !l0Box || kBox.width <= 0 || l0Box.width <= 0) {
-      throw new Error("切片未返回有效坐标区域");
-    }
-
     reportStep(
-      "图像自适应切片引擎与空入参短路防御 (Robust Partitioned Crop)",
+      "老链路废弃运行时阻断守卫 (Legacy Deprecation Guard)",
       true,
-      `短路验证通过 | 试卷切片成功: 劲度系数 k[w=${kBox.width}, h=${kBox.height}], 原长 l_0[w=${l0Box.width}, h=${l0Box.height}]`,
+      "老链路 robustPartitionedCrop 调用已按预期触发 [DEPRECATED] 阻断",
       performance.now() - step3Start
     );
   } catch (err) {
-    reportStep("图像自适应切片引擎与空入参短路防御 (Robust Partitioned Crop)", false, err.message, performance.now() - step3Start);
+    reportStep("老链路废弃运行时阻断守卫 (Legacy Deprecation Guard)", false, err.message, performance.now() - step3Start);
   }
 
   // ---------------------------------------------------------

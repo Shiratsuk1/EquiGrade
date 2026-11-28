@@ -349,6 +349,7 @@ function summarizeOperationTokens(
     promptTokens: 0,
     completionTokens: 0,
     reasoningTokens: 0,
+    cachedPromptTokens: 0,
     totalTokens: 0,
     arbiterPromptTokens: 0,
     arbiterCompletionTokens: 0
@@ -358,9 +359,11 @@ function summarizeOperationTokens(
     const p = Number(usage?.promptTokens ?? 0);
     const c = Number(usage?.completionTokens ?? 0);
     const r = Number(usage?.reasoningTokens ?? 0);
+    const cached = Number(usage?.cachedPromptTokens ?? 0);
     tokens.promptTokens += p;
     tokens.completionTokens += c;
     tokens.reasoningTokens += r;
+    tokens.cachedPromptTokens = (tokens.cachedPromptTokens ?? 0) + cached;
     tokens.totalTokens += p + c;
     if (call.details?.routeKey === "nextgen_conflict_arbiter") {
       tokens.arbiterPromptTokens = (tokens.arbiterPromptTokens ?? 0) + p;

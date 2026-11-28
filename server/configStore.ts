@@ -279,13 +279,12 @@ function withConfigDefaults(config: StoredConfig): StoredConfig {
     normalizeTeacherReasoningEffort(config.teacherReasoningEffort) ?? DEFAULT_TEACHER_REASONING_EFFORT;
   const reviewReasoningEffort: TeacherReasoningEffort =
     normalizeTeacherReasoningEffort(config.reviewReasoningEffort) ?? DEFAULT_REVIEW_REASONING_EFFORT;
-  // The former global grading-mode switch is intentionally retired. Keep the
-  // field in persisted/history shapes for backward compatibility, but all
-  // saved configurations now resolve to the staged large-question pipeline.
+  // Legacy grading pipelines ("stable" large/small staged, responses_agent,
+  // direct/evidence legacy) are officially deprecated and forbidden from
+  // execution. Keep persisted fields for backward compatibility, but normalize
+  // every active configuration unconditionally to NextGen.
   const gradingMode: GradingMode = DEFAULT_GRADING_MODE;
-  const gradingWorkflowVersion: GradingWorkflowVersion = config.gradingWorkflowVersion === "nextgen"
-    ? "nextgen"
-    : DEFAULT_GRADING_WORKFLOW_VERSION;
+  const gradingWorkflowVersion: GradingWorkflowVersion = "nextgen";
   const largeQuestionWorkflow: LargeQuestionWorkflow = config.largeQuestionWorkflow === "responses_agent"
     ? "responses_agent"
     : DEFAULT_LARGE_QUESTION_WORKFLOW;
@@ -681,7 +680,7 @@ export function toPublicConfig(
     maxOutputTokens: config.maxOutputTokens,
     unreadableReviewThreshold: config.unreadableReviewThreshold ?? DEFAULT_UNREADABLE_REVIEW_THRESHOLD,
     gradingMode: config.gradingMode ?? DEFAULT_GRADING_MODE,
-    gradingWorkflowVersion: config.gradingWorkflowVersion ?? DEFAULT_GRADING_WORKFLOW_VERSION,
+    gradingWorkflowVersion: "nextgen",
     largeQuestionWorkflow: config.largeQuestionWorkflow ?? DEFAULT_LARGE_QUESTION_WORKFLOW,
     stagedLayoutEngine: config.stagedLayoutEngine ?? DEFAULT_STAGED_LAYOUT_ENGINE,
     teacherReasoningEffort: config.teacherReasoningEffort ?? DEFAULT_TEACHER_REASONING_EFFORT,

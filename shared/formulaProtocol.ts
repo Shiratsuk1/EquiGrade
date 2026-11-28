@@ -1,11 +1,7 @@
 export const SAFE_LATEX_BACKSLASH_TOKEN = "[[LATEX_BS]]";
 
-export const SAFE_LATEX_PROTOCOL_INSTRUCTION = [
-  "【公式 JSON 编码规范】",
-  "公式内容请使用标准 LaTeX 命令（例如 \\frac{1}{2}、\\sqrt{2gh}、\\mathrm{m/s}），不要使用自定义传输占位符。",
-  "必须直接输出合法的严格 JSON 对象（禁止输出 Markdown 代码围栏）：在 JSON 字符串内直接按标准 JSON 语法写作 \"\\\\frac{1}{2}\" 即可（偶发单反斜杠时 JSON 的反斜杠转义由本地程序负责兜底修复，切勿在思考过程中反复纠结转义形式）。",
-  "正文与公式混合的说明字段中，行内公式用 $...$，独立公式用 $$...$$，公式块内部不得因换行或中文标点拆断；expression、expected、latex、effectiveTranscription、resolvedExpression 等纯公式字段无需外包 $ 定界符。"
-].join("\n");
+export const SAFE_LATEX_PROTOCOL_INSTRUCTION =
+  "【公式JSON】用标准LaTeX，字符串双反斜杠转义（JSON 的反斜杠转义由本地程序负责兜底，免纠结）。正文行内$...$、独立$$...$$；纯公式字段（expression/latex/expected等）免包$。";
 
 export type FormulaTextBlock =
   | { type: "text"; value: string }

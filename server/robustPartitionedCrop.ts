@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版小题分区切片模块已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改与切图请统一走 NextGen 引擎 (`server/nextgenGrading/visualComposer.ts`)。
+ */
 import sharp from "sharp";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 
 export interface SubquestionBlankConfig {
   subquestionId: string;
@@ -19,18 +25,12 @@ export interface PartitionedCropResult {
   slotRight: number;
 }
 
-/**
- * 健壮的区间严格隔离与多行自适应切片算法
- * 核心特性：
- * 1. 严格空间区间隔离（Slot Partitioning）：各空拥有独立专属水平定义域 [slotLeft, slotRight]，绝不跨空抢夺墨迹；
- * 2. 真实留白判定（True Blank Detection）：专属槽位无有效手写墨迹时果断判空，切出整齐印刷留白底线，100% 杜绝借用临空笔迹；
- * 3. 动态行间波谷分割（Inter-row Valley Segmentation）：自动识别各题垂直行边界，防止上下行文字相互侵入；
- * 4. 尺度自适应对称居中（Scale-Invariant Symmetrical Centering）：针对真实手写笔迹以墨迹几何中心对称扩展，绝不偏左偏右。
- */
+/** @deprecated 旧版小题分区切片已正式废弃，禁止调用和进一步改动，请统一使用 NextGen visualComposer。 */
 export async function robustPartitionedCrop(
   imageBuffer: Buffer,
   blanksConfig: SubquestionBlankConfig[]
 ): Promise<Record<string, PartitionedCropResult>> {
+  assertLegacyPipelineDisabled("旧版小题分区切片 (robustPartitionedCrop)");
   if (!imageBuffer || imageBuffer.length === 0 || !Array.isArray(blanksConfig) || blanksConfig.length === 0) {
     return {};
   }
@@ -212,8 +212,8 @@ export async function robustPartitionedCrop(
       let finalRight: number;
 
       if (!hasHandwriting) {
-        // 留白防借调
-        const blankPadX = Math.max(20, Math.round(cur.pxWidth * 0.15));
+        // 留白防借调：仅保留极小安全边距，避免冗余白边膨胀
+        const blankPadX = Math.min(16, Math.max(8, Math.round(cur.pxWidth * 0.05)));
         finalLeft = Math.max(slotLeft, cur.pxLeft - blankPadX);
         finalRight = Math.min(slotRight, cur.pxRight + blankPadX);
       } else {
@@ -230,11 +230,11 @@ export async function robustPartitionedCrop(
         const inkW = Math.max(1, inkMaxX - inkMinX);
         const inkCenterX = (inkMinX + inkMaxX) / 2;
 
-        const padX = Math.round(Math.max(lineH * 0.35, Math.min(lineH * 0.75, inkW * 0.30)));
+        const padX = Math.round(Math.max(lineH * 0.25, Math.min(lineH * 0.50, inkW * 0.22)));
         let wantLeft = Math.round(inkCenterX - (inkW / 2 + padX));
         let wantRight = Math.round(inkCenterX + (inkW / 2 + padX));
 
-        const minSafeMargin = Math.max(16, Math.round(lineH * 0.20));
+        const minSafeMargin = Math.max(12, Math.round(lineH * 0.16));
         wantLeft = Math.min(wantLeft, inkMinX - minSafeMargin);
         wantRight = Math.max(wantRight, inkMaxX + minSafeMargin);
 

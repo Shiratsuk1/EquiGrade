@@ -314,7 +314,8 @@ export function ModelCredentialsHub({
   const customEndpoints = (form.customEndpoints ?? []) as FormCustomEndpoint[];
   const parsedImportDrafts = parseCredentialImportText(importText);
   const primaryMeta = inferProviderMeta(form.baseUrl, form.name);
-  const isNextGen = form.gradingWorkflowVersion === "nextgen";
+  // Legacy "stable" pipelines are deprecated; NextGen is the sole active engine.
+  const isNextGen = true;
   const nextgenBlindEnabled = form.nextgenBlindPerceptionEnabled !== false;
   const teacherDefaultReasoning =
     normalizeTeacherReasoningEffort(form.teacherReasoningEffort) ?? DEFAULT_TEACHER_REASONING_EFFORT;
@@ -1302,26 +1303,13 @@ export function ModelCredentialsHub({
             </div>
           </div>
 
-          <div className="staged-layout-engine-switcher" role="radiogroup" aria-label="批改引擎选择">
+          <div className="staged-layout-engine-switcher" role="group" aria-label="唯一现役批改引擎">
             <button
               type="button"
-              role="radio"
-              aria-checked={!isNextGen}
-              className={!isNextGen ? "selected" : ""}
-              onClick={() => update("gradingWorkflowVersion", "stable", { immediate: true })}
-            >
-              <span className="workflow-option-kicker">经典基线</span>
-              <strong>稳定分阶段引擎</strong>
-              <small>传统大题分阶段核验 + 小题双路并发核查</small>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={isNextGen}
-              className={isNextGen ? "selected native" : "native"}
+              className="selected native"
               onClick={() => update("gradingWorkflowVersion", "nextgen", { immediate: true })}
             >
-              <span className="workflow-option-kicker">新一代推荐</span>
+              <span className="workflow-option-kicker">唯一现役引擎 · 旧链路已退役</span>
               <strong>NextGen 智能分层引擎</strong>
               <small>自动剥离划改作废笔迹 + 清晰卷一步直结 + 公式等价与有效数字校验</small>
             </button>

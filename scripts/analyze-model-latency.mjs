@@ -46,12 +46,33 @@ const operations = [...groups.values()].map((list) => {
   };
 });
 
+const sumTokenField = (list, field) => list.reduce((sum, call) => sum + Number(call.details?.usage?.[field] ?? 0), 0);
+
+const summarizeUsage = (list) => {
+  const promptTokens = sumTokenField(list, "promptTokens");
+  const completionTokens = sumTokenField(list, "completionTokens");
+  const reasoningTokens = sumTokenField(list, "reasoningTokens");
+  const cachedPromptTokens = sumTokenField(list, "cachedPromptTokens");
+  const totalTokens = promptTokens + completionTokens;
+  return {
+    promptTokens,
+    completionTokens,
+    reasoningTokens,
+    cachedPromptTokens,
+    totalTokens,
+    cacheHitRatePct: promptTokens > 0 ? Number(((cachedPromptTokens / promptTokens) * 100).toFixed(2)) : null
+  };
+};
+
+const directCalls = calls.filter((call) => call.details?.schemaName === "direct_vision_grading");
 const direct = operations.filter((operation) => operation.schemaName === "direct_vision_grading");
 const firstSuccesses = direct.filter((operation) => operation.firstAttemptSuccess);
 const report = {
   historyPath,
   modelCallCount: calls.length,
+  tokenSummary: summarizeUsage(calls),
   directOperationCount: direct.length,
+  directTokenSummary: summarizeUsage(directCalls),
   firstAttemptSuccessRate: direct.length ? firstSuccesses.length / direct.length : null,
   firstAttemptDurationMs: {
     p50: percentile(firstSuccesses.map((item) => item.successfulDurationMs), 0.5),

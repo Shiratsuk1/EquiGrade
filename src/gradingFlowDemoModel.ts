@@ -70,13 +70,10 @@ export function resolveGradingFlowEngineMode(input: {
   nextgenBlindPerceptionEnabled?: ModelConfigInput["nextgenBlindPerceptionEnabled"];
   workflow?: ModelConfigInput["largeQuestionWorkflow"];
 }): GradingFlowEngineMode {
-  if (input.gradingWorkflowVersion === "nextgen") {
-    return input.nextgenBlindPerceptionEnabled === false ? "nextgen_direct" : "nextgen_blind";
-  }
-  if (input.workflow === "responses_agent") {
-    return "responses_agent";
-  }
-  return "stable_staged";
+  // Legacy "stable" and "responses_agent" pipelines are deprecated; always resolve to NextGen.
+  void input.gradingWorkflowVersion;
+  void input.workflow;
+  return input.nextgenBlindPerceptionEnabled === false ? "nextgen_direct" : "nextgen_blind";
 }
 
 export function getDefaultQuestionTypeForMode(mode: GradingFlowEngineMode): GradingFlowQuestionType {

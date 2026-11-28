@@ -478,4 +478,12 @@ describe("model configuration persistence", () => {
       expect(await store.readModelConfig()).toBeNull();
     });
   });
+
+  it("forces legacy gradingWorkflowVersion='stable' configs to normalize to 'nextgen'", async () => {
+    await withConfig(async (store) => {
+      const saved = await store.saveModelConfig(config({ gradingWorkflowVersion: "stable" }));
+      expect(saved.gradingWorkflowVersion).toBe("nextgen");
+      expect((await store.readModelConfig())?.gradingWorkflowVersion).toBe("nextgen");
+    });
+  });
 });

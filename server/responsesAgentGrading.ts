@@ -1,4 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版大题无 OCR Responses Agent 链路已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
 import { createHash } from "node:crypto";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import sharp from "sharp";
 import type {
   AnswerEvidence,
@@ -1127,11 +1133,13 @@ async function runAgentLocalReview(
       baseUrl: agentConfig.baseUrl,
       apiKey: agentConfig.apiKey!,
       model,
+      routeKey: "large_question_responses_agent",
       instructions: `你是学生答卷局部复查模型。你只负责重新观察目标区域并返回严格结构化复查结论，不负责修改评分标准或编造学生答案。
 
 ${SCORE_POINT_EVIDENCE_PROTOCOL}
 
 最终答案复查规则：correct、incorrect、missing 必须有图片可审计依据；无法确认时必须是 uncertain 且 requiresReview=true。评分点复查规则：satisfied、not_satisfied、not_present 必须有对应的可定位视觉依据；无法确认时必须是 unreadable 且 requiresReview=true。`,
+      promptCacheKey: buildResponsesPromptCacheKey(input, "responses_local_review", model),
       input: buildAgentLocalReviewInput(input, normalized, targets, reviewImages),
       images: reviewImages.map((image) => ({
         mimeType: "image/webp" as const,
@@ -1198,11 +1206,42 @@ ${SCORE_POINT_EVIDENCE_PROTOCOL}
   }
 }
 
+function buildResponsesPromptCacheKey(
+  input: Pick<LargeQuestionGradingInput, "rubric" | "questionText" | "referenceText">,
+  routeTag: string,
+  model: string
+): string {
+  const fingerprint = createHash("sha1")
+    .update(
+      `${input.rubric.title.trim()}|v${input.rubric.version}|${input.rubric.subquestions.map((s) => s.id).join(",")}|${(input.questionText ?? "").trim()}|${(input.referenceText ?? "").trim()}|${model.trim()}`
+    )
+    .digest("hex")
+    .slice(0, 12);
+  return `hz_${fingerprint}_v${input.rubric.version}_${routeTag}`;
+}
+
+function splitStaticAndDynamicAgentImages(images: AgentImageRecord[]): {
+  staticImages: AgentImageRecord[];
+  dynamicImages: AgentImageRecord[];
+} {
+  const staticImages = images.filter((image) => image.role === "question" || image.role === "reference");
+  const dynamicImages = images.filter((image) => image.role !== "question" && image.role !== "reference");
+  return { staticImages, dynamicImages };
+}
+
+function toInputImageParts(images: AgentImageRecord[]): Array<Record<string, unknown>> {
+  return images.flatMap((image) => [
+    { type: "input_text", text: `[${image.imageId}] ${image.label}` },
+    { type: "input_image", image_url: `data:image/webp;base64,${image.buffer.toString("base64")}`, detail: "high" }
+  ]);
+}
+
 function buildInitialInput(
   input: LargeQuestionGradingInput,
   images: AgentImageRecord[]
 ): unknown[] {
-  const text = [
+  const { staticImages, dynamicImages } = splitStaticAndDynamicAgentImages(images);
+  const staticText = [
     "请批改这份大题答卷。输出前先通读学生整页图；只有看不清时调用只读局部工具，工具返回后继续判断。",
     `题目文字：${input.questionText?.trim() || "题目内容见题目图片"}`,
     `参考答案文字：${input.referenceText?.trim() || "参考答案内容见参考答案图片"}`,
@@ -1213,11 +1252,9 @@ function buildInitialInput(
   return [{
     role: "user",
     content: [
-      { type: "input_text", text },
-      ...images.flatMap((image) => [
-        { type: "input_text", text: `[${image.imageId}] ${image.label}` },
-        { type: "input_image", image_url: `data:image/webp;base64,${image.buffer.toString("base64")}`, detail: "high" }
-      ])
+      ...toInputImageParts(staticImages),
+      { type: "input_text", text: staticText },
+      ...toInputImageParts(dynamicImages)
     ]
   }];
 }
@@ -1263,22 +1300,24 @@ function buildVerifierInput(
     })),
     reviewItems: data.review_items
   };
-  const text = [
+  const { staticImages, dynamicImages } = splitStaticAndDynamicAgentImages(images);
+  const staticText = [
     "请独立审验这份大题批改候选，不要重新计分，不要修改评分标准。",
     `题目文字：${input.questionText?.trim() || "题目内容见题目图片"}`,
     `参考答案文字：${input.referenceText?.trim() || "参考答案内容见参考答案图片"}`,
-    `锁定评分标准 JSON：${JSON.stringify(input.rubric)}`,
+    `锁定评分标准 JSON：${JSON.stringify(input.rubric)}`
+  ].join("\n\n");
+  const dynamicText = [
     `主教师 Agent 候选（仅作待核对对象，不是事实）：${JSON.stringify(candidate)}`,
     "请直接查看图片核对候选；仅在发现真实冲突或证据不足时标记 review_required。"
   ].join("\n\n");
   return [{
     role: "user",
     content: [
-      { type: "input_text", text },
-      ...images.flatMap((image) => [
-        { type: "input_text", text: `[${image.imageId}] ${image.label}` },
-        { type: "input_image", image_url: `data:image/webp;base64,${image.buffer.toString("base64")}`, detail: "high" }
-      ])
+      ...toInputImageParts(staticImages),
+      { type: "input_text", text: staticText },
+      ...toInputImageParts(dynamicImages),
+      { type: "input_text", text: dynamicText }
     ]
   }];
 }
@@ -1352,7 +1391,9 @@ async function runIndependentVerifier(
       baseUrl,
       apiKey,
       model,
+      routeKey: "large_question_responses_agent",
       instructions: LARGE_QUESTION_RESPONSES_AGENT_VERIFIER_SYSTEM,
+      promptCacheKey: buildResponsesPromptCacheKey(input, "responses_verifier", model),
       input: buildVerifierInput(input, images, data),
       images: images.map(toModelImage),
       schemaName: "responses_agent_independent_verifier",
@@ -1427,11 +1468,13 @@ function emptyFallbackResult(input: LargeQuestionGradingInput, model: string, du
   return result;
 }
 
+/** @deprecated 旧版 Responses Agent 大题链路已正式废弃，禁止调用和改动，请统一使用 gradeWithNextGenPipeline。 */
 export async function gradeLargeQuestionResponsesAgent(
   config: ModelConfigInput,
   input: LargeQuestionGradingInput,
   operationId: string
 ): Promise<AgentGradeResult> {
+  assertLegacyPipelineDisabled("旧版 Responses Agent 大题链路 (gradeLargeQuestionResponsesAgent)");
   const agentConfig = config.responsesAgent;
   if (!agentConfig?.baseUrl?.trim() || !agentConfig.model?.trim() || !agentConfig.apiKey?.trim()) {
     throw new Error("Responses Agent 链路未完整配置 Base URL、模型和 API Key");
@@ -1512,7 +1555,9 @@ export async function gradeLargeQuestionResponsesAgent(
         baseUrl: agentConfig.baseUrl,
         apiKey: agentConfig.apiKey,
         model: agentConfig.model,
+        routeKey: "large_question_responses_agent",
         instructions,
+        promptCacheKey: buildResponsesPromptCacheKey(input, "responses_agent", agentConfig.model),
         input: inputItems,
         images: agentImages,
         // Once the tool-round budget is exhausted, omit both fields entirely.

@@ -1357,4 +1357,33 @@ describe("model call audit logging", () => {
     });
     expect(getEndpointConcurrencyStateForTests(key, 4).effectiveLimit).toBe(3);
   });
+
+  it("forwards image detail levels and prompt_cache_key in Chat Completions requests", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ finish_reason: "stop", message: { content: '{"status":"ok"}' } }],
+      usage: { prompt_tokens: 500, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 400 } }
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await callStructured(config, {
+      model: config.visionModel,
+      system: "sys",
+      staticPrefixText: "static",
+      promptCacheKey: "hz_test_key_v1",
+      prompt: "user",
+      images: [
+        { mimeType: "image/webp", base64: "AQID", detail: "high" },
+        { mimeType: "image/webp", base64: "BAUG", detail: "low" }
+      ],
+      schemaName: "detail_test",
+      schema: { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string" } } }
+    });
+
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}"));
+    expect(sentBody.prompt_cache_key).toBe("hz_test_key_v1");
+    const userContent = sentBody.messages[1].content;
+    const imageParts = userContent.filter((part: { type?: string }) => part.type === "image_url");
+    expect(imageParts[0].image_url.detail).toBe("high");
+    expect(imageParts[1].image_url.detail).toBe("low");
+  });
 });

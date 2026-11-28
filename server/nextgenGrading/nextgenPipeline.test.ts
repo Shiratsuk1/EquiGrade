@@ -309,10 +309,11 @@ describe("NextGen E2E grading pipeline", () => {
     expect(stage1Call.prompt).not.toContain("BD");
     expect(stage1Call.prompt).not.toContain("机密题干");
 
-    // Stage 2 receives the anchor and all nonblank crops.
+    // Stage 2 receives anchor map + all 3 non-blank subquestion crops (teachers adjudicate all non-blank answers autonomously)
     const stage2Call = vi.mocked(callStructured).mock.calls[1]![1];
     expect(stage2Call.routeKey).toBe("nextgen_rubric_judge");
     expect(stage2Call.images?.length).toBe(4);
+    expect(stage2Call.prompt).not.toContain("本地确定性符号与有效数字预检报告");
 
     expect(result.score).toBe(4);
     expect(result.maxScore).toBe(6);
@@ -326,7 +327,7 @@ describe("NextGen E2E grading pipeline", () => {
     expect(reliability.pointReviewSubquestions).toBe(0);
   });
 
-  it("rechecks a stroke conflict explicitly reported by the teacher", async () => {
+  it("escalates anti_washout conflicts to Stage 3 arbiter and blocks false full credit on struck-out answers", async () => {
     // Stage 1: Subquestion 2 has struck-out "40" and active "1"
     vi.mocked(callStructured).mockResolvedValueOnce({
       data: {
@@ -406,8 +407,8 @@ describe("NextGen E2E grading pipeline", () => {
             referencedActiveSegmentIds: ["s2_del"],
             finalAnswerStatus: "correct",
             constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" },
-            riskFlags: ["alteration_conflict"],
-            reason: "存在划除风险",
+            riskFlags: ["none"],
+            reason: "洗白误判",
             confidence: 0.84,
             pointDecisions: [],
             appliedDeductions: []
@@ -518,7 +519,7 @@ describe("NextGen E2E grading pipeline", () => {
             referencedActiveSegmentIds: [`seg_${sq.id}`],
             finalAnswerStatus: idx === 1 ? "correct" : "incorrect",
             constraintChecks: { mathematicalEquivalence: idx === 1 ? "matched" : "mismatched", significantFigures: "not_required", unitAndDirection: "not_required" },
-            riskFlags: idx === 1 ? ["alteration_conflict"] : ["none"],
+            riskFlags: ["none"],
             reason: "test",
             confidence: 0.85,
             pointDecisions: [],
@@ -541,7 +542,7 @@ describe("NextGen E2E grading pipeline", () => {
     });
 
     expect(result.status).toBe("needs_review");
-    expect(result.reviewReasons.some((r) => r.includes("judge_uncertain_or_risk"))).toBe(true);
+    expect(result.reviewReasons.some((r) => r.includes("prior_anchor_flip"))).toBe(true);
   });
 
   it("supports large-question NextGen grading with unconditional full credit on correct final answer, partial process credit, auditable absence anchors, and route prompt customization", async () => {
@@ -664,8 +665,8 @@ describe("NextGen E2E grading pipeline", () => {
     expect(stage1Call.system).not.toContain("【教师模型设置·本步骤追加指令】");
 
     const stage2Call = vi.mocked(callStructured).mock.calls[1]![1];
-    expect(stage2Call.prompt).not.toContain("本地确定性");
-    expect(stage2Call.prompt).not.toContain("小问 Q2 的零先验盲读表达式已与参考答案精确恒等");
+    expect(stage2Call.prompt).not.toContain("本地确定性满分预检提示");
+    expect(stage2Call.prompt).not.toContain("本地确定性符号与有效数字预检报告");
     expect(stage2Call.staticPrefixText).toContain("锁定版本完整评分标准");
     expect(stage2Call.promptCacheKey).toMatch(/^hz_[a-f0-9]{12}_v1_nextgen_rubric_judge$/);
 
@@ -676,6 +677,88 @@ describe("NextGen E2E grading pipeline", () => {
     expect(result.scoreResolved).toBe(true);
     expect(result.status).toBe("completed");
     expect(result.metrics.autoDecisionRate).toBe(1);
+  });
+
+  it("routes non-blank small-question sheets to Stage 2 teacher model for autonomous adjudication without local symbolic fast-exit", async () => {
+    vi.mocked(callStructured)
+      .mockResolvedValueOnce({
+        data: {
+          isSheetEntirelyBlank: false,
+          regions: [
+            {
+              subquestionId: "1",
+              printedSlotBox: [40, 100, 240, 900],
+              hasHandwrittenInk: true,
+              inkBoundingBox: [60, 150, 190, 850],
+              presence: "confirmed_answer",
+              inkSegments: [{ segmentId: "s1", layer: "active", text: "DB", latex: "DB", box: [60, 150, 190, 850], visualNote: "" }],
+              structureSlots: { ...emptySlots(), kind: "choice_set", primaryValueOrMantissa: "DB" },
+              effectiveTranscription: "DB",
+              ambiguousCandidates: [],
+              visualClarity: "crystal_clear",
+              confidence: 0.97
+            },
+            {
+              subquestionId: "2",
+              printedSlotBox: [350, 100, 540, 900],
+              hasHandwrittenInk: true,
+              inkBoundingBox: [390, 150, 450, 850],
+              presence: "confirmed_answer",
+              inkSegments: [{ segmentId: "s2", layer: "active", text: "4", latex: "4", box: [390, 150, 450, 850], visualNote: "" }],
+              structureSlots: { ...emptySlots(), primaryValueOrMantissa: "4" },
+              effectiveTranscription: "4",
+              ambiguousCandidates: [],
+              visualClarity: "crystal_clear",
+              confidence: 0.96
+            },
+            {
+              subquestionId: "3",
+              printedSlotBox: [670, 100, 910, 900],
+              hasHandwrittenInk: true,
+              inkBoundingBox: [700, 150, 860, 850],
+              presence: "confirmed_answer",
+              inkSegments: [{ segmentId: "s3", layer: "active", text: "2\\sqrt{8}", latex: "2\\sqrt{8}", box: [700, 150, 860, 850], visualNote: "" }],
+              structureSlots: { ...emptySlots(), kind: "radical", primaryValueOrMantissa: "2", radicandOrNumerator: "8" },
+              effectiveTranscription: "2\\sqrt{8}",
+              ambiguousCandidates: [],
+              visualClarity: "crystal_clear",
+              confidence: 0.95
+            }
+          ]
+        },
+        durationMs: 480,
+        outputMode: "json_schema"
+      })
+      .mockResolvedValueOnce({
+        data: {
+          evaluations: [
+            { subquestionId: "1", cropObservedAnswer: "DB", agreesWithStage1Blind: true, stage1OverrideEvidence: "", referencedActiveSegmentIds: ["s1"], finalAnswerStatus: "correct", constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" }, riskFlags: ["none"], reason: "", confidence: 0.98, pointDecisions: [], appliedDeductions: [] },
+            { subquestionId: "2", cropObservedAnswer: "4", agreesWithStage1Blind: true, stage1OverrideEvidence: "", referencedActiveSegmentIds: ["s2"], finalAnswerStatus: "correct", constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" }, riskFlags: ["none"], reason: "", confidence: 0.98, pointDecisions: [], appliedDeductions: [] },
+            // Teacher autonomously judges unsimplified radical incorrect -> local code must NEVER override it back to correct!
+            { subquestionId: "3", cropObservedAnswer: "2\\sqrt{8}", agreesWithStage1Blind: true, stage1OverrideEvidence: "", referencedActiveSegmentIds: ["s3"], finalAnswerStatus: "incorrect", constraintChecks: { mathematicalEquivalence: "mismatched", significantFigures: "not_required", unitAndDirection: "not_required" }, riskFlags: ["none"], reason: "未化简根式按题目要求扣分", confidence: 0.96, pointDecisions: [], appliedDeductions: [] }
+          ]
+        },
+        durationMs: 390,
+        outputMode: "json_schema"
+      });
+
+    const imageBuffer = await makeStripImage();
+    const { result, artifactSource } = await gradeStudentAnswer(nextgenConfig, {
+      id: "autonomous-teacher-1",
+      studentId: "S-AUTO-TEACHER",
+      fileName: "auto-teacher.png",
+      mimeType: "image/png",
+      imageBuffer,
+      rubric: smallRubric
+    });
+
+    expect(callStructured).toHaveBeenCalledTimes(2);
+    expect(result.gradingPipeline).toBe("nextgen_small");
+    expect(result.score).toBe(4);
+    expect(result.maxScore).toBe(6);
+    expect(result.subquestions[2]?.finalAnswerStatus).toBe("incorrect");
+    expect(result.nextgenAudit?.fastFullCreditExit).toBe(false);
+    expect(artifactSource.subquestionCrops?.length).toBe(3);
   });
 
   it("persists and restores gradingWorkflowVersion in encrypted configStore", async () => {
@@ -793,7 +876,7 @@ describe("NextGen E2E grading pipeline", () => {
     expect(artifactSource.subquestionCrops?.length).toBe(3);
   });
 
-  it("escalates ONLY the slot with a teacher-reported alteration risk to Stage 3 in Direct-First mode and clears all-struck-out answer", async () => {
+  it("escalates ONLY the low-confidence slot to Stage 3 in Direct-First mode and clears all-struck-out answer", async () => {
     const directConfig: ModelConfigInput = {
       ...nextgenConfig,
       nextgenBlindPerceptionEnabled: false
@@ -993,8 +1076,9 @@ describe("NextGen E2E grading pipeline", () => {
     expect(result.nextgenAudit?.subquestions.every((s) => s.resolutionStage === "stage1_direct_judge")).toBe(true);
   });
 
-  it("sends every nonblank answer to the teacher and skips the model-confirmed blank slot", async () => {
+  it("differentially skips only pure-blank slots in Stage 2 while delegating all non-blank answers to Stage 2 teacher model", async () => {
     const stripBuffer = await makeStripImage();
+    // Differential Stage 2: slot 3 locked (pure blank), non-blank slots 1 & 2 both sent to Stage 2 teacher model
     vi.mocked(callStructured)
       .mockResolvedValueOnce({
         data: {
@@ -1053,8 +1137,8 @@ describe("NextGen E2E grading pipeline", () => {
               finalAnswerStatus: "correct",
               constraintChecks: { mathematicalEquivalence: "matched", significantFigures: "not_required", unitAndDirection: "not_required" },
               riskFlags: ["none"],
-              reason: "与参考答案一致",
-              confidence: 0.97,
+              reason: "",
+              confidence: 0.98,
               pointDecisions: [],
               appliedDeductions: []
             },
@@ -1089,10 +1173,11 @@ describe("NextGen E2E grading pipeline", () => {
 
     expect(callStructured).toHaveBeenCalledTimes(2);
     const stage2Call = vi.mocked(callStructured).mock.calls[1]![1];
-    // The teacher receives the anchor plus the two nonblank crops.
+    // Stage 2 receives anchorMapImage + slot 1 & 2 crops (pure-blank slot 3 skipped)
     expect(stage2Call.images?.length).toBe(3);
     expect(stage2Call.prompt).toContain("待审 subquestionId（1, 2）");
-    expect(stage2Call.prompt).toContain("Stage 1 确认未作答");
+    expect(stage2Call.prompt).toContain("已由 Stage 1 零先验确认为纯空白未作答");
+    expect(stage2Call.prompt).not.toContain("本地确定性符号与有效数字预检报告");
     expect(deltaResult.score).toBe(2);
     expect(deltaResult.subquestions[0]?.finalAnswerStatus).toBe("correct");
     expect(deltaResult.subquestions[1]?.finalAnswerStatus).toBe("incorrect");
@@ -1198,7 +1283,9 @@ describe("NextGen E2E grading pipeline", () => {
     expect(stage2Req.staticPrefixImages?.some((img) => img.base64 === figureBase64)).toBe(true);
     expect(stage2Req.staticPrefixImages?.some((img) => img.base64 === dummyRefBase64)).toBe(false);
     expect(stage2Req.images?.some((img) => img.base64 === dummyRefBase64)).toBe(false);
-    // Locked slot 1 stayed "correct" despite Stage 2 attempting to overwrite it
+    // Stage 2 teacher verdict is authoritative for non-blank slot 1 (no local Stage 1 symbolic lock overrides it)
     expect(dualResult.subquestions[0]?.finalAnswerStatus).toBe("incorrect");
+    // Pure-blank slot 3 remains locked as missing
+    expect(dualResult.subquestions[2]?.finalAnswerStatus).toBe("missing");
   });
 });

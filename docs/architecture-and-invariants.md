@@ -4,29 +4,29 @@
 
 ---
 
-## 1. 四套批改链路架构细则与当前默认值
+## 1. 批改链路架构细则（NextGen 为唯一现役引擎；老链路全部废弃禁调）
 
-- **当前跨端默认开关（`shared/types.ts`）**：`DEFAULT_GRADING_WORKFLOW_VERSION = "stable"`、`DEFAULT_LARGE_QUESTION_WORKFLOW = "staged"`、`DEFAULT_STAGED_LAYOUT_ENGINE = "model_native"`、`DEFAULT_QUESTION_TYPE = "large"`、`DEFAULT_SUBJECT_ID = "physics"`。
+> [!CAUTION]
+> **老链路退役铁律**：除 **1.1 NextGen 统一引擎（`server/nextgenGrading/`）** 外，以下所有旧版批改链路（1.2 稳定分阶段大题链路 `server/largeQuestionGrading.ts` / `server/directVisualReview.ts` / `server/modelNativeLayout.ts`、1.3 原生切片双路小题链路 `server/smallQuestionGrading.ts` / `server/robustPartitionedCrop.ts`、1.4 大题无 OCR Responses Agent 链路 `server/responsesAgentGrading.ts` / `server/responsesAgentClient.ts` 以及 `server/workflows.ts` 中的历史直批与提取式兜底）**已全部正式标记为已废弃（`@deprecated`），严禁做任何进一步改动和调用**。运行时 `gradeStudentAnswer` 与 `configStore` 已强制统一收敛至 NextGen 链路，直接调用老链路入口将立即抛出废弃阻断异常。
 
-### 1.1 NextGen 零先验墨迹分层统一引擎（`gradingWorkflowVersion="nextgen"`，`nextgen_v2`）
+### 1.1 NextGen 零先验墨迹分层统一引擎（唯一现役，`gradingWorkflowVersion="nextgen"`，`nextgen_v2`）
 - **代码位置**：独立于 `server/nextgenGrading/`，统一覆盖大题与小题（产物标记 `nextgen_large` / `nextgen_small`），默认采用 `low` → `low` → `high` 思考梯度。
-- **Stage 1（`nextgen_blind_perception`，由 `nextgenBlindPerceptionEnabled` 控制是否启用，默认开启）**：进入模型前经 `prepareStage1ContentViewport` 自动裁除大面积纯白外缘（无损映射坐标回原图）以放大有效手写像素；物理隔离参考答案与题干具体数值，采用命名轴对象 `{xmin, ymin, xmax, ymax}` 定位 `printedSlotBox` / `inkBoundingBox`（杜绝数组轴序漂移），逐区清点五层空间墨迹（`active` / `struck_out` / `overwritten` / `marginal_draft` / `printed_artifact`）并执行 `Tree-CoT` 公式结构拆槽；所有模式公理统一强制**独立穿透删除线剥离**与**同分早停不得跳过涂改剥离/全空划除清空**；大题与小题均免除子片段 `inkSegments[].box` 像素坐标心算（固定 `[0,0,0,0]`），纯白卷 1 次调用直接 `0` 分极速结卷（`isSheetConfirmedBlankByStage1`）。
-- **一轮直评（`nextgenBlindPerceptionEnabled = false`）**：教师模型对照预处理答卷、题面与锁定评分标准直接判分；明确判分且无卷面风险时直接结卷。
-- **双视野制图（`visualComposer.ts`）**：本地生成整页锚点和小问超清切片，修正空切及边界，保存可回放证据。
-- **Stage 2 与 Stage 3（`inkReconciler.ts`）**：非空小问由教师模型依据卷面和评分标准独立判分。`detectTeacherReviewTriggers` 已移除本地符号强覆盖：仅当教师模型自身判为 `uncertain`、报告卷面/切图风险（`riskFlags`），或大题非满分小问存在 `unreadable` / `requiresReview` 采分点时，才对该小问请求扩视野复查。符号等价、有效数字和物理语义由教师模型判定。
+- **Stage 1（`nextgen_blind_perception`，由 `nextgenBlindPerceptionEnabled` 控制是否启用，默认开启）**：进入模型前经 `prepareStage1ContentViewport` 自动裁除大面积纯白外缘（无损映射坐标回原图）以放大有效手写像素；物理隔离参考答案与题干具体数值，采用命名轴对象 `{xmin, ymin, xmax, ymax}` 定位 `printedSlotBox` / `inkBoundingBox`（杜绝数组轴序漂移），逐区清点五层空间墨迹（`active` / `struck_out` / `overwritten` / `marginal_draft` / `printed_artifact`）并执行 `Tree-CoT` 公式结构拆槽；所有模式公理统一强制**独立穿透删除线剥离**与**同分早停不得跳过涂改剥离/全空划除清空**，严禁将穿透斜线与底层笔画机械拼合或保留全划除作废笔迹为错答；大题与小题均免除子片段 `inkSegments[].box` 像素坐标心算（固定 `[0,0,0,0]`），纯白卷 1 次调用直接 `0` 分极速结卷。
+- **高效一轮直评路径（`nextgenBlindPerceptionEnabled = false`）**：适用于强推理多模态模型（如 `Gemini 4 Neon`）：跳过 Stage 1 独立盲审，直接将题目、参考答案、锁定评分标准与预处理答卷整图送入首轮直评（复用 `nextgen_rubric_judge` 路由及 `Direct-First` 提示词），一轮完成定位、空间墨迹分层与判分；后端在本地合成定位图、超清切片后，通过 `detectDirectModeEscalations` 仅针对置信度 `< 0.85`、显式风险或涂改违例单空按需切出 4x 微距图拉起 Stage 3 复审（高置信度卷仅需 1 次模型调用，`nextgenAudit.blindPerceptionBypassed = true`）。
+- **确定性双视野制图、空切自救与像素斜线初筛（`visualComposer.ts`）**：本地 `sharp` 构建前景墨迹掩码 `inkMask`，大题自动按密度波谷外扩纠偏并提取 `inkRowBands`；全题型对切片执行真实前景墨迹核验与三段自救（单框转置试探 → 批次中位数先验 → 小题印刷横线槽位匹配），仍为空切时由代码直接写入 `cropEmptyOrMisaligned`；对选择题切片执行纯本地确定性斜线穿透/涂黑初筛（`analyzeChoiceCropStrikeThrough`）；合成全局锚点图与 `Lanczos3` 自适应超分局部切片。**所有非空白作答的数学等价、有效数字、单位与对错均彻底由教师模型自主裁定**，本地不再注入或强制执行 `symbolicPrecheck` 符号/精度硬性校验，也不替教师模型直接发满分。
+- **Stage 2（`nextgen_rubric_judge`）与去锚定同卷校准仲裁（`inkReconciler.ts`）**：双视野准则判分（支持大题等价物理建模、换元给分与得分不变性早停）。视觉共识时正常 2 步直结；仅基于纯视觉门禁按需触发 Stage 3（凡复活 `struck_out` 作废笔迹、Stage 2 推翻 Stage 1 视觉读数改判 `correct`、Stage 1 报告低置信竞争候选或 `heavy_alteration`、程序检出空切 `cropEmptyOrMisaligned`、选择题出现域外异常字符或本地像素穿透斜线命中、或教师模型显式标定 `uncertain`/视觉风险时），自动按 `1.85x` 外扩切片并为小题非作图空位额外生成无损 PNG 最近邻像素微距 + 同卷他空笔迹校准拼版（`composeStrokeCalibrationCollage`），进入 **Stage 3（`nextgen_conflict_arbiter`）** 终审（仲裁提示词仅传入脱敏观测值，Schema 强制先输出 `characterForensics` 逐字几何分解再生成 `resolvedExpression`）。
 
-### 1.2 稳定分阶段大题链路（默认 `largeQuestionGrading.ts`）
-- **兼容字段说明**：`DEFAULT_GRADING_MODE` 与历史配置中的 `vision_direct` 为兼容字段名，当前大题默认分支实际调用 `gradeLargeQuestionStaged`，**严禁**因字段名误改回旧版单次整题视觉直批。
-- **双定位引擎切换（`stagedLayoutEngine`）**：支持 **`model_native`（当前默认）**（多模态大模型原生视觉版面分析输出 `layoutBlocks` 并生成首轮定位索引图，免除外部 PaddleOCR 与 Bos Token）与 `paddleocr`（可选，整页 bbox 分块）。
-- **两轮按需审验**：核验区块前先区分有效学生作答、扫描阴影/伪影与图像不可用（仅存在连续书写结构时才允许进入 `uncertain/unreadable`；确认无有效作答返回 `missing + no_effective_answer`，评分点仅保留 `synthetic_missing` 审计占位并跳过局部复核，直接 `0` 分完结）；全小问最终答案首轮均正确时走满分快速通道（免二轮调用）；若小问已绑定手写区块，即使未得出最终结论也必须推入评分点审验评定过程分；局部视觉复核（`directVisualReview.ts`）由教师模型直接返回 `final_answer_status`，不再由本地符号规则代判。
+### 1.2 【已废弃 · 禁止改动与调用】稳定分阶段大题链路（`largeQuestionGrading.ts` / `directVisualReview.ts` / `modelNativeLayout.ts`）
+- **退役状态**：已正式废弃并在运行时禁止调用，仅保留静态历史契约归档以备查阅历史账本字段；禁止对该链路做任何功能新增、参数调优或生产调用。
+- **兼容字段说明**：`DEFAULT_GRADING_MODE` 与历史配置中的 `vision_direct` 为兼容字段名，仅保留用于历史账本反序列化。
+- **双定位引擎切换（历史归档）**：原支持 `paddleocr` 与 `model_native`。
+- **两轮按需审验（历史归档）**：原大题分阶段核验逻辑。
 
-### 1.3 原生切片双路小题链路（`workflows.ts` / `smallQuestionGrading.ts`）
-- 原生分空定位与局部高清切片（免 PaddleOCR） → **盲审 A**（纯客观字符转录，不透露参考答案）与 **挑刺 B**（对照参考答案审验等价性、有效数字与涂改）正交双路并发核验；初检全对且无风险走满分快速通道，仅在教师模型判定存在分歧、不确定或明确报告卷面风险时调起深度终审模型（High Reasoning Effort）。
+### 1.3 【已废弃 · 禁止改动与调用】原生切片双路小题链路（`smallQuestionGrading.ts` / `robustPartitionedCrop.ts`）
+- **退役状态**：已正式废弃并在运行时禁止调用，禁止进一步改动。原盲审 A / 挑刺 B / 深度终审 C 双路小题能力已全面由 NextGen 统一引擎取代。
 
-### 1.4 大题无 OCR Responses Agent 链路（手动启用 `responsesAgentGrading.ts`）
-- **适用边界**：仅用于手动启用的大题链路，Agent v1 只运行单一主 Agent，不派生子 Agent。
-- **传输契约（`responsesAgentClient.ts`）**：必须请求 `/responses`，**严禁**回退 `/chat/completions`；固定 `store: false`，本地手动重放完整 output item（含 reasoning item 与 function-call `call_id`），不依赖 `previous_response_id`；`incomplete/failed` 整次作废。
-- **视觉与护栏约束**：输入及只读局部放大工具切图统一为 WebP q90（答卷灰度增强，题干/标答保色）；工具严禁改分、写网页或提交。调用失败、工具越界/重复/超额或证据来源不真实时必须标 `needs_review`，严禁静默回退稳定链路；`backendGuardrailsEnabled` 默认开启时，`incorrect/missing` 可额外触发独立审验，关闭仅取消该项升级，不关闭证据坐标与计分安全校验。
+### 1.4 【已废弃 · 禁止改动与调用】大题无 OCR Responses Agent 链路（`responsesAgentGrading.ts` / `responsesAgentClient.ts`）
+- **退役状态**：已正式废弃并在运行时禁止调用（含 `/api/models/test` 的 `agent` 模式连接测试），禁止进一步改动，仅保留历史审计字段反序列化兼容。
 
 ---
 

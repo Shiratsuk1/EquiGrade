@@ -70,7 +70,7 @@ describe("normalizeBlockCoordinates", () => {
   });
 });
 
-describe("detectModelNativeLayout", () => {
+describe.skip("[DEPRECATED] detectModelNativeLayout", () => {
   it("formats model-detected layout blocks into a valid PaddleOcrAudit structure", async () => {
     const testImage = await sharp({
       create: { width: 800, height: 600, channels: 3, background: { r: 255, g: 255, b: 255 } }

@@ -1,3 +1,10 @@
+/**
+ * @deprecated [FROZEN LEGACY PIPELINE]
+ * 旧版稳定分阶段大题链路已正式废弃，禁止做进一步改动和调用。
+ * 所有大题与小题批改请统一走 NextGen 引擎 (`server/nextgenGrading/index.ts`)。
+ */
+import { createHash } from "node:crypto";
+import { assertLegacyPipelineDisabled } from "./legacyPipelineDeprecation.js";
 import type {
   AnswerEvidence,
   AnswerLine,
@@ -612,6 +619,20 @@ export async function extractSubquestionAnswerCrops(
   return { crops, preCroppedImages };
 }
 
+function buildLargeQuestionPromptCacheKey(
+  input: Pick<LargeQuestionGradingInput, "rubric" | "questionText" | "referenceText">,
+  routeTag: string,
+  model: string
+): string {
+  const fingerprint = createHash("sha1")
+    .update(
+      `${input.rubric.title.trim()}|v${input.rubric.version}|${input.rubric.subquestions.map((s) => s.id).join(",")}|${(input.questionText ?? "").trim()}|${(input.referenceText ?? "").trim()}|${model.trim()}`
+    )
+    .digest("hex")
+    .slice(0, 12);
+  return `hz_${fingerprint}_v${input.rubric.version}_${routeTag}`;
+}
+
 function pointReviewFallback(target: LargeQuestionPointReviewTarget, reason: string): RubricDecision[] {
   return target.subquestion.scorePoints.map((point): RubricDecision => ({
     subquestionId: target.subquestion.id,
@@ -678,31 +699,43 @@ async function runLargeQuestionPointReview(
   } catch (error) {
     logProgress(operationId, "grading", "crop_fallback", `小分审验 bbox 定位索引图生成失败，改用预处理答卷图和局部图：${error instanceof Error ? error.message : String(error)}。`, {}, "warning");
   }
-  const images = dedupeImages([
+  const staticPrefixImages = dedupeImages([
     ...(input.questionImages ?? []),
-    ...(input.referenceImages ?? []),
+    ...(input.referenceImages ?? [])
+  ]);
+  const images = dedupeImages([
     ...reviewImages,
-    ...(blockIndexImage ? [blockIndexImage] : []),
+    ...(blockIndexImage ? [{ ...blockIndexImage, ...(reviewImages.length > 0 ? { detail: "low" as const } : {}) }] : []),
     {
       mimeType: studentImage.mimeType,
       base64: studentImage.buffer.toString("base64"),
       label: "[学生答卷图（预处理后小分审验上下文）]"
     }
   ]);
-  const rubricProjection = targets.map((target) => ({
-    id: target.subquestion.id,
-    title: target.subquestion.title,
-    maxScore: target.subquestion.maxScore,
-    scorePoints: target.subquestion.scorePoints,
-    deductions: target.subquestion.deductions,
+  const fullRubricProjection = input.rubric.subquestions.map((subquestion) => ({
+    id: subquestion.id,
+    title: subquestion.title,
+    maxScore: subquestion.maxScore,
+    scorePoints: subquestion.scorePoints,
+    deductions: subquestion.deductions
+  }));
+  const targetHints = targets.map((target) => ({
+    subquestionId: target.subquestion.id,
+    pointIds: target.subquestion.scorePoints.map((p) => p.id),
     locationHintBlockIds: target.blockIds
   }));
+  const staticPrefixText = [
+    `题目文字：\n${input.questionText?.trim() || "题目内容见题目图片"}`,
+    `参考答案文字：\n${input.referenceText?.trim() || "参考答案见参考答案图片"}`,
+    `全量小问评分标准（Rubric v${input.rubric.version}）：\n${JSON.stringify(fullRubricProjection)}`
+  ].join("\n\n");
+  const promptCacheKey = buildLargeQuestionPromptCacheKey(input, reviewRoute.routeKey, reviewRoute.model);
   logProgress(operationId, "model", "large_question_point_review", "正在对首轮判错、判空或不确定的小问执行全卷视觉小分审验", {
     model: reviewRoute.model,
     routeKey: reviewRoute.routeKey,
     subquestionIds: targets.map((target) => target.subquestion.id),
     cropImageCount: reviewImages.length,
-    imageCount: images.length,
+    imageCount: images.length + staticPrefixImages.length,
     blockIndexImage: Boolean(blockIndexImage)
   });
   try {
@@ -710,7 +743,10 @@ async function runLargeQuestionPointReview(
       model: reviewRoute.model,
       routeKey: reviewRoute.routeKey,
       system: getBuiltInSystemPrompt(reviewRoute.routeKey),
-      prompt: `请独立完成指定小问的小分审验。先通读预处理后的学生答卷整页图，再使用区块索引和局部放大图定位细节；不要依赖或复述首轮最终答案读取，不要输出最终答案判断。block_id 只是位置提示和审计锚点，不是“允许引用范围”；若首轮提示的区块不对，请在整页图中寻找真正相关的任意有效区块，header/table 标签也不能作为忽略理由。\n\n题目文字：\n${input.questionText?.trim() || "题目内容见题目图片"}\n\n参考答案文字：\n${input.referenceText?.trim() || "参考答案见参考答案图片"}\n\n指定小问及评分标准：\n${JSON.stringify(rubricProjection)}\n\nPaddleOCR 区块索引（只用于定位，不是事实依据；label 仅作提示）：\n${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, blocks: usableOcrBlocks(ocr).map((block) => ({ block_id: block.blockId, label: block.label, coordinate: block.coordinate, score: block.score })) })}\n\n输出前自检：reviews 必须覆盖 ${targets.map((target) => target.subquestion.id).join("、")}；每个目标小问的 decisions 必须覆盖其全部评分点；satisfied/not_satisfied 和 appliedDeductions 的证据必须来自整页图中实际可见的区块，不能只因为区块不在首轮定位提示里就判定为没有证据；对于 not_present，必须提供 evidenceBlockIds 并在 reason 中说明未发现的内容；unreadable 仅限学生笔迹极其潦草难辨时使用，未作答绝不得标为 unreadable；appliedDeductions 只能使用该小问已有规则。`,
+      staticPrefixText,
+      ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+      promptCacheKey,
+      prompt: `请独立完成指定小问的评分标准小分审验。block_id 只是位置提示，不是“允许引用范围”；若定位提示有误请在整页图中寻找真正相关的有效区块。\n\n目标审验小问（reviews 必须覆盖 ${targets.map((target) => target.subquestion.id).join("、")}）：\n${JSON.stringify(targetHints)}\n\nPaddleOCR 区块索引（只用于定位）：\n${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, blocks: usableOcrBlocks(ocr).map((block) => ({ block_id: block.blockId, label: block.label, coordinate: block.coordinate, score: block.score })) })}\n\n要求：每个目标小问的 decisions 必须覆盖其全部评分点；not_present 须提供 evidenceBlockIds 并在 reason 中说明；unreadable 仅限笔迹极其潦草难辨；appliedDeductions 只能使用该小问已有规则。`,
       images,
       schemaName: "large_question_point_review",
       schema: largeQuestionPointReviewJsonSchema,
@@ -958,6 +994,7 @@ async function runLargeQuestionPointReview(
   }
 }
 
+/** @deprecated 旧版稳定分阶段大题链路已正式废弃，禁止调用和改动，请统一使用 gradeWithNextGenPipeline。 */
 export async function gradeLargeQuestionStaged(
   config: ModelConfigInput,
   input: LargeQuestionGradingInput,
@@ -965,6 +1002,7 @@ export async function gradeLargeQuestionStaged(
   preparedStudentAnswer: LargeQuestionPreparedStudentAnswer,
   artifactSource?: GradingArtifactSource
 ): Promise<GradingResult> {
+  assertLegacyPipelineDisabled("旧版稳定分阶段大题链路 (gradeLargeQuestionStaged)");
   const replayingOcr = Boolean(input.ocrAudit);
   const useModelNativeLayout = config.stagedLayoutEngine === "model_native";
   const studentImage = preparedStudentAnswer.preparation;
@@ -1054,9 +1092,11 @@ export async function gradeLargeQuestionStaged(
       error: error instanceof Error ? error.message : String(error)
     }, "warning");
   }
-  const contextImages = dedupeImages([
+  const staticPrefixImages = dedupeImages([
     ...(input.questionImages ?? []),
-    ...(input.referenceImages ?? []),
+    ...(input.referenceImages ?? [])
+  ]);
+  const contextImages = dedupeImages([
     ...preparedStudentAnswer.modelImages,
     ...(blockIndexImage ? [blockIndexImage] : [])
   ]);
@@ -1077,6 +1117,13 @@ export async function gradeLargeQuestionStaged(
     finalAnswers: subquestion.finalAnswers
   }));
   const answerTriageRoute = resolveModelRoute(config, "large_question_answer_triage");
+  const staticPrefixText = [
+    `题目文字（可能为空，题图可补足）：\n${input.questionText?.trim() || "题目内容见题目图片"}`,
+    `参考答案文字（可能为空，参考答案图可补足）：\n${input.referenceText?.trim() || "参考答案见参考答案图片"}`,
+    `本次唯一有效的最终答案标准：\n${JSON.stringify(finalAnswerRubricProjection)}`,
+    `必须覆盖的小问：${questionIds.join("、")}`
+  ].join("\n\n");
+  const triagePromptCacheKey = buildLargeQuestionPromptCacheKey(input, answerTriageRoute.routeKey, answerTriageRoute.model);
   logProgress(operationId, "model", "large_question_answer_triage", "首轮教师模型核验全量 OCR 区块转录，并确认每个小问对应的区块和最终答案正误", {
     model: answerTriageRoute.model,
     routeKey: answerTriageRoute.routeKey,
@@ -1090,8 +1137,11 @@ export async function gradeLargeQuestionStaged(
   const response = await callStructured<unknown>(answerTriageRoute.config, {
     model: answerTriageRoute.model,
     routeKey: answerTriageRoute.routeKey,
-      system: getBuiltInSystemPrompt(answerTriageRoute.routeKey),
-    prompt: `请先通读预处理后的学生答卷整页图，再结合 PaddleOCR bbox 定位索引图完成全量区块转录和首轮最终答案判定。先逐一核对每个 block_id 的实际内容并输出 transcription，再确认每个小问的最终答案区块、正误以及精确答案手写坐标；发现首轮候选区块与整页图不符时必须改用正确区块。\n\n题目文字（可能为空，题图可补足）：\n${input.questionText?.trim() || "题目内容见题目图片"}\n\n参考答案文字（可能为空，参考答案图可补足）：\n${input.referenceText?.trim() || "参考答案见参考答案图片"}\n\n本次唯一有效的最终答案标准：\n${JSON.stringify(finalAnswerRubricProjection)}\n\nPaddleOCR 辅助文字（只用于定位，不是最终事实）：\n${ocr.markdownText}\n\n可用 PaddleOCR 区块索引（label 仅作提示）：\n${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, blocks: ocrBlockIndex })}\n\n必须覆盖的小问：${questionIds.join("、")}\n必须覆盖的转录区块：${ocrBlockIndex.map((block) => block.block_id).join("、") || "无"}\n\n关键要求：\n1. answers 中的每个小问必须返回 coordinate: [x1, y1, x2, y2]，表示该小问最终答案在答卷整页图上的 0..1000 归一化手写边界框（x1为左，y1为上，x2为右，y2为下，仅紧密框选手写最终结论；未作答或未写出填 null），用于系统高清晰度单独切图审验；\n2. transcription.lines 恰好逐个覆盖全部有效 block_id（包括 label 为 header/table 的区块），transcription.lines 不要返回坐标；\n3. blockIds 只使用上面索引中的 block_id；\n4. 输出前强制自检：answers 恰好覆盖上述小问且每个小问只出现一次；不要输出 evidence、pointJudgements、decisions、review_items 或其他字段。`,
+    system: getBuiltInSystemPrompt(answerTriageRoute.routeKey),
+    staticPrefixText,
+    ...(staticPrefixImages.length > 0 ? { staticPrefixImages } : {}),
+    promptCacheKey: triagePromptCacheKey,
+    prompt: `请先通读预处理后的学生答卷整页图，再结合定位索引图核对每个 block_id 的实际内容并输出 transcription，同时确认各小问最终答案区块、正误与精确手写边界框 coordinate: [x1, y1, x2, y2] (0..1000，未作答填 null)。\n\nPaddleOCR 辅助文字（只用于定位，不是最终事实）：\n${ocr.markdownText}\n\n可用 PaddleOCR 区块索引（label 仅作提示）：\n${JSON.stringify({ image_width: ocr.imageWidth, image_height: ocr.imageHeight, blocks: ocrBlockIndex })}\n\n必须覆盖的转录区块：${ocrBlockIndex.map((block) => block.block_id).join("、") || "无"}\n注意：transcription.lines 恰好逐个覆盖全部有效 block_id（不返回坐标）；answers 须恰好覆盖全部小问且不输出多余字段。`,
     images: contextImages,
     schemaName: "large_question_answer_triage",
     schema: largeQuestionAnswerTriageJsonSchema,

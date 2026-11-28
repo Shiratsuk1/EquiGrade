@@ -6,6 +6,7 @@ import type {
   FinalAnswerJudgement,
   FinalAnswerStatus,
   NextGenConflictTrigger,
+  NextGenCropAudit,
   NextGenInkSegmentAudit,
   NextGenSubquestionAudit,
   Rubric,
@@ -21,7 +22,8 @@ import type {
   NextGenSubquestionEvaluation
 } from "./schemas.js";
 
-import type { ComposedSubquestionVisual } from "./types.js";
+export const NEXTGEN_DIRECT_CONFIDENCE_THRESHOLD = 0.85;
+import type { ComposedSubquestionVisual, SymbolicPrecheckSummary } from "./types.js";
 import { normalizedBoxToPixelRegion } from "./visualComposer.js";
 
 export type NextGenPointDecisionInput = z.infer<typeof import("./schemas.js").nextgenPointDecisionSchema>;
@@ -58,23 +60,235 @@ export function isSheetConfirmedBlankByStage1(
   return true;
 }
 
-/** Stage 3 follows the grading model's own uncertainty and evidence risks. */
-export function detectTeacherReviewTriggers(
-  evaluation: NextGenSubquestionEvaluation | NextGenDirectSubquestionEvaluation | undefined,
-  questionType: Rubric["questionType"]
-): NextGenConflictTrigger[] {
-  if (!evaluation) return [];
+export function detectSubquestionConflicts(params: {
+  subquestion: SubquestionRubric;
+  questionType: Rubric["questionType"];
+  stage1Region: NextGenBlindRegion | undefined;
+  precheck: SymbolicPrecheckSummary;
+  stage2Eval: NextGenSubquestionEvaluation | undefined;
+  cropAudit?: NextGenCropAudit;
+}): NextGenConflictTrigger[] {
+  const { subquestion, questionType, stage1Region, precheck, stage2Eval, cropAudit } = params;
+  const triggers = new Set<NextGenConflictTrigger>();
 
-  const triggers: NextGenConflictTrigger[] = [];
-  if (evaluation.riskFlags.includes("crop_truncated")) triggers.push("crop_truncation");
-
-  const hasVisualRisk = evaluation.riskFlags.some((flag) => flag !== "none" && flag !== "crop_truncated");
-  const needsPointReview = questionType === "large" && evaluation.finalAnswerStatus !== "correct"
-    && evaluation.pointDecisions.some((point) => point.status === "unreadable" || point.requiresReview);
-  if (evaluation.finalAnswerStatus === "uncertain" || hasVisualRisk || needsPointReview) {
-    triggers.push("judge_uncertain_or_risk");
+  if (!stage1Region || !stage2Eval) {
+    triggers.add("judge_uncertain_or_risk");
+    return [...triggers];
   }
-  return triggers;
+
+  const segmentLayerMap = new Map(stage1Region.inkSegments.map((s) => [s.segmentId, s.layer]));
+  const activeSegments = stage1Region.inkSegments.filter((s) => s.layer === "active");
+  const discardedSegments = stage1Region.inkSegments.filter(
+    (s) => s.layer === "struck_out" || s.layer === "overwritten" || s.layer === "marginal_draft"
+  );
+
+  // 1. Anti-Washout Guard:
+  //    a) Stage 1 saw zero active writing (whether struck_out or completely absent), yet Stage 2 awards `correct`.
+  //    b) Stage 2 cites a struck_out / overwritten / marginal_draft segment as active evidence.
+  const noStage1Active = activeSegments.length === 0 && stage1Region.effectiveTranscription.trim() === "";
+  if (noStage1Active && stage2Eval.finalAnswerStatus === "correct") {
+    triggers.add("anti_washout");
+  }
+  const citedDiscarded = stage2Eval.referencedActiveSegmentIds.some((id) => {
+    const layer = segmentLayerMap.get(id);
+    return layer === "struck_out" || layer === "overwritten" || layer === "marginal_draft";
+  });
+  if (citedDiscarded) {
+    triggers.add("anti_washout");
+  }
+
+  // 2. Pure-Visual Prior-Anchor Flip Guard (no local symbolic/precision judgement):
+  //    Teachers adjudicate physics equivalence & significant figures autonomously.
+  //    Escalate ONLY on genuine visual reading conflict where Stage 1 read non-empty
+  //    handwriting and Stage 2 overrode Stage 1's visual transcription to award `correct`.
+  const hasNonEmptyBlindReading = stage1Region.effectiveTranscription.trim() !== "";
+  const normExpr = (s: string) => s
+    .normalize("NFKC")
+    .replace(/\\(?:quad|;|,|:|!)/g, "")
+    .replace(/[\s$\\{},，;；、]/g, "")
+    .toLowerCase();
+  const isProseDiagram = stage1Region.structureSlots?.kind === "diagram" || isDiagramSubquestionByRubric(subquestion);
+  const stage2Observed = stage2Eval.cropObservedAnswer.trim();
+  const stage1Observed = stage1Region.effectiveTranscription.trim();
+  const visualTokensMatch =
+    Boolean(stage2Observed) && Boolean(stage1Observed) && normExpr(stage2Observed) === normExpr(stage1Observed);
+  const stage2OverrodeStage1 =
+    !stage2Eval.agreesWithStage1Blind
+    || (questionType === "small" && !isProseDiagram && !visualTokensMatch);
+  if (
+    hasNonEmptyBlindReading
+    && stage2Eval.finalAnswerStatus === "correct"
+    && stage2OverrodeStage1
+  ) {
+    triggers.add("prior_anchor_flip");
+  }
+
+  // 3. Visual Candidate Ambiguity & Heavy-Alteration Guard (purely visual, no local rubric matching):
+  const nonEmptyAmbiguousCandidates = stage1Region.ambiguousCandidates.filter((c) => c.trim() !== "");
+  if (nonEmptyAmbiguousCandidates.length > 0) {
+    triggers.add("score_sensitive_ambiguity");
+  }
+  if (stage1Region.visualClarity === "heavy_alteration" || stage1Region.visualClarity === "severely_degraded") {
+    const bothAgreeFinalMissing =
+      questionType === "large"
+      && stage1Region.effectiveTranscription.trim() === ""
+      && stage2Eval.finalAnswerStatus === "missing"
+      && stage2Eval.agreesWithStage1Blind;
+    if (!bothAgreeFinalMissing) {
+      if (discardedSegments.length > 0) {
+        if (!stage2Eval.agreesWithStage1Blind || stage1Region.confidence < 0.75) {
+          triggers.add("score_sensitive_ambiguity");
+        }
+      } else if (stage1Region.confidence < 0.70 && stage2Eval.finalAnswerStatus !== "missing") {
+        triggers.add("stroke_alteration_audit");
+      }
+    }
+  }
+
+  // 4. Crop Truncation / Machine Empty-Crop Alert:
+  if (stage2Eval.riskFlags.includes("crop_truncated") || cropAudit?.cropEmptyOrMisaligned === true) {
+    triggers.add("crop_truncation");
+  }
+
+  // 4b. Unconditional Stroke-Alteration Audit (independent of Stage 1 reporting struck_out):
+  //     a) Choice-set domain violation (e.g. "&", "/", "\" instead of [A-F] / custom choice domain)
+  //     b) Deterministic local pixel diagonal strike-through / dense scribble detection
+  const choiceRuleRegex = (() => {
+    if (subquestion.choiceDomainPattern) {
+      try {
+        return new RegExp(subquestion.choiceDomainPattern, "i");
+      } catch {
+        // Fallback to default physics choice pattern
+      }
+    }
+    return /^[A-F]{1,6}$/i;
+  })();
+  const isChoiceDomain =
+    subquestion.finalAnswers.length > 0
+    && subquestion.finalAnswers.every((rule) => choiceRuleRegex.test(rule.expression.trim()));
+  if (isChoiceDomain) {
+    const choiceTokenPattern = subquestion.choiceDomainPattern
+      ? /^[A-Ga-gTtFf\s,，、.;；]+$/
+      : /^[A-Fa-f\s,，、.;；]+$/;
+    const blindText = stage1Region.effectiveTranscription.trim();
+    const judgeText = stage2Eval.cropObservedAnswer.trim();
+    if (
+      (blindText !== "" && !choiceTokenPattern.test(blindText))
+      || (judgeText !== "" && !choiceTokenPattern.test(judgeText))
+    ) {
+      triggers.add("stroke_alteration_audit");
+    }
+  }
+  if (cropAudit?.suspectedStrikeThrough === true && stage2Eval.finalAnswerStatus !== "missing") {
+    triggers.add("stroke_alteration_audit");
+  }
+
+  // 5. Explicit Judge Uncertainty / Visual Risk:
+  const hasVisualRisk = stage2Eval.riskFlags.some((f) => f !== "none" && f !== "crop_truncated");
+  if (stage2Eval.finalAnswerStatus === "uncertain" || hasVisualRisk) {
+    triggers.add("judge_uncertain_or_risk");
+  }
+
+  if (questionType === "large" && stage2Eval.finalAnswerStatus !== "correct") {
+    const hasUnreadablePoint = stage2Eval.pointDecisions.some(
+      (pt) => pt.status === "unreadable" || pt.requiresReview
+    );
+    if (hasUnreadablePoint) {
+      triggers.add("judge_uncertain_or_risk");
+    }
+  }
+
+  return [...triggers];
+}
+
+export function detectDirectModeEscalations(params: {
+  subquestion: SubquestionRubric;
+  questionType: Rubric["questionType"];
+  directEval: NextGenDirectSubquestionEvaluation | undefined;
+  precheck: SymbolicPrecheckSummary;
+  cropAudit?: NextGenCropAudit;
+}): NextGenConflictTrigger[] {
+  const { subquestion, questionType, directEval, precheck, cropAudit } = params;
+  const triggers = new Set<NextGenConflictTrigger>();
+
+  if (!directEval) {
+    triggers.add("judge_uncertain_or_risk");
+    return [...triggers];
+  }
+
+  const isConfirmedBlank =
+    directEval.finalAnswerStatus === "missing"
+    && directEval.presence === "no_effective_answer"
+    && !directEval.hasHandwrittenInk;
+
+  if (isConfirmedBlank) {
+    if (directEval.confidence < 0.80) {
+      triggers.add("low_confidence_review");
+    }
+  } else {
+    if (directEval.confidence < NEXTGEN_DIRECT_CONFIDENCE_THRESHOLD) {
+      triggers.add("low_confidence_review");
+    }
+  }
+
+  // Anti-washout guard in Direct-First: all ink segments are struck_out/discarded yet verdict claims `correct`
+  const activeDirectSegs = directEval.inkSegments.filter((s) => s.layer === "active");
+  const discardedDirectSegs = directEval.inkSegments.filter(
+    (s) => s.layer === "struck_out" || s.layer === "overwritten" || s.layer === "marginal_draft"
+  );
+  if (
+    directEval.finalAnswerStatus === "correct"
+    && activeDirectSegs.length === 0
+    && discardedDirectSegs.length > 0
+  ) {
+    triggers.add("anti_washout");
+  }
+
+  const hasVisualRisk = directEval.riskFlags.some((f) => f !== "none" && f !== "crop_truncated");
+  if (directEval.finalAnswerStatus === "uncertain" || hasVisualRisk) {
+    triggers.add("judge_uncertain_or_risk");
+  }
+  if (questionType === "large" && directEval.finalAnswerStatus !== "correct") {
+    const hasUnreadablePoint = directEval.pointDecisions.some(
+      (pt) => pt.status === "unreadable" || pt.requiresReview
+    );
+    if (hasUnreadablePoint) {
+      triggers.add("judge_uncertain_or_risk");
+    }
+  }
+
+  if (directEval.riskFlags.includes("crop_truncated") || cropAudit?.cropEmptyOrMisaligned === true) {
+    triggers.add("crop_truncation");
+  }
+
+  // Teacher model adjudicates equivalence & significant figures autonomously;
+  // local symbolic precheck no longer overrides or blocks teacher verdicts in Direct-First mode.
+  void precheck;
+  const observedText = directEval.observedAnswer.trim();
+
+  const directChoiceRegex = (() => {
+    if (subquestion.choiceDomainPattern) {
+      try {
+        return new RegExp(subquestion.choiceDomainPattern, "i");
+      } catch {
+        // Fallback to default physics choice pattern
+      }
+    }
+    return /^[A-F]{1,6}$/i;
+  })();
+  const isChoiceDomain =
+    subquestion.finalAnswers.length > 0
+    && subquestion.finalAnswers.every((rule) => directChoiceRegex.test(rule.expression.trim()));
+  if (isChoiceDomain && observedText !== "") {
+    const choiceTokenPattern = subquestion.choiceDomainPattern
+      ? /^[A-Ga-gTtFf\s,，、.;；]+$/
+      : /^[A-Fa-f\s,，、.;；]+$/;
+    if (!choiceTokenPattern.test(observedText)) {
+      triggers.add("stroke_alteration_audit");
+    }
+  }
+
+  return [...triggers];
 }
 
 export interface ReconcileAllSubquestionsResult {
@@ -175,13 +389,31 @@ function isDiagramSubquestionByRubric(sq: SubquestionRubric): boolean {
   return /图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim());
 }
 
-export function buildStage1BlankEvaluation(params: {
+/**
+ * Local symbolic exact-match fast-exit is disabled so every non-blank answer is
+ * adjudicated autonomously by the teacher model rather than local hardcoded rules.
+ */
+export function isSubquestionConfirmedExactByStage1(
+  subquestion: SubquestionRubric,
+  region: NextGenBlindRegion | undefined,
+  precheck: SymbolicPrecheckSummary | undefined,
+  crop?: ComposedSubquestionVisual
+): boolean {
+  void subquestion;
+  void region;
+  void precheck;
+  void crop;
+  return false;
+}
+
+export function isSubquestionDeterministicallyLockedByStage1(params: {
   subquestion: SubquestionRubric;
   questionType: Rubric["questionType"];
   region: NextGenBlindRegion | undefined;
+  precheck: SymbolicPrecheckSummary | undefined;
   crop: ComposedSubquestionVisual | undefined;
 }): NextGenSubquestionEvaluation | null {
-  const { subquestion, questionType, region, crop } = params;
+  const { subquestion, questionType, region, precheck, crop } = params;
   if (questionType !== "small" || !region) return null;
 
   const isDiagram = region.structureSlots?.kind === "diagram" || isDiagramSubquestionByRubric(subquestion);
@@ -223,7 +455,221 @@ export function buildStage1BlankEvaluation(params: {
     };
   }
 
+  // 2. Deterministic exact full-credit subquestion lock
+  if (isSubquestionConfirmedExactByStage1(subquestion, region, precheck, crop)) {
+    const activeIds = region.inkSegments.filter((seg) => seg.layer === "active").map((seg) => seg.segmentId);
+    return {
+      subquestionId: subquestion.id,
+      cropObservedAnswer: region.effectiveTranscription.trim(),
+      agreesWithStage1Blind: true,
+      stage1OverrideEvidence: "",
+      referencedActiveSegmentIds: activeIds,
+      finalAnswerStatus: "correct",
+      constraintChecks: {
+        mathematicalEquivalence: "matched",
+        significantFigures: "satisfied",
+        unitAndDirection: "satisfied"
+      },
+      riskFlags: ["none"],
+      reason: `Stage 1 零先验清晰识别 ${region.effectiveTranscription.trim()}，本地符号预检精确等价满分（${precheck?.effectiveReason ?? "等价"}），跳过重复判分。`,
+      confidence: region.confidence,
+      pointDecisions: [],
+      appliedDeductions: []
+    };
+  }
+
   return null;
+}
+
+export function isSheetConfirmedExactFullCreditByStage1(
+  rubric: Rubric,
+  blindPerception: NextGenBlindPerception,
+  prechecks: ReadonlyMap<string, SymbolicPrecheckSummary>,
+  crops?: ReadonlyMap<string, ComposedSubquestionVisual>
+): boolean {
+  if (rubric.questionType !== "small") return false;
+  if (rubric.subquestions.length === 0) return false;
+  if (blindPerception.isSheetEntirelyBlank) return false;
+  if (!rubric.subquestions.every((sq) => sq.deductions.length === 0)) return false;
+
+  const regionMap = new Map(blindPerception.regions.map((r) => [r.subquestionId, r]));
+  for (const sq of rubric.subquestions) {
+    if (!isSubquestionConfirmedExactByStage1(sq, regionMap.get(sq.id), prechecks.get(sq.id), crops?.get(sq.id))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function buildExactMatchFastExitArtifacts(params: {
+  rubric: Rubric;
+  imageWidth: number;
+  imageHeight: number;
+  blindPerception: NextGenBlindPerception;
+  prechecks: ReadonlyMap<string, SymbolicPrecheckSummary>;
+  crops: ReadonlyMap<string, ComposedSubquestionVisual>;
+}): ReconcileAllSubquestionsResult {
+  const { rubric, imageWidth, imageHeight, blindPerception, prechecks, crops } = params;
+  const regionMap = new Map(blindPerception.regions.map((r) => [r.subquestionId, r]));
+
+  const lines: AnswerLine[] = [];
+  const finalAnswerEvidences: AnswerEvidence["finalAnswers"] = [];
+  const finalAnswerJudgements: FinalAnswerJudgement[] = [];
+  const decisions: RubricDecision[] = [];
+  const subquestionAudits: NextGenSubquestionAudit[] = [];
+
+  for (const sq of rubric.subquestions) {
+    const r = regionMap.get(sq.id)!;
+    const precheck = prechecks.get(sq.id)!;
+    const crop = crops.get(sq.id);
+    const finalExpression = r.effectiveTranscription.trim();
+
+    const cropPixelRegion: [number, number, number, number] = crop
+      ? [crop.cropAudit.pixelBox.left, crop.cropAudit.pixelBox.top, crop.cropAudit.pixelBox.width, crop.cropAudit.pixelBox.height]
+      : [0, 0, imageWidth, imageHeight];
+
+    const activeLineIdsForSq: string[] = [];
+    const segmentAudits: NextGenInkSegmentAudit[] = [];
+    const rawSegments = r.inkSegments;
+    const totalStudentSegs = rawSegments.filter((s) => s.layer !== "printed_artifact").length;
+    const rowBands = crop?.inkRowBands ?? [];
+    let studentSegIndex = 0;
+
+    for (const seg of rawSegments) {
+      const segBox = seg.box ?? [0, 0, 0, 0];
+      const hasExplicitBox = Math.abs(segBox[2] - segBox[0]) >= 12 && Math.abs(segBox[3] - segBox[1]) >= 8;
+      let pixelRegion: [number, number, number, number];
+      let resolvedNormBox: [number, number, number, number] = segBox;
+      if (hasExplicitBox) {
+        pixelRegion = normalizedBoxToPixelRegion(segBox, imageWidth, imageHeight);
+      } else if (seg.layer !== "printed_artifact" && rowBands.length > 0) {
+        const bandIdx = Math.min(
+          rowBands.length - 1,
+          Math.floor((studentSegIndex * rowBands.length) / Math.max(1, totalStudentSegs))
+        );
+        pixelRegion = rowBands[bandIdx]!;
+        resolvedNormBox = [
+          Math.round((pixelRegion[0] / Math.max(1, imageWidth)) * 1000),
+          Math.round((pixelRegion[1] / Math.max(1, imageHeight)) * 1000),
+          Math.round(((pixelRegion[0] + pixelRegion[2]) / Math.max(1, imageWidth)) * 1000),
+          Math.round(((pixelRegion[1] + pixelRegion[3]) / Math.max(1, imageHeight)) * 1000)
+        ];
+      } else {
+        pixelRegion = cropPixelRegion;
+        resolvedNormBox = crop?.cropAudit.sourceBox ?? segBox;
+      }
+      if (seg.layer !== "printed_artifact") {
+        studentSegIndex += 1;
+      }
+
+      segmentAudits.push({
+        segmentId: seg.segmentId,
+        layer: seg.layer,
+        text: seg.text,
+        latex: seg.latex ?? "",
+        normalizedBox: resolvedNormBox,
+        pixelRegion,
+        visualNote: seg.visualNote
+      });
+      if (seg.layer === "printed_artifact") continue;
+
+      const globalLineId = `${sq.id}::${seg.segmentId}`;
+      const displayText = seg.text.trim() || (seg.latex ?? "").trim() || finalExpression;
+      lines.push({
+        id: globalLineId,
+        text: displayText,
+        ...((seg.latex ?? "").trim() ? { latex: (seg.latex ?? "").trim() } : { latex: finalExpression }),
+        region: pixelRegion,
+        status: "active",
+        confidence: r.confidence,
+        alternatives: []
+      });
+      activeLineIdsForSq.push(globalLineId);
+    }
+
+    if (activeLineIdsForSq.length === 0) {
+      const fallbackLineId = `${sq.id}::fast-exit-verified`;
+      lines.push({
+        id: fallbackLineId,
+        text: finalExpression,
+        latex: finalExpression,
+        region: cropPixelRegion,
+        status: "active",
+        confidence: r.confidence,
+        alternatives: []
+      });
+      activeLineIdsForSq.push(fallbackLineId);
+    }
+
+    finalAnswerEvidences.push({
+      subquestionId: sq.id,
+      lineId: activeLineIdsForSq[0]!,
+      expression: finalExpression,
+      confidence: r.confidence
+    });
+
+    const reason = `NextGen 阶段1零先验清晰盲读笔迹明确无涂改（${finalExpression}），本地确定性校验与参考答案精确一致（${precheck.effectiveReason}）。`;
+
+    finalAnswerJudgements.push({
+      subquestionId: sq.id,
+      status: "correct",
+      answerPresence: "confirmed_answer",
+      evidenceLineIds: activeLineIdsForSq,
+      studentAnswer: finalExpression,
+      referenceAnswer: formatReferenceAnswers(sq),
+      reason,
+      confidence: r.confidence,
+      decisionSource: "teacher_model"
+    });
+
+    for (const pt of sq.scorePoints) {
+      decisions.push({
+        subquestionId: sq.id,
+        pointId: pt.id,
+        status: "satisfied",
+        evidenceLineIds: activeLineIdsForSq,
+        evidenceQuote: finalExpression,
+        reason,
+        confidence: r.confidence,
+        requiresReview: false,
+        decisionSource: "final_answer_authority"
+      });
+    }
+
+    subquestionAudits.push({
+      subquestionId: sq.id,
+      stage1Blind: {
+        presence: r.presence,
+        effectiveTranscription: r.effectiveTranscription,
+        ambiguousCandidates: r.ambiguousCandidates,
+        visualClarity: r.visualClarity,
+        confidence: r.confidence,
+        structureSlots: r.structureSlots,
+        inkSegments: segmentAudits
+      },
+      symbolicPrecheck: {
+        effectiveMatchStatus: precheck.effectiveMatchStatus,
+        effectiveReason: precheck.effectiveReason,
+        matchingCandidates: precheck.matchingCandidates,
+        nonMatchingCandidates: precheck.nonMatchingCandidates
+      },
+      conflictTriggers: [],
+      resolutionStage: "stage1_exact_match_fast_exit"
+    });
+  }
+
+  return {
+    evidence: normalizeEvidenceReferences({
+      lines,
+      finalAnswers: finalAnswerEvidences,
+      ambiguities: []
+    }),
+    finalAnswerJudgements,
+    decisions,
+    appliedDeductions: [],
+    subquestionAudits,
+    extraReviewReasons: []
+  };
 }
 
 export function reconcileNextGenGrading(params: {
@@ -231,17 +677,21 @@ export function reconcileNextGenGrading(params: {
   imageWidth: number;
   imageHeight: number;
   blindPerception: NextGenBlindPerception;
+  prechecks: ReadonlyMap<string, SymbolicPrecheckSummary>;
   crops: ReadonlyMap<string, ComposedSubquestionVisual>;
   stage2Map: ReadonlyMap<string, NextGenSubquestionEvaluation>;
   conflictsBySubquestion: ReadonlyMap<string, NextGenConflictTrigger[]>;
   stage3Map: ReadonlyMap<string, NextGenConflictArbiterItem>;
   directFirstMode?: boolean;
+  /** Controlled ablation option: bypass local deterministic symbolic equivalence override. */
+  disableSymbolicOverride?: boolean;
 }): ReconcileAllSubquestionsResult {
   const {
     rubric,
     imageWidth,
     imageHeight,
     blindPerception,
+    prechecks,
     crops,
     stage2Map,
     conflictsBySubquestion,
@@ -261,6 +711,7 @@ export function reconcileNextGenGrading(params: {
 
   for (const sq of rubric.subquestions) {
     const r = regionMap.get(sq.id);
+    const precheck = prechecks.get(sq.id);
     const crop = crops.get(sq.id);
     const s2 = stage2Map.get(sq.id);
     const triggers = conflictsBySubquestion.get(sq.id) ?? [];
@@ -413,6 +864,9 @@ export function reconcileNextGenGrading(params: {
       humanReviewReason = `${sq.title}缺少判分结果，需人工复核。`;
       finalPresence = r?.presence ?? "unreadable_answer";
     }
+
+    // Teacher model verdicts are authoritative; local symbolic override is disabled.
+    void precheck;
 
     if (requiresHumanReview && humanReviewReason) {
       extraReviewReasons.push(humanReviewReason);
@@ -666,6 +1120,14 @@ export function reconcileNextGenGrading(params: {
         },
         inkSegments: segmentAudits
       },
+      ...(precheck ? {
+        symbolicPrecheck: {
+          effectiveMatchStatus: precheck.effectiveMatchStatus,
+          effectiveReason: precheck.effectiveReason,
+          matchingCandidates: precheck.matchingCandidates,
+          nonMatchingCandidates: precheck.nonMatchingCandidates
+        }
+      } : {}),
       ...(s2 ? {
         stage2Judge: {
           cropObservedAnswer: s2.cropObservedAnswer,

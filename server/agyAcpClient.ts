@@ -49,9 +49,9 @@ export interface AgyAcpStructuredAttemptParams {
   reasoningEffort?: TeacherReasoningEffort;
   system: string;
   staticPrefixText?: string;
-  staticPrefixImages?: Array<{ mimeType: string; base64: string; label?: string }>;
+  staticPrefixImages?: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }>;
   prompt: string;
-  images?: Array<{ mimeType: string; base64: string; label?: string }>;
+  images?: Array<{ mimeType: string; base64: string; label?: string; detail?: "low" | "high" | "auto" }>;
   validationCorrection?: string;
   schemaName: string;
   schema: Record<string, unknown>;
@@ -1056,25 +1056,37 @@ function mapAcpUsage(rawUsage: unknown): AgyAcpStructuredAttemptResult["usage"] 
     inputTokens?: unknown;
     outputTokens?: unknown;
     thoughtTokens?: unknown;
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    reasoning_tokens?: unknown;
     cachedReadTokens?: unknown;
+    cachedInputTokens?: unknown;
     cacheReadInputTokens?: unknown;
+    cachedPromptTokens?: unknown;
+    cache_read_input_tokens?: unknown;
     cachedTokens?: unknown;
     cached_tokens?: unknown;
     prompt_cache_hit_tokens?: unknown;
     inputTokensDetails?: { cachedTokens?: unknown; cached_tokens?: unknown } | null;
+    input_tokens_details?: { cachedTokens?: unknown; cached_tokens?: unknown } | null;
     prompt_tokens_details?: { cached_tokens?: unknown; cachedTokens?: unknown } | null;
   };
-  const promptTokens = firstFiniteNumber(usage.inputTokens);
-  const completionTokens = firstFiniteNumber(usage.outputTokens);
-  const reasoningTokens = firstFiniteNumber(usage.thoughtTokens);
+  const promptTokens = firstFiniteNumber(usage.inputTokens, usage.prompt_tokens);
+  const completionTokens = firstFiniteNumber(usage.outputTokens, usage.completion_tokens);
+  const reasoningTokens = firstFiniteNumber(usage.thoughtTokens, usage.reasoning_tokens);
   const cachedPromptTokens = firstFiniteNumber(
     usage.cachedReadTokens,
+    usage.cachedInputTokens,
     usage.cacheReadInputTokens,
+    usage.cachedPromptTokens,
+    usage.cache_read_input_tokens,
     usage.cachedTokens,
     usage.cached_tokens,
     usage.prompt_cache_hit_tokens,
     usage.inputTokensDetails?.cachedTokens,
     usage.inputTokensDetails?.cached_tokens,
+    usage.input_tokens_details?.cachedTokens,
+    usage.input_tokens_details?.cached_tokens,
     usage.prompt_tokens_details?.cached_tokens,
     usage.prompt_tokens_details?.cachedTokens
   );

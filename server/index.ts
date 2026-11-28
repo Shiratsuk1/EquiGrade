@@ -26,7 +26,6 @@ import { DocumentExtractError, extractDocumentContent } from "./documentExtracto
 import { ExamPaperImportInputError, importExamPaperTemplates, parseExamPaper } from "./examPaperImporter.js";
 import { shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
 import { testModelConnection } from "./modelClient.js";
-import { testResponsesAgentConnection } from "./responsesAgentClient.js";
 import { assertSafeModelBaseUrl, assertSafePublicHttpsUrl } from "./outboundUrlPolicy.js";
 import {
   createLocalPipelineTask,
@@ -423,7 +422,8 @@ app.put("/api/model-config", asyncRoute(async (req, res) => {
     timeoutMs: z.number().int().min(1000).max(300000), maxRetries: z.number().int().min(0).max(5),
     maxConcurrency: z.number().int().min(1).max(20), maxOutputTokens: z.number().int().min(256).max(65536),
     unreadableReviewThreshold: z.number().min(0.5).max(100).multipleOf(0.5).default(DEFAULT_UNREADABLE_REVIEW_THRESHOLD),
-    gradingWorkflowVersion: z.enum(["stable", "nextgen"]).optional().default("stable"),
+    // Legacy "stable" / "responses_agent" pipelines are deprecated; coerce all saved configs to "nextgen".
+    gradingWorkflowVersion: z.enum(["stable", "nextgen"]).optional().default("nextgen").transform(() => "nextgen" as const),
     largeQuestionWorkflow: z.enum(["staged", "responses_agent"]).optional().default("staged"),
     stagedLayoutEngine: z.enum(["paddleocr", "model_native"]).optional().default("paddleocr"),
     teacherReasoningEffort: z.enum(TEACHER_REASONING_EFFORTS).default(DEFAULT_TEACHER_REASONING_EFFORT),
@@ -554,9 +554,10 @@ app.post("/api/model-config/test", asyncRoute(async (req, res) => {
           reviewModel: mode === "review" ? input.model : baseConfig.reviewModel
         }
       : baseConfig;
-    const result = mode === "agent"
-      ? await testResponsesAgentConnection(effectiveConfig, operationId)
-      : await testModelConnection(effectiveConfig, mode, operationId);
+    if (mode === "agent") {
+      throw new Error("[DEPRECATED] Responses Agent 链路已正式废弃，禁止继续调用，请统一使用 NextGen 链路。");
+    }
+    const result = await testModelConnection(effectiveConfig, mode, operationId);
     completeOperation(operationId, "model", "connection_ready", `${modeLabel}模型连接测试成功`, { model: result.model, durationMs: result.durationMs });
     res.json(result);
   } catch (error) {

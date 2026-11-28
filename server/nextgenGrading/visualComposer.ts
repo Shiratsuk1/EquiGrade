@@ -12,8 +12,10 @@ import type {
 
 const FLAT_STRIP_MAX_HEIGHT_PX = 240;
 const MIN_TARGET_CROP_SHORT_SIDE_PX = 245;
-const MAX_UPSCALED_WIDTH_PX = 2200;
-const MAX_UPSCALED_HEIGHT_PX = 1600;
+const MAX_UPSCALED_WIDTH_PX = 1600;
+const MAX_UPSCALED_HEIGHT_PX = 1200;
+const ANCHOR_MAP_MAX_DIMENSION_PX = 1600;
+const COLLAGE_MAX_WIDTH_PX = 1600;
 const MAX_BATCH_PRIOR_ENTRIES = 32;
 const MAX_SAMPLES_PER_SLOT = 15;
 
@@ -533,10 +535,29 @@ async function renderAnchorMapWebp(params: {
       })
     : sharpFromDecodedOrBuffer(imageBuffer, decodedPage);
 
-  const rendered = await basePipeline
-    .composite([{ input: svg, top: 0, left: 0 }])
-    .webp({ quality: 92 })
-    .toBuffer();
+  let rendered: Buffer;
+  if (imageWidth > ANCHOR_MAP_MAX_DIMENSION_PX || canvasHeight > ANCHOR_MAP_MAX_DIMENSION_PX) {
+    const composited = await basePipeline
+      .composite([{ input: svg, top: 0, left: 0 }])
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    rendered = await sharp(composited.data, {
+      raw: { width: composited.info.width, height: composited.info.height, channels: composited.info.channels }
+    })
+      .resize({
+        width: ANCHOR_MAP_MAX_DIMENSION_PX,
+        height: ANCHOR_MAP_MAX_DIMENSION_PX,
+        fit: "inside",
+        withoutEnlargement: true
+      })
+      .webp({ quality: 85 })
+      .toBuffer();
+  } else {
+    rendered = await basePipeline
+      .composite([{ input: svg, top: 0, left: 0 }])
+      .webp({ quality: 85 })
+      .toBuffer();
+  }
 
   return rendered.length <= MAX_IMAGE_BYTES ? rendered : imageBuffer;
 }
@@ -562,8 +583,8 @@ async function extractAndUpscaleCrop(params: {
     }
   }
 
-  const outputWidth = pixelBox.width * upscaleFactor;
-  const outputHeight = pixelBox.height * upscaleFactor;
+  let outputWidth = pixelBox.width * upscaleFactor;
+  let outputHeight = pixelBox.height * upscaleFactor;
 
   let pipeline = sharpFromDecodedOrBuffer(imageBuffer, decodedPage).extract({
     left: pixelBox.left,
@@ -577,9 +598,18 @@ async function extractAndUpscaleCrop(params: {
       kernel: sharp.kernel.lanczos3,
       fit: "fill"
     }).sharpen({ sigma: 0.7 });
+  } else if (outputWidth > MAX_UPSCALED_WIDTH_PX || outputHeight > MAX_UPSCALED_HEIGHT_PX) {
+    const scaleDown = Math.min(MAX_UPSCALED_WIDTH_PX / outputWidth, MAX_UPSCALED_HEIGHT_PX / outputHeight);
+    outputWidth = Math.max(1, Math.round(outputWidth * scaleDown));
+    outputHeight = Math.max(1, Math.round(outputHeight * scaleDown));
+    pipeline = pipeline.resize(outputWidth, outputHeight, {
+      kernel: sharp.kernel.lanczos3,
+      fit: "inside",
+      withoutEnlargement: true
+    });
   }
 
-  const buffer = await pipeline.webp({ quality: 92 }).toBuffer();
+  const buffer = await pipeline.webp({ quality: 88 }).toBuffer();
   if (buffer.length > MAX_IMAGE_BYTES) {
     const fallback = await sharpFromDecodedOrBuffer(imageBuffer, decodedPage)
       .extract(pixelBox)
@@ -912,16 +942,16 @@ export async function prepareStage1ContentViewport(
   const cropHeight = bottom - top;
 
   const areaRatio = (cropWidth * cropHeight) / (fullWidth * fullHeight);
-  if (areaRatio > 0.72 || cropWidth < 160 || cropHeight < 48) {
+  if (areaRatio > 0.86 || cropWidth < 160 || cropHeight < 48) {
     return fallback;
   }
 
   try {
-    const croppedPng = await sharpFromDecodedOrBuffer(imageBuffer, resolvedPage)
+    const croppedWebp = await sharpFromDecodedOrBuffer(imageBuffer, resolvedPage)
       .extract({ left, top, width: cropWidth, height: cropHeight })
-      .png({ compressionLevel: 3 })
+      .webp({ quality: 90 })
       .toBuffer();
-    if (croppedPng.length > MAX_IMAGE_BYTES) {
+    if (croppedWebp.length > MAX_IMAGE_BYTES) {
       return fallback;
     }
     return {
@@ -930,8 +960,8 @@ export async function prepareStage1ContentViewport(
       fullWidth,
       fullHeight,
       image: {
-        mimeType: "image/png",
-        base64: croppedPng.toString("base64"),
+        mimeType: "image/webp",
+        base64: croppedWebp.toString("base64"),
         label: fallbackImage.label
       }
     };
@@ -2363,7 +2393,7 @@ export async function composeStrokeCalibrationCollage(params: {
     const peersRowW = peerUps.reduce((sum, p) => sum + p.w, 0) + Math.max(0, peerUps.length - 1) * peerGap;
     const peersRowH = peerUps.length > 0 ? Math.max(...peerUps.map((p) => p.h)) : 0;
 
-    if (scale > 2 && (targetUpW > 2200 || peersRowW > 2200)) {
+    if (scale > 2 && (targetUpW > COLLAGE_MAX_WIDTH_PX || peersRowW > COLLAGE_MAX_WIDTH_PX)) {
       scale -= 1;
       continue;
     }
@@ -2434,7 +2464,7 @@ export async function composeStrokeCalibrationCollage(params: {
 
     const buffer = await sharp(bgSvg)
       .composite(composites)
-      .png({ compressionLevel: 3 })
+      .png({ compressionLevel: 9 })
       .toBuffer();
 
     if (buffer.length <= MAX_IMAGE_BYTES || scale === 1) {
