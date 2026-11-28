@@ -101,7 +101,17 @@ async function worker() {
     if (!args.includes('--empty')) {
       const source = path.resolve(root, option('data-dir', '.data'));
       // Independent copies: editing/deleting snapshot records cannot mutate original assets.
-      for (const name of ['history.json', 'history-records', 'history-assets', 'learning-analytics', 'master.key', 'model-config.enc.json']) {
+      for (const name of [
+        'history.sqlite',
+        'history.sqlite-wal',
+        'history.sqlite-shm',
+        'history.json',
+        'history-records',
+        'history-assets',
+        'learning-analytics',
+        'master.key',
+        'model-config.enc.json'
+      ]) {
         await copyIfPresent(path.join(source, name), path.join(data, name));
       }
       if (args.includes('--with-artifacts')) await copyIfPresent(path.resolve(root, option('artifacts-dir', 'grading-artifacts')), path.join(directory, 'grading-artifacts'));

@@ -53,13 +53,17 @@ import { loadCachedPaddleOcrAudit } from "./largeQuestionReplay.js";
 import { resolveGradingArtifactPath } from "./gradingArtifactStore.js";
 import { redactSecrets } from "./secretRedaction.js";
 import {
+  closeHistoryStore,
   deleteGradingRecords,
   deleteTemplates,
   getGradingRecordArtifacts,
+  getGradingRecordAuditDetail,
+  getGradingRecordModelCallsRawJson,
+  getHistoryOverview,
   getRegradeContext,
+  getSerializedHttpHistoryRecordsSummary,
   getTemplate,
   getTemplateForAnalytics,
-  getGradingRecordModelCalls,
   getTemplateGradingContext,
   ensurePipelineFixtureTemplate,
   flushHistoryShardBackups,
@@ -701,7 +705,13 @@ app.get("/api/templates", asyncRoute(async (req, res) => {
 }));
 
 app.get("/api/templates/:id", asyncRoute(async (req, res) => {
-  const template = await getTemplate(String(req.params.id));
+  const rawInclude = typeof req.query.includeRecords === "string" ? req.query.includeRecords.trim().toLowerCase() : "";
+  const includeRecords = rawInclude === "0" || rawInclude === "false" || rawInclude === "none"
+    ? "none"
+    : rawInclude === "summary"
+      ? "summary"
+      : "full";
+  const template = await getTemplate(String(req.params.id), { includeRecords });
   if (!template) {
     res.status(404).json({ error: "找不到该历史模板" });
     return;
@@ -721,23 +731,28 @@ app.delete("/api/history-records", asyncRoute(async (req, res) => {
   res.json(await deleteGradingRecords(input.ids));
 }));
 
-// 聚合历史记录列表：按批改时间倒序返回扁平行，避免前端逐个模板拉取详情的 N+1 请求。
-// 支持 ?recordId= 精确查找单条（按记录 id 或结果 id）。
+// 聚合历史记录列表：按批改时间倒序返回扁平行，支持按模板筛选、分页、rubric 去重与轻量单条详情。
 app.get("/api/history-revision", asyncRoute(async (_req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ revision: await getHistoryRevision() });
+}));
+
+app.get("/api/history-overview", asyncRoute(async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json(await getHistoryOverview());
 }));
 
 app.get("/api/history-records", asyncRoute(async (req, res) => {
   const rawRecordId = req.query.recordId;
   const recordId = typeof rawRecordId === "string" && rawRecordId.trim() ? rawRecordId.trim() : undefined;
   if (recordId) {
-    const snapshot = await getHistoryRecordsSnapshot(1, false, recordId);
+    const lightDetail = req.query.light === "1" || req.query.light === "true" || req.query.detail === "light";
+    const snapshot = await getHistoryRecordsSnapshot(1, false, recordId, { lightDetail });
     if (!snapshot.records.length) {
       res.status(404).json({ error: "找不到该批改记录" });
       return;
     }
-    res.json(snapshot);
+    res.json({ records: snapshot.records, revision: snapshot.revision });
     return;
   }
   const rawLimit = req.query.limit;
@@ -745,21 +760,60 @@ app.get("/api/history-records", asyncRoute(async (req, res) => {
   if (typeof rawLimit === "string" && rawLimit.trim() && rawLimit !== "0" && rawLimit !== "all") {
     const parsed = Number(rawLimit);
     if (Number.isFinite(parsed) && parsed > 0) {
-      limit = Math.min(10000, parsed);
+      limit = Math.min(10000, Math.floor(parsed));
     }
   }
+  const rawOffset = req.query.offset;
+  let offset = 0;
+  if (typeof rawOffset === "string" && rawOffset.trim()) {
+    const parsedOffset = Number(rawOffset);
+    if (Number.isFinite(parsedOffset) && parsedOffset > 0) {
+      offset = Math.floor(parsedOffset);
+    }
+  }
+  const rawTemplateId = req.query.templateId;
+  const templateId = typeof rawTemplateId === "string" && rawTemplateId.trim() && rawTemplateId !== "all"
+    ? rawTemplateId.trim()
+    : undefined;
   const summaryOnly = req.query.summary !== "0" && req.query.summary !== "false";
-  const snapshot = await getHistoryRecordsSnapshot(limit, summaryOnly);
-  res.json({ ...snapshot, total: snapshot.records.length });
+  const dedupeRubrics = req.query.dedupeRubrics === "1" || req.query.dedupeRubrics === "true";
+
+  if (summaryOnly) {
+    const payload = await getSerializedHttpHistoryRecordsSummary({
+      limit,
+      offset,
+      templateId,
+      dedupeRubrics
+    });
+    res.type("application/json").send(payload);
+    return;
+  }
+
+  const snapshot = await getHistoryRecordsSnapshot(limit, false, undefined, { offset, templateId });
+  res.json({
+    records: snapshot.records,
+    revision: snapshot.revision,
+    total: snapshot.records.length,
+    totalAvailable: snapshot.totalAvailable
+  });
 }));
 
 app.get("/api/history-records/:id/model-calls", asyncRoute(async (req, res) => {
-  const modelCalls = await getGradingRecordModelCalls(String(req.params.id));
-  if (!modelCalls) {
+  const rawJson = await getGradingRecordModelCallsRawJson(String(req.params.id));
+  if (rawJson === null) {
     res.status(404).json({ error: "找不到该批改记录" });
     return;
   }
-  res.json(modelCalls);
+  res.type("application/json").send(rawJson);
+}));
+
+app.get("/api/history-records/:id/audit-detail", asyncRoute(async (req, res) => {
+  const detail = await getGradingRecordAuditDetail(String(req.params.id));
+  if (!detail) {
+    res.status(404).json({ error: "找不到该批改记录" });
+    return;
+  }
+  res.json(detail);
 }));
 
 app.get("/api/history-records/:id/artifacts", asyncRoute(async (req, res) => {
@@ -1509,7 +1563,9 @@ async function startServer() {
 function handleGracefulShutdown(): void {
   shutdownAgyAcpDaemon();
   void Promise.race([
-    flushHistoryShardBackups().catch(() => undefined),
+    flushHistoryShardBackups()
+      .then(() => closeHistoryStore({ flushBackup: false }))
+      .catch(() => undefined),
     new Promise((resolve) => setTimeout(resolve, 1500))
   ]).finally(() => {
     process.exit(0);
