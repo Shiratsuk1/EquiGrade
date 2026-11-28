@@ -353,8 +353,8 @@ const L1_PARADIGM_PROMPT_BLOCKS: Record<
   },
   rubric_band_essay: {
     blind: `L1 范式（rubric_band_essay 作文/小论文分档直评）：本范式跳过逐字全量拆槽，仅定位整篇作答区域、判断空白与否、估算字/词数并提炼立意主旨与结构提纲。`,
-    judge: `L1 范式（rubric_band_essay）：对照分档矩阵（bandDefinitions）与锚卷标尺进行整篇分档评估（禁用终值满分短路）。逐维返回全部 rubric_dimension pointDecisions（合计须严格落入所选档位 [minScore, maxScore] 区间，严禁跨档越界），并在 bandAssessment 中填写 selectedBandId、estimatedWordCount、missingTitle、typoCount、offTopic、offTopicSeverity、thesisSummary 与关键优劣句摘录；全局字数/缺题/错别字硬扣分由后端确定性计算，勿在维度分中重复双扣。`,
-    direct: `L1 范式（rubric_band_essay 跳过逐字盲读整图锚点直评）：严禁把 800 字长文逐行拆进 inkSegments（仅记录标题/首尾与 3-5 个关键优劣句/错别字锚点，防 Token 截断）。按分档矩阵（bandDefinitions）逐维给出全部 pointDecisions，确保维度总分与 bandAssessment.selectedBandId 区间一致，并客观汇报 estimatedWordCount、missingTitle、typoCount、offTopic 与 offTopicSeverity（全局硬扣分交后端确定性执行）。`,
+    judge: `L1 范式（rubric_band_essay）：对照分档矩阵（bandDefinitions）与锚卷标尺进行整篇分档评估（禁用终值满分短路）。逐维返回全部 rubric_dimension pointDecisions（合计须严格落入所选档位 [minScore, maxScore] 区间，严禁跨档越界；常规最高档优秀答卷以该档中位分为基准，顶格满分仅保留给立意、论证或语言极其突出的标杆卷，维度未达满分时在 awardedScore 如实填报实得分），并在 bandAssessment 中填写 selectedBandId、estimatedWordCount、missingTitle、typoCount、offTopic、offTopicSeverity、thesisSummary 与关键优劣句摘录；全局字数/缺题/错别字硬扣分由后端确定性计算，勿在维度分中重复双扣。`,
+    direct: `L1 范式（rubric_band_essay 跳过逐字盲读整图锚点直评）：严禁把 800 字长文逐行拆进 inkSegments（仅记录标题/首尾与 3-5 个关键优劣句/错别字锚点，防 Token 截断）。按分档矩阵（bandDefinitions）逐维给出全部 pointDecisions，确保维度总分与 bandAssessment.selectedBandId 区间一致（常规最高档优秀答卷以该档中位分为基准，顶格满分仅保留给极其突出的标杆卷，维度未达满分时在 awardedScore 如实填报实得分），并客观汇报 estimatedWordCount、missingTitle、typoCount、offTopic 与 offTopicSeverity（全局硬扣分交后端确定性执行）。`,
     arbiter: `L1 范式（rubric_band_essay）：characterForensics 填 []；复核字数临界值、立意偏题与分档区间一致性，修正 bandAssessment 与全部 pointDecisions；边界存疑或敏感表述设 requiresHumanReview=true。`,
     rubricBuild: `当前范式为 rubric_band_essay：必须设 finalAnswerPolicy="process_required"、scoringAggregation="band_matrix"，提供完整 bandDefinitions（各档 minScore/maxScore/criteriaSummary）、对应 rubric_dimension scorePoints 与 globalDeductions（缺题/字数不足/错别字/偏题封顶）。`
   }

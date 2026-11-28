@@ -1091,10 +1091,10 @@ async function gradeWithNextGenDirectPipeline(
           prechecks.set(sq.id, atomicRes.summary);
         }
       }
-      const activeText = [
+      const activeText = buildDeduplicatedActiveTranscription(
         directEval.observedAnswer,
-        ...directEval.inkSegments.filter((s) => s.layer === "active").map((s) => s.text)
-      ].filter(Boolean).join("\n");
+        directEval.inkSegments.filter((s) => s.layer === "active").map((s) => s.text)
+      );
       const subjAudit = runSubjectiveSubjectAuditor({
         subject: rubricProfile.subject,
         gradingParadigm: rubricProfile.gradingParadigm,
@@ -1261,6 +1261,39 @@ async function gradeWithNextGenDirectPipeline(
   });
 
   return result;
+}
+
+export function buildDeduplicatedActiveTranscription(
+  primaryText: string,
+  activeSegmentTexts: readonly string[]
+): string {
+  const norm = (s: string): string =>
+    s
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[\s\p{P}\p{S}]+/gu, "");
+
+  const trimmedPrimary = primaryText.trim();
+  const cleanSegments = activeSegmentTexts.map((t) => t.trim()).filter(Boolean);
+  const joinedSegments = cleanSegments.join("\n");
+
+  if (!trimmedPrimary) return joinedSegments;
+  if (!joinedSegments) return trimmedPrimary;
+
+  const normPrimary = norm(trimmedPrimary);
+  const normJoined = norm(joinedSegments);
+  if (!normJoined || normPrimary.includes(normJoined)) {
+    return trimmedPrimary;
+  }
+  if (!normPrimary || normJoined.includes(normPrimary)) {
+    return joinedSegments;
+  }
+
+  const missingSegments = cleanSegments.filter((seg) => {
+    const ns = norm(seg);
+    return ns.length > 0 && !normPrimary.includes(ns);
+  });
+  return missingSegments.length > 0 ? [trimmedPrimary, ...missingSegments].join("\n") : trimmedPrimary;
 }
 
 export async function gradeWithNextGenPipeline(
@@ -1695,10 +1728,10 @@ export async function gradeWithNextGenPipeline(
       const stage2Eval = stage2Map.get(sq.id);
       const blindRegion = regionBySubquestion.get(sq.id);
       if (!stage2Eval) continue;
-      const activeText = [
+      const activeText = buildDeduplicatedActiveTranscription(
         blindRegion?.effectiveTranscription ?? "",
-        ...(blindRegion?.inkSegments.filter((s) => s.layer === "active").map((s) => s.text) ?? [])
-      ].filter(Boolean).join("\n");
+        blindRegion?.inkSegments.filter((s) => s.layer === "active").map((s) => s.text) ?? []
+      );
       const subjAudit = runSubjectiveSubjectAuditor({
         subject: rubricProfile.subject,
         gradingParadigm: rubricProfile.gradingParadigm,

@@ -449,7 +449,9 @@ export function calculateGrade(input: {
             : reviewedScore !== undefined
               ? reviewedScore
               : decision.status === "satisfied"
-                ? point.score
+                ? (!isLegacyUntypedPhysicsRubric && modelScore !== undefined && modelScore > 0 && modelScore < point.score
+                  ? modelScore
+                  : point.score)
                 : decision.status === "not_satisfied"
                   ? (modelScore ?? 0)
                   : 0
@@ -468,7 +470,7 @@ export function calculateGrade(input: {
             : reviewedScore !== undefined
               ? reviewedScore > 0 ? "awarded_by_visual_review" : "not_awarded_by_visual_review"
               : decision.status === "satisfied"
-                ? "awarded"
+                ? (rawAwardedScore < point.score ? "partially_awarded" : "awarded")
                 : decision.status === "not_satisfied" && modelScore !== undefined
                   ? modelScore > 0 && modelScore < point.score ? "partially_awarded" : modelScore > 0 ? "awarded" : "not_awarded"
                   : "not_awarded";
@@ -709,12 +711,22 @@ export function calculateGrade(input: {
               }
 
               const minWords = typeof params.minWords === "number" ? params.minWords : 0;
-              const stepWords = typeof params.stepWords === "number" && params.stepWords > 0 ? params.stepWords : 50;
-              const deductPerStep = typeof params.deductPerStep === "number" && params.deductPerStep >= 0 ? params.deductPerStep : 1;
+              const hasExplicitStep = typeof params.stepWords === "number" && Number.isFinite(params.stepWords) && params.stepWords > 0;
+              const fixedDeduct = typeof params.deductAmount === "number" && Number.isFinite(params.deductAmount) && params.deductAmount >= 0
+                ? params.deductAmount
+                : (typeof params.deduct === "number" && Number.isFinite(params.deduct) && params.deduct >= 0 ? params.deduct : undefined);
               if (minWords > 0 && wc < minWords) {
-                const shortfall = minWords - wc;
-                const steps = Math.ceil(shortfall / stepWords);
-                const deducted = clampDeduct(steps * deductPerStep);
+                let rawDeduct: number;
+                if (fixedDeduct !== undefined && !hasExplicitStep) {
+                  rawDeduct = fixedDeduct;
+                } else {
+                  const stepWords = hasExplicitStep ? (params.stepWords as number) : 50;
+                  const deductPerStep = typeof params.deductPerStep === "number" && params.deductPerStep >= 0 ? params.deductPerStep : 1;
+                  const shortfall = minWords - wc;
+                  const steps = Math.ceil(shortfall / stepWords);
+                  rawDeduct = steps * deductPerStep;
+                }
+                const deducted = clampDeduct(rawDeduct);
                 if (deducted > 0) {
                   appliedGlobalDeductions.push({
                     ruleId: rule.id,
@@ -727,7 +739,9 @@ export function calculateGrade(input: {
             }
           } else if (rule.kind === "missing_title") {
             if (bandAssessment?.missingTitle === true) {
-              const rawDeduct = typeof params.deduct === "number" ? params.deduct : (maxDeduct ?? 2);
+              const rawDeduct = typeof params.deductAmount === "number"
+                ? params.deductAmount
+                : (typeof params.deduct === "number" ? params.deduct : (maxDeduct ?? 2));
               const deducted = clampDeduct(rawDeduct);
               if (deducted > 0) {
                 appliedGlobalDeductions.push({
@@ -768,8 +782,11 @@ export function calculateGrade(input: {
                 : roundScore(Math.min(offTopicCapApplied, capVal));
             }
           } else if (rule.kind === "custom") {
-            if (params.triggered === true && typeof params.deduct === "number") {
-              const deducted = clampDeduct(params.deduct);
+            const customDeduct = typeof params.deductAmount === "number"
+              ? params.deductAmount
+              : (typeof params.deduct === "number" ? params.deduct : undefined);
+            if (params.triggered === true && customDeduct !== undefined) {
+              const deducted = clampDeduct(customDeduct);
               if (deducted > 0) {
                 appliedGlobalDeductions.push({
                   ruleId: rule.id,

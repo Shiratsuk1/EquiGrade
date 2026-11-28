@@ -147,7 +147,9 @@ export function detectBandScoreInconsistency(params: {
     const pt = pointById.get(dec.pointId);
     if (!pt) continue;
     if (dec.status === "satisfied") {
-      rawSum += pt.score;
+      rawSum += Number.isFinite(dec.awardedScore) && dec.awardedScore > 0 && dec.awardedScore < pt.score
+        ? Math.max(0, Math.min(pt.score, dec.awardedScore))
+        : pt.score;
     } else if (dec.status === "not_satisfied" && dec.hasPartialScore) {
       rawSum += Math.max(0, Math.min(pt.score, dec.awardedScore));
     }
@@ -179,7 +181,12 @@ export function detectWordCountThresholdAudit(params: {
     }
   }
 
-  if (thresholds.length === 0 && subject && subquestion.scoringAggregation === "band_matrix") {
+  if (
+    thresholds.length === 0
+    && subquestion.globalDeductions === undefined
+    && subject
+    && subquestion.scoringAggregation === "band_matrix"
+  ) {
     const packRules = Object.values(getSubjectPack(subject).defaultWordCountRules ?? {});
     for (const r of packRules) {
       if (!r) continue;
@@ -1209,11 +1216,21 @@ export function reconcileNextGenGrading(params: {
       }
     }
 
-    if (triggers.includes("word_count_threshold_audit")) {
+    const stage3ResolvedWordCountCleanly = Boolean(
+      s3 && !s3.requiresHumanReview && s3.confidence >= 0.95
+    );
+    if (triggers.includes("word_count_threshold_audit") && !stage3ResolvedWordCountCleanly) {
       requiresHumanReview = true;
       extraReviewReasons.push(`${sq.title}字数处于扣分临界边界（word_count_threshold_audit），建议人工核对字数。`);
     }
-    if (triggers.includes("band_score_inconsistency")) {
+    const bandStillInconsistentAfterStage3 = s3
+      ? detectBandScoreInconsistency({
+          subquestion: sq,
+          pointDecisions: s3.pointDecisions,
+          bandAssessment: s3.bandAssessment ?? s2?.bandAssessment
+        })
+      : true;
+    if (triggers.includes("band_score_inconsistency") && (!s3 || s3.requiresHumanReview || bandStillInconsistentAfterStage3)) {
       requiresHumanReview = true;
       extraReviewReasons.push(`${sq.title}分档区间与维度得分不一致（band_score_inconsistency），需人工复核。`);
     }
@@ -1417,11 +1434,20 @@ export function reconcileNextGenGrading(params: {
             mappedIds = activeLineIdsForSq.length > 0 ? [activeLineIdsForSq[0]!] : citedLineIds;
           }
 
+          const forwardSatisfiedPartialScore =
+            rubricProfile.isExplicitMultiSubject
+            && modelPt.status === "satisfied"
+            && Number.isFinite(modelPt.awardedScore)
+            && modelPt.awardedScore > 0
+            && modelPt.awardedScore < pt.score;
+          const forwardNotSatisfiedPartialScore =
+            modelPt.status === "not_satisfied" && modelPt.hasPartialScore;
+
           decisions.push({
             subquestionId: sq.id,
             pointId: pt.id,
             status: modelPt.status,
-            ...(modelPt.status === "not_satisfied" && modelPt.hasPartialScore
+            ...(forwardSatisfiedPartialScore || forwardNotSatisfiedPartialScore
               ? { awardedScore: Math.max(0, Math.min(pt.score, modelPt.awardedScore)) }
               : {}),
             evidenceLineIds: mappedIds,

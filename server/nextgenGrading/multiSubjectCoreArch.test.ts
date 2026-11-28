@@ -26,6 +26,7 @@ import {
   rubricGenerationSchema,
   rubricSchema
 } from "../schemas.js";
+import { buildDeduplicatedActiveTranscription } from "./index.js";
 import {
   computeQuoteOverlapRatio,
   detectBandScoreInconsistency,
@@ -906,5 +907,325 @@ describe("NextGen 5-paradigm conflict triggers, visual grid handling, and Subjec
     expect(graded.status).toBe("needs_review");
     expect(graded.reviewReasons.some((r) => r.includes("政治合规守卫"))).toBe(true);
     expect(reconciled.subquestionAudits[0]?.verifierAudit?.subject).toBe("politics");
+  });
+
+  it("Round 2 fixes: honors partial awardedScore on satisfied points, supports word_count_shortfall deductAmount, clears resolved Stage 3 review reasons, and deduplicates active transcriptions", () => {
+    // 1. Bug A: satisfied points with 0 < awardedScore < point.score are forwarded by reconcileNextGenGrading
+    //    and respected by calculateGrade (both point_matching and band_matrix), while awardedScore=0 stays full score.
+    const politicsRubric: Rubric = rubricSchema.parse({
+      title: "22.政治材料题（双层绑定半扣）",
+      recognizedQuestionText: "结合材料运用经济与社会知识分析",
+      version: 3,
+      status: "saved",
+      questionType: "large",
+      subject: "politics",
+      gradingParadigm: "point_matching",
+      totalScore: 9,
+      warnings: [],
+      subquestions: [{
+        id: "q22",
+        title: "经济分析",
+        maxScore: 9,
+        finalAnswerPolicy: "process_required",
+        scoringAggregation: "any_k_cap",
+        pointCapCount: 3,
+        finalAnswers: [],
+        scorePoints: [
+          { id: "pol1", title: "创新发展", description: "原理+材料", score: 3, type: "text", pointKind: "keypoint", expected: "创新" },
+          { id: "pol2", title: "市场作用", description: "原理+材料", score: 3, type: "text", pointKind: "keypoint", expected: "市场" },
+          { id: "pol3", title: "宏观调控", description: "原理+材料", score: 3, type: "text", pointKind: "keypoint", expected: "政府" }
+        ],
+        deductions: []
+      }]
+    });
+
+    const polReconciled = reconcileNextGenGrading({
+      rubric: politicsRubric,
+      imageWidth: 800,
+      imageHeight: 600,
+      blindPerception: {
+        isSheetEntirelyBlank: false,
+        regions: [{
+          subquestionId: "q22",
+          printedSlotBox: [0, 0, 1000, 1000],
+          hasHandwrittenInk: true,
+          inkBoundingBox: [10, 10, 900, 900],
+          presence: "confirmed_answer",
+          inkSegments: [{ segmentId: "S1", layer: "active", text: "坚持创新发展理念，发挥市场决定性作用与科学宏观调控。", latex: "", box: [10, 10, 900, 900], visualNote: "" }],
+          structureSlots: { kind: "plain", signOrDirection: "", primaryValueOrMantissa: "", radicandOrNumerator: "", exponentOrDenominator: "", unit: "", diagramObservation: "" },
+          effectiveTranscription: "坚持创新发展理念，发挥市场决定性作用与科学宏观调控。",
+          ambiguousCandidates: [],
+          visualClarity: "crystal_clear",
+          confidence: 0.98
+        }]
+      },
+      prechecks: new Map([["q22", NEUTRAL_PRECHECK]]),
+      crops: new Map(),
+      stage2Map: new Map([["q22", {
+        subquestionId: "q22",
+        cropObservedAnswer: "坚持创新发展理念，发挥市场决定性作用与科学宏观调控。",
+        agreesWithStage1Blind: true,
+        stage1OverrideEvidence: "",
+        referencedActiveSegmentIds: ["S1"],
+        finalAnswerStatus: "incorrect",
+        constraintChecks: { mathematicalEquivalence: "not_applicable", significantFigures: "not_required", unitAndDirection: "not_required" },
+        riskFlags: ["none"],
+        reason: "仅背原理无材料，三点各给半扣 1.5 分",
+        confidence: 0.98,
+        pointDecisions: [
+          { pointId: "pol1", status: "satisfied", hasPartialScore: true, awardedScore: 1.5, evidenceSegmentIds: ["S1"], evidenceQuote: "坚持创新发展理念", reason: "仅原理给半扣", confidence: 0.98, requiresReview: false, reviewReason: "" },
+          { pointId: "pol2", status: "satisfied", hasPartialScore: true, awardedScore: 1.5, evidenceSegmentIds: ["S1"], evidenceQuote: "发挥市场决定性作用", reason: "仅原理给半扣", confidence: 0.98, requiresReview: false, reviewReason: "" },
+          { pointId: "pol3", status: "satisfied", hasPartialScore: false, awardedScore: 1.5, evidenceSegmentIds: ["S1"], evidenceQuote: "科学宏观调控", reason: "仅原理给半扣", confidence: 0.98, requiresReview: false, reviewReason: "" }
+        ],
+        appliedDeductions: []
+      }]]),
+      conflictsBySubquestion: new Map([["q22", []]]),
+      stage3Map: new Map()
+    });
+
+    const polGrade = calculateGrade({
+      id: "r2-pol-partial",
+      studentId: "S-R2-1",
+      fileName: "pol.png",
+      rubric: politicsRubric,
+      evidence: polReconciled.evidence,
+      finalAnswerJudgements: polReconciled.finalAnswerJudgements,
+      decisions: polReconciled.decisions,
+      appliedDeductions: polReconciled.appliedDeductions,
+      modelName: "test-model",
+      durationMs: 10
+    });
+    expect(polGrade.score).toBe(4.5);
+    expect(polGrade.subquestions[0]?.decisions.map((d) => d.awardedScore)).toEqual([1.5, 1.5, 1.5]);
+    expect(polGrade.subquestions[0]?.decisions.every((d) => d.scoringDisposition === "partially_awarded")).toBe(true);
+
+    // Ensure satisfied with dummy awardedScore=0 STILL gives full point.score (never accidentally zeros out).
+    const dummyZeroGrade = calculateGrade({
+      id: "r2-dummy-zero",
+      studentId: "S-R2-1B",
+      fileName: "pol.png",
+      rubric: politicsRubric,
+      evidence: polReconciled.evidence,
+      finalAnswerJudgements: polReconciled.finalAnswerJudgements,
+      decisions: [
+        { subquestionId: "q22", pointId: "pol1", status: "satisfied", awardedScore: 0, evidenceLineIds: ["q22::S1"], evidenceQuote: "q", reason: "ok", confidence: 0.98, requiresReview: false },
+        { subquestionId: "q22", pointId: "pol2", status: "satisfied", evidenceLineIds: ["q22::S1"], evidenceQuote: "q", reason: "ok", confidence: 0.98, requiresReview: false },
+        { subquestionId: "q22", pointId: "pol3", status: "satisfied", awardedScore: 3, evidenceLineIds: ["q22::S1"], evidenceQuote: "q", reason: "ok", confidence: 0.98, requiresReview: false }
+      ],
+      appliedDeductions: [],
+      modelName: "test-model",
+      durationMs: 10
+    });
+    expect(dummyZeroGrade.score).toBe(9);
+
+    // 2. Bug B: word_count_shortfall with params.deductAmount (no stepWords) deducts fixed amount (e.g. 2 pts),
+    //    and missing_title respects params.deductAmount even without maxDeduct.
+    const engEssayRubric: Rubric = rubricSchema.parse({
+      title: "英语应用文邀请信",
+      recognizedQuestionText: "写一封80词左右邀请信",
+      version: 3,
+      status: "saved",
+      questionType: "large",
+      subject: "english",
+      gradingParadigm: "rubric_band_essay",
+      totalScore: 15,
+      warnings: [],
+      subquestions: [{
+        id: "q_essay",
+        title: "应用文",
+        maxScore: 15,
+        finalAnswerPolicy: "process_required",
+        scoringAggregation: "band_matrix",
+        finalAnswers: [],
+        bandDefinitions: [
+          { bandId: "band_5", label: "第五档", minScore: 13, maxScore: 15, criteriaSummary: "优秀" },
+          { bandId: "band_4", label: "第四档", minScore: 10, maxScore: 12, criteriaSummary: "良好" },
+          { bandId: "band_2", label: "第二档", minScore: 4, maxScore: 6, criteriaSummary: "较差" }
+        ],
+        globalDeductions: [
+          { id: "gd_wc", kind: "word_count_shortfall", description: "少于60词扣2分", params: { minWords: 60, deductAmount: 2 }, maxDeduct: 2 },
+          { id: "gd_title", kind: "missing_title", description: "缺标题扣3分", params: { deductAmount: 3 } }
+        ],
+        scorePoints: [
+          { id: "d1", title: "内容", description: "要点", score: 6, type: "text", pointKind: "rubric_dimension", expected: "要点" },
+          { id: "d2", title: "语言", description: "语法", score: 6, type: "text", pointKind: "rubric_dimension", expected: "语法" },
+          { id: "d3", title: "格式", description: "衔接", score: 3, type: "text", pointKind: "rubric_dimension", expected: "格式" }
+        ],
+        deductions: []
+      }]
+    });
+
+    const essayEvidence: AnswerEvidence = {
+      lines: [{ id: "L1", text: "Dear Smith, Our school have a festival.", region: [0, 0, 100, 100], status: "active", confidence: 0.98, alternatives: [] }],
+      finalAnswers: [{ subquestionId: "q_essay", lineId: "L1", expression: "short essay", confidence: 0.98 }],
+      ambiguities: []
+    };
+    const engGrade = calculateGrade({
+      id: "r2-eng-deduct",
+      studentId: "S-R2-2",
+      fileName: "eng.png",
+      rubric: engEssayRubric,
+      evidence: essayEvidence,
+      finalAnswerJudgements: [{
+        subquestionId: "q_essay",
+        status: "incorrect",
+        answerPresence: "confirmed_answer",
+        evidenceLineIds: ["L1"],
+        studentAnswer: "short essay",
+        referenceAnswer: "",
+        reason: "第二档5分减词数2分",
+        confidence: 0.96
+      }],
+      decisions: [
+        { subquestionId: "q_essay", pointId: "d1", status: "not_satisfied", awardedScore: 2, evidenceLineIds: ["L1"], evidenceQuote: "Our school", reason: "缺要点", confidence: 0.96, requiresReview: false },
+        { subquestionId: "q_essay", pointId: "d2", status: "not_satisfied", awardedScore: 2, evidenceLineIds: ["L1"], evidenceQuote: "have", reason: "语法错", confidence: 0.96, requiresReview: false },
+        { subquestionId: "q_essay", pointId: "d3", status: "not_satisfied", awardedScore: 1, evidenceLineIds: ["L1"], evidenceQuote: "Dear Smith", reason: "格式欠佳", confidence: 0.96, requiresReview: false }
+      ],
+      modelName: "test-model",
+      durationMs: 10,
+      bandAssessments: [{
+        subquestionId: "q_essay",
+        selectedBandId: "band_2",
+        estimatedWordCount: 33,
+        missingTitle: false
+      }]
+    });
+    expect(engGrade.score).toBe(3); // 5 - 2 = 3 (fixed deductAmount=2, not step=1!)
+    expect(engGrade.subquestions[0]?.bandResult?.appliedGlobalDeductions[0]?.deductedScore).toBe(2);
+
+    // Also verify band inconsistency uses satisfied partial scores (4 + 4 + 3 = 11 fits band_4 [10, 12],
+    // whereas summing full max scores 6 + 6 + 3 = 15 would have falsely flagged inconsistency!).
+    expect(detectBandScoreInconsistency({
+      subquestion: engEssayRubric.subquestions[0]!,
+      pointDecisions: [
+        { pointId: "d1", status: "satisfied", hasPartialScore: true, awardedScore: 4, evidenceSegmentIds: [], evidenceQuote: "", reason: "", confidence: 0.96, requiresReview: false, reviewReason: "" },
+        { pointId: "d2", status: "satisfied", hasPartialScore: true, awardedScore: 4, evidenceSegmentIds: [], evidenceQuote: "", reason: "", confidence: 0.96, requiresReview: false, reviewReason: "" },
+        { pointId: "d3", status: "satisfied", hasPartialScore: false, awardedScore: 3, evidenceSegmentIds: [], evidenceQuote: "", reason: "", confidence: 0.96, requiresReview: false, reviewReason: "" }
+      ],
+      bandAssessment: {
+        selectedBandId: "band_4",
+        estimatedWordCount: 80,
+        missingTitle: false,
+        typoCount: 0,
+        offTopic: false,
+        offTopicSeverity: "none",
+        thesisSummary: "",
+        structureOutline: "",
+        highlightQuotes: []
+      }
+    })).toBe(false);
+
+    // 3. Optimization C: explicit globalDeductions: [] must NOT fall back to pack default word count rules;
+    //    and Stage 3 resolving word_count_threshold_audit with confidence >= 0.95 & requiresHumanReview=false clears stale review flag.
+    const histNoWcSq: Rubric["subquestions"][number] = {
+      ...engEssayRubric.subquestions[0]!,
+      id: "q21",
+      title: "历史小论文",
+      globalDeductions: []
+    };
+    expect(detectWordCountThresholdAudit({
+      subquestion: histNoWcSq,
+      subject: "history",
+      bandAssessment: {
+        selectedBandId: "band_5",
+        estimatedWordCount: 199,
+        missingTitle: false,
+        typoCount: 0,
+        offTopic: false,
+        offTopicSeverity: "none",
+        thesisSummary: "",
+        structureOutline: "",
+        highlightQuotes: []
+      }
+    })).toBe(false);
+
+    const resolvedS3 = reconcileNextGenGrading({
+      rubric: engEssayRubric,
+      imageWidth: 800,
+      imageHeight: 600,
+      blindPerception: {
+        isSheetEntirelyBlank: false,
+        regions: [{
+          subquestionId: "q_essay",
+          printedSlotBox: [0, 0, 1000, 1000],
+          hasHandwrittenInk: true,
+          inkBoundingBox: [10, 10, 900, 900],
+          presence: "confirmed_answer",
+          inkSegments: [{ segmentId: "S1", layer: "active", text: "Dear Smith...", latex: "", box: [10, 10, 900, 900], visualNote: "" }],
+          structureSlots: { kind: "plain", signOrDirection: "", primaryValueOrMantissa: "", radicandOrNumerator: "", exponentOrDenominator: "", unit: "", diagramObservation: "" },
+          effectiveTranscription: "Dear Smith...",
+          ambiguousCandidates: [],
+          visualClarity: "crystal_clear",
+          confidence: 0.98
+        }]
+      },
+      prechecks: new Map([["q_essay", NEUTRAL_PRECHECK]]),
+      crops: new Map(),
+      stage2Map: new Map([["q_essay", {
+        subquestionId: "q_essay",
+        cropObservedAnswer: "Dear Smith...",
+        agreesWithStage1Blind: true,
+        stage1OverrideEvidence: "",
+        referencedActiveSegmentIds: ["S1"],
+        finalAnswerStatus: "incorrect",
+        constraintChecks: { mathematicalEquivalence: "not_applicable", significantFigures: "not_required", unitAndDirection: "not_required" },
+        riskFlags: ["none"],
+        reason: "词数明显不足",
+        confidence: 0.95,
+        pointDecisions: [
+          { pointId: "d1", status: "not_satisfied", hasPartialScore: true, awardedScore: 2, evidenceSegmentIds: ["S1"], evidenceQuote: "Dear Smith", reason: "缺要点", confidence: 0.95, requiresReview: false, reviewReason: "" },
+          { pointId: "d2", status: "not_satisfied", hasPartialScore: true, awardedScore: 2, evidenceSegmentIds: ["S1"], evidenceQuote: "Dear Smith", reason: "语法错", confidence: 0.95, requiresReview: false, reviewReason: "" },
+          { pointId: "d3", status: "not_satisfied", hasPartialScore: true, awardedScore: 1, evidenceSegmentIds: ["S1"], evidenceQuote: "Dear Smith", reason: "格式欠佳", confidence: 0.95, requiresReview: false, reviewReason: "" }
+        ],
+        appliedDeductions: [],
+        bandAssessment: {
+          selectedBandId: "band_2",
+          estimatedWordCount: 33,
+          missingTitle: false,
+          typoCount: 0,
+          offTopic: false,
+          offTopicSeverity: "none",
+          thesisSummary: "",
+          structureOutline: "",
+          highlightQuotes: []
+        }
+      }]]),
+      conflictsBySubquestion: new Map([["q_essay", ["word_count_threshold_audit"]]]),
+      stage3Map: new Map([["q_essay", {
+        subquestionId: "q_essay",
+        characterForensics: [],
+        resolvedExpression: "Dear Smith...",
+        confirmedActiveSegmentIds: ["S1"],
+        finalAnswerStatus: "incorrect",
+        constraintChecks: { mathematicalEquivalence: "not_applicable", significantFigures: "not_required", unitAndDirection: "not_required" },
+        visualForensicSummary: "高清核对确为33词，远低于60词无临界争议",
+        confidence: 0.98,
+        requiresHumanReview: false,
+        reviewReason: "",
+        pointDecisions: [
+          { pointId: "d1", status: "not_satisfied", hasPartialScore: true, awardedScore: 2, evidenceSegmentIds: ["S1"], evidenceQuote: "Dear Smith", reason: "缺要点", confidence: 0.98, requiresReview: false, reviewReason: "" },
+          { pointId: "d2", status: "not_satisfied", hasPartialScore: true, awardedScore: 2, evidenceSegmentIds: ["S1"], evidenceQuote: "Dear Smith", reason: "语法错", confidence: 0.98, requiresReview: false, reviewReason: "" },
+          { pointId: "d3", status: "not_satisfied", hasPartialScore: true, awardedScore: 1, evidenceSegmentIds: ["S1"], evidenceQuote: "Dear Smith", reason: "格式欠佳", confidence: 0.98, requiresReview: false, reviewReason: "" }
+        ],
+        appliedDeductions: [],
+        bandAssessment: {
+          selectedBandId: "band_2",
+          estimatedWordCount: 33,
+          missingTitle: false,
+          typoCount: 0,
+          offTopic: false,
+          offTopicSeverity: "none",
+          thesisSummary: "",
+          structureOutline: "",
+          highlightQuotes: []
+        }
+      }]])
+    });
+    expect(resolvedS3.extraReviewReasons).toEqual([]);
+
+    // 4. Deduplicated active transcription never doubles full-essay text while preserving distinct derivation steps.
+    const fullEssay = "Dear Smith, Our school have a festival. Please come.";
+    expect(buildDeduplicatedActiveTranscription(fullEssay, ["Dear Smith, Our school have a festival.", "Please come."])).toBe(fullEssay);
+    expect(buildDeduplicatedActiveTranscription("x = 2", ["设未知数 x", "2x = 4", "解得 x = 2"])).toBe("设未知数 x\n2x = 4\n解得 x = 2");
   });
 });
