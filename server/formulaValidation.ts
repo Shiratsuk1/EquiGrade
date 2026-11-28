@@ -1,4 +1,5 @@
 import katex from "katex";
+import "katex/contrib/mhchem";
 import { splitFormulaTextBlocks } from "../shared/formulaProtocol.js";
 
 export interface FormulaValidationIssue {

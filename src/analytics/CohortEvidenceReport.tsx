@@ -214,7 +214,7 @@ export function CohortEvidenceReport({
     return (
       <figure key={`${finding.id}-${example.label}`} className="cer-paper-item">
         <div className="cer-paper-head">
-          <span className="cer-paper-label">{example.label}</span>
+          <span className="cer-paper-label"><PedagogicalMathProse value={example.label} inline /></span>
           {example.tag && <span className={`cer-paper-tag ${example.tagTone ?? "neutral"}`}><PedagogicalMathProse value={example.tag} inline /></span>}
         </div>
         {compactPortrait && isPortrait && thumbButton ? (
@@ -304,7 +304,10 @@ export function CohortEvidenceReport({
         </div>
 
         <p className="cer-baseline-note">
-          {edition.cohortBaselineNote || `注：全篇达标率均以全班 ${l1.sampleCount} 份有效答卷为统一分母（含未动笔空白卷），各小问与步骤之间可直接横向对比。`}
+          <PedagogicalMathProse
+            value={edition.cohortBaselineNote || `注：全篇达标率均以全班 ${l1.sampleCount} 份有效答卷为统一分母（含未动笔空白卷），各小问与步骤之间可直接横向对比。`}
+            inline
+          />
         </p>
       </section>
 
@@ -407,12 +410,18 @@ export function CohortEvidenceReport({
                       {materials.structuredRubric!.map((sq) => (
                         <div key={sq.subquestionId} className="cer-rubric-block">
                           <div className="cer-rubric-block-head">
-                            <strong>第({sq.subquestionId})问 · {sq.title}</strong>
+                            <strong>第({sq.subquestionId})问 · <PedagogicalMathProse value={sq.title} inline /></strong>
                             <span>共 {sq.maxScore} 分</span>
                           </div>
                           {sq.referenceAnswers.length > 0 && (
                             <div className="cer-rubric-ans">
-                              参考答案：<PedagogicalMathProse value={sq.referenceAnswers.join(" / ")} inline />
+                              参考答案：
+                              {sq.referenceAnswers.map((ans, aIdx) => (
+                                <span key={`${aIdx}-${ans}`}>
+                                  {aIdx > 0 ? " / " : ""}
+                                  <PedagogicalMathProse value={ans} preferFormulaWhenPure inline />
+                                </span>
+                              ))}
                             </div>
                           )}
                           {sq.steps.map((step) => (
@@ -540,7 +549,7 @@ export function CohortEvidenceReport({
                   <article key={finding.id} id={`evidence-${finding.id}`} className="cer-finding-card">
                     <header className="cer-finding-head">
                       <h4><PedagogicalMathProse value={finding.title} inline /></h4>
-                      <span className={`cer-finding-badge ${badge.tone}`}>{badge.text}</span>
+                      <span className={`cer-finding-badge ${badge.tone}`}><PedagogicalMathProse value={badge.text} inline /></span>
                     </header>
 
                     <p className="cer-finding-summary"><PedagogicalMathProse value={finding.observation} /></p>

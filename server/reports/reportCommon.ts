@@ -1,8 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import katex from "katex";
-import { splitFormulaTextBlocks } from "../../shared/formulaProtocol.js";
+import { renderOfflineFormulaHtml } from "../../shared/formulaNormalizer.js";
 import type {
   DecisionStatus,
   FinalAnswerStatus,
@@ -335,47 +334,7 @@ export function renderOfflineMathHtml(
 ): string {
   const cleaned = sanitizeReportProse(raw);
   if (!cleaned) return "";
-
-  const looksPureFormula = Boolean(
-    options?.preferFormula
-    && !/[\u3400-\u9fff]/.test(cleaned)
-    && !cleaned.includes("\n")
-    && /\\[A-Za-z]+|[_^=+\-*/]/.test(cleaned)
-  );
-  if (looksPureFormula) {
-    const bare = cleaned.replace(/^\$+|\$+$/g, "").trim();
-    try {
-      return katex.renderToString(bare, {
-        displayMode: false,
-        throwOnError: false,
-        strict: "ignore",
-        trust: false,
-        output: "mathml"
-      });
-    } catch {
-      return `<code>${escapeHtml(cleaned)}</code>`;
-    }
-  }
-
-  const blocks = splitFormulaTextBlocks(cleaned);
-  return blocks
-    .map((block) => {
-      if (block.type === "math") {
-        try {
-          return katex.renderToString(block.value, {
-            displayMode: block.display,
-            throwOnError: false,
-            strict: "ignore",
-            trust: false,
-            output: "mathml"
-          });
-        } catch {
-          return `<code>${escapeHtml(block.value)}</code>`;
-        }
-      }
-      return escapeHtml(block.value).replace(/\r?\n/g, "<br/>");
-    })
-    .join("");
+  return renderOfflineFormulaHtml(cleaned, options);
 }
 
 function getBoxFromLines(

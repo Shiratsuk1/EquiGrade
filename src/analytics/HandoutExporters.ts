@@ -1,4 +1,4 @@
-import katex from "katex";
+import { renderFormulaResult } from "../../shared/formulaNormalizer";
 import type {
   ClusterPedagogicalReview,
   CohortAnalyticsL1Report,
@@ -6,7 +6,6 @@ import type {
   ProcessPedagogicalReview,
   SubquestionPedagogicalInsight
 } from "../../shared/types";
-import { normalizeLatex } from "../math";
 import {
   formatStepBadge,
   formatSubquestionHeading,
@@ -64,17 +63,15 @@ function renderTextWithMathMlForPrint(
   return tokens
     .map((tok) => {
       if (tok.type === "newline") return "<br/>";
+      if (tok.type === "code") return `<code>${escapeHtml(tok.value)}</code>`;
+      if (tok.type === "math-pending") return `<span>${escapeHtml(tok.raw)}</span>`;
       if (tok.type === "math") {
-        try {
-          return katex.renderToString(normalizeLatex(tok.value), {
-            displayMode: tok.display,
-            throwOnError: false,
-            strict: "ignore",
-            output: "mathml"
-          });
-        } catch {
-          return `<code>${escapeHtml(tok.value)}</code>`;
-        }
+        const res = renderFormulaResult(tok.value, {
+          displayMode: tok.display,
+          output: "mathml"
+        });
+        if (res.html) return res.html;
+        return `<span class="formula-fallback">${escapeHtml(res.fallbackText)}</span>`;
       }
       return escapeHtml(tok.value);
     })

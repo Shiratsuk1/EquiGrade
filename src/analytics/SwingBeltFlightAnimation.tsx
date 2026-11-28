@@ -644,7 +644,7 @@ function PhysicsSimulationCore({
       ? (live.friction > 0 ? "方向向右 · 推动加速" : "方向向左 · 阻碍减速")
       : live.phase === "common" ? "共速无相对滑动" : "水平抛体 · 不计阻力";
   const vSub = live.phase === "flight"
-    ? `v_x = ${live.vx.toFixed(2)} · v_y = ${live.vy.toFixed(2)} m/s`
+    ? <>v<sub>x</sub> = {live.vx.toFixed(2)} · v<sub>y</sub> = {live.vy.toFixed(2)} m/s</>
     : live.phase === "swing" ? "最低点可达 2.00 m/s" : `带速 v = ${beltSpeed.toFixed(2)} m/s`;
 
   const graphHint = graphMode === "vt"
@@ -770,19 +770,19 @@ function PhysicsSimulationCore({
           <div className="tele-sub">总滑移：物 {motion.slipDistance.toFixed(2)} m · 带 {motion.beltDistanceWhileSlipping.toFixed(2)} m</div>
         </div>
         <div className={`tele-card ${live.phase === "slip" ? "is-live-active" : ""}`}>
-          <div className="tele-label"><span>实时能量账本 W_电</span><span className="tele-badge">ΔE_k + Q</span></div>
+          <div className="tele-label"><span>实时能量账本 W<sub>电</sub></span><span className="tele-badge">ΔE<sub>k</sub> + Q</span></div>
           <div className="tele-value">{live.liveMotorWork.toFixed(1)} J</div>
-          <div className="tele-sub">ΔE_k {live.liveDeltaEk.toFixed(1)} J ＋ 生热 Q {live.liveHeat.toFixed(1)} J</div>
+          <div className="tele-sub">ΔE<sub>k</sub> {live.liveDeltaEk.toFixed(1)} J ＋ 生热 Q {live.liveHeat.toFixed(1)} J</div>
         </div>
         <div className={`tele-card ${isOptHit ? "is-optimal-hit" : ""}`}>
-          <div className="tele-label"><span>瞬时动能 / 落点预测</span><span className="tele-badge">{isOptHit ? "★ 极小值" : "E_k"}</span></div>
+          <div className="tele-label"><span>瞬时动能 / 落点预测</span><span className="tele-badge">{isOptHit ? "★ 极小值" : <>E<sub>k</sub></>}</span></div>
           <div className="tele-value">
             {live.ekNow.toFixed(1)} J <small>→ 落 {motion.landingEnergy.toFixed(1)} J</small>
           </div>
           <div className="tele-sub">
             {live.phase === "flight"
               ? `距 C 距离 r = ${live.distFromC.toFixed(2)} m (R = 6.93 m)`
-              : `出带速度 v_C = ${motion.exitSpeed.toFixed(2)} m/s`}
+              : <>出带速度 v<sub>C</sub> = {motion.exitSpeed.toFixed(2)} m/s</>}
           </div>
         </div>
       </div>

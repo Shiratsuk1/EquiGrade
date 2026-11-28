@@ -691,7 +691,7 @@ function renderDeckEvidenceCard(card: DeckEvidenceCard, cardIdx: number): string
           <span class="anon-pill">${escapeHtml(card.anonymousCode)}</span>
           <span class="cap-score">${escapeHtml(card.caption)}</span>
         </div>
-        ${card.approachTag ? `<div class="cap-approach-tag tone-${card.tone}">${escapeHtml(card.approachTag)}</div>` : ""}
+        ${card.approachTag ? `<div class="cap-approach-tag tone-${card.tone}">${renderOfflineMathHtml(card.approachTag)}</div>` : ""}
         ${card.observedExpression ? `<div class="cap-expr">卷面写法：${renderOfflineMathHtml(card.observedExpression, { preferFormula: true })}</div>` : ""}
         ${card.highlightNote ? `<div class="cap-highlight">${renderOfflineMathHtml(card.highlightNote)}</div>` : ""}
       </figcaption>
@@ -741,7 +741,7 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
             ${model.className ? `<span class="class-pill">${escapeHtml(model.className)}</span>` : ""}
             <span class="privacy-pill">课堂匿名讲评 · 已隐藏姓名考号</span>
           </div>
-          <h1 class="cover-title">${escapeHtml(model.deckTitle)}</h1>
+          <h1 class="cover-title">${renderOfflineMathHtml(model.deckTitle)}</h1>
           <p class="cover-summary">${model.sampleCount > 0 ? renderOfflineMathHtml(model.primaryBottleneckSummary) : "当前批次暂无已批改答卷，请先完成批改后重新导出讲评投屏包。"}</p>
           <div class="kpi-strip">
             <div class="kpi-box">

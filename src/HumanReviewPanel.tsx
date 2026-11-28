@@ -33,8 +33,8 @@ import {
   inferSourceContextFromRecord
 } from "../shared/gradingPlatform";
 import { api } from "./api";
-import { MathText } from "./Formula";
-import { prettifyInlinePhysicsLabel } from "./math";
+import { MathText, RichFormulaText } from "./Formula";
+import { buildReadableFallbackText, prettifyInlinePhysicsLabel } from "./math";
 import { subquestionDeductionOverview } from "./teacherWorkspace";
 
 export type HistoryRecordDetailRow = {
@@ -929,7 +929,7 @@ export function AiDecisionProcessPanel({
             <AlertTriangle size={15} />
             <div>
               <strong>AI 标记需人工复核原因</strong>
-              <p>{cleanedReviewReasons.join("；")}</p>
+              <p><MathText value={cleanedReviewReasons.join("；")} detectUnwrappedLatex subject={rubric.subject} /></p>
             </div>
           </div>
         )}
@@ -940,7 +940,7 @@ export function AiDecisionProcessPanel({
               本机复核记录：{review.suggestedScore !== undefined ? `建议 ${review.suggestedScore} 分` : "已填写意见"}
               {review.status === "manual_site_edit_confirmed" ? "（教师已确认在智学网改分）" : "（未自动回写智学网）"}
             </span>
-            {review.reviewNote && <small>{review.reviewNote}</small>}
+            {review.reviewNote && <small><MathText value={review.reviewNote} detectUnwrappedLatex subject={rubric.subject} /></small>}
           </div>
         )}
 
@@ -1059,7 +1059,7 @@ export function AiDecisionProcessPanel({
                 <span>卷面答案</span>
                 <div>
                   {answerText ? (
-                    <MathText value={answerText} formulaByDefault />
+                    <MathText value={answerText} formulaByDefault subject={rubric.subject} />
                   ) : (
                     <em className="muted-answer">{isBlank ? "卷面无作答" : "未写出最终答案（按过程评分点给分）"}</em>
                   )}
@@ -1071,7 +1071,7 @@ export function AiDecisionProcessPanel({
                   <span className="ai-ink-pill accepted">
                     <b>采信有效作答：</b>
                     {nextgenEvidence.effectiveAnswer ? (
-                      <MathText value={nextgenEvidence.effectiveAnswer} formulaByDefault />
+                      <MathText value={nextgenEvidence.effectiveAnswer} formulaByDefault subject={rubric.subject} />
                     ) : (
                       <em>未保留有效结果</em>
                     )}
@@ -1079,19 +1079,24 @@ export function AiDecisionProcessPanel({
                   <span className="ai-ink-pill ignored">
                     <b>已忽略划改笔迹：</b>
                     <del className="ai-ink-struck-value">
-                      <MathText value={nextgenEvidence.ignoredAlterations.join(" ； ")} />
+                      {nextgenEvidence.ignoredAlterations.map((alt, altIdx) => (
+                        <span key={`${altIdx}-${alt}`}>
+                          {altIdx > 0 ? " ； " : ""}
+                          <MathText value={alt} formulaByDefault subject={rubric.subject} />
+                        </span>
+                      ))}
                     </del>
                   </span>
                 </div>
               )}
 
-              {!isFull && !isBlank && sub.decisions.length > 0 && <div className="ai-point-scan" aria-label="评分点得失分概览">{sub.decisions.slice(0, 5).map((decision, ptIdx) => <div key={decision.pointId}><span><MathText value={prettifyInlinePhysicsLabel(rubricSub?.points.get(decision.pointId)?.title || `要点 ${formatTeacherPointCode(decision.pointId, subIndex, ptIdx)}`)} /></span><b className={decision.awardedScore >= decision.maxScore ? "awarded" : "deducted"}>{decision.awardedScore} / {decision.maxScore}</b></div>)}</div>}
+              {!isFull && !isBlank && sub.decisions.length > 0 && <div className="ai-point-scan" aria-label="评分点得失分概览">{sub.decisions.slice(0, 5).map((decision, ptIdx) => <div key={decision.pointId}><span><MathText value={prettifyInlinePhysicsLabel(rubricSub?.points.get(decision.pointId)?.title || `要点 ${formatTeacherPointCode(decision.pointId, subIndex, ptIdx)}`)} detectUnwrappedLatex subject={rubric.subject} /></span><b className={decision.awardedScore >= decision.maxScore ? "awarded" : "deducted"}>{decision.awardedScore} / {decision.maxScore}</b></div>)}</div>}
               <details className="ai-subq-fold">
-                <summary title="点击展开全部评分点、扣分原因和最终答案判定">{!isFull && !isBlank && sub.decisions.length > 0 && <span className="ai-fold-detail-label">展开全部 {sub.decisions.length} 个评分点的详细依据</span>}<span className="ai-fold-compact-label">{!isFull && !isBlank && deductionOverview.count > 0 ? <>扣分项：{deductionOverview.labels.map((label, idx) => <span key={`${label}-${idx}`}>{idx > 0 ? "、" : ""}<MathText value={prettifyInlinePhysicsLabel(label)} /></span>)}{deductionOverview.remaining > 0 ? ` 等 ${deductionOverview.count} 项` : ""}</> : <>查看 {sub.decisions.length} 个评分点与判分依据</>}</span><ChevronDown size={15} /></summary>
+                <summary title="点击展开全部评分点、扣分原因和最终答案判定">{!isFull && !isBlank && sub.decisions.length > 0 && <span className="ai-fold-detail-label">展开全部 {sub.decisions.length} 个评分点的详细依据</span>}<span className="ai-fold-compact-label">{!isFull && !isBlank && deductionOverview.count > 0 ? <>扣分项：{deductionOverview.labels.map((label, idx) => <span key={`${label}-${idx}`}>{idx > 0 ? "、" : ""}<MathText value={prettifyInlinePhysicsLabel(label)} detectUnwrappedLatex subject={rubric.subject} /></span>)}{deductionOverview.remaining > 0 ? ` 等 ${deductionOverview.count} 项` : ""}</> : <>查看 {sub.decisions.length} 个评分点与判分依据</>}</span><ChevronDown size={15} /></summary>
                 {cleanedFinalReason && !hideDuplicateFinalReason && (
                   <div className="ai-subq-final-reason">
                     <strong>判分说明</strong>
-                    <MathText value={cleanedFinalReason} formulaByDefault />
+                    <RichFormulaText value={cleanedFinalReason} subject={rubric.subject} />
                   </div>
                 )}
                 {allDirectFullCreditPass && !cleanedFinalReason && (
@@ -1109,9 +1114,9 @@ export function AiDecisionProcessPanel({
                     const cleanedDecisionReason = allDirectFullCreditPass ? "" : sanitizeTeacherCopy(decision.reason);
                     const displayPointCode = formatTeacherPointCode(decision.pointId, subIndex, ptIdx);
                     return <li key={decision.pointId} className={tone}>
-                      <div className="ai-decision-point-head"><div><code>{displayPointCode}</code><strong><MathText value={prettifyInlinePhysicsLabel(rubricPoint?.title || "评分要点")} /></strong></div><span className={"point-score " + tone}>{(fullPoint ? "+" : "") + decision.awardedScore + "/" + decision.maxScore}</span></div>
-                      {cleanedDecisionReason && <div className="ai-decision-reason"><MathText value={cleanedDecisionReason} formulaByDefault /></div>}
-                      {!fullPoint && rubricPoint?.expected && <div className="ai-decision-expected"><span>评分依据：</span><MathText value={rubricPoint.expected} formulaByDefault /></div>}
+                      <div className="ai-decision-point-head"><div><code>{displayPointCode}</code><strong><MathText value={prettifyInlinePhysicsLabel(rubricPoint?.title || "评分要点")} detectUnwrappedLatex subject={rubric.subject} /></strong></div><span className={"point-score " + tone}>{(fullPoint ? "+" : "") + decision.awardedScore + "/" + decision.maxScore}</span></div>
+                      {cleanedDecisionReason && <div className="ai-decision-reason"><RichFormulaText value={cleanedDecisionReason} subject={rubric.subject} /></div>}
+                      {!fullPoint && rubricPoint?.expected && <div className="ai-decision-expected"><span>评分依据：</span><MathText value={rubricPoint.expected} formulaByDefault subject={rubric.subject} /></div>}
                     </li>;
                   })}
                 </ul>
@@ -1332,9 +1337,9 @@ export function OpticalEvidenceStage({
                 data-artifact-id={artifact.id}
                 className={activeArtifact?.id === artifact.id ? "active" : ""}
                 onClick={() => setActiveArtifact(artifact)}
-                title={`切换查看：${semanticLabel}`}
+                title={`切换查看：${buildReadableFallbackText(semanticLabel)}`}
               >
-                {semanticLabel}
+                <MathText value={semanticLabel} detectUnwrappedLatex />
               </button>
             );
           })}
@@ -1345,7 +1350,7 @@ export function OpticalEvidenceStage({
             {record.result.subquestions.map((sub, idx) => (
               <b key={sub.id}>
                 {idx > 0 ? " · " : ""}
-                <MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(sub.title, sub.id, record.result.nextgenAudit?.questionType))} />: <MathText value={sub.studentFinalAnswer || "未写出"} formulaByDefault />
+                <MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(sub.title, sub.id, record.result.nextgenAudit?.questionType))} detectUnwrappedLatex />: <MathText value={sub.studentFinalAnswer || "未写出"} formulaByDefault />
               </b>
             ))}
           </span>

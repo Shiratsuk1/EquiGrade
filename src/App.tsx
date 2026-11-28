@@ -30,8 +30,8 @@ import {
   IMAGE_VIEWER_MAX_SCALE, calculateImageFitScale, clampImageOffset, clampImageScale,
   imageOffsetAfterZoom, type ViewerPoint, type ViewerSize
 } from "./answerImageViewer";
-import { MaterialFormulaPreview, MathText } from "./Formula";
-import { formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
+import { MaterialFormulaPreview, MathText, RichFormulaText } from "./Formula";
+import { buildReadableFallbackText, formulaWithUnit, prettifyInlinePhysicsLabel } from "./math";
 import { directionFromPopState, replaceRoute, runRouteTransition } from "./navigation";
 import { ScorePointGuidance } from "./ScorePointGuidance";
 import { ModelRoutingSettings } from "./ModelRoutingSettings";
@@ -1076,11 +1076,11 @@ function RubricReview({ rubric, editingJson, rubricJson, setRubricJson, onEdit, 
   return <section className="workspace-section rubric-section">
     <div className="section-title-row"><div><span className="section-index">02</span><h2>确认评分标准</h2><span className={`pill ${rubric.status}`}><Code2 size={13} />{templateId ? `已保存 v${rubric.version} · 可修改` : "结构化草稿"}</span></div><div className="header-actions"><button className="button secondary" onClick={onEdit}><Code2 size={16} />编辑 JSON</button><button className="button primary" disabled={saving || Boolean(templateId && rubric.status !== "draft")} onClick={onSave}>{saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{saving ? "保存模板中" : templateId ? rubric.status === "draft" ? "保存新版本" : "已保存" : "保存评分标准"}</button></div></div>
     <div className="rubric-refinement"><label htmlFor="rubric-refinement-prompt">补充评分细节</label><p>当前完整 JSON 会交给教师模型修改，分值结构保持不变。</p><textarea id="rubric-refinement-prompt" value={instruction} maxLength={4000} disabled={refining} onChange={(event) => setInstruction(event.target.value)} placeholder="输入需要补充的评分细节、替代解法或等价情况" /><div><span>{instruction.length} / 4000</span><button className="button dark" disabled={!instruction.trim() || refining} onClick={() => void onRefine(instruction.trim()).then(() => setInstruction("")).catch(() => undefined)}>{refining ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}{refining ? "正在修改" : "交给教师模型完善"}</button></div></div>
-    {rubric.warnings.length > 0 && <div className="warning-list"><AlertTriangle size={17} /><div><strong>结构校验提示</strong>{rubric.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
+    {rubric.warnings.length > 0 && <div className="warning-list"><AlertTriangle size={17} /><div><strong>结构校验提示</strong>{rubric.warnings.map((warning) => <p key={warning}><MathText value={warning} detectUnwrappedLatex subject={rubric.subject} /></p>)}</div></div>}
     {editingJson ? <div className="json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><div><button className="button secondary" onClick={onCancelEdit}>取消</button><button className="button dark" onClick={onApplyJson}><Check size={16} />应用修改</button></div></div> : <div className="rubric-content">
-      <div className="rubric-summary"><div><span>题目</span><strong>{rubric.title}</strong></div><div><span>总分</span><strong>{rubric.totalScore} 分</strong></div><div><span>小问</span><strong>{rubric.subquestions.length}</strong></div><div><span>评分点</span><strong>{rubric.subquestions.reduce((sum, item) => sum + item.scorePoints.length, 0)}</strong></div></div>
-      <div className="recognized-question"><div className="recognized-question-header"><FileText size={16} /><strong>识别到的题目原文</strong><span>保存前请核对公式、单位和小问编号</span></div>{rubric.recognizedQuestionText ? <MathText value={rubric.recognizedQuestionText} formulaByDefault /> : <p className="empty-recognition">模型未返回题目原文，请编辑 JSON 补充或重新生成。</p>}</div>
-      {rubric.subquestions.map((subquestion) => <div className="subquestion" key={subquestion.id}><div className="subquestion-header"><div><strong>{subquestion.title}</strong><span>{subquestion.id}</span></div><b>{subquestion.maxScore} 分</b></div><div className="answer-rule"><span>最终答案</span><div className="formula-list">{subquestion.finalAnswers.length ? subquestion.finalAnswers.map((item, index) => <span className="formula-option" key={`${item.expression}-${index}`}><FinalAnswerFormula expression={item.expression} unit={item.unit} />{index < subquestion.finalAnswers.length - 1 && <i>/</i>}</span>) : <span>未配置</span>}</div><small>教师模型判定正确时直接满分；过程审验仅作审计</small></div><div className="rubric-table"><div className="rubric-table-head"><span>评分点</span><span>判定依据</span><span>分值</span></div>{subquestion.scorePoints.map((point) => <div className="rubric-table-row" key={point.id}><span><b>{point.id}</b>{point.title}</span><span>{point.description}<MathText value={point.expected} formulaByDefault /><ScorePointGuidance point={point} defaultOpen /></span><strong>{point.score}</strong></div>)}</div></div>)}
+      <div className="rubric-summary"><div><span>题目</span><strong><MathText value={rubric.title} detectUnwrappedLatex subject={rubric.subject} /></strong></div><div><span>总分</span><strong>{rubric.totalScore} 分</strong></div><div><span>小问</span><strong>{rubric.subquestions.length}</strong></div><div><span>评分点</span><strong>{rubric.subquestions.reduce((sum, item) => sum + item.scorePoints.length, 0)}</strong></div></div>
+      <div className="recognized-question"><div className="recognized-question-header"><FileText size={16} /><strong>识别到的题目原文</strong><span>保存前请核对公式、单位和小问编号</span></div>{rubric.recognizedQuestionText ? <RichFormulaText value={rubric.recognizedQuestionText} subject={rubric.subject} /> : <p className="empty-recognition">模型未返回题目原文，请编辑 JSON 补充或重新生成。</p>}</div>
+      {rubric.subquestions.map((subquestion) => <div className="subquestion" key={subquestion.id}><div className="subquestion-header"><div><strong><MathText value={subquestion.title} detectUnwrappedLatex subject={rubric.subject} /></strong><span>{subquestion.id}</span></div><b>{subquestion.maxScore} 分</b></div><div className="answer-rule"><span>最终答案</span><div className="formula-list">{subquestion.finalAnswers.length ? subquestion.finalAnswers.map((item, index) => <span className="formula-option" key={`${item.expression}-${index}`}><FinalAnswerFormula expression={item.expression} unit={item.unit} />{index < subquestion.finalAnswers.length - 1 && <i>/</i>}</span>) : <span>未配置</span>}</div><small>教师模型判定正确时直接满分；过程审验仅作审计</small></div><div className="rubric-table"><div className="rubric-table-head"><span>评分点</span><span>判定依据</span><span>分值</span></div>{subquestion.scorePoints.map((point) => <div className="rubric-table-row" key={point.id}><span><b>{point.id}</b><MathText value={point.title} detectUnwrappedLatex subject={rubric.subject} /></span><span>{point.description && <RichFormulaText value={point.description} subject={rubric.subject} />}<MathText value={point.expected} formulaByDefault subject={rubric.subject} /><ScorePointGuidance point={point} subject={rubric.subject} defaultOpen /></span><strong>{point.score}</strong></div>)}</div></div>)}
     </div>}
   </section>;
 }
@@ -1300,11 +1300,11 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
         return <article className={`grading-basis-row ${subquestion.finalAnswerStatus}`} key={subquestion.id}>
           <div className="grading-basis-score"><strong>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}</strong><span>/ {subquestion.maxScore}</span></div>
           <div className="grading-basis-content">
-            <div className="grading-basis-title"><strong><MathText value={cleanSubTitle} /></strong><span className={`grading-basis-verdict ${subquestion.finalAnswerStatus}`}>{compactFinalAnswerLabel(subquestion.finalAnswerStatus)}</span><small>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</small></div>
-            {finalAnswerReasonForDisplay(subquestion) && <div className="grading-basis-reason"><MathText value={finalAnswerReasonForDisplay(subquestion)} formulaByDefault /></div>}
+            <div className="grading-basis-title"><strong><MathText value={cleanSubTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span className={`grading-basis-verdict ${subquestion.finalAnswerStatus}`}>{compactFinalAnswerLabel(subquestion.finalAnswerStatus)}</span><small>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</small></div>
+            {finalAnswerReasonForDisplay(subquestion) && <div className="grading-basis-reason"><RichFormulaText value={finalAnswerReasonForDisplay(subquestion)} subject={rubric?.subject} /></div>}
             <div className="grading-basis-facts">
-              <span>学生：<MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault /></span>
-              <span>参考：<MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault /></span>
+              <span>学生：<MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault subject={rubric?.subject} /></span>
+              <span>参考：<MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault subject={rubric?.subject} /></span>
               <span>卷面依据：{formatEvidenceLocationLabel(subquestion, Boolean(crop))}</span>
             </div>
             <div className="grading-basis-crop">
@@ -1313,7 +1313,7 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
                 if (!crop) return <small>未捕获有效答案区域</small>;
                 const image = <img src={crop.url} alt={`${subquestion.title || subquestion.id} 学生答案区域截图`} />;
                 return onPreviewArtifact
-                  ? <button type="button" title={`放大查看：${cropSemanticTitle}`} onClick={() => onPreviewArtifact(crop)}>{image}</button>
+                  ? <button type="button" title={`放大查看：${buildReadableFallbackText(cropSemanticTitle)}`} onClick={() => onPreviewArtifact(crop)}>{image}</button>
                   : image;
               })()}
             </div>
@@ -1326,7 +1326,7 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
       <strong>注意事项</strong>
       {summary.attentionItems.length > 0
         ? summary.attentionItems.map((item, index) => <p className={item.tone} key={`${item.tone}-${index}-${item.text}`}>
-            {item.tone === "warning" ? <AlertTriangle size={13} /> : <FileCheck2 size={13} />}{sanitizeTeacherCopy(item.text)}
+            {item.tone === "warning" ? <AlertTriangle size={13} /> : <FileCheck2 size={13} />}<MathText value={sanitizeTeacherCopy(item.text)} detectUnwrappedLatex subject={rubric?.subject} />
           </p>)
         : <p className="clear"><CheckCircle2 size={13} />未发现需要额外处理的风险项。</p>}
     </div>
@@ -1336,10 +1336,12 @@ function GradingReliabilityPanel({ result, rubric, artifacts, onPreviewArtifact 
 function NextGenEvidencePanel({
   result,
   artifacts,
+  subject,
   onPreview
 }: {
   result: GradingResult;
   artifacts?: GradingArtifact[];
+  subject?: Rubric["subject"];
   onPreview?: (artifact: GradingArtifact) => void;
 }) {
   const audit = result.nextgenAudit;
@@ -1406,7 +1408,7 @@ function NextGenEvidencePanel({
             <article className="nextgen-evidence-card" key={sub.id}>
               <div className="nextgen-evidence-card-head">
                 <div>
-                  <strong>{subLabel}</strong>
+                  <strong><MathText value={subLabel} detectUnwrappedLatex subject={subject} /></strong>
                   {ev?.deepReviewLabel && <span className="nextgen-recheck-chip">{ev.deepReviewLabel}</span>}
                 </div>
                 <b>{sub.score} / {sub.maxScore} 分</b>
@@ -1419,14 +1421,14 @@ function NextGenEvidencePanel({
                       type="button"
                       className="nextgen-crop-preview"
                       onClick={() => onPreview(ev.cropArtifact!)}
-                      title={`放大查看：${subLabel} 超清特写`}
+                      title={`放大查看：${buildReadableFallbackText(subLabel)} 超清特写`}
                     >
-                      <img src={ev.cropArtifact.url} alt={`${subLabel} 超清特写`} loading="lazy" />
+                      <img src={ev.cropArtifact.url} alt={`${buildReadableFallbackText(subLabel)} 超清特写`} loading="lazy" />
                       <span><Maximize2 size={11} />超清特写</span>
                     </button>
                   ) : (
                     <div className="nextgen-crop-preview static">
-                      <img src={ev.cropArtifact.url} alt={`${subLabel} 超清特写`} loading="lazy" />
+                      <img src={ev.cropArtifact.url} alt={`${buildReadableFallbackText(subLabel)} 超清特写`} loading="lazy" />
                     </div>
                   )}
                   {ev.expandedArtifact && onPreview && (
@@ -1449,7 +1451,7 @@ function NextGenEvidencePanel({
                 <span className="ai-ink-pill accepted">
                   <b>采信有效作答：</b>
                   {ev?.effectiveAnswer ? (
-                    <MathText value={ev.effectiveAnswer} formulaByDefault />
+                    <MathText value={ev.effectiveAnswer} formulaByDefault subject={subject} />
                   ) : (
                     <em>未写出有效结果</em>
                   )}
@@ -1458,14 +1460,19 @@ function NextGenEvidencePanel({
                   <span className="ai-ink-pill ignored">
                     <b>已忽略划改笔迹：</b>
                     <del className="ai-ink-struck-value">
-                      <MathText value={ev.ignoredAlterations.join(" ； ")} />
+                      {ev.ignoredAlterations.map((alt, altIdx) => (
+                        <span key={`${altIdx}-${alt}`}>
+                          {altIdx > 0 ? " ； " : ""}
+                          <MathText value={alt} formulaByDefault subject={subject} />
+                        </span>
+                      ))}
                     </del>
                   </span>
                 )}
               </div>
 
               {ev?.forensicNote && (
-                <p className="nextgen-forensic-note">{ev.forensicNote}</p>
+                <p className="nextgen-forensic-note"><RichFormulaText value={ev.forensicNote} subject={subject} inline /></p>
               )}
             </article>
           );
@@ -1533,7 +1540,7 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
             <div className="high-risk-alert-body">
               {highRisk.items.map((item) => (
                 <p key={item.subquestionId}>
-                  • 第 {item.subquestionTitle} 问：学生提取为“{item.studentAnswer || "未写出"}”，参考答案为“{item.referenceAnswer || "未配置"}”，因卷面存疑被判 0/{item.lostScore} 分（原因：{item.reason}）。
+                  • 第 <MathText value={item.subquestionTitle} detectUnwrappedLatex subject={rubric?.subject} /> 问：学生提取为“{item.studentAnswer ? <MathText value={item.studentAnswer} formulaByDefault subject={rubric?.subject} /> : "未写出"}”，参考答案为“{item.referenceAnswer ? <MathText value={item.referenceAnswer} formulaByDefault subject={rubric?.subject} /> : "未配置"}”，因卷面存疑被判 0/{item.lostScore} 分（原因：<MathText value={item.reason} detectUnwrappedLatex subject={rubric?.subject} />）。
                 </p>
               ))}
               <p className="high-risk-alert-action">
@@ -1546,8 +1553,8 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
         </div>
       </section>
     )}
-    {result.nextgenAudit && <NextGenEvidencePanel result={result} artifacts={artifacts} onPreview={onPreviewArtifact} />}
-    {result.responsesAgentAudit && <ResponsesAgentAuditPanel audit={result.responsesAgentAudit} artifacts={artifacts} onPreview={onPreviewArtifact ?? (() => undefined)} />}
+    {result.nextgenAudit && <NextGenEvidencePanel result={result} artifacts={artifacts} subject={rubric?.subject} onPreview={onPreviewArtifact} />}
+    {result.responsesAgentAudit && <ResponsesAgentAuditPanel audit={result.responsesAgentAudit} artifacts={artifacts} subject={rubric?.subject} onPreview={onPreviewArtifact ?? (() => undefined)} />}
     <div className="detail-columns">
       <div className="detail-report-column">
         <GradingReliabilityPanel result={result} rubric={rubric} artifacts={artifacts} onPreviewArtifact={onPreviewArtifact} />
@@ -1560,24 +1567,24 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
             formatSubquestionShortLabel(subquestion.title, subquestion.id, rubric?.questionType ?? result.nextgenAudit?.questionType)
           );
           return <div className="report-question" key={subquestion.id}>
-            <div className="report-question-title"><strong><MathText value={displaySubTitle} /></strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
+            <div className="report-question-title"><strong><MathText value={displaySubTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span>{scoreLabel(subquestion.score, subquestion.maximumPossibleScore)}/{subquestion.maxScore} 分</span></div>
             <div className={`final-verdict ${subquestion.finalAnswerStatus}`}>
               <div className="final-verdict-title">
               {subquestion.finalAnswerStatus === "correct" ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
               <strong>{finalAnswerLabel(subquestion.finalAnswerStatus, teacherDecision, subquestion.answerPresence)}</strong>
                 <span>{finalAnswerSourceLabel(subquestion.finalAnswerDecisionSource)}</span>
               </div>
-              {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><MathText value={finalAnswerReasonForDisplay(subquestion)} formulaByDefault /></div>}
+              {finalAnswerReasonForDisplay(subquestion) && <div className="final-verdict-reason"><RichFormulaText value={finalAnswerReasonForDisplay(subquestion)} subject={rubric?.subject} /></div>}
               {(subquestion.studentFinalAnswer || subquestion.referenceFinalAnswer) && <div className="answer-comparison">
-                <div><span className="answer-label">卷面作答</span><MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault /></div>
-                <div><span className="answer-label">参考答案</span><MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault /></div>
+                <div><span className="answer-label">卷面作答</span><MathText value={subquestion.studentFinalAnswer || "未写出"} formulaByDefault subject={rubric?.subject} /></div>
+                <div><span className="answer-label">参考答案</span><MathText value={rubricReferenceAnswer(subquestion, rubric) || "未配置"} formulaByDefault subject={rubric?.subject} /></div>
               </div>}
               {highRiskItem && (
                 <div className={`subquestion-high-risk-callout ${highRiskItem.isExtractedMatch ? "critical" : ""}`}>
                   <AlertTriangle size={14} />
                   <span>
                     {highRiskItem.isExtractedMatch
-                      ? `⚠️ 高风险提示：提取答案与参考答案一致（${highRiskItem.studentAnswer}），但因卷面涂改或字迹存疑被判 0 分已提交！`
+                      ? <>⚠️ 高风险提示：提取答案与参考答案一致（<MathText value={highRiskItem.studentAnswer} formulaByDefault subject={rubric?.subject} />），但因卷面涂改或字迹存疑被判 0 分已提交！</>
                       : `⚠️ 存疑扣分提示：该小问因机器存疑被扣除 ${highRiskItem.lostScore} 分已提交！`}
                   </span>
                 </div>
@@ -1592,19 +1599,19 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
               return <div className="decision-row" key={decision.pointId}>
                 <span className={`decision-icon ${decision.status}`}>{decision.status === "satisfied" ? <Check size={14} /> : decision.status === "not_satisfied" || decision.status === "not_present" ? <XCircle size={14} /> : <AlertTriangle size={14} />}</span>
                 <div>
-                  <div className="decision-heading" title={`评分点标识：${decision.pointId}`}><strong>要点 {pointCode}{scorePoint?.title ? ` · ${scorePoint.title}` : ""}</strong><span className={`decision-audit-status ${decision.status}`}>{decisionAuditLabel(decision.status)}</span></div>
-                  <p className="decision-reason"><MathText value={cleanedReason} formulaByDefault /></p>
+                  <div className="decision-heading" title={`评分点标识：${decision.pointId}`}><strong>要点 {pointCode}{scorePoint?.title ? <> · <MathText value={scorePoint.title} detectUnwrappedLatex subject={rubric?.subject} /></> : ""}</strong><span className={`decision-audit-status ${decision.status}`}>{decisionAuditLabel(decision.status)}</span></div>
+                  <div className="decision-reason"><RichFormulaText value={cleanedReason} subject={rubric?.subject} /></div>
                   <div className="decision-reference-grid">
                     <div className="decision-reference-card evidence">
                       <span className="decision-reference-label">卷面证据</span>
-                      {decision.evidenceQuote ? <MathText value={decision.evidenceQuote} formulaByDefault /> : <p>未找到可引用的卷面证据</p>}
+                      {decision.evidenceQuote ? <MathText value={decision.evidenceQuote} formulaByDefault subject={rubric?.subject} /> : <p>未找到可引用的卷面证据</p>}
                     </div>
                     {scorePoint && <div className="decision-reference-card standard">
                       <span className="decision-reference-label">评分标准 · {scorePoint.score} 分</span>
-                      <strong>{scorePoint.title}</strong>
-                      {scorePoint.description && <MathText value={scorePoint.description} formulaByDefault />}
-                      {scorePoint.expected && <div className="decision-standard-expected"><span>判分依据</span><MathText value={scorePoint.expected} formulaByDefault /></div>}
-                      <ScorePointGuidance point={scorePoint} />
+                      <strong><MathText value={scorePoint.title} detectUnwrappedLatex subject={rubric?.subject} /></strong>
+                      {scorePoint.description && <RichFormulaText value={scorePoint.description} subject={rubric?.subject} />}
+                      {scorePoint.expected && <div className="decision-standard-expected"><span>判分依据</span><MathText value={scorePoint.expected} formulaByDefault subject={rubric?.subject} /></div>}
+                      <ScorePointGuidance point={scorePoint} subject={rubric?.subject} />
                     </div>}
                   </div>
                   <small className={`decision-scoring ${decision.scoringDisposition ?? "legacy"}`}>{scoringDispositionLabel(decision.scoringDisposition, decision.requiresReview, decision.status)}{decision.status === "insufficient_evidence" && decision.uncertainScore ? `；旧版待复核 ${decision.uncertainScore} 分` : ""}</small>
@@ -1612,7 +1619,7 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
                 <b>{decisionScoreLabel(decision)}</b>
               </div>;
             })}
-            {subquestion.auditDeductions && subquestion.auditDeductions.length > 0 && <div className="audit-deduction-list"><strong>扣分点审验</strong>{subquestion.auditDeductions.map((deduction, dIdx) => <p key={deduction.ruleId}><b>扣分规则 {dIdx + 1}</b>：<MathText value={sanitizeTeacherCopy(deduction.reason)} formulaByDefault />；{deduction.scoringDisposition === "not_deducted_by_final_answer" ? "最终答案正确，本次不扣分" : deduction.scoringDisposition === "not_deducted_by_score_floor" ? "当前已无可扣分值，本次不扣分" : `扣 ${deduction.deductedScore} 分`}</p>)}</div>}
+            {subquestion.auditDeductions && subquestion.auditDeductions.length > 0 && <div className="audit-deduction-list"><strong>扣分点审验</strong>{subquestion.auditDeductions.map((deduction, dIdx) => <p key={deduction.ruleId}><b>扣分规则 {dIdx + 1}</b>：<MathText value={sanitizeTeacherCopy(deduction.reason)} detectUnwrappedLatex subject={rubric?.subject} />；{deduction.scoringDisposition === "not_deducted_by_final_answer" ? "最终答案正确，本次不扣分" : deduction.scoringDisposition === "not_deducted_by_score_floor" ? "当前已无可扣分值，本次不扣分" : `扣 ${deduction.deductedScore} 分`}</p>)}</div>}
           </div>;
         })}</div>
       </div>
@@ -1632,8 +1639,8 @@ export function ResultDetail({ result, rubric, answerImageUrl, artifacts, canReg
         return <button type="button" title={blockMetadata ? `区块 ${blockMetadata.blockId} · ${blockMetadata.blockLabel}` : undefined} className={`transcript-line ${line.status} ${line.confidence < LOW_CONFIDENCE_THRESHOLD ? "low-confidence" : ""} ${locatable ? "locatable" : ""} ${activeLineId === line.id ? "active" : ""}`} key={line.id} onClick={() => locatable && setActiveLineId((current) => current === line.id ? null : line.id)}>
           <span>#{lineIdx + 1}</span>
           <div className="transcript-line-content">
-            {showOriginal && <strong className="transcript-original">{line.text}</strong>}
-            <MathText value={latex || line.text || "[空白]"} formulaByDefault className="transcript-formula" />
+            {showOriginal && <strong className="transcript-original"><MathText value={line.text} detectUnwrappedLatex subject={rubric?.subject} /></strong>}
+            <MathText value={latex || line.text || "[空白]"} formulaByDefault subject={rubric?.subject} className="transcript-formula" />
           </div>
           {line.confidence < LOW_CONFIDENCE_THRESHOLD && <small className={confidenceClass(line.confidence)}>待核</small>}
         </button>;
@@ -1703,7 +1710,7 @@ export function GradingArtifactPreview({ artifact, onClose }: { artifact: Gradin
   </div>, document.body);
 }
 
-function ResponsesAgentAuditPanel({ audit, artifacts, onPreview }: { audit: NonNullable<GradingResult["responsesAgentAudit"]>; artifacts?: GradingArtifact[]; onPreview: (artifact: GradingArtifact) => void }) {
+function ResponsesAgentAuditPanel({ audit, artifacts, subject, onPreview }: { audit: NonNullable<GradingResult["responsesAgentAudit"]>; artifacts?: GradingArtifact[]; subject?: Rubric["subject"]; onPreview: (artifact: GradingArtifact) => void }) {
   const artifactByFileName = new Map((artifacts ?? []).map((artifact) => [artifact.fileName, artifact]));
   const artifactFor = (fileName?: string) => fileName ? artifactByFileName.get(fileName) : undefined;
   const finalBasis = audit.finalBasis ?? [];
@@ -1711,11 +1718,11 @@ function ResponsesAgentAuditPanel({ audit, artifacts, onPreview }: { audit: NonN
   return <section className="responses-agent-audit-panel">
     <div className="responses-agent-audit-heading"><div><ShieldCheck size={16} /><strong>Responses Agent 运行审计</strong></div><span>{audit.rounds.length} 轮 · {audit.transcriptionLineCount} 行视觉转录 · {audit.durationMs} ms</span></div>
     <div className="responses-agent-audit-summary"><span>模型：<b>{audit.model}</b></span><span>工具额度：<b>{audit.maxToolRounds} 轮 / {audit.maxRegions} 个区域</b></span><span>云端保存：<b>{audit.store ? "开启" : "关闭（本地审计）"}</b></span>{reviewReasons.length > 0 && <span className="warning">风险：<b>{reviewReasons.length} 项</b></span>}</div>
-    <details className="responses-agent-final-basis" open><summary>最终采用依据（{finalBasis.length} 条）</summary>{finalBasis.length > 0 ? <ol>{finalBasis.map((basis, index) => <li key={`${index}-${basis}`}>{basis}</li>)}</ol> : <p>未保存最终依据；请结合下方轮次和卷面证据人工核对。</p>}</details>
+    <details className="responses-agent-final-basis" open><summary>最终采用依据（{finalBasis.length} 条）</summary>{finalBasis.length > 0 ? <ol>{finalBasis.map((basis, index) => <li key={`${index}-${basis}`}><RichFormulaText value={basis} subject={subject} inline /></li>)}</ol> : <p>未保存最终依据；请结合下方轮次和卷面证据人工核对。</p>}</details>
     {audit.inputImages.length > 0 && <details className="responses-agent-audit-section"><summary>输入图片、处理参数与哈希（{audit.inputImages.length} 张）</summary><div className="responses-agent-audit-image-list">{audit.inputImages.map((image, index) => { const artifact = artifactFor(image.artifactFileName); return <div className="responses-agent-audit-image" key={`${image.sha256}-${index}`}>{artifact ? <button type="button" className="responses-agent-image-button" title={`预览 ${artifact.fileName}`} onClick={() => onPreview(artifact)}><img src={artifact.url} alt={image.label ?? `Agent 输入图 ${index + 1}`} /></button> : <span className="responses-agent-audit-image-placeholder">产物未保存</span>}<div><strong>{image.label ?? `图片 ${index + 1}`}</strong><small>{image.role} · {image.mimeType} · {image.bytes.toLocaleString("zh-CN")} bytes · SHA-256 {image.sha256}</small>{image.audit && <small>处理：{image.audit.operations.join(" → ") || "无"} · 灰度 {image.audit.grayscale ? "是" : "否"} · WebP q{image.audit.quality}</small>}</div></div>; })}</div></details>}
     <div className="responses-agent-round-list">{audit.rounds.map((round) => <details className="responses-agent-round" key={`${round.round}-${round.responseId ?? "no-id"}`}><summary><span>第 {round.round} 轮</span><span>{round.status ?? "未知状态"}</span><span>{round.responseId ? `Response ${round.responseId}` : "无 response id"}</span><span>{round.outputItemTypes.join("、") || "无输出项"}</span><span>{round.durationMs} ms</span></summary>{round.toolCalls.length > 0 && <div className="responses-agent-tool-list">{round.toolCalls.map((tool) => <article className="responses-agent-tool" key={tool.callId}><div><strong>{tool.name === "unknown" ? `未知工具：${tool.requestedName ?? "未提供名称"}` : tool.name}</strong><span>call_id: {tool.callId}</span><span className={tool.status === "completed" || tool.status === "deduplicated" ? "success" : "warning"}>{tool.status}</span><span>{tool.durationMs} ms</span></div><small>参数：{JSON.stringify(tool.arguments)}{tool.requestedName ? ` · 模型请求名称：${tool.requestedName}` : ""}</small>{tool.regions.map((region) => { const artifact = artifactFor(region.artifactFileName); return <div className="responses-agent-region" key={`${tool.callId}-${region.regionId}`}>{artifact ? <button type="button" className="responses-agent-image-button" title={`预览 ${artifact.fileName}`} onClick={() => onPreview(artifact)}><img src={artifact.url} alt={`局部 ${region.regionId}`} /></button> : <span className="responses-agent-region-placeholder">局部图未找到</span>}<span>{region.regionId} · {region.kind} · normalized [{region.normalizedRegion.join(", ")}] · pixels [{region.pixelRegion.join(", ")}]</span><small>SHA-256 {region.imageSha256 || "未生成"} · 来源 {region.sourceToolCallIds.join(", ") || "无"}</small></div>; })}</article>)}</div>}{round.rawResponse && <details className="responses-agent-raw"><summary>展开本轮原始 JSON</summary><pre>{round.rawResponse}</pre></details>}</details>)}</div>
-    {audit.independentVerifier && <details className="responses-agent-verifier" open={audit.independentVerifier.reviewRequired}><summary>独立高风险审验：{audit.independentVerifier.status} · {audit.independentVerifier.verdict ?? "未返回结论"} · {audit.independentVerifier.conflicts.length} 项冲突</summary><div className="responses-agent-verifier-body"><p>{audit.independentVerifier.summary ?? audit.independentVerifier.error ?? ""}</p>{audit.independentVerifier.conflicts.map((conflict, index) => <div key={`${conflict.subquestionId}-${conflict.pointId ?? ""}-${index}`}><strong>{conflict.subquestionId}{conflict.pointId ? `:${conflict.pointId}` : ""} · {conflict.kind}</strong><span>主教师：{conflict.primaryStatus}；独立审验：{conflict.verifierStatus}</span><p>{conflict.reason}</p><small>证据行：{conflict.evidenceLineIds.join("、") || "未引用"}</small></div>)}</div>{audit.independentVerifier.rawResponse && <details className="responses-agent-raw"><summary>展开独立审验原始 JSON</summary><pre>{audit.independentVerifier.rawResponse}</pre></details>}</details>}
-    {reviewReasons.length > 0 && <details className="responses-agent-audit-section"><summary>展开风险原因</summary>{reviewReasons.map((reason, index) => <p key={`${index}-${reason}`}>{reason}</p>)}</details>}
+    {audit.independentVerifier && <details className="responses-agent-verifier" open={audit.independentVerifier.reviewRequired}><summary>独立高风险审验：{audit.independentVerifier.status} · {audit.independentVerifier.verdict ?? "未返回结论"} · {audit.independentVerifier.conflicts.length} 项冲突</summary><div className="responses-agent-verifier-body">{(audit.independentVerifier.summary ?? audit.independentVerifier.error) && <RichFormulaText value={audit.independentVerifier.summary ?? audit.independentVerifier.error ?? ""} subject={subject} />}{audit.independentVerifier.conflicts.map((conflict, index) => <div key={`${conflict.subquestionId}-${conflict.pointId ?? ""}-${index}`}><strong>{conflict.subquestionId}{conflict.pointId ? `:${conflict.pointId}` : ""} · {conflict.kind}</strong><span>主教师：{conflict.primaryStatus}；独立审验：{conflict.verifierStatus}</span><RichFormulaText value={conflict.reason} subject={subject} /><small>证据行：{conflict.evidenceLineIds.join("、") || "未引用"}</small></div>)}</div>{audit.independentVerifier.rawResponse && <details className="responses-agent-raw"><summary>展开独立审验原始 JSON</summary><pre>{audit.independentVerifier.rawResponse}</pre></details>}</details>}
+    {reviewReasons.length > 0 && <details className="responses-agent-audit-section"><summary>展开风险原因</summary>{reviewReasons.map((reason, index) => <p key={`${index}-${reason}`}><MathText value={reason} detectUnwrappedLatex subject={subject} /></p>)}</details>}
   </section>;
 }
 

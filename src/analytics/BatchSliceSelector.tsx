@@ -10,6 +10,7 @@ import {
   X
 } from "lucide-react";
 import type { CohortBatchSliceContext, CohortBatchSliceSummary } from "../../shared/types";
+import { PedagogicalMathProse } from "./PedagogicalMathProse";
 
 function pct(rate: number, digits = 0): string {
   if (!Number.isFinite(rate)) return "--";
@@ -314,7 +315,7 @@ export function BatchSliceSelector({
                     <td className="col-num">
                       {batch.fullScoreCount} 人（{pct(batch.fullScoreRate, 0)}）
                     </td>
-                    <td className="col-weakness">{batch.topWeaknessNote}</td>
+                    <td className="col-weakness"><PedagogicalMathProse value={batch.topWeaknessNote} inline /></td>
                     <td className="col-act">
                       <button
                         type="button"

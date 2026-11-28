@@ -23,7 +23,7 @@ import type {
   CohortAnalyticsL2Briefing,
   CohortAnalyticsMaterials
 } from "../../shared/types";
-import { MathText } from "../Formula";
+import { buildReadableFallbackText } from "../math";
 import { PedagogicalMathProse } from "./PedagogicalMathProse";
 
 export interface ProjectorDeckItem {
@@ -32,6 +32,7 @@ export interface ProjectorDeckItem {
   kind: "wrong" | "exemplar";
   subquestionTitle: string;
   referenceText: string;
+  referenceAnswers?: string[];
   headlineLatex: string;
   subtitle: string;
   whyWrong?: string;
@@ -275,7 +276,7 @@ export function OpticalSampleThumbnail({
       <div className="analytics-sample-meta">
         <div>
           <strong>{sample.anonymousCode}</strong>
-          <span className={`analytics-mini-tag ${tone}`}>{badgeText}</span>
+          <span className={`analytics-mini-tag ${tone}`}><PedagogicalMathProse value={badgeText} inline /></span>
         </div>
         <a
           href={`/history/${encodeURIComponent(sample.recordId)}?electron=1`}
@@ -313,7 +314,7 @@ export function CompactSampleEvidenceChip({
         </span>
         <strong>{sample.anonymousCode}</strong>
         <span className="chip-meta">
-          {badgeText} · {sample.subquestionScore}/{sample.subquestionMaxScore}分
+          <PedagogicalMathProse value={badgeText} inline /> · {sample.subquestionScore}/{sample.subquestionMaxScore}分
         </span>
         <span className="chip-action">投屏</span>
       </SamplePreviewButton>
@@ -330,10 +331,7 @@ export function CompactSampleEvidenceChip({
 }
 
 function renderHeadlineExpression(expr: string) {
-  if (/[\u3400-\u9fff]/.test(expr) && !/\\text/.test(expr)) {
-    return <PedagogicalMathProse value={expr} />;
-  }
-  return <MathText value={expr} formulaByDefault />;
+  return <PedagogicalMathProse value={expr} preferFormulaWhenPure />;
 }
 
 export function ClassroomProjectorModal({
@@ -388,7 +386,7 @@ export function ClassroomProjectorModal({
               {current.kind === "exemplar" ? "课堂正例 · 规范/等价巧解示范" : "课堂警示 · 共性典型错例"}
             </span>
             <h2>
-              {templateTitle} · <PedagogicalMathProse value={current.subquestionTitle} inline />
+              <PedagogicalMathProse value={templateTitle} inline /> · <PedagogicalMathProse value={current.subquestionTitle} inline />
             </h2>
           </div>
           <div className="analytics-projector-controls">
@@ -502,13 +500,27 @@ export function ClassroomProjectorModal({
             <div className="analytics-projector-card">
               <span>错点归属与共性覆盖面</span>
               <strong><PedagogicalMathProse value={current.groupLabel} inline /></strong>
-              <small>{current.subtitle}</small>
+              <small><PedagogicalMathProse value={current.subtitle} inline /></small>
             </div>
-            {current.referenceText && !compareOriginalQuestion && (
+            {(current.referenceAnswers?.length || current.referenceText) && !compareOriginalQuestion && (
               <div className="analytics-projector-card ref">
                 <span>本问参考标准答案</span>
                 <div className="analytics-projector-ref-latex">
-                  <PedagogicalMathProse value={current.referenceText} preferFormulaWhenPure />
+                  {current.referenceAnswers && current.referenceAnswers.length > 1 ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {current.referenceAnswers.map((ans, aIdx) => (
+                        <div key={`${aIdx}-${ans}`} style={{ display: "flex", alignItems: "baseline", gap: "6px", flexWrap: "wrap" }}>
+                          <small style={{ opacity: 0.72, fontWeight: 600 }}>答案 {aIdx + 1}：</small>
+                          <PedagogicalMathProse value={ans} preferFormulaWhenPure inline />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <PedagogicalMathProse
+                      value={current.referenceAnswers?.[0] || current.referenceText}
+                      preferFormulaWhenPure
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -551,10 +563,10 @@ export function ClassroomProjectorModal({
                     key={`${item.sample.recordId}-${item.subquestionTitle}-${idx}`}
                     type="button"
                     className={`${idx === index ? "active" : ""} ${item.kind}`}
-                    title={`${item.subquestionTitle} · ${item.groupLabel}（${item.sample.anonymousCode}）`}
+                    title={`${buildReadableFallbackText(item.subquestionTitle)} · ${buildReadableFallbackText(item.groupLabel)}（${item.sample.anonymousCode}）`}
                     onClick={() => setIndex(idx)}
                   >
-                    {item.pillLabel}
+                    <PedagogicalMathProse value={item.pillLabel} inline />
                   </button>
                 ))}
               </div>
@@ -636,7 +648,7 @@ export function VariantQuizProjectorModal({
               <Timer size={14} />
               课堂当堂限时巩固测验
             </span>
-            <h2>{templateTitle}</h2>
+            <h2><PedagogicalMathProse value={templateTitle} inline /></h2>
           </div>
 
           <div className="analytics-quiz-timer-bar">

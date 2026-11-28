@@ -3,13 +3,16 @@ import {
   translateLeakedAnalyticsKeysAndEnums,
   unescapeAnalyticsLineBreaks
 } from "../../shared/analyticsProse";
-import { splitFormulaTextBlocks } from "../../shared/formulaProtocol";
-import { Formula } from "../Formula";
-import { isLikelyFormula, renderFormulaHtml } from "../math";
+import { tokenizeFormulaText } from "../../shared/formulaProtocol";
+import type { SubjectId } from "../../shared/subjectPacks";
+import { Formula, RichFormulaText } from "../Formula";
+import { isLikelyFormula, normalizeLatex, renderFormulaHtml } from "../math";
 
 export type PedagogicalToken =
   | { type: "text"; value: string }
   | { type: "math"; value: string; display: boolean }
+  | { type: "math-pending"; value: string; display: boolean; raw: string }
+  | { type: "code"; value: string; fenced: boolean }
   | { type: "newline" };
 
 /**
@@ -76,9 +79,8 @@ export function formatSubquestionHeading(
     const major = compoundNum[1];
     const minor = compoundNum[2].replace(/[()]/g, "");
     const rest = (compoundNum[3] ?? "").trim();
-    const sep = /^[①②③④⑤⑥]$/.test(minor) ? "-" : "-";
     return {
-      badge: `${major}${sep}${minor}`,
+      badge: `${major}-${minor}`,
       displayTitle: rest || `第 ${major}-${minor} 问`
     };
   }
@@ -121,60 +123,28 @@ export function formatStepBadge(pointId: string, index0: number): string {
 }
 
 /**
- * 将片段内的常见物理 Unicode 符号与未加花括号的多字母下标规范化为标准 LaTeX，
- * 同时保护 \text{...} 与 \mathrm{...} 内部文本不被误改。
+ * 统一复用底层 `normalizeLatex` 将片段内的 Unicode 符号、化学方程式与未加花括号的多字母下标规范化。
  */
 export function normalizeInlineFormulaCandidate(rawExpr: string): string {
-  const protectedGroups: string[] = [];
-  let expr = rawExpr.replace(
-    /\\(?:text(?:bf|rm|it|sf|tt|normal)?|mathrm)\{(?:[^{}]|\{[^{}]*\})*\}/g,
-    (match) => {
-      const idx = protectedGroups.push(match) - 1;
-      return `\uE010${idx}\uE011`;
-    }
-  );
-
-  expr = expr
-    .replace(/Δ/g, "\\Delta ")
-    .replace(/μ/g, "\\mu ")
-    .replace(/θ/g, "\\theta ")
-    .replace(/α/g, "\\alpha ")
-    .replace(/β/g, "\\beta ")
-    .replace(/γ/g, "\\gamma ")
-    .replace(/ω/g, "\\omega ")
-    .replace(/π/g, "\\pi ")
-    .replace(/λ/g, "\\lambda ")
-    .replace(/ρ/g, "\\rho ")
-    .replace(/σ/g, "\\sigma ")
-    .replace(/φ/g, "\\phi ")
-    .replace(/ε/g, "\\varepsilon ")
-    .replace(/η/g, "\\eta ")
-    .replace(/(?<!\^\{)\\?°|(?<!\^\{)°/g, "^{\\circ}")
-    .replace(/⇒/g, "\\Rightarrow ")
-    .replace(/→/g, "\\to ")
-    .replace(/∝/g, "\\propto ")
-    .replace(/≠/g, "\\neq ")
-    .replace(/≤/g, "\\le ")
-    .replace(/≥/g, "\\ge ")
-    .replace(/±/g, "\\pm ")
-    .replace(/÷/g, "\\div ")
-    .replace(/½/g, "\\frac{1}{2}")
-    // 修正物理量常见的未加花括号双字母大写下标，如 y_BC -> y_{BC}、v_By -> v_{By}
-    .replace(/_([A-Z][A-Za-z0-9]{1,2})(?![A-Za-z0-9}])/g, "_{$1}");
-
-  return expr.replace(/\uE010(\d+)\uE011/g, (_m, idx: string) => protectedGroups[Number(idx)] ?? "");
+  return normalizeLatex(rawExpr);
 }
+
+const SNAKE_CASE_IDENTIFIER_GLOBAL_RE = /\b[A-Za-z][A-Za-z0-9]{1,}(?:_[A-Za-z0-9]{2,})+\b/g;
 
 /**
  * 严格判定未包裹 $ 的散文切分片段是否应作为行内公式渲染：
- * 仅当包含明确 LaTeX 控制序列（\[a-zA-Z]+）或上下标（[_^]）时触发；
- * 严禁将不含 \ 且不含 _/^ 的普通斜杠文本（如 "0.40m / 0.1s"、"20 N/m"）送入分式渲染！
+ * 仅当剥离 snake_case 标识符后仍包含明确 LaTeX 控制序列（\[a-zA-Z]+）或单字母/希腊数学上下标时触发；
+ * 严禁将含 `snake_case_id`、`Part 2 / Unit 3 / well-known / and/or`、`0.40m / 0.1s`、`20 N/m`、`2026/11/28`
+ * 的普通散文片段误判为公式！
  */
 function hasExplicitUnwrappedLatexSignal(core: string): boolean {
   if (!core) return false;
-  // 排除纯英文下划线标识符（如 snake_case）
-  if (/^[a-z]{3,}(?:_[a-z]{3,})+$/i.test(core)) return false;
-  return /\\[a-zA-Z]+|[_^]/.test(core);
+  if (/^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(core)) return false;
+  if (/^(?:https?:\/\/|file:\/\/|[A-Za-z]:\\)/.test(core)) return false;
+  const withoutIdentifiers = core.replace(SNAKE_CASE_IDENTIFIER_GLOBAL_RE, "");
+  if (/\\[a-zA-Z]+/.test(withoutIdentifiers)) return true;
+  // Require a genuine mathematical subscript/superscript (not stray `_` inside multi-letter words)
+  return /(?:(?<![A-Za-z0-9_])[A-Za-z\u0391-\u03C9]|\d+|[)\]}])[_^](?:\{[^{}]+\}|[+-]?[A-Za-z0-9])/.test(withoutIdentifiers);
 }
 
 function countUnescapedChar(str: string, ch: string): number {
@@ -210,9 +180,9 @@ function emitUnwrappedSegment(tokens: PedagogicalToken[], segment: string): void
     core = core.slice(1);
   }
   while (
-    core.endsWith(")") &&
-    !core.endsWith("\\right)") &&
-    countUnescapedChar(core, ")") > countUnescapedChar(core, "(")
+    core.endsWith(")")
+    && !core.endsWith("\\right)")
+    && countUnescapedChar(core, ")") > countUnescapedChar(core, "(")
   ) {
     suffix = `)${suffix}`;
     core = core.slice(0, -1);
@@ -226,7 +196,7 @@ function emitUnwrappedSegment(tokens: PedagogicalToken[], segment: string): void
       if (renderFormulaHtml(prepared, false)) {
         tokens.push({ type: "math", value: prepared, display: false });
       } else {
-        // 若长片段中混入了特殊字符导致整段 KaTeX 失败，按空白细粒度降级，杜绝裸露反斜杠或「原文」红框
+        // 若长片段中混入了特殊字符导致整段 KaTeX 失败，按空白细粒度降级，杜绝裸露反斜杠或红框
         const subParts = core.split(/(\s+)/g);
         if (subParts.length > 1) {
           for (const sp of subParts) {
@@ -259,7 +229,7 @@ function emitUnwrappedSegment(tokens: PedagogicalToken[], segment: string): void
 function splitUnwrappedTextBlock(rawBlock: string): PedagogicalToken[] {
   const protectedGroups: string[] = [];
   const masked = rawBlock.replace(
-    /\\(?:text(?:bf|rm|it|sf|tt|normal)?|mathrm)\{(?:[^{}]|\{[^{}]*\})*\}/g,
+    /\\(?:ce|pu|text(?:bf|rm|it|sf|tt|up|normal)?|mathrm)\{(?:[^{}]|\{[^{}]*\})*\}/g,
     (match) => {
       const idx = protectedGroups.push(match) - 1;
       return `\uE000${idx}\uE001`;
@@ -308,11 +278,12 @@ function splitUnwrappedTextBlock(rawBlock: string): PedagogicalToken[] {
 }
 
 /**
- * 将中文物理教研混排文本解析为安全的文本 / 公式 / 换行 Token 序列。
+ * 将中文多学科教研混排文本解析为安全的文本 / 代码 / 公式 / 换行 Token 序列。
+ * 底层完全复用统一词法器 `tokenizeFormulaText` 与三层容错引擎。
  */
 export function tokenizePedagogicalProse(
   raw: string,
-  options?: { preferFormulaWhenPure?: boolean }
+  options?: { preferFormulaWhenPure?: boolean; streaming?: boolean }
 ): PedagogicalToken[] {
   if (!raw) return [];
   let text = unescapeAnalyticsLineBreaks(humanizeAnalyticsSchemaLeaks(raw).replace(/\r\n/g, "\n"));
@@ -324,10 +295,10 @@ export function tokenizePedagogicalProse(
 
   // 若用于标准答案/纯表达式槽位且整体不含中文，优先整式渲染
   if (
-    options?.preferFormulaWhenPure &&
-    !/[\u3400-\u9fff]/.test(text) &&
-    !text.includes("\n") &&
-    isLikelyFormula(text)
+    options?.preferFormulaWhenPure
+    && !/[\u3400-\u9fff]/.test(text)
+    && !text.includes("\n")
+    && isLikelyFormula(text)
   ) {
     const prepared = normalizeInlineFormulaCandidate(text);
     if (renderFormulaHtml(prepared, false)) {
@@ -335,42 +306,70 @@ export function tokenizePedagogicalProse(
     }
   }
 
-  const explicitBlocks = splitFormulaTextBlocks(text);
+  const lexTokens = tokenizeFormulaText(text, { streaming: options?.streaming });
   const tokens: PedagogicalToken[] = [];
 
-  for (const block of explicitBlocks) {
-    if (block.type === "math") {
-      const prepared = normalizeInlineFormulaCandidate(block.value);
-      if (renderFormulaHtml(prepared, block.display)) {
-        tokens.push({ type: "math", value: prepared, display: block.display });
+  for (const tok of lexTokens) {
+    if (tok.type === "math") {
+      const prepared = normalizeInlineFormulaCandidate(tok.value);
+      if (renderFormulaHtml(prepared, tok.display)) {
+        tokens.push({ type: "math", value: prepared, display: tok.display });
       } else {
-        tokens.push(...splitUnwrappedTextBlock(block.value));
+        tokens.push(...splitUnwrappedTextBlock(tok.value));
       }
+    } else if (tok.type === "math-pending") {
+      tokens.push({ type: "math-pending", value: tok.value, display: tok.display, raw: tok.raw });
+    } else if (tok.type === "code") {
+      tokens.push({ type: "code", value: tok.value, fenced: tok.fenced });
     } else {
-      tokens.push(...splitUnwrappedTextBlock(block.value));
+      tokens.push(...splitUnwrappedTextBlock(tok.value));
     }
   }
 
   return tokens;
 }
 
+export interface PedagogicalMathProseProps {
+  value: string;
+  className?: string;
+  inline?: boolean;
+  preferFormulaWhenPure?: boolean;
+  /** 可选开启安全 Markdown + LaTeX 混排渲染 */
+  markdown?: boolean;
+  /** 可选开启流式输出平滑过渡 */
+  streaming?: boolean;
+  subject?: SubjectId;
+}
+
 /**
- * 专用于中文物理教研混排段落的高可靠公式+散文渲染组件。
+ * 专用于中文多学科教研混排段落的高可靠公式+散文渲染组件。
  */
 export function PedagogicalMathProse({
   value,
   className = "",
   inline = false,
-  preferFormulaWhenPure = false
-}: {
-  value: string;
-  className?: string;
-  inline?: boolean;
-  preferFormulaWhenPure?: boolean;
-}) {
+  preferFormulaWhenPure = false,
+  markdown = false,
+  streaming = false,
+  subject
+}: PedagogicalMathProseProps) {
+  if (markdown) {
+    const humanized = humanizeAnalyticsSchemaLeaks(value ?? "");
+    return (
+      <RichFormulaText
+        value={humanized}
+        className={`pedagogical-math-prose${className ? ` ${className}` : ""}`}
+        inline={inline}
+        streaming={streaming}
+        subject={subject}
+        detectUnwrappedLatex
+      />
+    );
+  }
+
   const tokens = useMemo(
-    () => tokenizePedagogicalProse(value, { preferFormulaWhenPure }),
-    [value, preferFormulaWhenPure]
+    () => tokenizePedagogicalProse(value, { preferFormulaWhenPure, streaming }),
+    [value, preferFormulaWhenPure, streaming]
   );
 
   return (
@@ -382,6 +381,18 @@ export function PedagogicalMathProse({
         if (tok.type === "math") {
           return <Formula key={idx} value={tok.value} display={inline ? false : tok.display} />;
         }
+        if (tok.type === "math-pending") {
+          return (
+            <span key={idx} className={`formula-streaming-tail${!inline && tok.display ? " display" : ""}`}>
+              {tok.raw}
+            </span>
+          );
+        }
+        if (tok.type === "code") {
+          return tok.fenced && !inline
+            ? <pre key={idx} className="rich-formula-code-block"><code>{tok.value}</code></pre>
+            : <code key={idx} className="formula-inline-code">{tok.value}</code>;
+        }
         return <span key={idx} className="math-text-copy">{tok.value}</span>;
       })}
     </span>
@@ -391,21 +402,34 @@ export function PedagogicalMathProse({
 /**
  * 拆解黑板板书对比式（boardContrastLatex）：
  * 剥离外层多余 $$ / \[...\]，自动识别多组 $$...$$ $$...$$ 或 \\[4pt] / \\ 换行，
- * 逐行清晰渲染在深绿黑板上。
+ * 同时保护 `\begin{cases|pmatrix|bmatrix|vmatrix|matrix|array}...\end{...}` 内部换行不被劈散。
  */
 export function splitChalkboardLines(raw: string): string[] {
   if (!raw) return [];
-  const normalized = humanizeAnalyticsSchemaLeaks(raw)
+  let normalized = humanizeAnalyticsSchemaLeaks(raw)
     .replace(/\r\n/g, "\n")
     // 将连续并排的 $$...$$ $$...$$ 或 \[...\] \[...\] 拆成独立板书行
     .replace(/\$\$\s*\$\$/g, "\n")
     .replace(/\\\]\s*\\\[/g, "\n");
 
+  // 保护不可拆行的结构化矩阵/分段函数环境
+  const protectedEnvs: string[] = [];
+  normalized = normalized.replace(
+    /\\begin\{(cases|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|matrix|smallmatrix|array)\}[\s\S]*?\\end\{\1\}/g,
+    (match) => {
+      const idx = protectedEnvs.push(match) - 1;
+      return `\uE400${idx}\uE401`;
+    }
+  );
+
+  const restore = (line: string) =>
+    line.replace(/\uE400(\d+)\uE401/g, (_m, idxStr: string) => protectedEnvs[Number(idxStr)] ?? "");
+
   const rawLines = normalized
     // 识别 LaTeX 行间换行 \\[4pt] 或 \\（兼容后跟字母变量如 \\[4pt]v_B^2 或 \\\text{正：}，同时不误拆双转义命令如 \\frac）
     .split(/\\\\\s*\[[^\]]*\]|\\\\(?=\s*(?:\\|[^A-Za-z\\]|[A-Za-z](?![A-Za-z])|$))|\n/g)
     .map((line) =>
-      line
+      restore(line)
         .trim()
         .replace(/^\[(?:\s*-?\d+(?:\.\d+)?\s*(?:pt|em|ex|mm|cm|px)\s*)\]\s*/i, "")
         .replace(/^\$\$|\$\$$/g, "")

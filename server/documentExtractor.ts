@@ -395,7 +395,9 @@ async function extractWordContent(buffer: Buffer, entries: ZipEntrySummary[]): P
       const content = formulas.map((formula) => {
         formulaNumber += 1;
         try {
-          return localName === "oMath" ? `$${wordMathToLatex(formula)}$` : `\n$$${wordMathToLatex(formula)}$$\n`;
+          const latex = wordMathToLatex(formula);
+          const needsDisplay = localName !== "oMath" || /[\r\n]|\\begin\{(?:gathered|aligned|matrix|cases|array)\}/.test(latex);
+          return needsDisplay ? `\n$$${latex}$$\n` : `$${latex}$`;
         } catch {
           warnings.push(`第 ${formulaNumber} 处公式无法读取，请在标记处补充公式或粘贴截图。`);
           return `〔第 ${formulaNumber} 处公式未导入〕`;
@@ -530,7 +532,9 @@ async function parseStructuredWordDocument(buffer: Buffer, entries: ZipEntrySumm
       const content = formulas.map((formula) => {
         formulaNumber += 1;
         try {
-          return localName === "oMath" ? `$${wordMathToLatex(formula)}$` : `\n$$${wordMathToLatex(formula)}$$\n`;
+          const latex = wordMathToLatex(formula);
+          const needsDisplay = localName !== "oMath" || /[\r\n]|\\begin\{(?:gathered|aligned|matrix|cases|array)\}/.test(latex);
+          return needsDisplay ? `\n$$${latex}$$\n` : `$${latex}$`;
         } catch {
           warnings.push(`第 ${formulaNumber} 处公式无法读取，请在标记处补充公式或粘贴截图。`);
           return `〔第 ${formulaNumber} 处公式未导入〕`;

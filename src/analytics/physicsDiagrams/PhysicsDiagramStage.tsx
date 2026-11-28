@@ -13,6 +13,7 @@ import {
   type PhysicsParamSpec,
   type PhysicsPreset
 } from "./types";
+import { PedagogicalMathProse } from "../PedagogicalMathProse";
 import "./physicsDiagrams.css";
 
 const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 1.5, 2] as const;
@@ -299,13 +300,13 @@ export function PhysicsDiagramStage({
         <div className="pds-phase-strip">
           <div className="pds-phase-left">
             <span className={`pds-phase-badge tone-${phase.tone}`}>{phase.phaseLabel}</span>
-            <span className="pds-phase-formula">{phase.formula}</span>
+            <span className="pds-phase-formula"><PedagogicalMathProse value={phase.formula} preferFormulaWhenPure inline /></span>
           </div>
           <div className="pds-phase-left">
             {reduceMotion && (
               <span className="pds-reduce-badge">静态关键帧模式（可点击节点或拖动时间轴）</span>
             )}
-            <span className="pds-phase-note">{phase.note}</span>
+            <span className="pds-phase-note"><PedagogicalMathProse value={phase.note} inline /></span>
           </div>
         </div>
 

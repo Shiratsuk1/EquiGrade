@@ -13,7 +13,6 @@ import {
   type WrongAnswerCategory
 } from "../../shared/types";
 import { api, authorizedFetch } from "../api";
-import { MathText } from "../Formula";
 import { pushRoute } from "../navigation";
 import { findClusterReview, findProcessReview } from "./HandoutExporters";
 import {
@@ -200,10 +199,7 @@ function isDescriptiveChineseClusterPhrase(expr: string): boolean {
 }
 
 function renderClusterExpression(expr: string) {
-  if (/[\u3400-\u9fff]/.test(expr) && !/\\text/.test(expr)) {
-    return <PedagogicalMathProse value={expr} inline />;
-  }
-  return <MathText value={expr} formulaByDefault />;
+  return <PedagogicalMathProse value={expr} preferFormulaWhenPure inline />;
 }
 
 function collectVisibleEvidenceSamples(payload: CohortAnalyticsPayload): AnalyticsEvidenceSample[] {
@@ -687,9 +683,12 @@ function SubquestionPrintSection({
                       </div>
                       {!isDescriptiveChineseClusterPhrase(cluster.displayExpression) && (
                         <span className={`a4-cat-pill ${categoryTone(cluster.category)}`}>
-                          {review
-                            ? humanizeAnalyticsSchemaLeaks(review.shortErrorTag)
-                            : WRONG_ANSWER_CATEGORY_LABELS[cluster.category]}
+                          <PedagogicalMathProse
+                            value={review
+                              ? humanizeAnalyticsSchemaLeaks(review.shortErrorTag)
+                              : WRONG_ANSWER_CATEGORY_LABELS[cluster.category]}
+                            inline
+                          />
                         </span>
                       )}
                     </div>
@@ -842,7 +841,7 @@ export function AnalyticsPrintDocumentView({
     return (
       <article className="a4-report-sheet is-student-worksheet">
         <header className="a4-worksheet-header">
-          <h1>{l1.templateTitle} · 课后 5 分钟靶向纠错微练单</h1>
+          <h1><PedagogicalMathProse value={l1.templateTitle} inline /> · 课后 5 分钟靶向纠错微练单</h1>
           <div className="a4-worksheet-student-line">
             <span>班级：______________ &nbsp;&nbsp;&nbsp;&nbsp; 姓名：______________</span>
             <span>建议限时：5–8 分钟</span>
@@ -923,7 +922,7 @@ export function AnalyticsPrintDocumentView({
           </span>
         </div>
 
-        <h1 className="a4-cover-title">{l1.templateTitle} — 批后学情诊断与试卷讲评报告</h1>
+        <h1 className="a4-cover-title"><PedagogicalMathProse value={l1.templateTitle} inline /> — 批后学情诊断与试卷讲评报告</h1>
 
         <div className="a4-cover-meta-line">
           <span>
@@ -1181,11 +1180,16 @@ export function AnalyticsPrintDocumentView({
                     return (
                       <div key={sq.subquestionId} className="a4-ref-fallback-item">
                         <strong>{h.badge} <PedagogicalMathProse value={h.displayTitle} inline />：</strong>
-                        <PedagogicalMathProse
-                          value={sq.referenceAnswers.join(" / ") || "见各步采分细则"}
-                          preferFormulaWhenPure
-                          inline
-                        />
+                        {sq.referenceAnswers.length > 0 ? (
+                          sq.referenceAnswers.map((ans, aIdx) => (
+                            <span key={`${aIdx}-${ans}`}>
+                              {aIdx > 0 ? " / " : ""}
+                              <PedagogicalMathProse value={ans} preferFormulaWhenPure inline />
+                            </span>
+                          ))
+                        ) : (
+                          <span>见各步采分细则</span>
+                        )}
                       </div>
                     );
                   })}
@@ -1547,7 +1551,7 @@ export function AnalyticsPrintReportPage({
         <header className="a4-preview-toolbar">
           <div className="a4-preview-toolbar-left">
             <span className="a4-preview-brand">A4 出版预览</span>
-            <strong>{payload?.l1.templateTitle ?? "正在准备学情讲评文档…"}</strong>
+            <strong>{payload?.l1.templateTitle ? <PedagogicalMathProse value={payload.l1.templateTitle} inline /> : "正在准备学情讲评文档…"}</strong>
             <div className="a4-preview-mode-tabs" role="tablist" aria-label="切换文档版式">
               <button
                 type="button"

@@ -392,10 +392,11 @@ body.electron-host.analytics-print-mode #root {
 
 .a4-report-sheet .formula-rendered.display {
   margin: 4px 0;
-  padding: 5px 9px;
+  padding: 6px 9px;
   border-left: 2.5px solid #0f766e;
   background: #f8fafc;
-  overflow-x: hidden;
+  overflow-x: visible;
+  overflow-wrap: break-word;
 }
 
 .a4-report-sheet .formula-rendered.display .katex-display > .katex {
@@ -1264,12 +1265,30 @@ body.electron-host.analytics-print-mode #root {
 .a4-print-chalkboard-body .chalkboard-line,
 .a4-print-chalkboard-body .pedagogical-math-prose,
 .a4-print-chalkboard-body .math-text-copy,
-.a4-print-chalkboard-body .formula-rendered,
-.a4-print-chalkboard-body .katex,
-.a4-print-chalkboard-body .katex * {
+.a4-print-chalkboard-body .formula-rendered {
   color: #0f172a !important;
   font-size: 11.2px;
   line-height: 1.65;
+}
+
+.a4-print-chalkboard-body .katex {
+  color: #0f172a !important;
+  font-size: 11.6px;
+}
+
+.a4-print-chalkboard-body .katex * {
+  color: #0f172a !important;
+}
+
+.a4-report-sheet .a4-print-chalkboard-body .chalkboard-line {
+  overflow: visible;
+  padding: 2px 0;
+  line-height: 1.72;
+}
+
+.a4-report-sheet .a4-print-chalkboard-body .formula-rendered:not(.display) .katex {
+  white-space: normal;
+  word-break: break-word;
 }
 
 .a4-print-chalkboard-body .formula-rendered.display {
