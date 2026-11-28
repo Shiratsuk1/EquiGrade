@@ -4,7 +4,36 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { TeacherReasoningEffort } from "../shared/types.js";
+import {
+  AGY_ACP_STRIPPED_ENV_KEYS,
+  AgyAcpDaemonHealthTracker,
+  buildSanitizedAgyAcpEnv,
+  computeRespawnBackoffMs,
+  type AgyAcpDaemonState,
+  type AgyAcpLatencyBucket,
+  type AgyAcpLatencyTelemetry
+} from "./agyAcpHealth.js";
+import {
+  AgyAcpSessionPool,
+  resolveAgyAcpPoolConfig,
+  type AgyAcpAcquireMeta,
+  type AgyAcpPoolConfig,
+  type AgyAcpPoolConfigOverrides,
+  type AgyAcpPooledSession
+} from "./agyAcpPool.js";
 import { OperationCancelledError } from "./systemLog.js";
+
+export {
+  AGY_ACP_STRIPPED_ENV_KEYS,
+  buildSanitizedAgyAcpEnv,
+  type AgyAcpAcquireMeta,
+  type AgyAcpDaemonState,
+  type AgyAcpLatencyBucket,
+  type AgyAcpLatencyTelemetry,
+  type AgyAcpPoolConfig,
+  type AgyAcpPoolConfigOverrides,
+  type AgyAcpPooledSession
+};
 
 export interface AgyAcpAvailableModel {
   modelId: string;
@@ -12,6 +41,7 @@ export interface AgyAcpAvailableModel {
 }
 
 export interface AgyAcpChildProcess {
+  pid?: number;
   stdin: NodeJS.WritableStream | null;
   stdout: NodeJS.ReadableStream | null;
   stderr: NodeJS.ReadableStream | null;
@@ -28,6 +58,7 @@ export interface AgyAcpSpawnOptions {
   stdio: ["pipe", "pipe", "pipe"];
   shell: false;
   windowsHide: true;
+  env: NodeJS.ProcessEnv;
 }
 
 export type AgyAcpSpawner = (
@@ -76,13 +107,34 @@ export interface AgyAcpStructuredAttemptResult {
     cachedPromptTokens?: number;
   };
   resolvedModel: string;
+  acquireMeta?: AgyAcpAcquireMeta;
 }
 
-interface StandbySession {
-  sessionId: string;
-  modelId?: string;
-  createdAt: number;
+export interface AgyAcpDaemonStatus {
+  state: AgyAcpDaemonState;
+  pid: number | null;
   generation: number;
+  uptimeMs: number;
+  restartCount: number;
+  consecutiveFailures: number;
+  lastError: string | null;
+  lastRestartRecoveryMs: number | null;
+  lastHealthCheckAt: number | null;
+  targetSize: number;
+  readyCount: number;
+  inFlightReplenishCount: number;
+  activeSessionCount: number;
+  poolHits: number;
+  poolExactModelHits: number;
+  poolModelSwitchHits: number;
+  poolMisses: number;
+  hitRate: number;
+  ttlEvictions: number;
+  totalRequests: number;
+  lastWarmupMs: number | null;
+  availableModels: AgyAcpAvailableModel[];
+  latency: AgyAcpLatencyTelemetry;
+  config: AgyAcpPoolConfig;
 }
 
 interface PendingRpc {
@@ -117,23 +169,60 @@ const AGY_ACP_ARGS = [
 ];
 const INITIALIZE_TIMEOUT_MS = 20_000;
 const SESSION_CLOSE_TIMEOUT_MS = 2_000;
-const STANDBY_SESSION_TTL_MS = 5 * 60_000;
+const MAX_TRACKED_TIMED_OUT_SESSION_NEW_IDS = 64;
+
+const sessionPool = new AgyAcpSessionPool();
+const healthTracker = new AgyAcpDaemonHealthTracker();
 
 let customSpawnerForTests: AgyAcpSpawner | null = null;
+let poolConfigOverridesForTests: AgyAcpPoolConfigOverrides | null = null;
 let daemonChild: AgyAcpChildProcess | null = null;
 let readyPromise: Promise<void> | null = null;
 let warmupPromise: Promise<boolean> | null = null;
 let nextRpcId = 1;
 let availableModels: AgyAcpAvailableModel[] = [];
 let daemonGeneration = 0;
-let standbySession: StandbySession | null = null;
-let standbyReplenishPromise: Promise<StandbySession | null> | null = null;
-let standbyReplenishTimer: NodeJS.Timeout | null = null;
-let inFlightStandbySessionId: string | null = null;
 let lastUsedModelId: string | undefined;
+let residentMode = false;
+let explicitlyShutDown = false;
+let pendingCrashRecovery = false;
+
+let replenishScheduleTimer: NodeJS.Timeout | null = null;
+let keepaliveTimer: NodeJS.Timeout | null = null;
+let respawnTimer: NodeJS.Timeout | null = null;
+
+interface ReplenishAttemptResult {
+  outcome: "stored" | "duplicate" | "full" | "aborted" | "failed";
+  error?: Error;
+}
 
 const pendingRequests = new Map<number, PendingRpc>();
 const activeSessions = new Map<string, SessionAccumulator>();
+const inFlightReplenishPromises = new Set<Promise<ReplenishAttemptResult>>();
+const timedOutSessionNewRpcIds = new Set<number>();
+
+export function getAgyAcpPoolConfig(): AgyAcpPoolConfig {
+  return resolveAgyAcpPoolConfig(poolConfigOverridesForTests);
+}
+
+export function configureAgyAcpPoolForTests(overrides: AgyAcpPoolConfigOverrides | null): AgyAcpPoolConfig {
+  poolConfigOverridesForTests = overrides ? { ...overrides } : null;
+  if (isDaemonAlive() && healthTracker.state === "ready") {
+    restartKeepaliveTimer();
+  }
+  return getAgyAcpPoolConfig();
+}
+
+export function resetAgyAcpTelemetryForTests(): void {
+  const currentState = healthTracker.state;
+  const currentStartedAt = healthTracker.startedAt;
+  healthTracker.resetAll();
+  sessionPool.resetMetrics();
+  if (isDaemonAlive()) {
+    healthTracker.state = currentState;
+    healthTracker.startedAt = currentStartedAt;
+  }
+}
 
 function resolveAgyBinary(): string {
   const configured = process.env.HENGZHUN_AGY_BIN?.trim();
@@ -149,12 +238,22 @@ function resolveAgyBinary(): string {
 }
 
 const defaultSpawner: AgyAcpSpawner = (command, args, options) => {
-  return spawn(command, args, options);
+  const spawnOptions: AgyAcpSpawnOptions = {
+    ...options,
+    env: options.env ?? buildSanitizedAgyAcpEnv()
+  };
+  return spawn(command, args, spawnOptions);
 };
 
 export function setAgyAcpSpawnerForTests(spawner: AgyAcpSpawner | null): void {
   shutdownAgyAcpDaemon();
   customSpawnerForTests = spawner;
+  if (spawner === null) {
+    poolConfigOverridesForTests = null;
+  }
+  healthTracker.resetAll();
+  sessionPool.resetMetrics();
+  daemonGeneration = 0;
 }
 
 function formatSpawnError(error: Error, binary: string): Error {
@@ -174,11 +273,79 @@ function rejectAllPending(error: Error): void {
   }
 }
 
-function clearStandbyReplenishTimer(): void {
-  if (standbyReplenishTimer) {
-    clearTimeout(standbyReplenishTimer);
-    standbyReplenishTimer = null;
+function clearReplenishScheduleTimer(): void {
+  if (replenishScheduleTimer) {
+    clearTimeout(replenishScheduleTimer);
+    replenishScheduleTimer = null;
   }
+}
+
+function clearKeepaliveTimer(): void {
+  if (keepaliveTimer) {
+    clearInterval(keepaliveTimer);
+    keepaliveTimer = null;
+  }
+}
+
+function clearRespawnTimer(): void {
+  if (respawnTimer) {
+    clearTimeout(respawnTimer);
+    respawnTimer = null;
+  }
+}
+
+function restartKeepaliveTimer(): void {
+  clearKeepaliveTimer();
+  const config = getAgyAcpPoolConfig();
+  if (config.keepaliveIntervalMs <= 0 || !isDaemonAlive()) {
+    return;
+  }
+  const timer = setInterval(() => {
+    runAgyAcpHealthCheck();
+  }, config.keepaliveIntervalMs);
+  timer.unref?.();
+  keepaliveTimer = timer;
+}
+
+function isStdinWritable(stdin: NodeJS.WritableStream | null | undefined): stdin is NodeJS.WritableStream {
+  return Boolean(stdin && stdin.writable && !(stdin as { destroyed?: boolean }).destroyed);
+}
+
+function isStdoutReadable(stdout: NodeJS.ReadableStream | null | undefined): boolean {
+  if (!stdout) return false;
+  const stream = stdout as NodeJS.ReadableStream & { destroyed?: boolean; readableEnded?: boolean };
+  return !stream.destroyed && !stream.readableEnded;
+}
+
+function isDaemonAlive(): boolean {
+  return Boolean(
+    daemonChild
+    && !daemonChild.killed
+    && daemonChild.exitCode == null
+    && isStdinWritable(daemonChild.stdin)
+    && isStdoutReadable(daemonChild.stdout)
+  );
+}
+
+function isOsProcessAlive(pid: number | undefined): boolean {
+  if (customSpawnerForTests || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
+    return true;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "EPERM";
+  }
+}
+
+function writeJsonLine(payload: Record<string, unknown>): void {
+  const stdin = daemonChild?.stdin;
+  if (!isStdinWritable(stdin)) {
+    throw new Error("agy acp 进程已断开，无法写入请求");
+  }
+  stdin.write(`${JSON.stringify(payload)}\n`);
 }
 
 function writeCloseSessionBestEffort(sessionId: string | null | undefined): void {
@@ -200,48 +367,103 @@ function closeSessionInBackground(sessionId: string): void {
   void sendRpc("session/close", { sessionId }, { timeoutMs: SESSION_CLOSE_TIMEOUT_MS }).catch(() => undefined);
 }
 
-function resetDaemonState(reasonError: Error): void {
-  const currentChild = daemonChild;
-  daemonGeneration += 1;
-  clearStandbyReplenishTimer();
-  standbySession = null;
-  standbyReplenishPromise = null;
-  inFlightStandbySessionId = null;
-  lastUsedModelId = undefined;
+function killChildProcessCleanly(child: AgyAcpChildProcess | null): void {
+  if (!child || child.killed || child.exitCode != null) return;
+  try {
+    child.kill();
+  } catch {
+    // Ignore cleanup failures during teardown.
+  }
+}
+
+function scheduleAutoRespawn(): void {
+  clearRespawnTimer();
+  if (explicitlyShutDown || !residentMode) return;
+  const config = getAgyAcpPoolConfig();
+  if (!config.autoRespawn) return;
+  if (healthTracker.consecutiveFailures > config.respawnMaxConsecutiveFailures) {
+    healthTracker.state = "degraded";
+    return;
+  }
+  const delayMs = computeRespawnBackoffMs(healthTracker.consecutiveFailures, config);
+  const timer = setTimeout(() => {
+    respawnTimer = null;
+    if (explicitlyShutDown || !residentMode) return;
+    if (readyPromise || isDaemonAlive()) return;
+    void startDaemonInitialization({ isRespawn: true })
+      .then(() => {
+        if (!explicitlyShutDown && isDaemonAlive()) {
+          void fillPoolToTarget(lastUsedModelId).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+  }, delayMs);
+  timer.unref?.();
+  respawnTimer = timer;
+}
+
+function teardownDaemonOnFailure(reasonError: Error, targetChild: AgyAcpChildProcess | null): void {
+  const currentChild = targetChild ?? daemonChild;
+  clearKeepaliveTimer();
+  clearReplenishScheduleTimer();
+  sessionPool.clearRuntimeState();
+  inFlightReplenishPromises.clear();
+  timedOutSessionNewRpcIds.clear();
   daemonChild = null;
   readyPromise = null;
   warmupPromise = null;
   activeSessions.clear();
   rejectAllPending(reasonError);
-  if (currentChild && !currentChild.killed && currentChild.exitCode == null) {
-    try {
-      currentChild.kill();
-    } catch {
-      // Ignore cleanup failures during teardown.
-    }
+  killChildProcessCleanly(currentChild);
+
+  const config = getAgyAcpPoolConfig();
+  const canAutoRespawn = !explicitlyShutDown && residentMode && config.autoRespawn;
+  const nextFailures = healthTracker.consecutiveFailures + 1;
+  const circuitBreakerTripped = canAutoRespawn && nextFailures > config.respawnMaxConsecutiveFailures;
+  const willRespawn = canAutoRespawn && !circuitBreakerTripped;
+
+  pendingCrashRecovery = willRespawn || circuitBreakerTripped;
+  healthTracker.markUnexpectedFailure(reasonError.message, willRespawn, circuitBreakerTripped);
+
+  if (willRespawn) {
+    scheduleAutoRespawn();
   }
+}
+
+function handleUnexpectedDaemonFailure(child: AgyAcpChildProcess, reasonError: Error): void {
+  if (daemonChild !== child) return;
+  teardownDaemonOnFailure(reasonError, child);
 }
 
 export function shutdownAgyAcpDaemon(): void {
   const currentChild = daemonChild;
-  const standbyIdToClose = standbySession?.sessionId;
-  const inFlightIdToClose = inFlightStandbySessionId;
-  writeCloseSessionBestEffort(standbyIdToClose);
-  if (inFlightIdToClose && inFlightIdToClose !== standbyIdToClose) {
-    writeCloseSessionBestEffort(inFlightIdToClose);
+  explicitlyShutDown = true;
+  residentMode = false;
+  pendingCrashRecovery = false;
+
+  clearKeepaliveTimer();
+  clearRespawnTimer();
+  clearReplenishScheduleTimer();
+
+  const idsToClose = new Set<string>(sessionPool.drainRuntimeSessionIds(daemonGeneration));
+  for (const activeId of activeSessions.keys()) {
+    idsToClose.add(activeId);
   }
-  daemonGeneration += 1;
-  clearStandbyReplenishTimer();
-  standbySession = null;
-  standbyReplenishPromise = null;
-  inFlightStandbySessionId = null;
+  for (const sessionId of idsToClose) {
+    writeCloseSessionBestEffort(sessionId);
+  }
+
+  inFlightReplenishPromises.clear();
+  timedOutSessionNewRpcIds.clear();
   lastUsedModelId = undefined;
   daemonChild = null;
   readyPromise = null;
   warmupPromise = null;
   availableModels = [];
   activeSessions.clear();
+  healthTracker.markStopped();
   rejectAllPending(new Error("agy acp 守护进程已关闭"));
+
   if (currentChild && !currentChild.killed) {
     try {
       currentChild.kill();
@@ -251,16 +473,70 @@ export function shutdownAgyAcpDaemon(): void {
   }
 }
 
-function isStdinWritable(stdin: NodeJS.WritableStream | null | undefined): stdin is NodeJS.WritableStream {
-  return Boolean(stdin && stdin.writable && !(stdin as { destroyed?: boolean }).destroyed);
+export function runAgyAcpHealthCheck(): boolean {
+  const now = Date.now();
+  healthTracker.recordHealthCheck(now);
+
+  if (!daemonChild) {
+    return false;
+  }
+
+  const alive = isDaemonAlive() && isOsProcessAlive(daemonChild.pid);
+  if (!alive) {
+    handleUnexpectedDaemonFailure(
+      daemonChild,
+      new Error("agy acp 健康检查检测到进程已退出或管道不可写")
+    );
+    return false;
+  }
+
+  if (healthTracker.state === "ready") {
+    const config = getAgyAcpPoolConfig();
+    const expiredIds = sessionPool.evictExpired(daemonGeneration, config.sessionTtlMs, now);
+    for (const expiredId of expiredIds) {
+      closeSessionInBackground(expiredId);
+    }
+    const readyCount = sessionPool.getReadyCount(daemonGeneration, config.sessionTtlMs, now);
+    const inFlightCount = sessionPool.getInFlightCount(daemonGeneration);
+    if (readyCount + inFlightCount < config.poolSize) {
+      void fillPoolToTarget(lastUsedModelId).catch(() => undefined);
+    }
+  }
+
+  return true;
 }
 
-function writeJsonLine(payload: Record<string, unknown>): void {
-  const stdin = daemonChild?.stdin;
-  if (!isStdinWritable(stdin)) {
-    throw new Error("agy acp 进程已断开，无法写入请求");
-  }
-  stdin.write(`${JSON.stringify(payload)}\n`);
+export function getAgyAcpDaemonStatus(): AgyAcpDaemonStatus {
+  const now = Date.now();
+  const config = getAgyAcpPoolConfig();
+  const alive = isDaemonAlive();
+  const metrics = sessionPool.getMetricsSnapshot();
+  return {
+    state: healthTracker.state,
+    pid: alive && typeof daemonChild?.pid === "number" ? daemonChild.pid : null,
+    generation: daemonGeneration,
+    uptimeMs: healthTracker.getUptimeMs(alive, now),
+    restartCount: healthTracker.restartCount,
+    consecutiveFailures: healthTracker.consecutiveFailures,
+    lastError: healthTracker.lastError,
+    lastRestartRecoveryMs: healthTracker.lastRestartRecoveryMs,
+    lastHealthCheckAt: healthTracker.lastHealthCheckAt,
+    targetSize: config.poolSize,
+    readyCount: alive ? sessionPool.getReadyCount(daemonGeneration, config.sessionTtlMs, now) : 0,
+    inFlightReplenishCount: alive ? sessionPool.getInFlightCount(daemonGeneration) : 0,
+    activeSessionCount: activeSessions.size,
+    poolHits: metrics.poolHits,
+    poolExactModelHits: metrics.poolExactModelHits,
+    poolModelSwitchHits: metrics.poolModelSwitchHits,
+    poolMisses: metrics.poolMisses,
+    hitRate: metrics.hitRate,
+    ttlEvictions: metrics.ttlEvictions,
+    totalRequests: healthTracker.totalRequests,
+    lastWarmupMs: healthTracker.lastWarmupMs,
+    availableModels: availableModels.map((item) => ({ ...item })),
+    latency: healthTracker.getLatencySnapshot(),
+    config
+  };
 }
 
 function sendNotification(method: string, params: Record<string, unknown>): void {
@@ -327,6 +603,16 @@ function handleSessionUpdateNotification(params: unknown): void {
   }
 }
 
+function recordTimedOutSessionNewId(id: number): void {
+  if (timedOutSessionNewRpcIds.size >= MAX_TRACKED_TIMED_OUT_SESSION_NEW_IDS) {
+    const oldest = timedOutSessionNewRpcIds.values().next().value;
+    if (oldest !== undefined) {
+      timedOutSessionNewRpcIds.delete(oldest);
+    }
+  }
+  timedOutSessionNewRpcIds.add(id);
+}
+
 function handleRpcLine(line: string): void {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -346,7 +632,15 @@ function handleRpcLine(line: string): void {
   if (hasId && !hasMethod) {
     const id = typeof message.id === "number" ? message.id : Number(message.id);
     const pending = pendingRequests.get(id);
-    if (!pending) return;
+    if (!pending) {
+      if (timedOutSessionNewRpcIds.delete(id) && message.result && typeof message.result === "object") {
+        const lateSessionId = (message.result as { sessionId?: unknown }).sessionId;
+        if (typeof lateSessionId === "string" && lateSessionId) {
+          closeSessionInBackground(lateSessionId);
+        }
+      }
+      return;
+    }
     pendingRequests.delete(id);
     if (pending.timer) clearTimeout(pending.timer);
     pending.cleanupAbort?.();
@@ -408,6 +702,9 @@ function sendRpc(
 
     const onSignalAbort = () => {
       finish(() => {
+        if (method === "session/new") {
+          recordTimedOutSessionNewId(id);
+        }
         options.onAbort?.();
         reject(new OperationCancelledError());
       });
@@ -425,6 +722,9 @@ function sendRpc(
     if (options.timeoutMs > 0) {
       pending.timer = setTimeout(() => {
         finish(() => {
+          if (method === "session/new") {
+            recordTimedOutSessionNewId(id);
+          }
           options.onTimeout?.();
           reject(new Error(`agy acp 请求超时（${method}，>${options.timeoutMs}ms）`));
         });
@@ -447,14 +747,17 @@ function sendRpc(
 
 function attachChildStreams(child: AgyAcpChildProcess, binary: string): void {
   child.stdin?.on("error", (error: Error) => {
-    if (daemonChild !== child) return;
-    resetDaemonState(new Error(`agy acp stdin 管道错误：${error.message}`));
+    handleUnexpectedDaemonFailure(child, new Error(`agy acp stdin 管道错误：${error.message}`));
+  });
+  child.stdin?.on("close", () => {
+    handleUnexpectedDaemonFailure(child, new Error("agy acp stdin 管道意外关闭"));
   });
 
   if (child.stdout) {
     const decoder = new StringDecoder("utf8");
     let buffer = "";
     child.stdout.on("data", (chunk: Buffer | string) => {
+      if (daemonChild !== child) return;
       const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
       buffer += text;
       while (true) {
@@ -466,13 +769,17 @@ function attachChildStreams(child: AgyAcpChildProcess, binary: string): void {
       }
     });
     child.stdout.on("end", () => {
+      if (daemonChild !== child) return;
       const trailing = buffer + decoder.end();
       buffer = "";
       if (trailing.trim()) handleRpcLine(trailing);
+      handleUnexpectedDaemonFailure(child, new Error("agy acp stdout 管道意外关闭（EOF）"));
+    });
+    child.stdout.on("close", () => {
+      handleUnexpectedDaemonFailure(child, new Error("agy acp stdout 管道意外关闭"));
     });
     child.stdout.on("error", (error: Error) => {
-      if (daemonChild !== child) return;
-      resetDaemonState(new Error(`agy acp stdout 管道错误：${error.message}`));
+      handleUnexpectedDaemonFailure(child, new Error(`agy acp stdout 管道错误：${error.message}`));
     });
   }
 
@@ -481,24 +788,13 @@ function attachChildStreams(child: AgyAcpChildProcess, binary: string): void {
   child.stderr?.on("error", () => undefined);
 
   child.on("error", (error) => {
-    if (daemonChild !== child) return;
-    resetDaemonState(formatSpawnError(error, binary));
+    handleUnexpectedDaemonFailure(child, formatSpawnError(error, binary));
   });
 
   child.on("exit", (code, signal) => {
-    if (daemonChild !== child) return;
     const detail = signal ? `signal=${signal}` : `code=${code ?? "unknown"}`;
-    resetDaemonState(new Error(`agy acp 进程已断开（${detail}）`));
+    handleUnexpectedDaemonFailure(child, new Error(`agy acp 进程已断开（${detail}）`));
   });
-}
-
-function isDaemonAlive(): boolean {
-  return Boolean(
-    daemonChild
-    && !daemonChild.killed
-    && daemonChild.exitCode == null
-    && isStdinWritable(daemonChild.stdin)
-  );
 }
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
@@ -550,10 +846,17 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal, timeoutMs?:
   });
 }
 
-function startDaemonInitialization(): Promise<void> {
+function startDaemonInitialization(options: { isRespawn?: boolean } = {}): Promise<void> {
   if (readyPromise && isDaemonAlive()) {
     return readyPromise;
   }
+
+  clearRespawnTimer();
+  const isRestart = Boolean(options.isRespawn || pendingCrashRecovery);
+  if (isRestart) {
+    healthTracker.restartCount += 1;
+  }
+  healthTracker.markStarting(isRestart);
 
   const startPromise = (async () => {
     const binary = resolveAgyBinary();
@@ -564,12 +867,14 @@ function startDaemonInitialization(): Promise<void> {
         cwd: os.tmpdir(),
         stdio: ["pipe", "pipe", "pipe"],
         shell: false,
-        windowsHide: true
+        windowsHide: true,
+        env: buildSanitizedAgyAcpEnv()
       });
     } catch (error) {
       throw formatSpawnError(error instanceof Error ? error : new Error(String(error)), binary);
     }
 
+    daemonGeneration += 1;
     daemonChild = spawned;
     attachChildStreams(spawned, binary);
 
@@ -579,9 +884,18 @@ function startDaemonInitialization(): Promise<void> {
       { protocolVersion: 1, clientCapabilities: {} },
       { timeoutMs: INITIALIZE_TIMEOUT_MS }
     );
+
+    if (daemonChild !== spawned || !isDaemonAlive()) {
+      throw new Error("agy acp 进程在初始化完成前已断开");
+    }
+
+    pendingCrashRecovery = false;
+    healthTracker.markReady();
+    restartKeepaliveTimer();
   })().catch((error) => {
     if (readyPromise === startPromise) {
-      resetDaemonState(error instanceof Error ? error : new Error(String(error)));
+      const normalized = error instanceof Error ? error : new Error(String(error));
+      teardownDaemonOnFailure(normalized, daemonChild);
     }
     throw error;
   });
@@ -625,51 +939,16 @@ function extractCurrentModelId(sessionResult: unknown): string | undefined {
   return typeof current === "string" && current.trim() ? current.trim() : undefined;
 }
 
-function isStandbySessionFresh(candidate: StandbySession | null): boolean {
-  return Boolean(
-    candidate
-    && candidate.generation === daemonGeneration
-    && isDaemonAlive()
-    && Date.now() - candidate.createdAt <= STANDBY_SESSION_TTL_MS
-  );
-}
+function createOnePooledSession(
+  expectedChild: AgyAcpChildProcess,
+  generation: number,
+  preferredModel?: string
+): Promise<ReplenishAttemptResult> {
+  const token = Symbol("agy-acp-replenish");
+  sessionPool.registerInFlight(token, generation);
 
-function takeFreshStandbySession(): StandbySession | null {
-  const candidate = standbySession;
-  if (!candidate) return null;
-  standbySession = null;
-
-  if (candidate.generation !== daemonGeneration || !isDaemonAlive()) {
-    return null;
-  }
-  if (Date.now() - candidate.createdAt > STANDBY_SESSION_TTL_MS) {
-    closeSessionInBackground(candidate.sessionId);
-    return null;
-  }
-  return candidate;
-}
-
-function replenishStandbySession(preferredModel?: string): Promise<StandbySession | null> {
-  if (!isDaemonAlive()) {
-    return Promise.resolve(null);
-  }
-  const existing = standbySession;
-  if (existing) {
-    if (isStandbySessionFresh(existing)) {
-      return Promise.resolve(existing);
-    }
-    standbySession = null;
-    if (existing.generation === daemonGeneration) {
-      closeSessionInBackground(existing.sessionId);
-    }
-  }
-  if (standbyReplenishPromise) {
-    return standbyReplenishPromise;
-  }
-
-  const generation = daemonGeneration;
-  let run: Promise<StandbySession | null> | null = null;
-  run = (async (): Promise<StandbySession | null> => {
+  let run: Promise<ReplenishAttemptResult> | null = null;
+  run = (async (): Promise<ReplenishAttemptResult> => {
     let createdSessionId = "";
     try {
       const sessionResult = await sendRpc(
@@ -682,13 +961,19 @@ function replenishStandbySession(preferredModel?: string): Promise<StandbySessio
         ? (sessionResult as { sessionId: string }).sessionId
         : "";
       if (!createdSessionId) {
-        return null;
+        return { outcome: "failed", error: new Error("agy acp session/new 未返回有效 sessionId") };
       }
-      if (generation !== daemonGeneration || !isDaemonAlive()) {
-        return null;
+      if (daemonChild !== expectedChild || generation !== daemonGeneration || !isDaemonAlive()) {
+        return { outcome: "aborted" };
       }
 
-      inFlightStandbySessionId = createdSessionId;
+      sessionPool.setInFlightSessionId(token, createdSessionId);
+
+      // Avoid mutating or closing an ID that is already pooled/active (e.g. static-ID mocks).
+      if (sessionPool.hasReadySessionId(createdSessionId) || activeSessions.has(createdSessionId)) {
+        return { outcome: "duplicate" };
+      }
+
       let currentModelId = extractCurrentModelId(sessionResult);
       const targetModel = preferredModel?.trim() || lastUsedModelId?.trim() || undefined;
       if (targetModel && currentModelId !== targetModel) {
@@ -700,66 +985,178 @@ function replenishStandbySession(preferredModel?: string): Promise<StandbySessio
         currentModelId = targetModel;
       }
 
-      inFlightStandbySessionId = null;
-      if (generation !== daemonGeneration || !isDaemonAlive()) {
-        return null;
+      if (daemonChild !== expectedChild || generation !== daemonGeneration || !isDaemonAlive()) {
+        return { outcome: "aborted" };
       }
 
-      const fresh: StandbySession = {
+      const config = getAgyAcpPoolConfig();
+      const fresh: AgyAcpPooledSession = {
         sessionId: createdSessionId,
         ...(currentModelId ? { modelId: currentModelId } : {}),
         createdAt: Date.now(),
         generation
       };
-      const previous = standbySession;
-      if (previous && previous.sessionId !== fresh.sessionId && previous.generation === daemonGeneration) {
-        closeSessionInBackground(previous.sessionId);
-      }
-      standbySession = fresh;
-      return fresh;
-    } catch (error) {
-      inFlightStandbySessionId = null;
-      if (createdSessionId && generation === daemonGeneration && isDaemonAlive()) {
+      const outcome = sessionPool.tryStore(fresh, config.poolSize);
+      if (outcome === "full") {
         closeSessionInBackground(createdSessionId);
       }
-      throw error;
+      return { outcome };
+    } catch (error) {
+      if (
+        createdSessionId
+        && daemonChild === expectedChild
+        && generation === daemonGeneration
+        && isDaemonAlive()
+        && !sessionPool.hasReadySessionId(createdSessionId)
+        && !activeSessions.has(createdSessionId)
+      ) {
+        closeSessionInBackground(createdSessionId);
+      }
+      return {
+        outcome: "failed",
+        error: error instanceof Error ? error : new Error(String(error))
+      };
     } finally {
-      if (standbyReplenishPromise === run) {
-        standbyReplenishPromise = null;
+      sessionPool.unregisterInFlight(token);
+      if (run) {
+        inFlightReplenishPromises.delete(run);
       }
     }
   })();
 
-  run.catch(() => undefined);
-  standbyReplenishPromise = run;
+  inFlightReplenishPromises.add(run);
   return run;
 }
 
-function scheduleStandbyReplenish(preferredModel?: string): void {
-  if (!isDaemonAlive()) return;
-  if (isStandbySessionFresh(standbySession)) return;
-  if (standbyReplenishPromise || standbyReplenishTimer) return;
+async function fillPoolToTarget(
+  preferredModel?: string,
+  options: { throwIfZeroReady?: boolean } = {}
+): Promise<void> {
+  if (!isDaemonAlive() || !daemonChild) return;
+  const expectedChild = daemonChild;
   const generation = daemonGeneration;
-  standbyReplenishTimer = setTimeout(() => {
-    standbyReplenishTimer = null;
-    if (generation !== daemonGeneration || !isDaemonAlive()) return;
-    void replenishStandbySession(lastUsedModelId ?? preferredModel).catch(() => undefined);
+  let lastError: Error | null = null;
+  let sawDuplicate = false;
+
+  while (daemonChild === expectedChild && generation === daemonGeneration && isDaemonAlive()) {
+    const config = getAgyAcpPoolConfig();
+    const expiredIds = sessionPool.evictExpired(generation, config.sessionTtlMs, Date.now());
+    for (const expiredId of expiredIds) {
+      closeSessionInBackground(expiredId);
+    }
+
+    const readyCount = sessionPool.getReadyCount(generation, config.sessionTtlMs);
+    const inFlightCount = sessionPool.getInFlightCount(generation);
+    if (readyCount >= config.poolSize || sawDuplicate) {
+      break;
+    }
+
+    const deficit = config.poolSize - (readyCount + inFlightCount);
+    const availableConcurrency = Math.max(0, config.maxConcurrentReplenish - inFlightCount);
+    const toLaunch = Math.min(deficit, availableConcurrency);
+
+    if (toLaunch > 0) {
+      for (let i = 0; i < toLaunch; i += 1) {
+        createOnePooledSession(expectedChild, generation, preferredModel);
+      }
+    }
+
+    if (inFlightReplenishPromises.size === 0) {
+      break;
+    }
+
+    const remainingAfterLaunch = config.poolSize - (
+      sessionPool.getReadyCount(generation, config.sessionTtlMs)
+      + sessionPool.getInFlightCount(generation)
+    );
+    if (remainingAfterLaunch > 0) {
+      const first = await Promise.race(inFlightReplenishPromises);
+      if (first.outcome === "duplicate") {
+        sawDuplicate = true;
+        break;
+      }
+      if (first.outcome === "failed") {
+        lastError = first.error ?? new Error("agy acp 预热会话池创建失败");
+        if (inFlightReplenishPromises.size === 0) {
+          break;
+        }
+        const remaining = await Promise.all([...inFlightReplenishPromises]);
+        const anySucceeded = remaining.some((item) => item.outcome === "stored");
+        if (!anySucceeded) {
+          break;
+        }
+      }
+    } else {
+      const settled = await Promise.all([...inFlightReplenishPromises]);
+      if (settled.some((item) => item.outcome === "duplicate")) {
+        sawDuplicate = true;
+        break;
+      }
+      const anyStored = settled.some((item) => item.outcome === "stored");
+      const firstFailure = settled.find((item) => item.outcome === "failed");
+      if (!anyStored && firstFailure) {
+        lastError = firstFailure.error ?? new Error("agy acp 预热会话池创建失败");
+        break;
+      }
+      if (!anyStored && settled.every((item) => item.outcome === "aborted")) {
+        break;
+      }
+    }
+  }
+
+  if (
+    options.throwIfZeroReady
+    && lastError
+    && sessionPool.getReadyCount(generation, getAgyAcpPoolConfig().sessionTtlMs) === 0
+  ) {
+    throw lastError;
+  }
+}
+
+function schedulePoolReplenish(preferredModel?: string): void {
+  if (!isDaemonAlive() || explicitlyShutDown) return;
+  const config = getAgyAcpPoolConfig();
+  const readyCount = sessionPool.getReadyCount(daemonGeneration, config.sessionTtlMs);
+  const inFlightCount = sessionPool.getInFlightCount(daemonGeneration);
+  if (readyCount + inFlightCount >= config.poolSize) return;
+  if (replenishScheduleTimer) return;
+
+  const expectedChild = daemonChild;
+  const generation = daemonGeneration;
+  replenishScheduleTimer = setTimeout(() => {
+    replenishScheduleTimer = null;
+    if (daemonChild !== expectedChild || generation !== daemonGeneration || !isDaemonAlive()) return;
+    void fillPoolToTarget(lastUsedModelId ?? preferredModel).catch(() => undefined);
   }, 0);
-  standbyReplenishTimer.unref?.();
+  replenishScheduleTimer.unref?.();
 }
 
 export async function warmupAgyAcpDaemon(): Promise<boolean> {
-  if (isStandbySessionFresh(standbySession)) {
+  const config = getAgyAcpPoolConfig();
+  if (
+    isDaemonAlive()
+    && healthTracker.state === "ready"
+    && sessionPool.getReadyCount(daemonGeneration, config.sessionTtlMs) >= config.poolSize
+  ) {
     return true;
   }
   if (warmupPromise) {
     return warmupPromise;
   }
+
+  residentMode = true;
+  explicitlyShutDown = false;
+  if (healthTracker.state === "degraded") {
+    healthTracker.consecutiveFailures = 0;
+  }
+
+  const warmupStartedAt = performance.now();
   let run: Promise<boolean> | null = null;
   run = (async () => {
     try {
       await ensureReady(undefined, INITIALIZE_TIMEOUT_MS);
-      await replenishStandbySession(lastUsedModelId);
+      await fillPoolToTarget(lastUsedModelId, { throwIfZeroReady: true });
+      healthTracker.recordWarmup(performance.now() - warmupStartedAt);
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -798,6 +1195,7 @@ export function resolveAgyAcpModelId(
   if (availableSet.has(`${requested}-low`)) {
     return `${requested}-low`;
   }
+
   return requested;
 }
 
@@ -1115,16 +1513,31 @@ export async function callAgyAcpStructuredAttempt(
   const startedAt = performance.now();
   const timeoutMs = Math.max(1_000, params.timeoutMs);
 
+  residentMode = true;
+  explicitlyShutDown = false;
+  if (healthTracker.state === "degraded") {
+    healthTracker.consecutiveFailures = 0;
+  }
+
   await ensureReady(params.signal, timeoutMs);
+
+  const acquireStartedAt = performance.now();
+  const config = getAgyAcpPoolConfig();
+  const candidateModelId = resolveAgyAcpModelId(params.model, params.reasoningEffort, availableModels);
 
   let sessionId = "";
   let standbyModelId: string | undefined;
   let usedStandby = false;
 
-  const standby = takeFreshStandbySession();
-  if (standby) {
-    sessionId = standby.sessionId;
-    standbyModelId = standby.modelId;
+  healthTracker.recordRequestStarted();
+  const takeResult = sessionPool.take(candidateModelId, daemonGeneration, config.sessionTtlMs, Date.now());
+  for (const expiredId of takeResult.expiredSessionIds) {
+    closeSessionInBackground(expiredId);
+  }
+
+  if (takeResult.session) {
+    sessionId = takeResult.session.sessionId;
+    standbyModelId = takeResult.session.modelId;
     usedStandby = true;
   } else {
     const sessionResult = await sendRpc(
@@ -1162,16 +1575,20 @@ export async function callAgyAcpStructuredAttempt(
 
   try {
     if (usedStandby) {
-      scheduleStandbyReplenish(resolvedModel);
+      schedulePoolReplenish(resolvedModel);
     }
 
-    if (!usedStandby || standbyModelId !== resolvedModel) {
+    const modelMatched = usedStandby && standbyModelId === resolvedModel;
+    if (!modelMatched) {
       await sendRpc(
         "session/set_model",
         { sessionId, modelId: resolvedModel },
         { timeoutMs, signal: params.signal, onAbort: sendCancel, onTimeout: sendCancel }
       );
     }
+
+    const acquireMs = Math.max(0, Math.round(performance.now() - acquireStartedAt));
+    healthTracker.recordAcquireLatency(usedStandby, acquireMs);
 
     const promptBlocks = buildPromptBlocks(params);
     const remainingBudgetMs = Math.max(1_000, Math.round(timeoutMs - (performance.now() - startedAt)));
@@ -1196,9 +1613,10 @@ export async function callAgyAcpStructuredAttempt(
     const usage = mapAcpUsage(promptResult?.usage);
     const streamStartMs = accumulator.firstContentMs ?? accumulator.firstEventMs;
     const streamDurationMs = streamStartMs !== undefined ? Math.max(0, durationMs - streamStartMs) : undefined;
+    healthTracker.recordFirstContent(usedStandby, accumulator.firstContentMs);
 
     if (!params.signal?.aborted) {
-      scheduleStandbyReplenish(resolvedModel);
+      schedulePoolReplenish(resolvedModel);
     }
 
     return {
@@ -1211,7 +1629,13 @@ export async function callAgyAcpStructuredAttempt(
       ...(streamDurationMs !== undefined ? { streamDurationMs } : {}),
       ...(accumulator.eventCount > 0 ? { streamEventCount: accumulator.eventCount } : {}),
       ...(usage ? { usage } : {}),
-      resolvedModel
+      resolvedModel,
+      acquireMeta: {
+        poolHit: usedStandby,
+        modelMatched,
+        acquireMs,
+        sessionId
+      }
     };
   } finally {
     activeSessions.delete(sessionId);

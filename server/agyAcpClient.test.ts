@@ -5,7 +5,10 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveModelStreamTelemetry, ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
 import {
+  buildSanitizedAgyAcpEnv,
   callAgyAcpStructuredAttempt,
+  configureAgyAcpPoolForTests,
+  getAgyAcpDaemonStatus,
   resolveAgyAcpModelId,
   setAgyAcpSpawnerForTests,
   shutdownAgyAcpDaemon,
@@ -623,6 +626,7 @@ describe("agyAcpClient resident daemon", () => {
   });
 
   it("reuses warmed standby session, skips session/set_model on model match, and switches on model mismatch", async () => {
+    configureAgyAcpPoolForTests({ poolSize: 1 });
     let sessionSeq = 0;
     const rpcLog: Array<{ method: string; sessionId?: string; modelId?: string }> = [];
 
@@ -718,6 +722,7 @@ describe("agyAcpClient resident daemon", () => {
   });
 
   it("discards and closes expired standby sessions past TTL and falls back cleanly", async () => {
+    configureAgyAcpPoolForTests({ poolSize: 1 });
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     let sessionSeq = 0;
@@ -1106,6 +1111,93 @@ describe("agyAcpClient resident daemon", () => {
       expect(streamingEv.firstContentMs).toBe(streamingEv.ttfbMs);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it("pre-warms default multi-slot pool, serves 3-way burst with 100% pool hit rate, and reports telemetry", async () => {
+    let sessionSeq = 0;
+    let capturedEnv: NodeJS.ProcessEnv | undefined;
+
+    const prevForce = process.env.AGY_ACP_FORCE_FILE_STORAGE;
+    const prevSsh = process.env.SSH_CONNECTION;
+    const prevGeminiHome = process.env.GEMINI_HOME;
+    process.env.AGY_ACP_FORCE_FILE_STORAGE = "1";
+    process.env.SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";
+    process.env.GEMINI_HOME = "C:\\fake\\gemini-home";
+
+    try {
+      setAgyAcpSpawnerForTests((_cmd, _args, options) => {
+        capturedEnv = options.env;
+        return new FakeAgyAcpProcess((msg, p) => {
+          if (msg.id === undefined) return;
+          if (msg.method === "initialize") {
+            p.replySuccess(msg.id, { protocolVersion: 1 });
+          } else if (msg.method === "session/new") {
+            sessionSeq += 1;
+            p.replySuccess(msg.id, {
+              sessionId: `ses_pool_${sessionSeq}`,
+              models: { availableModels: DEFAULT_TEST_MODELS, currentModelId: "gemini-4-neon-low" }
+            });
+          } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+            p.replySuccess(msg.id, {});
+          } else if (msg.method === "session/prompt") {
+            const sid = String(msg.params?.sessionId ?? "");
+            setTimeout(() => {
+              p.emitSessionUpdate(sid, "agent_message_chunk", `{"sid":"${sid}"}`);
+              p.replySuccess(msg.id!, { stopReason: "end_turn" });
+            }, 10);
+          }
+        });
+      });
+
+      expect(await warmupAgyAcpDaemon()).toBe(true);
+      expect(capturedEnv?.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
+      expect(capturedEnv?.SSH_CONNECTION).toBeUndefined();
+      expect(capturedEnv?.GEMINI_HOME).toBeUndefined();
+      expect(buildSanitizedAgyAcpEnv({
+        PATH: "C:\\Windows",
+        AGY_ACP_FORCE_FILE_STORAGE: "1",
+        ssh_client: "127.0.0.1",
+        SSH_TTY: "/dev/pts/0",
+        GEMINI_HOME: "/tmp/g"
+      })).toEqual({ PATH: "C:\\Windows" });
+
+      const afterWarmup = getAgyAcpDaemonStatus();
+      expect(afterWarmup.state).toBe("ready");
+      expect(afterWarmup.targetSize).toBe(3);
+      expect(afterWarmup.readyCount).toBe(3);
+      expect(afterWarmup.generation).toBe(1);
+      expect(afterWarmup.lastWarmupMs).toEqual(expect.any(Number));
+
+      const results = await Promise.all([1, 2, 3].map((idx) =>
+        callAgyAcpStructuredAttempt({
+          model: "gemini-4-neon-low",
+          system: "JSON",
+          prompt: `burst-${idx}`,
+          schemaName: "pool_burst",
+          schema: { type: "object" },
+          timeoutMs: 5_000
+        })
+      ));
+
+      expect(results.every((r) => r.acquireMeta?.poolHit === true)).toBe(true);
+      expect(results.every((r) => r.acquireMeta?.modelMatched === true)).toBe(true);
+      expect(new Set(results.map((r) => r.acquireMeta?.sessionId)).size).toBe(3);
+
+      const status = getAgyAcpDaemonStatus();
+      expect(status.poolHits).toBe(3);
+      expect(status.poolExactModelHits).toBe(3);
+      expect(status.poolMisses).toBe(0);
+      expect(status.hitRate).toBe(1);
+      expect(status.totalRequests).toBe(3);
+      expect(status.latency.warmAcquireMs.count).toBe(3);
+    } finally {
+      if (prevForce === undefined) delete process.env.AGY_ACP_FORCE_FILE_STORAGE;
+      else process.env.AGY_ACP_FORCE_FILE_STORAGE = prevForce;
+      if (prevSsh === undefined) delete process.env.SSH_CONNECTION;
+      else process.env.SSH_CONNECTION = prevSsh;
+      if (prevGeminiHome === undefined) delete process.env.GEMINI_HOME;
+      else process.env.GEMINI_HOME = prevGeminiHome;
     }
   });
 });
