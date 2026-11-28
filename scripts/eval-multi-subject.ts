@@ -277,6 +277,7 @@ interface CliOptions {
   auditDir: string | null;
   cachePath: string | null;
   resume: boolean;
+  recomputeFromAudit: boolean;
   comparePath: string | null;
 }
 
@@ -354,6 +355,7 @@ function parseCliArgs(argv: string[]): CliOptions {
     auditDir: null,
     cachePath: null,
     resume: true,
+    recomputeFromAudit: false,
     comparePath: null
   };
 
@@ -438,6 +440,8 @@ function parseCliArgs(argv: string[]): CliOptions {
       options.resume = false;
     } else if (arg === "--resume") {
       options.resume = true;
+    } else if (arg === "--recompute-from-audit") {
+      options.recomputeFromAudit = true;
     } else if (arg === "--compare") {
       options.comparePath = path.resolve(PROJECT_ROOT, next());
     } else {
@@ -1018,7 +1022,11 @@ function buildOutcomeFromGradingResult(params: {
     );
     const isNonFullGt = expectedScore < sq.maxScore - 1e-6;
     const washoutFalsePositive = hasAlteration && isNonFullGt && sq.score > expectedScore + 1e-6;
-    const isProofProcessRequiredSlot = finalAnswerPolicy === "process_required" && isNonFullGt;
+    const hasProofStepPoint = Boolean(rubricSq?.scorePoints.some((pt) => pt.pointKind === "proof_step"));
+    const isProofProcessRequiredSlot =
+      finalAnswerPolicy === "process_required"
+      && isNonFullGt
+      && (sample.gradingParadigm === "stepwise_derivation" || hasProofStepPoint || gt?.isProofConclusionCopy === true);
     const proofShortCircuitError = isProofProcessRequiredSlot && (
       sq.score >= sq.maxScore - 1e-6
       || (gt?.isProofConclusionCopy === true && sq.score > expectedScore + 1e-6)
@@ -1718,17 +1726,20 @@ async function main(): Promise<void> {
     { callStructured },
     { rubricSchema },
     { gradeStudentAnswer },
-    { getOperationModelCalls, releaseOperationModelCalls }
+    { getOperationModelCalls, releaseOperationModelCalls },
+    { shutdownAgyAcpDaemon }
   ] = await Promise.all([
     import("../server/configStore.js"),
     import("../server/modelClient.js"),
     import("../server/schemas.js"),
     import("../server/workflows.js"),
-    import("../server/systemLog.js")
+    import("../server/systemLog.js"),
+    import("../server/agyAcpClient.js")
   ]);
 
-  const storedConfig = await requireModelConfig();
-  const effective = buildEffectiveModelConfig(storedConfig, options);
+  try {
+    const storedConfig = await requireModelConfig();
+    const effective = buildEffectiveModelConfig(storedConfig, options);
 
   if (options.checkConnection) {
     const publicSummary = toPublicConfig(storedConfig);
@@ -1866,6 +1877,28 @@ async function main(): Promise<void> {
     const sampleAuditDir = path.join(auditDir, safeId);
     await mkdir(sampleAuditDir, { recursive: true });
 
+    if (options.recomputeFromAudit) {
+      const resultFile = path.join(sampleAuditDir, "grading-result.json");
+      const callsFile = path.join(sampleAuditDir, "model-calls.json");
+      if (!existsSync(resultFile)) {
+        throw new Error(`--recompute-from-audit 缺少已落盘结果文件: ${resultFile}`);
+      }
+      const persistedResult = JSON.parse(await readFile(resultFile, "utf8")) as GradingResult;
+      const persistedCalls = existsSync(callsFile)
+        ? (JSON.parse(await readFile(callsFile, "utf8")) as ModelCallHistoryEntry[])
+        : [];
+      const durationMs = persistedResult.metrics?.durationMs ?? 0;
+      const outcome = buildOutcomeFromGradingResult({
+        sample,
+        result: persistedResult,
+        modelCalls: persistedCalls,
+        durationMs,
+        sampleAuditDir
+      });
+      resumedCount += 1;
+      return outcome;
+    }
+
     const started = performance.now();
     try {
       const imageBuffer = await readFile(sample.imagePath);
@@ -1990,6 +2023,9 @@ async function main(): Promise<void> {
   console.log(`  - JSON 报告:     ${jsonReportPath}`);
   console.log(`  - 原始审计目录:  ${auditDir}`);
   console.log(`  - 断点续跑缓存:  ${cachePath}`);
+  } finally {
+    shutdownAgyAcpDaemon();
+  }
 }
 
 main().catch((err) => {
