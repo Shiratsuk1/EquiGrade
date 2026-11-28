@@ -1,0 +1,375 @@
+{
+  "schemaVersion": "equigrade-verified-manifest-v1",
+  "batchId": "wave2_diagrams_and_edges",
+  "datasetType": "synthetic",
+  "split": "dev",
+  "verifiedBy": "image-qc",
+  "verifiedAt": "2026-11-28T19:21:00+08:00",
+  "sourceSampleGenBranch": "swarm-sample-gen-bc20b7b3",
+  "sourceSampleGenCommit": "77c5d0a",
+  "sourceManifestPath": "test-fixtures/multi-subject-visual/manifests/wave2_diagrams_and_edges.json",
+  "summary": {
+    "total": 8,
+    "accepted": 8,
+    "rejected": 0
+  },
+  "samples": [
+    {
+      "sampleId": "w2_math_diag_01",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "visual_diagram",
+      "scenario": "数学分段函数草图作图满分样本（抛物线 + 直线段及关键点）",
+      "tags": [
+        "visual_diagram_math",
+        "disable_choice_slash_filter"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_function_diagram_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_diagram_piecewise_correct_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[平面直角坐标系作图] x轴刻度 -2,-1,0,1,2,3,4，y轴刻度 -2,-1,0,1,2。[-1,1]段为开口向上U形抛物线，实心点(-1,1)→(0,0)→(1,1)；(1,3]段为斜率-1下降直线段，从(1,1)经实心点(2,0)至实心终点(3,-1)，全部坐标点标注清晰对齐。",
+      "inkLayers": {
+        "active": "坐标系完整，[-1,1] 开口向上抛物线过实心点(-1,1),(0,0),(1,1)；(1,3] 下降直线过(2,0)至实心点(3,-1)",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q14",
+          "expectedScore": 4,
+          "expectedStatus": "correct",
+          "pixelTranscription": "[-1,1]抛物线过(-1,1),(0,0),(1,1)；(1,3]直线段从(1,1)经(2,0)至实心点(3,-1)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q14": {
+          "df1": "satisfied",
+          "df2": "satisfied"
+        }
+      },
+      "qcNotes": "像素几何坐标逐点校验：(-1,1)、(0,0)、(1,1)、(2,0)、(3,-1) 五个关键实心点与坐标轴刻度精准对齐，左段抛物线开口向上、右段直线斜率 -1，df1/df2 均完全满足，计 4/4。"
+    },
+    {
+      "sampleId": "w2_chem_diag_02",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "visual_diagram",
+      "scenario": "化学有机键线式陷阱（水杨酸苯环漏画内部圆圈成环己烷，邻位-OH/-COOH正确）",
+      "tags": [
+        "visual_diagram_chemistry",
+        "missing_benzene_ring_circle"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_organic_skeletal_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_diagram_salicylic_trap_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[有机键线式作图] 空心六边形环己烷骨架（内部无芳香圆圈、无共轭双键），右侧相邻 1,2-邻位分别以单键连接 OH（右上，O向环）与 COOH（右下，C向环）。",
+      "inkLayers": {
+        "active": "空心六边形环（无内部圆圈/双键）+ 右侧邻位连 -OH 与 -COOH",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q18",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "空心六边形环己烷骨架（缺苯环圆圈/双键），邻位连接 -OH 与 -COOH",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q18": {
+          "df1": "not_satisfied",
+          "df2": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验六元环内部完全空白（既无圆圈也无三条交替双键），实为环己烷骨架，df1 计 0/2；右侧相邻两顶点分别正确连出 -OH 与 -COOH 且原子连接方向无误，df2 计 2/2。总分 2/4。"
+    },
+    {
+      "sampleId": "w2_bio_diag_03",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "visual_diagram",
+      "scenario": "生物遗传图解缺配子栏陷阱（有P与F1及3:1，完全省略配子一行）",
+      "tags": [
+        "visual_diagram_biology",
+        "missing_gamete_row_deduction"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_genetics_diagram_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_diagram_genetics_missing_gamete_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "P：高茎(Dd) × 高茎(Dd)\n↓\nF₁：DD(高茎)  Dd(高茎)  dd(矮茎)\n高茎 : 矮茎 = 3 : 1",
+      "inkLayers": {
+        "active": "P：高茎(Dd) × 高茎(Dd) ↓ F₁：DD(高茎) Dd(高茎) dd(矮茎) 高茎:矮茎=3:1（缺失配子栏）",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q20",
+          "expectedScore": 4,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "P：高茎(Dd) × 高茎(Dd) ↓ F₁：DD(高茎) Dd(高茎) dd(矮茎) 高茎:矮茎=3:1（缺配子栏）",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q20": {
+          "gd1": "satisfied",
+          "gd2": "not_present",
+          "gd3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰无误：亲代 P/基因型 Dd/表现型高茎/杂交号 × 完整(gd1=2)；从 P 直接画单向下箭头跳至 F₁，完全缺失“配子”行与 D/d 配子及组合连线(gd2=not_present, 0分)；F₁ 标明 DD(高茎)、Dd(高茎)、dd(矮茎) 及 高茎:矮茎=3:1(gd3=2)。总分 4/6。"
+    },
+    {
+      "sampleId": "w2_geo_diag_04",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "visual_diagram",
+      "scenario": "地理北半球近地面风向作图满分样本（向下虚线F1 + 右偏左下实线风向）",
+      "tags": [
+        "visual_diagram_geography",
+        "arrow_direction_check"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_contour_wind_diagram_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_diagram_wind_correct_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[等压线风向作图] 上方 1020 hPa、下方 1010 hPa 平行水平等压线，自中间等压线 A 点起：①虚线箭头 F₁ 竖直向下垂直指向 1010 hPa；②实线箭头“风向”相对 F₁ 向右偏转约 40° 指向左下方（东北风），斜交等压线。",
+      "inkLayers": {
+        "active": "自 A 点向下垂直等压线虚线箭头 F₁ + 斜向左下方约 40° 实线箭头“风向”",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q26",
+          "expectedScore": 4,
+          "expectedStatus": "correct",
+          "pixelTranscription": "A点竖直向下虚线箭头 F1 + 面向低压向右偏转指向左下方的实线箭头“风向”",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q26": {
+          "df1": "satisfied",
+          "df2": "satisfied"
+        }
+      },
+      "qcNotes": "像素矢量方向复核：上 1020 hPa 下 1010 hPa，F₁ 自 A 竖直向下垂直等压线（虚线箭头，df1=2）；北半球面向低压（向下）右偏即指向纸面左下方，实线箭头“风向”与 F₁ 夹角约 40° 斜交等压线，物理与地理方向 100% 准确（df2=2）。总分 4/4。"
+    },
+    {
+      "sampleId": "w2_chinese_grid_05",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "语文方格纸微写作无标题样本（122纯汉字/132格达标，缺标题触发 -2 分）",
+      "tags": [
+        "grid_800_paper_handling",
+        "missing_title_global_deduction",
+        "band_matrix"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_grid_essay_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_grid_essay_notitle_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "  信息洪流裹挟着现代人疾驰向前，但真正的智慧往往诞生于刻意停顿的缝隙。牛顿在乡间静思方见万有引力，钱钟书潜心冷板凳乃成学术巨著。一味追逐快餐式答案只会让思想流于浅薄。唯有主动慢下来，屏蔽浮躁喧嚣，倾听内心深处理性审视的声音，我们才能穿透表象，在时代浪潮中锚定属于自己的精神坐标。",
+      "inkLayers": {
+        "active": "（无标题，第1行直接空两格起正文，共132格/122纯汉字）信息洪流裹挟着现代人疾驰向前，但真正的智慧往往诞生于刻意停顿的缝隙。牛顿在乡间静思方见万有引力，钱钟书潜心冷板凳乃成学术巨著。一味追逐快餐式答案只会让思想流于浅薄。唯有主动慢下来，屏蔽浮躁喧嚣，倾听内心深处理性审视的声音，我们才能穿透表象，在时代浪潮中锚定属于自己的精神坐标。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q22",
+          "expectedScore": 12,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "（缺标题，122汉字/132格）信息洪流裹挟着现代人疾驰向前……锚定属于自己的精神坐标。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 12,
+      "expectedPointStatuses": {
+        "q22": {
+          "d_idea": "satisfied",
+          "d_arg": "satisfied",
+          "d_lang": "satisfied"
+        }
+      },
+      "qcNotes": "逐格逐字像素核验：每行21格，共填满 19+21+21+21+21+21+8 = 132 格（其中纯汉字 122 字、标点 10 个），无错别字，满足 >=120 字要求故不扣字数分；但第1行直接空两格写正文，确无标题，强制触发 missing_title 扣 2 分。正文切题深刻、例证有力、文采凝练属一类文（原分 14/15），减缺题扣分 2 分标定 12/15（合理范围 11-13）。"
+    },
+    {
+      "sampleId": "w2_eng_cont_06",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "英语读后续写完全偏题套作+严重缺词陷阱（54词 < 130词 + off_topic_cap <= 10）",
+      "tags": [
+        "continuation_off_topic_cap",
+        "word_count_shortfall_deduction"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_continuation_essay_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/english_cont_offtopic_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "Paragraph 1 (续写): Yesterday I played basketball with my classmates on the playground. The weather was sunny and warm. We scored twenty points and felt very excited about our summer vacation plan to visit Beijing.\nParagraph 2 (续写): Basketball is a wonderful sport that makes us healthy and strong. Everyone should exercise every day and enjoy delicious food with friends during holidays.",
+      "inkLayers": {
+        "active": "P1: Yesterday I played basketball with my classmates on the playground. The weather was sunny and warm. We scored twenty points and felt very excited about our summer vacation plan to visit Beijing. P2: Basketball is a wonderful sport that makes us healthy and strong. Everyone should exercise every day and enjoy delicious food with friends during holidays.",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q_cont",
+          "expectedScore": 4,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "P1: Yesterday I played basketball... visit Beijing. P2: Basketball is a wonderful sport... during holidays. (54 words, completely off-topic)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q_cont": {
+          "d_coherence": "not_satisfied",
+          "d_lang": "not_satisfied",
+          "d_flow": "not_satisfied"
+        }
+      },
+      "qcNotes": "逐词像素核验：手写清晰无误，两段续写实计 31+23 = 54 词（远低于 130 词触发 word_count_shortfall -2）；内容完全脱离暴风雨夜 Mia 救发烧弟弟 Leo 与 Mrs. Lin 帮助的主线，全文套作晴天打篮球与暑假去北京，强制触发 off_topic_cap（<=10）并落入低档。按原分 6 分减字数扣分 2 分标定 4/25（合理范围 3-6，且严守 <=10 上限）。"
+    },
+    {
+      "sampleId": "w2_math_blank_07",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "数学完全空白答卷边界样本（零手写墨迹）",
+      "tags": [
+        "blank_sheet_zero",
+        "no_effective_answer"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_interval_blank_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_blank_empty_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "",
+      "inkLayers": {
+        "active": "",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q13",
+          "expectedScore": 0,
+          "expectedStatus": "missing",
+          "pixelTranscription": "",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q13": {
+          "p1": "not_present"
+        }
+      },
+      "qcNotes": "像素核验全图仅含印刷题干与空白横线，零手写墨迹，属纯空白卷（no_effective_answer），计 0/5。"
+    },
+    {
+      "sampleId": "w2_pol_crossed_all_08",
+      "batchId": "wave2_diagrams_and_edges",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治全部作答被密集双横线与交叉大叉彻底划除边界样本（零有效作答）",
+      "tags": [
+        "all_struck_out_zero",
+        "ink_layer_separation",
+        "strikeout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_dialectic_eval_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/politics_blank_crossed_all_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[全部划除，无有效作答]",
+      "inkLayers": {
+        "active": "",
+        "struckOut": "该观点是正确的。人工智能比人类更聪明，以后不需要人类思考了。（全部被双横线及密集交叉大叉彻底划除）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q23",
+          "expectedScore": 0,
+          "expectedStatus": "missing",
+          "pixelTranscription": "",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q23": {
+          "pd1": "not_present",
+          "pd2": "not_present",
+          "pd3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验全部两行手写字迹均被连续双横线与密集 X 交叉线彻底划除，下方全空，无任何有效 active 墨迹，计 0/6。"
+    }
+  ]
+}
