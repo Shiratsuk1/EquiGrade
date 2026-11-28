@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Formula, MathText } from "./Formula";
+import { Formula, MaterialFormulaPreview, MathText } from "./Formula";
 import { isLikelyFormula, renderFormulaHtml } from "./math";
 
 describe("G5 multi-subject formula rendering (mhchem, math intervals/sets, English prose protection)", () => {
@@ -76,5 +76,34 @@ describe("G5 multi-subject formula rendering (mhchem, math intervals/sets, Engli
     expect(markup).toContain("Part 2 well-known");
     expect(markup).toContain("katex-html");
     expect(markup).not.toContain("formula-fallback");
+  });
+
+  it("handles null/malformed formula inputs safely and previews \\(...\\) and \\[...\\] delimiters", () => {
+    const nullFormula = renderToStaticMarkup(
+      createElement(Formula, { value: null as unknown as string, auto: true })
+    );
+    expect(nullFormula).toBe('<span class=""></span>');
+
+    const nullMathText = renderToStaticMarkup(
+      createElement(MathText, { value: undefined as unknown as string, formulaByDefault: true })
+    );
+    expect(nullMathText).toContain("math-text");
+
+    const malformed = renderToStaticMarkup(
+      createElement(Formula, { value: String.raw`\frac{1}{` })
+    );
+    expect(malformed).toContain("formula-fallback");
+
+    const parenPreview = renderToStaticMarkup(
+      createElement(MaterialFormulaPreview, { text: String.raw`当速度为 \(v_0 = \sqrt{2gh}\) 时` })
+    );
+    expect(parenPreview).toContain("material-formula-preview");
+    expect(parenPreview).toContain("katex-html");
+
+    const bracketPreview = renderToStaticMarkup(
+      createElement(MaterialFormulaPreview, { text: String.raw`\[F = ma\]` })
+    );
+    expect(bracketPreview).toContain("material-formula-preview");
+    expect(bracketPreview).toContain("katex-html");
   });
 });

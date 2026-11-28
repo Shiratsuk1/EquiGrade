@@ -114,6 +114,16 @@ export interface JsonFileCacheOptions {
   backupFilePath?: string;
   /** Call fsync() on temporary files before rename (default: false; enable for low-frequency critical files). */
   fsync?: boolean;
+  /**
+   * When true, mirror backup writes are decoupled from the primary write path and run
+   * asynchronously via a coalesced latest-only background queue after primary rename succeeds.
+   */
+  asyncBackup?: boolean;
+  /**
+   * Optional minimum interval / coalescing window (ms) for async mirror backup writes.
+   * Rapid consecutive writes within this window coalesce to writing only the latest snapshot.
+   */
+  backupMinIntervalMs?: number;
 }
 
 interface SharedDirectoryWatcherEntry {
@@ -219,6 +229,12 @@ export class JsonFileCache<T> {
   private readonly compact: boolean;
   private readonly backupFilePath?: string;
   private readonly fsync: boolean;
+  private readonly asyncBackup: boolean;
+  private readonly backupMinIntervalMs: number;
+  private pendingBackupContent?: string;
+  private backupTimer?: ReturnType<typeof setTimeout>;
+  private backupInFlight: Promise<void> | null = null;
+  private backupDiscarded = false;
 
   constructor(
     private readonly file: string,
@@ -229,6 +245,11 @@ export class JsonFileCache<T> {
     this.compact = options?.compact === true;
     this.backupFilePath = options?.backupFilePath;
     this.fsync = options?.fsync === true;
+    this.asyncBackup = options?.asyncBackup === true;
+    const rawMinInterval = Number(options?.backupMinIntervalMs);
+    this.backupMinIntervalMs = Number.isFinite(rawMinInterval) && rawMinInterval > 0
+      ? Math.floor(rawMinInterval)
+      : 0;
   }
 
   private stamp(info: BigIntStats): string {
@@ -257,9 +278,91 @@ export class JsonFileCache<T> {
     }
   }
 
-  close(): void {
+  private scheduleAsyncBackup(serialized: string): void {
+    if (!this.backupFilePath || this.backupDiscarded) return;
+    this.pendingBackupContent = serialized;
+    if (this.backupInFlight || this.backupTimer) return;
+    this.backupTimer = setTimeout(() => {
+      this.backupTimer = undefined;
+      void this.drainAsyncBackup(false);
+    }, this.backupMinIntervalMs);
+    this.backupTimer.unref?.();
+  }
+
+  private drainAsyncBackup(drainAll: boolean): Promise<void> {
+    if (this.backupInFlight) return this.backupInFlight;
+    if (!this.backupFilePath || this.backupDiscarded || this.pendingBackupContent === undefined) {
+      return Promise.resolve();
+    }
+    const backupPath = this.backupFilePath;
+    const run = (async () => {
+      while (!this.backupDiscarded && this.pendingBackupContent !== undefined) {
+        const serialized = this.pendingBackupContent;
+        this.pendingBackupContent = undefined;
+        try {
+          // Guard against recreating removed temp/deleted directories after teardown.
+          await stat(path.dirname(this.file));
+          if (this.backupDiscarded) break;
+          await atomicWriteFile(backupPath, serialized, { fsync: false });
+        } catch {
+          // Async mirror backup errors must never disrupt primary reads/writes or cause unhandled rejections.
+        }
+        if (!drainAll && this.backupMinIntervalMs > 0 && !this.backupDiscarded && this.pendingBackupContent !== undefined) {
+          if (!this.backupTimer) {
+            this.backupTimer = setTimeout(() => {
+              this.backupTimer = undefined;
+              void this.drainAsyncBackup(false);
+            }, this.backupMinIntervalMs);
+            this.backupTimer.unref?.();
+          }
+          break;
+        }
+      }
+    })().finally(() => {
+      if (this.backupInFlight === run) {
+        this.backupInFlight = null;
+      }
+    });
+    this.backupInFlight = run;
+    return run;
+  }
+
+  /** Flushes any queued or in-flight async mirror backup write to disk safely. */
+  async flushBackup(): Promise<void> {
+    if (!this.backupFilePath || this.backupDiscarded) {
+      await this.backupInFlight;
+      return;
+    }
+    while (this.backupTimer || this.pendingBackupContent !== undefined || this.backupInFlight) {
+      if (this.backupTimer) {
+        clearTimeout(this.backupTimer);
+        this.backupTimer = undefined;
+      }
+      if (this.backupInFlight) {
+        await this.backupInFlight;
+        continue;
+      }
+      if (this.pendingBackupContent !== undefined) {
+        await this.drainAsyncBackup(true);
+      }
+    }
+  }
+
+  close(options?: { discardPendingBackup?: boolean }): void {
     this.unsubscribeWatcher?.();
     this.unsubscribeWatcher = undefined;
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer);
+      this.backupTimer = undefined;
+    }
+    if (options?.discardPendingBackup) {
+      this.backupDiscarded = true;
+      this.pendingBackupContent = undefined;
+      return;
+    }
+    if (this.asyncBackup && this.pendingBackupContent !== undefined) {
+      void this.drainAsyncBackup(true);
+    }
   }
 
   invalidate(): void {
@@ -289,6 +392,9 @@ export class JsonFileCache<T> {
   /** Reads and decodes the configured backup file if present and valid; returns null otherwise. */
   async readBackup(): Promise<T | null> {
     if (!this.backupFilePath) return null;
+    if (this.asyncBackup) {
+      await this.flushBackup();
+    }
     try {
       const text = await readFileWithRetry(this.backupFilePath);
       if (!text.trim()) return null;
@@ -336,7 +442,11 @@ export class JsonFileCache<T> {
         ? { value: structuredClone(value), revision: this.stamp(published) }
         : undefined;
       if (this.backupFilePath) {
-        await atomicWriteFile(this.backupFilePath, serialized, { fsync: false }).catch(() => undefined);
+        if (this.asyncBackup) {
+          this.scheduleAsyncBackup(serialized);
+        } else {
+          await atomicWriteFile(this.backupFilePath, serialized, { fsync: false }).catch(() => undefined);
+        }
       }
     } finally {
       await rm(temporary, { force: true }).catch(() => undefined);

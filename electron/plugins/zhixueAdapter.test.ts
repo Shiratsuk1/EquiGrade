@@ -669,4 +669,123 @@ describe("智学网页面适配器", () => {
     // Paper B's score input MUST remain "4" and MUST NOT be overwritten with Paper A's previous value "9".
     expect(page.scoreInput.value).toBe("4");
   });
+
+  it("reuses freshly verified image hash across writeScore and submitScore on unchanged page", async () => {
+    const page = installZhixuePage();
+    const adapter = createZhixueAdapter();
+    const answer = await adapter.getCurrentAnswer();
+    expect(extractAnswerImage).toHaveBeenCalledTimes(1);
+
+    const payload: ScoreWritePayload = {
+      score: 16,
+      maxScore: 18,
+      segments: [],
+      expectedPageKey: answer.sourcePageKey,
+      expectedPageToken: answer.pageToken,
+      expectedImageHash: answer.imageHash
+    };
+
+    await adapter.writeScore(payload);
+    page.submit.click.mockImplementation(() => {
+      page.setToast(page.element({ className: "el-message--success", textContent: "保存成功" }));
+    });
+    await adapter.submitScore(payload);
+    await adapter.verifySubmission(payload);
+
+    // No redundant full-image re-extractions during writeScore/submitScore within the short TTL window.
+    expect(extractAnswerImage).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects mismatched expectedImageHash even within verified image cache window", async () => {
+    installZhixuePage();
+    const adapter = createZhixueAdapter();
+    const answer = await adapter.getCurrentAnswer();
+
+    await expect(adapter.writeScore({
+      score: 14,
+      maxScore: 18,
+      segments: [],
+      expectedPageKey: answer.sourcePageKey,
+      expectedPageToken: answer.pageToken,
+      expectedImageHash: "b".repeat(64)
+    })).rejects.toThrow("答卷图像已经变化");
+    expect(extractAnswerImage).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-extracts and detects changed image hash once verified image cache TTL expires", async () => {
+    installZhixuePage();
+    const adapter = createZhixueAdapter();
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      nowSpy.mockReturnValue(10_000);
+      const answer = await adapter.getCurrentAnswer();
+
+      // Advance past VERIFIED_IMAGE_CACHE_TTL_MS (600ms) while URL stays identical.
+      nowSpy.mockReturnValue(11_000);
+      vi.mocked(extractAnswerImage).mockResolvedValueOnce({
+        dataUrl: "data:image/png;base64,changed",
+        mimeType: "image/png",
+        sha256: "c".repeat(64),
+        source: "img.currentSrc",
+        bytes: 2345
+      });
+
+      await expect(adapter.writeScore({
+        score: 14,
+        maxScore: 18,
+        segments: [],
+        expectedPageKey: answer.sourcePageKey,
+        expectedPageToken: answer.pageToken,
+        expectedImageHash: answer.imageHash
+      })).rejects.toThrow("答卷图像已经变化");
+      expect(extractAnswerImage).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("uses MutationObserver in submissionProbe for fast verification and disconnects on settle", async () => {
+    const page = installZhixuePage();
+    const observedCallbacks: Array<() => void> = [];
+    const disconnectSpy = vi.fn();
+    const observeSpy = vi.fn();
+
+    class FakeMutationObserver {
+      constructor(private readonly cb: () => void) {
+        observedCallbacks.push(cb);
+      }
+      observe = observeSpy;
+      disconnect = disconnectSpy;
+      takeRecords = () => [];
+    }
+
+    vi.stubGlobal("MutationObserver", FakeMutationObserver);
+    const adapter = createZhixueAdapter();
+    const payload: ScoreWritePayload = { score: 17, maxScore: 18, segments: [] };
+    await adapter.writeScore(payload);
+
+    let clickFinished = false;
+    page.submit.click.mockImplementation(() => {
+      page.setToast(page.element({ className: "el-message--success", textContent: "保存成功" }));
+      // Trigger observer callback synchronously inside click to prove microtask deferral still holds.
+      observedCallbacks.forEach((cb) => cb());
+      clickFinished = true;
+    });
+
+    await adapter.submitScore(payload);
+    expect(clickFinished).toBe(true);
+    expect(observeSpy).toHaveBeenCalledTimes(1);
+
+    await expect(adapter.verifySubmission(payload)).resolves.toBeUndefined();
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("distinguishes disabled next-page button from missing control in navigateForDiagnostic", async () => {
+    installZhixuePage();
+    const adapter = createZhixueAdapter();
+
+    await expect(adapter.navigateForDiagnostic("next")).rejects.toThrow(
+      "智学网下一份控件已找到，但当前处于禁用状态"
+    );
+  });
 });

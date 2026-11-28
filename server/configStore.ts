@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { atomicWriteFile, readFileWithRetry } from "./jsonFileCache.js";
+import { atomicWriteFile, readFileWithRetry, statWithRetry } from "./jsonFileCache.js";
 import {
   DEFAULT_GRADING_MODE,
   DEFAULT_GRADING_WORKFLOW_VERSION,
@@ -70,6 +71,39 @@ const configBackupDirectory = path.join(dataDirectory, "config-backups");
 const configBackupPath = path.join(configBackupDirectory, "model-config.enc.bak.json");
 const productModePath = path.join(dataDirectory, "product-mode.json");
 let configMutationQueue: Promise<unknown> = Promise.resolve();
+let modelConfigCache: { stamp: string; value: ActiveModelConfig } | undefined;
+
+function formatConfigStatStamp(info: BigIntStats): string {
+  return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
+export function invalidateModelConfigCache(): void {
+  modelConfigCache = undefined;
+}
+
+async function readModelConfigFilesStamp(): Promise<{ missingConfig: boolean; stamp: string | null }> {
+  let configStat: BigIntStats;
+  try {
+    configStat = await statWithRetry(configPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { missingConfig: true, stamp: null };
+    }
+    throw error;
+  }
+  try {
+    const keyStat = await statWithRetry(keyPath);
+    return {
+      missingConfig: false,
+      stamp: `${formatConfigStatStamp(configStat)}|${formatConfigStatStamp(keyStat)}`
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { missingConfig: false, stamp: null };
+    }
+    throw error;
+  }
+}
 
 export class ProductModeEnvLockedError extends Error {
   readonly code = "E_PRODUCT_MODE_LOCKED_BY_ENV" as const;
@@ -149,9 +183,14 @@ async function getEncryptionKey(): Promise<Buffer> {
 }
 
 async function writeEncryptedConfigAtomic(config: StoredConfig): Promise<void> {
-  const encryptedJson = JSON.stringify(await encrypt(config));
-  await atomicWriteFile(configPath, encryptedJson, { mode: 0o600, fsync: true });
-  await atomicWriteFile(configBackupPath, encryptedJson, { mode: 0o600, fsync: false }).catch(() => undefined);
+  invalidateModelConfigCache();
+  try {
+    const encryptedJson = JSON.stringify(await encrypt(config));
+    await atomicWriteFile(configPath, encryptedJson, { mode: 0o600, fsync: true });
+    await atomicWriteFile(configBackupPath, encryptedJson, { mode: 0o600, fsync: false }).catch(() => undefined);
+  } finally {
+    invalidateModelConfigCache();
+  }
 }
 
 async function encrypt(value: StoredConfig): Promise<EncryptedPayload> {
@@ -355,6 +394,7 @@ function withConfigDefaults(config: StoredConfig): StoredConfig {
 let configRecoveryInFlight: Promise<ActiveModelConfig | null> | null = null;
 
 async function tryRecoverModelConfigFromBackup(rawCorruptedContent: string): Promise<ActiveModelConfig | null> {
+  invalidateModelConfigCache();
   // Always validate master.key first so a damaged master.key is never masked by backup recovery.
   await readValidatedEncryptionKey();
   let backupRaw: string;
@@ -368,21 +408,40 @@ async function tryRecoverModelConfigFromBackup(rawCorruptedContent: string): Pro
   const quarantinePath = path.join(configBackupDirectory, `model-config.corrupt.${Date.now()}.json`);
   await atomicWriteFile(quarantinePath, rawCorruptedContent, { mode: 0o600, fsync: true }).catch(() => undefined);
   await atomicWriteFile(configPath, backupRaw, { mode: 0o600, fsync: true });
+  invalidateModelConfigCache();
   return recovered;
 }
 
 export async function readModelConfig(): Promise<ActiveModelConfig | null> {
+  const preCheck = await readModelConfigFilesStamp();
+  if (preCheck.missingConfig) {
+    invalidateModelConfigCache();
+    return null;
+  }
+  if (preCheck.stamp && modelConfigCache?.stamp === preCheck.stamp) {
+    return structuredClone(modelConfigCache.value);
+  }
+
   let raw: string;
   try {
     raw = await readFileWithRetry(configPath);
   } catch (error) {
+    invalidateModelConfigCache();
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
   try {
     const payload = JSON.parse(raw) as EncryptedPayload;
-    return withConfigDefaults(await decrypt(payload));
+    const decoded = withConfigDefaults(await decrypt(payload));
+    const postCheck = await readModelConfigFilesStamp().catch(() => ({ missingConfig: false, stamp: null }));
+    if (!postCheck.missingConfig && postCheck.stamp && postCheck.stamp === preCheck.stamp) {
+      modelConfigCache = { stamp: postCheck.stamp, value: structuredClone(decoded) };
+    } else {
+      invalidateModelConfigCache();
+    }
+    return structuredClone(decoded);
   } catch (error) {
+    invalidateModelConfigCache();
     if (error instanceof Error && error.message.includes("主密钥文件长度无效")) {
       throw error;
     }
@@ -392,7 +451,7 @@ export async function readModelConfig(): Promise<ActiveModelConfig | null> {
         .finally(() => { configRecoveryInFlight = null; });
     }
     const recovered = await configRecoveryInFlight;
-    if (recovered) return recovered;
+    if (recovered) return structuredClone(recovered);
     throw error;
   }
 }

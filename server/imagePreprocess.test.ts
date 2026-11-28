@@ -38,12 +38,14 @@ describe("student answer image preprocessing", () => {
     const result = await preprocessStudentAnswerImage({ imageBuffer: input, mimeType: "image/png" });
     const metadata = await sharp(result.buffer).metadata();
 
+    expect(result.mimeType).toBe("image/webp");
+    expect(metadata.format).toBe("webp");
     expect(result.audit).toMatchObject({
       provider: "sharp",
       mode: "enhanced",
       applied: true,
       inputMimeType: "image/png",
-      outputMimeType: "image/png",
+      outputMimeType: "image/webp",
       inputBytes: input.length,
       geometryPreserved: true,
       width: 120,
@@ -138,10 +140,32 @@ describe("student answer image preprocessing", () => {
 
     const result = await preprocessStudentAnswerImage({ imageBuffer: rotatedJpeg, mimeType: "image/jpeg" });
     const outMeta = await sharp(result.buffer).metadata();
+    expect(result.mimeType).toBe("image/webp");
+    expect(outMeta.format).toBe("webp");
     expect(result.audit.width).toBe(60);
     expect(result.audit.height).toBe(120);
     expect(outMeta.width).toBe(60);
     expect(outMeta.height).toBe(120);
+  });
+
+  it("falls back to PNG while preserving exact geometry when dimensions exceed WebP 16383px limit", async () => {
+    vi.stubEnv("HENGZHUN_STUDENT_IMAGE_PREPROCESSING", "enhanced");
+    const oversizedStrip = await sharp({
+      create: { width: 17000, height: 8, channels: 3, background: { r: 240, g: 240, b: 240 } }
+    }).png().toBuffer();
+
+    const result = await preprocessStudentAnswerImage({ imageBuffer: oversizedStrip, mimeType: "image/png" });
+    const outMeta = await sharp(result.buffer).metadata();
+
+    expect(result.mimeType).toBe("image/png");
+    expect(outMeta.format).toBe("png");
+    expect(result.audit.applied).toBe(true);
+    expect(result.audit.outputMimeType).toBe("image/png");
+    expect(result.audit.geometryPreserved).toBe(true);
+    expect(result.audit.width).toBe(17000);
+    expect(result.audit.height).toBe(8);
+    expect(outMeta.width).toBe(17000);
+    expect(outMeta.height).toBe(8);
   });
 });
 

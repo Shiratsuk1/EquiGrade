@@ -95,33 +95,40 @@ export async function preprocessStudentAnswerImage(input: {
     const shouldNormalize = darkestPixel <= 160;
 
     const operations = ["flatten_white_background"];
-    let builder = sharp(baseRaw, {
-      raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
-    });
     if (shouldNormalize) {
-      builder = builder.normalize({ lower: 0, upper: 100 });
       operations.push("normalize_contrast");
     }
-    builder = builder.sharpen({ sigma: 1 });
     operations.push("sharpen_1px");
 
-    const { data: enhancedRaw, info: enhancedInfo } = await builder
-      .raw()
-      .toBuffer({ resolveWithObject: true });
+    const createEnhancedPipeline = () => {
+      let pipeline = sharp(baseRaw, {
+        raw: { width: baseInfo.width, height: baseInfo.height, channels: baseInfo.channels }
+      });
+      if (shouldNormalize) {
+        pipeline = pipeline.normalize({ lower: 0, upper: 100 });
+      }
+      return pipeline.sharpen({ sigma: 1 });
+    };
 
-    let outputBuffer = await sharp(enhancedRaw, {
-      raw: { width: enhancedInfo.width, height: enhancedInfo.height, channels: enhancedInfo.channels }
-    })
-      .png({ compressionLevel: 6, adaptiveFiltering: true })
-      .toBuffer();
-    let outputMimeType = "image/png";
+    const exceedsWebpLimit = baseInfo.width > WEBP_MAX_DIMENSION || baseInfo.height > WEBP_MAX_DIMENSION;
+    let outputBuffer: Buffer;
+    let outputMimeType: string;
+    if (exceedsWebpLimit) {
+      outputBuffer = await createEnhancedPipeline()
+        .png({ compressionLevel: 6, adaptiveFiltering: true })
+        .toBuffer();
+      outputMimeType = "image/png";
+    } else {
+      outputBuffer = await createEnhancedPipeline()
+        .webp({ quality: 90 })
+        .toBuffer();
+      outputMimeType = "image/webp";
+    }
 
-    // Scanned pages can contain substantial background noise. Reuse the enhanced
-    // intermediate buffer when falling back to JPEG so enhancement is never run twice.
+    // Scanned pages can contain substantial background noise; fall back to JPEG
+    // only if the primary encoded output exceeds the 25 MB safety limit.
     if (outputBuffer.length > MAX_IMAGE_BYTES) {
-      outputBuffer = await sharp(enhancedRaw, {
-        raw: { width: enhancedInfo.width, height: enhancedInfo.height, channels: enhancedInfo.channels }
-      })
+      outputBuffer = await createEnhancedPipeline()
         .jpeg({ quality: 88, mozjpeg: true })
         .toBuffer();
       outputMimeType = "image/jpeg";
@@ -143,8 +150,8 @@ export async function preprocessStudentAnswerImage(input: {
         outputMimeType,
         inputBytes: input.imageBuffer.length,
         outputBytes: outputBuffer.length,
-        width: enhancedInfo.width,
-        height: enhancedInfo.height,
+        width: baseInfo.width,
+        height: baseInfo.height,
         geometryPreserved: true,
         operations
       }

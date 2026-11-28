@@ -22,6 +22,7 @@ import type {
   PluginResponse,
   PluginStatus,
   PluginUiPreferences,
+  ReadClipboardFilesRequest,
   ReportHtmlPreviewRequest,
   WindowMaterial
 } from "../shared/electron.js";
@@ -48,6 +49,7 @@ import { PipelineTaskStore, type PersistedPipelineTaskSelection } from "./sessio
 import { configureStableUserData } from "./userData.js";
 import { readUiInspectionOptions, startUiInspection } from "./uiInspection.js";
 import { createAnalyticsPdfExporter } from "./analyticsPdfExport.js";
+import { readClipboardFilesFromSystem } from "./clipboardFiles.js";
 
 app.commandLine.appendSwitch("disable-gpu-sandbox");
 
@@ -155,6 +157,37 @@ function requireBrowserSession() {
   return browserSession;
 }
 
+function attachEmbeddedBrowserSession(window: BrowserWindow) {
+  const session = new EmbeddedBrowserSession({
+    window,
+    preloadPath: path.join(currentDirectory, "targetPreload.cjs"),
+    homeUrl: uiInspection ? `${localBaseUrl()}/zhixue-mock` : DEFAULT_START_URL,
+    offscreenRendering: Boolean(uiInspection)
+  });
+  session.view.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  browserSession = session;
+  void session.initialize().then((health) => {
+    recordPipelineEvent({
+      type: "browser_session_restored",
+      encryptionAvailable: health.encryptionAvailable,
+      vaultCookieCount: health.vaultCookieCount,
+      restoredCookieCount: health.restoredCookieCount,
+      liveTargetCookieCount: health.liveTargetCookieCount,
+      persistentCookieCount: health.persistentCookieCount,
+      sessionCookieCount: health.sessionCookieCount,
+      cookieNames: health.cookieNames,
+      lastTargetUrl: health.lastTargetUrl,
+      persistenceError: health.persistenceError
+    });
+  }).catch((error: unknown) => {
+    recordPipelineEvent({
+      type: "browser_load_failed",
+      reason: error instanceof Error ? error.message : "目标网页加载失败"
+    });
+  });
+  return session;
+}
+
 async function syncProductModeFromServer(): Promise<ResolvedProductMode> {
   try {
     const serverMode = await apiJson<ResolvedProductMode>("/api/product-mode");
@@ -178,6 +211,13 @@ async function syncProductModeFromServer(): Promise<ResolvedProductMode> {
     }
   } else if (hostWindow && !hostWindow.isDestroyed()) {
     hostWindow.setTitle("衡准自动改卷工作台");
+    if (!browserSession) {
+      const restoredSession = attachEmbeddedBrowserSession(hostWindow);
+      if (!hostWindow.webContents.isDestroyed()) {
+        hostWindow.webContents.send("browser:state", restoredSession.getState());
+        hostWindow.webContents.send("browser:request-surface");
+      }
+    }
   }
   return activeProductMode;
 }
@@ -521,13 +561,7 @@ function createWindow() {
   });
   hostWindow = window;
   if (allowEmbeddedBrowser) {
-    browserSession = new EmbeddedBrowserSession({
-      window,
-      preloadPath: path.join(currentDirectory, "targetPreload.cjs"),
-      homeUrl: uiInspection ? `${localBaseUrl()}/zhixue-mock` : DEFAULT_START_URL,
-      offscreenRendering: Boolean(uiInspection)
-    });
-    browserSession.view.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    attachEmbeddedBrowserSession(window);
   } else {
     browserSession = null;
     recordStartupLog(`商业独立合规模式已启用（source=${activeProductMode.source}${activeProductMode.envVarName ? `, env=${activeProductMode.envVarName}` : ""}）：已跳过第三方网阅嵌入式浏览器与注入脚本挂载`);
@@ -585,27 +619,6 @@ function createWindow() {
       reason: error instanceof Error ? error.message : "工作台加载失败"
     });
   });
-  if (browserSession) {
-    void browserSession.initialize().then((health) => {
-      recordPipelineEvent({
-        type: "browser_session_restored",
-        encryptionAvailable: health.encryptionAvailable,
-        vaultCookieCount: health.vaultCookieCount,
-        restoredCookieCount: health.restoredCookieCount,
-        liveTargetCookieCount: health.liveTargetCookieCount,
-        persistentCookieCount: health.persistentCookieCount,
-        sessionCookieCount: health.sessionCookieCount,
-        cookieNames: health.cookieNames,
-        lastTargetUrl: health.lastTargetUrl,
-        persistenceError: health.persistenceError
-      });
-    }).catch((error: unknown) => {
-      recordPipelineEvent({
-        type: "browser_load_failed",
-        reason: error instanceof Error ? error.message : "目标网页加载失败"
-      });
-    });
-  }
 }
 
 ipcMain.handle("product:get-mode", (event) => {
@@ -824,7 +837,11 @@ ipcMain.handle("pipeline:record-submission", async (event, payload: PipelineSubm
     },
     body: JSON.stringify(payload)
   });
-  return response.ok ? await response.json().catch(() => null) : null;
+  const body = await response.json().catch(() => null) as { error?: string } | null;
+  if (!response.ok) {
+    throw new Error(body?.error || `提交审计状态回写失败（HTTP ${response.status}）`);
+  }
+  return body;
 });
 
 ipcMain.handle("pipeline:discard-unsubmitted", async (event, payload: { resultId?: string }) => {
@@ -891,6 +908,7 @@ ipcMain.handle("browser:action", (event, action: BrowserAction) => {
 ipcMain.handle("plugin:set-preferences", (event, preferences: PluginUiPreferences) => {
   requireHostSender(event);
   assertElectronChannelAllowed(activeProductMode, "plugin:set-preferences");
+  if (!browserSession) return;
   const accents = new Set<string>(pluginAccents);
   const positions = new Set<string>(pluginPositions);
   const materials = new Set<string>(windowMaterials);
@@ -1080,6 +1098,11 @@ ipcMain.handle("report:open-html-preview", async (event, request: ReportHtmlPrev
     }, 800);
   }
   return { ok: true, path: filePath };
+});
+
+ipcMain.handle("clipboard:read-files", async (event, request?: ReadClipboardFilesRequest) => {
+  requireHostSender(event);
+  return await readClipboardFilesFromSystem(request);
 });
 
 ipcMain.on("browser:set-surface", (event, bounds: BrowserSurfaceBounds) => {

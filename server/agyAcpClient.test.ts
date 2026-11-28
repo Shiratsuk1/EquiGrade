@@ -3,23 +3,27 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
+import type { LiveModelStreamTelemetry, ModelCallLogDetails, ModelConfigInput } from "../shared/types.js";
 import {
   callAgyAcpStructuredAttempt,
   resolveAgyAcpModelId,
   setAgyAcpSpawnerForTests,
   shutdownAgyAcpDaemon,
   validateStrictJsonSchema,
+  warmupAgyAcpDaemon,
   type AgyAcpChildProcess,
   type AgyAcpSpawner
 } from "./agyAcpClient.js";
 import { callStructured } from "./modelClient.js";
 import {
   beginOperation,
+  clearActiveModelStreamsForTests,
   clearCompletedLogs,
+  getActiveModelStreams,
   getOperationModelCalls,
   isOperationCancelled,
-  releaseOperationModelCalls
+  releaseOperationModelCalls,
+  subscribeSystemLogStream
 } from "./systemLog.js";
 
 interface RpcMessage {
@@ -119,11 +123,13 @@ function baseAgyConfig(overrides: Partial<ModelConfigInput> = {}): ModelConfigIn
 describe("agyAcpClient resident daemon", () => {
   beforeEach(() => {
     clearCompletedLogs();
+    clearActiveModelStreamsForTests();
   });
 
   afterEach(() => {
     setAgyAcpSpawnerForTests(null);
     shutdownAgyAcpDaemon();
+    clearActiveModelStreamsForTests();
     vi.restoreAllMocks();
   });
 
@@ -574,5 +580,532 @@ describe("agyAcpClient resident daemon", () => {
     });
     expect(resAfterPipeErr.content).toBe('{"ok":true}');
     expect(spawnCount).toBe(2);
+  });
+
+  it("does not block returning the result on slow or failing session/close", async () => {
+    const closedIds: string[] = [];
+    setAgyAcpSpawnerForTests(() => new FakeAgyAcpProcess((msg, p) => {
+      if (msg.id === undefined) return;
+      if (msg.method === "initialize") {
+        p.replySuccess(msg.id, { protocolVersion: 1 });
+      } else if (msg.method === "session/new") {
+        p.replySuccess(msg.id, { sessionId: `ses_nb_${msg.id}`, models: { availableModels: DEFAULT_TEST_MODELS } });
+      } else if (msg.method === "session/set_model") {
+        p.replySuccess(msg.id, {});
+      } else if (msg.method === "session/prompt") {
+        const sid = String(msg.params?.sessionId ?? "");
+        p.emitSessionUpdate(sid, "agent_message_chunk", '{"ok":true}');
+        p.replySuccess(msg.id, { stopReason: "end_turn" });
+      } else if (msg.method === "session/close") {
+        closedIds.push(String(msg.params?.sessionId ?? ""));
+        // Deliberately reply with an error after a long delay; caller must not wait or crash.
+        const closeId = msg.id;
+        setTimeout(() => {
+          p.sendMessage({ jsonrpc: "2.0", id: closeId, error: { code: -32000, message: "close failed" } });
+        }, 400);
+      }
+    }));
+
+    const startedAt = performance.now();
+    const res = await callAgyAcpStructuredAttempt({
+      model: "gemini-4-neon-low",
+      system: "JSON",
+      prompt: "fast return",
+      schemaName: "nb_close",
+      schema: { type: "object" },
+      timeoutMs: 5_000
+    });
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(res.content).toBe('{"ok":true}');
+    expect(elapsedMs).toBeLessThan(200);
+    expect(closedIds).toHaveLength(1);
+  });
+
+  it("reuses warmed standby session, skips session/set_model on model match, and switches on model mismatch", async () => {
+    let sessionSeq = 0;
+    const rpcLog: Array<{ method: string; sessionId?: string; modelId?: string }> = [];
+
+    setAgyAcpSpawnerForTests(() => new FakeAgyAcpProcess((msg, p) => {
+      if (msg.id === undefined) return;
+      if (msg.method) {
+        rpcLog.push({
+          method: msg.method,
+          ...(typeof msg.params?.sessionId === "string" ? { sessionId: msg.params.sessionId } : {}),
+          ...(typeof msg.params?.modelId === "string" ? { modelId: msg.params.modelId } : {})
+        });
+      }
+      if (msg.method === "initialize") {
+        p.replySuccess(msg.id, { protocolVersion: 1 });
+      } else if (msg.method === "session/new") {
+        sessionSeq += 1;
+        p.replySuccess(msg.id, {
+          sessionId: `ses_sb_${sessionSeq}`,
+          models: { availableModels: DEFAULT_TEST_MODELS, currentModelId: "claude-sonnet-5-5-low" }
+        });
+      } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+        p.replySuccess(msg.id, {});
+      } else if (msg.method === "session/prompt") {
+        const sid = String(msg.params?.sessionId ?? "");
+        p.emitSessionUpdate(sid, "agent_message_chunk", `{"sid":"${sid}"}`);
+        p.replySuccess(msg.id, { stopReason: "end_turn" });
+      }
+    }));
+
+    // Warmup creates ses_sb_1 and keeps it open as standby (no immediate session/close).
+    expect(await warmupAgyAcpDaemon()).toBe(true);
+    expect(rpcLog.map((e) => e.method)).toEqual(["initialize", "session/new"]);
+
+    // Call 1 requests gemini-4-neon-low (mismatch with claude-sonnet-5-5-low): reuses ses_sb_1 + calls session/set_model.
+    rpcLog.length = 0;
+    const r1 = await callAgyAcpStructuredAttempt({
+      model: "gemini-4-neon-low",
+      system: "JSON",
+      prompt: "call 1",
+      schemaName: "sb_test",
+      schema: { type: "object" },
+      timeoutMs: 5_000
+    });
+    expect(r1.content).toBe('{"sid":"ses_sb_1"}');
+    expect(rpcLog.filter((e) => e.sessionId === "ses_sb_1").map((e) => e.method)).toEqual([
+      "session/set_model",
+      "session/prompt",
+      "session/close"
+    ]);
+
+    // Wait for background replenishment of ses_sb_2 pre-configured to gemini-4-neon-low.
+    await vi.waitFor(() => {
+      expect(rpcLog.some((e) => e.method === "session/set_model" && e.sessionId === "ses_sb_2" && e.modelId === "gemini-4-neon-low")).toBe(true);
+    });
+
+    // Call 2 requests the same model gemini-4-neon-low: skips BOTH session/new AND session/set_model!
+    rpcLog.length = 0;
+    const r2 = await callAgyAcpStructuredAttempt({
+      model: "gemini-4-neon-low",
+      system: "JSON",
+      prompt: "call 2",
+      schemaName: "sb_test",
+      schema: { type: "object" },
+      timeoutMs: 5_000
+    });
+    expect(r2.content).toBe('{"sid":"ses_sb_2"}');
+    expect(rpcLog.filter((e) => e.sessionId === "ses_sb_2").map((e) => e.method)).toEqual([
+      "session/prompt",
+      "session/close"
+    ]);
+
+    // Wait for background replenishment of ses_sb_3 pre-configured to gemini-4-neon-low.
+    await vi.waitFor(() => {
+      expect(rpcLog.some((e) => e.method === "session/set_model" && e.sessionId === "ses_sb_3" && e.modelId === "gemini-4-neon-low")).toBe(true);
+    });
+
+    // Call 3 switches to gemini-4-neon-high: reuses ses_sb_3 without session/new, runs session/set_model only.
+    rpcLog.length = 0;
+    const r3 = await callAgyAcpStructuredAttempt({
+      model: "gemini-4-neon-high",
+      system: "JSON",
+      prompt: "call 3",
+      schemaName: "sb_test",
+      schema: { type: "object" },
+      timeoutMs: 5_000
+    });
+    expect(r3.content).toBe('{"sid":"ses_sb_3"}');
+    expect(rpcLog.filter((e) => e.sessionId === "ses_sb_3").map((e) => e.method)).toEqual([
+      "session/set_model",
+      "session/prompt",
+      "session/close"
+    ]);
+  });
+
+  it("discards and closes expired standby sessions past TTL and falls back cleanly", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    let sessionSeq = 0;
+    const closedIds: string[] = [];
+
+    setAgyAcpSpawnerForTests(() => new FakeAgyAcpProcess((msg, p) => {
+      if (msg.id === undefined) return;
+      if (msg.method === "initialize") {
+        p.replySuccess(msg.id, { protocolVersion: 1 });
+      } else if (msg.method === "session/new") {
+        sessionSeq += 1;
+        p.replySuccess(msg.id, { sessionId: `ses_ttl_${sessionSeq}`, models: { availableModels: DEFAULT_TEST_MODELS } });
+      } else if (msg.method === "session/set_model") {
+        p.replySuccess(msg.id, {});
+      } else if (msg.method === "session/close") {
+        closedIds.push(String(msg.params?.sessionId ?? ""));
+        p.replySuccess(msg.id, {});
+      } else if (msg.method === "session/prompt") {
+        const sid = String(msg.params?.sessionId ?? "");
+        p.emitSessionUpdate(sid, "agent_message_chunk", `{"sid":"${sid}"}`);
+        p.replySuccess(msg.id, { stopReason: "end_turn" });
+      }
+    }));
+
+    expect(await warmupAgyAcpDaemon()).toBe(true);
+    expect(closedIds).toEqual([]);
+
+    // Advance past 5-minute TTL.
+    now += 5 * 60_000 + 1;
+
+    const res = await callAgyAcpStructuredAttempt({
+      model: "gemini-4-neon-low",
+      system: "JSON",
+      prompt: "after ttl",
+      schemaName: "ttl_test",
+      schema: { type: "object" },
+      timeoutMs: 5_000
+    });
+
+    expect(res.content).toBe('{"sid":"ses_ttl_2"}');
+    expect(closedIds).toContain("ses_ttl_1");
+    expect(closedIds).toContain("ses_ttl_2");
+  });
+
+  it("never shares a standby session across concurrent requests and closes idle standby on shutdown", async () => {
+    let spawnCount = 0;
+    let sessionSeq = 0;
+    const promptSessionIds: string[] = [];
+    const closedIds: string[] = [];
+
+    setAgyAcpSpawnerForTests(() => {
+      spawnCount += 1;
+      return new FakeAgyAcpProcess((msg, p) => {
+        if (msg.id === undefined) return;
+        if (msg.method === "initialize") {
+          p.replySuccess(msg.id, { protocolVersion: 1 });
+        } else if (msg.method === "session/new") {
+          sessionSeq += 1;
+          p.replySuccess(msg.id, {
+            sessionId: `ses_conc_${sessionSeq}`,
+            models: { availableModels: DEFAULT_TEST_MODELS, currentModelId: "gemini-4-neon-low" }
+          });
+        } else if (msg.method === "session/set_model") {
+          p.replySuccess(msg.id, {});
+        } else if (msg.method === "session/close") {
+          closedIds.push(String(msg.params?.sessionId ?? ""));
+          p.replySuccess(msg.id, {});
+        } else if (msg.method === "session/prompt") {
+          const sid = String(msg.params?.sessionId ?? "");
+          promptSessionIds.push(sid);
+          setTimeout(() => {
+            p.emitSessionUpdate(sid, "agent_message_chunk", `{"sid":"${sid}"}`);
+            p.replySuccess(msg.id!, { stopReason: "end_turn" });
+          }, 15);
+        }
+      });
+    });
+
+    expect(await warmupAgyAcpDaemon()).toBe(true);
+
+    const [a, b] = await Promise.all([
+      callAgyAcpStructuredAttempt({
+        model: "gemini-4-neon-low",
+        system: "JSON",
+        prompt: "A",
+        schemaName: "conc",
+        schema: { type: "object" },
+        timeoutMs: 5_000
+      }),
+      callAgyAcpStructuredAttempt({
+        model: "gemini-4-neon-low",
+        system: "JSON",
+        prompt: "B",
+        schemaName: "conc",
+        schema: { type: "object" },
+        timeoutMs: 5_000
+      })
+    ]);
+
+    expect(spawnCount).toBe(1);
+    expect(promptSessionIds).toHaveLength(2);
+    expect(new Set(promptSessionIds).size).toBe(2);
+    expect(a.content).not.toBe(b.content);
+
+    // Wait for standby replenishment to create an idle standby session, then shut down cleanly.
+    await vi.waitFor(() => {
+      expect(sessionSeq).toBeGreaterThanOrEqual(3);
+    });
+    const idleStandbyId = `ses_conc_${sessionSeq}`;
+    shutdownAgyAcpDaemon();
+    expect(closedIds).toContain(idleStandbyId);
+
+    // Next call must spawn a fresh daemon and never reuse the discarded standby session.
+    const afterShutdown = await callAgyAcpStructuredAttempt({
+      model: "gemini-4-neon-low",
+      system: "JSON",
+      prompt: "after shutdown",
+      schemaName: "conc",
+      schema: { type: "object" },
+      timeoutMs: 5_000
+    });
+    expect(spawnCount).toBe(2);
+    expect(afterShutdown.content).not.toContain(idleStandbyId);
+  });
+
+  it("extracts cachedPromptTokens across ACP usage field variants and forwards into modelClient audit logs", async () => {
+    const usageVariants: Array<Record<string, unknown>> = [
+      { inputTokens: 200, outputTokens: 20, thoughtTokens: 10, cachedReadTokens: 150 },
+      { inputTokens: 200, outputTokens: 20, cacheReadInputTokens: 140 },
+      { inputTokens: 200, outputTokens: 20, cachedTokens: 130 },
+      { inputTokens: 200, outputTokens: 20, cached_tokens: 120 },
+      { inputTokens: 200, outputTokens: 20, prompt_cache_hit_tokens: 110 },
+      { inputTokens: 200, outputTokens: 20, inputTokensDetails: { cachedTokens: 100 } }
+    ];
+    let callIdx = 0;
+
+    setAgyAcpSpawnerForTests(() => new FakeAgyAcpProcess((msg, p) => {
+      if (msg.id === undefined) return;
+      if (msg.method === "initialize") {
+        p.replySuccess(msg.id, { protocolVersion: 1 });
+      } else if (msg.method === "session/new") {
+        p.replySuccess(msg.id, { sessionId: `ses_cache_${msg.id}`, models: { availableModels: DEFAULT_TEST_MODELS } });
+      } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+        p.replySuccess(msg.id, {});
+      } else if (msg.method === "session/prompt") {
+        const sid = String(msg.params?.sessionId ?? "");
+        const usage = usageVariants[callIdx] ?? usageVariants[0];
+        callIdx += 1;
+        p.emitSessionUpdate(sid, "agent_message_chunk", '{"status":"ok"}');
+        p.replySuccess(msg.id, { stopReason: "end_turn", usage });
+      }
+    }));
+
+    const expectedCached = [150, 140, 130, 120, 110, 100];
+    for (const expected of expectedCached) {
+      const attempt = await callAgyAcpStructuredAttempt({
+        model: "gemini-4-neon-low",
+        system: "JSON",
+        prompt: "cache probe",
+        schemaName: "cache_probe",
+        schema: { type: "object" },
+        timeoutMs: 5_000
+      });
+      expect(attempt.usage?.cachedPromptTokens).toBe(expected);
+    }
+
+    // End-to-end through callStructured -> rawEnvelope.usage.prompt_tokens_details.cached_tokens + details.usage
+    callIdx = 0;
+    const operationId = beginOperation("model", "AGY Prompt Cache 透传测试", "acp_cache_test");
+    try {
+      const res = await callStructured<{ status: string }>(baseAgyConfig({ maxRetries: 0 }), {
+        model: "gemini-4-neon-low",
+        system: "Return JSON.",
+        prompt: "Check cache.",
+        schemaName: "cache_e2e",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["status"],
+          properties: { status: { type: "string" } }
+        },
+        operationId
+      });
+      expect(res.data).toEqual({ status: "ok" });
+      const recorded = getOperationModelCalls(operationId);
+      expect(recorded).toHaveLength(1);
+      const details = recorded[0]?.details as ModelCallLogDetails;
+      expect(details.usage).toEqual({
+        promptTokens: 200,
+        completionTokens: 20,
+        reasoningTokens: 10,
+        cachedPromptTokens: 150
+      });
+      const rawParsed = JSON.parse(details.response?.raw ?? "{}") as {
+        usage?: { prompt_tokens_details?: { cached_tokens?: number } };
+      };
+      expect(rawParsed.usage?.prompt_tokens_details?.cached_tokens).toBe(150);
+    } finally {
+      releaseOperationModelCalls(operationId);
+    }
+  });
+
+  it("publishes live thinking/streaming progress, char counts, charsPerSec, and three-phase timing for AGY ACP", async () => {
+    const telemetryEvents: LiveModelStreamTelemetry[] = [];
+    const unsubscribe = subscribeSystemLogStream((ev) => {
+      if (ev.kind === "model_stream") {
+        telemetryEvents.push(ev.telemetry);
+      }
+    });
+
+    setAgyAcpSpawnerForTests(() => new FakeAgyAcpProcess((msg, p) => {
+      if (msg.id === undefined) return;
+      if (msg.method === "initialize") {
+        p.replySuccess(msg.id, { protocolVersion: 1 });
+      } else if (msg.method === "session/new") {
+        p.replySuccess(msg.id, { sessionId: `ses_stream_${msg.id}`, models: { availableModels: DEFAULT_TEST_MODELS } });
+      } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+        p.replySuccess(msg.id, {});
+      } else if (msg.method === "session/prompt") {
+        const sid = String(msg.params?.sessionId ?? "");
+        const promptId = msg.id;
+        setTimeout(() => {
+          p.emitSessionUpdate(sid, "agent_thought_chunk", "第一步：核对力学受力分析与牛顿第二定律方程。");
+        }, 30);
+        setTimeout(() => {
+          p.emitSessionUpdate(sid, "agent_thought_chunk", "第二步：验证临界速度与能量守恒推导过程无误。");
+        }, 200);
+        setTimeout(() => {
+          p.emitSessionUpdate(sid, "agent_message_chunk", '{"status":');
+        }, 260);
+        setTimeout(() => {
+          p.emitSessionUpdate(sid, "agent_message_chunk", '"ok","note":"推导完整"}');
+          p.replySuccess(promptId, {
+            stopReason: "end_turn",
+            usage: { inputTokens: 120, outputTokens: 24, thoughtTokens: 48 }
+          });
+        }, 430);
+      }
+    }));
+
+    const operationId = beginOperation("grading", "AGY ACP 实时流式遥测测试", "nextgen_rubric_judge");
+    try {
+      const res = await callStructured<{ status: string; note: string }>(baseAgyConfig({ maxRetries: 0 }), {
+        model: "gemini-4-neon-low",
+        routeKey: "nextgen_rubric_judge",
+        system: "Return JSON only.",
+        prompt: "Grade physics answer.",
+        schemaName: "nextgen_rubric_judge",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["status", "note"],
+          properties: {
+            status: { type: "string" },
+            note: { type: "string" }
+          }
+        },
+        operationId
+      });
+
+      expect(res.data).toEqual({ status: "ok", note: "推导完整" });
+      expect(getActiveModelStreams()).toHaveLength(0);
+
+      const phases = telemetryEvents.map((e) => e.phase);
+      expect(phases[0]).toBe("connecting");
+      expect(phases).toContain("thinking");
+      expect(phases).toContain("streaming");
+      expect(phases[phases.length - 1]).toBe("done");
+      expect(telemetryEvents.every((e) => e.transport === "agy_acp")).toBe(true);
+
+      const thinkingEvents = telemetryEvents.filter((e) => e.phase === "thinking");
+      expect(thinkingEvents.length).toBeGreaterThanOrEqual(2);
+      expect(thinkingEvents[0]!.reasoningChars).toBeGreaterThan(0);
+      expect(thinkingEvents[0]!.outputChars).toBe(0);
+      expect(thinkingEvents[0]!.charsPerSec).toBeGreaterThan(0);
+      expect(thinkingEvents[0]!.ttfbMs).toBeGreaterThanOrEqual(0);
+      expect(thinkingEvents[thinkingEvents.length - 1]!.reasoningChars).toBeGreaterThan(thinkingEvents[0]!.reasoningChars);
+
+      const streamingEvents = telemetryEvents.filter((e) => e.phase === "streaming");
+      expect(streamingEvents.length).toBeGreaterThanOrEqual(2);
+      expect(streamingEvents[0]!.outputChars).toBeGreaterThan(0);
+      expect(streamingEvents[0]!.firstContentMs).toBeGreaterThanOrEqual(streamingEvents[0]!.ttfbMs!);
+      expect(streamingEvents[0]!.charsPerSec).toBeGreaterThan(0);
+      expect(streamingEvents[streamingEvents.length - 1]!.outputChars).toBeGreaterThan(streamingEvents[0]!.outputChars);
+
+      for (const ev of telemetryEvents) {
+        expect(ev.receivedChars).toBe(ev.reasoningChars + ev.outputChars);
+      }
+
+      const doneEvent = telemetryEvents[telemetryEvents.length - 1]!;
+      expect(doneEvent.reasoningChars).toBe("第一步：核对力学受力分析与牛顿第二定律方程。第二步：验证临界速度与能量守恒推导过程无误。".length);
+      expect(doneEvent.outputChars).toBe('{"status":"ok","note":"推导完整"}'.length);
+
+      const recorded = getOperationModelCalls(operationId);
+      expect(recorded).toHaveLength(1);
+      const details = recorded[0]?.details as ModelCallLogDetails;
+      expect(details.responseHeadersMs).toEqual(expect.any(Number));
+      expect(details.firstContentMs).toEqual(expect.any(Number));
+      expect(details.streamDurationMs).toEqual(expect.any(Number));
+      expect(details.firstContentMs!).toBeGreaterThanOrEqual(details.responseHeadersMs!);
+      expect(details.durationMs).toBeGreaterThanOrEqual(details.firstContentMs!);
+      expect(details.streamEventCount).toBe(4);
+      expect(details.streamContentMode).toBe("delta");
+      expect(details.outputChars).toBe('{"status":"ok","note":"推导完整"}'.length);
+    } finally {
+      unsubscribe();
+      releaseOperationModelCalls(operationId);
+    }
+  });
+
+  it("preserves partial telemetry counts and clears active streams on AGY ACP mid-stream crash and content-only streams", async () => {
+    const telemetryEvents: LiveModelStreamTelemetry[] = [];
+    const unsubscribe = subscribeSystemLogStream((ev) => {
+      if (ev.kind === "model_stream") {
+        telemetryEvents.push(ev.telemetry);
+      }
+    });
+
+    let spawnCount = 0;
+    setAgyAcpSpawnerForTests(() => {
+      spawnCount += 1;
+      const currentSpawn = spawnCount;
+      return new FakeAgyAcpProcess((msg, p) => {
+        if (msg.id === undefined) return;
+        if (msg.method === "initialize") {
+          p.replySuccess(msg.id, { protocolVersion: 1 });
+        } else if (msg.method === "session/new") {
+          p.replySuccess(msg.id, { sessionId: `ses_err_${currentSpawn}`, models: { availableModels: DEFAULT_TEST_MODELS } });
+        } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+          p.replySuccess(msg.id, {});
+        } else if (msg.method === "session/prompt") {
+          const sid = String(msg.params?.sessionId ?? "");
+          if (currentSpawn === 1) {
+            p.emitSessionUpdate(sid, "agent_thought_chunk", "部分思考内容");
+            p.emitSessionUpdate(sid, "agent_message_chunk", '{"partial":');
+            setTimeout(() => {
+              p.exitCode = 1;
+              p.emit("exit", 1, null);
+            }, 25);
+          } else {
+            // Content-only stream without thinking chunks
+            p.emitSessionUpdate(sid, "agent_message_chunk", '{"status":"ok"}');
+            p.replySuccess(msg.id, { stopReason: "end_turn" });
+          }
+        }
+      });
+    });
+
+    try {
+      await expect(callStructured(baseAgyConfig({ maxRetries: 0 }), {
+        model: "gemini-4-neon-low",
+        system: "JSON",
+        prompt: "mid-stream crash",
+        schemaName: "crash_telemetry",
+        schema: { type: "object" }
+      })).rejects.toThrow("agy acp 进程已断开");
+
+      expect(getActiveModelStreams()).toHaveLength(0);
+      const crashEvents = telemetryEvents.filter((e) => e.schemaName === "crash_telemetry");
+      expect(crashEvents.map((e) => e.phase)).toEqual(expect.arrayContaining(["connecting", "thinking", "streaming", "error"]));
+      const errorEvent = crashEvents[crashEvents.length - 1]!;
+      expect(errorEvent.phase).toBe("error");
+      expect(errorEvent.reasoningChars).toBe("部分思考内容".length);
+      expect(errorEvent.outputChars).toBe('{"partial":'.length);
+
+      const contentOnly = await callStructured<{ status: string }>(baseAgyConfig({ maxRetries: 0 }), {
+        model: "gemini-4-neon-low",
+        system: "JSON",
+        prompt: "no thought chunks",
+        schemaName: "content_only_telemetry",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["status"],
+          properties: { status: { type: "string" } }
+        }
+      });
+      expect(contentOnly.data).toEqual({ status: "ok" });
+      expect(getActiveModelStreams()).toHaveLength(0);
+      const contentOnlyEvents = telemetryEvents.filter((e) => e.schemaName === "content_only_telemetry");
+      expect(contentOnlyEvents.map((e) => e.phase)).toEqual(["connecting", "streaming", "done"]);
+      const streamingEv = contentOnlyEvents[1]!;
+      expect(streamingEv.reasoningChars).toBe(0);
+      expect(streamingEv.outputChars).toBe('{"status":"ok"}'.length);
+      expect(streamingEv.charsPerSec).toBeGreaterThan(0);
+      expect(streamingEv.firstContentMs).toBe(streamingEv.ttfbMs);
+    } finally {
+      unsubscribe();
+    }
   });
 });

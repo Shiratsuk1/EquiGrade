@@ -30,6 +30,7 @@ import { MAX_IMAGE_BYTES } from "../shared/uiConstants";
 import { formatRecordTaskLabel, isRecordPendingHumanReview } from "../shared/gradingPlatform";
 import { prepareAnswerImage } from "./answerImage";
 import { api } from "./api";
+import { isSupportedImageFile, useWindowFilePaste } from "./clipboardFiles";
 import batchPdfIllustration from "./assets/illustrations/batch-pdf-dropzone.svg";
 import complianceShieldIllustration from "./assets/illustrations/compliance-shield.svg";
 import emptyRecordsIllustration from "./assets/illustrations/empty-records.svg";
@@ -104,7 +105,7 @@ export function ProductModeSettingsCard({
         tone: "ok",
         text: nextMode === "standalone_commercial"
           ? "已切换为对外商业独立合规模式：第三方网阅注入与自动提交已立即物理隔离。"
-          : "已切换为内部全功能模式；如需恢复嵌入式浏览器窗口，请重启桌面工作台。"
+          : "已切换为内部全功能模式：嵌入式阅卷浏览器已自动恢复就绪。"
       });
     } catch (error) {
       setFeedback({
@@ -211,6 +212,7 @@ export function StandaloneCommercialWorkbench({
   const [templates, setTemplates] = useState<GradingTemplateSummary[]>([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [dragActive, setDragActive] = useState(false);
   const [gradingProgress, setGradingProgress] = useState<{ current: number; total: number; fileName: string } | null>(null);
   const [uploadError, setUploadError] = useState("");
   const [uploadNotice, setUploadNotice] = useState("");
@@ -224,6 +226,9 @@ export function StandaloneCommercialWorkbench({
   const [detailError, setDetailError] = useState("");
   const selectedRecordRef = useRef("");
   const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
+  const mountedRef = useRef(true);
+  const batchAbortRef = useRef<AbortController | null>(null);
+  const gradingActiveRef = useRef(false);
 
   if (!detailCache.current) {
     detailCache.current = new RecordDetailCache({
@@ -275,6 +280,7 @@ export function StandaloneCommercialWorkbench({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void loadTemplates();
     void loadStream();
     const onUpdated = (event: Event) => {
@@ -286,6 +292,9 @@ export function StandaloneCommercialWorkbench({
     };
     window.addEventListener("hengzhun:history-updated", onUpdated);
     return () => {
+      mountedRef.current = false;
+      batchAbortRef.current?.abort();
+      batchAbortRef.current = null;
       window.removeEventListener("hengzhun:history-updated", onUpdated);
       detailCache.current?.cancel({ silent: true });
     };
@@ -297,15 +306,19 @@ export function StandaloneCommercialWorkbench({
     }
   }, [selectedRecordId, streamRows, selectRecord]);
 
-  const handleSelectFiles = (fileList: FileList | null) => {
+  const handleSelectFiles = (fileList: FileList | File[] | null, source: "upload" | "paste" = "upload") => {
     setUploadError("");
     setUploadNotice("");
-    if (!fileList?.length) return;
+    if (!fileList || fileList.length === 0) return;
     const files = Array.from(fileList);
     const valid: File[] = [];
     for (const file of files) {
-      if (!file.type.startsWith("image/")) {
+      if (!isSupportedImageFile(file)) {
         setUploadError(`「${file.name}」不是 JPG、PNG 或 WEBP 图片文件`);
+        return;
+      }
+      if (file.size <= 0) {
+        setUploadError(`「${file.name}」为空文件，请重新选择有效的答卷图片`);
         return;
       }
       if (file.size > MAX_IMAGE_BYTES) {
@@ -315,14 +328,28 @@ export function StandaloneCommercialWorkbench({
       valid.push(file);
     }
     setQueuedFiles(valid);
+    if (source === "paste") {
+      setUploadNotice(`已粘贴 ${valid.length} 份本地答卷图片，点击右侧即可开始预判分。`);
+    }
   };
+
+  useWindowFilePaste({
+    enabled: !gradingProgress,
+    accept: "image",
+    allowMultiple: true,
+    onFiles: (files) => handleSelectFiles(files, "paste"),
+    onRejected: (message) => setUploadError(message)
+  });
 
   const runLocalGradingBatch = async () => {
     if (!selectedTemplateId) {
       setUploadError("请先选择一个评分标准，或点击新建评分标准");
       return;
     }
-    if (!queuedFiles.length || gradingProgress) return;
+    if (!queuedFiles.length || gradingProgress || gradingActiveRef.current) return;
+    gradingActiveRef.current = true;
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
     setUploadError("");
     setUploadNotice("");
     let lastResultId = "";
@@ -330,6 +357,7 @@ export function StandaloneCommercialWorkbench({
     let needsReview = 0;
     try {
       for (let i = 0; i < queuedFiles.length; i += 1) {
+        if (controller.signal.aborted || !mountedRef.current) return;
         const file = queuedFiles[i]!;
         setGradingProgress({ current: i + 1, total: queuedFiles.length, fileName: file.name });
         const form = new FormData();
@@ -337,25 +365,34 @@ export function StandaloneCommercialWorkbench({
         form.append("studentId", file.name.replace(/\.[^.]+$/, ""));
         const result = await api<GradingResult>(`/api/templates/${encodeURIComponent(selectedTemplateId)}/grade`, {
           method: "POST",
-          body: form
+          body: form,
+          signal: controller.signal
         });
+        if (controller.signal.aborted || !mountedRef.current) return;
         succeeded += 1;
         if (result.status === "needs_review") needsReview += 1;
         lastResultId = result.id;
         window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: result.id } }));
       }
+      if (!mountedRef.current || controller.signal.aborted) return;
       setQueuedFiles([]);
       setUploadNotice(
         `已完成 ${succeeded} 份本地 AI 证据级预判分（其中 ${needsReview} 份自动分流至待教师终审队列），请在下方核对证据并终审放行。`
       );
       await loadStream();
-      if (lastResultId) {
+      if (lastResultId && mountedRef.current) {
         await selectRecord(lastResultId);
       }
     } catch (error) {
+      if (controller.signal.aborted || !mountedRef.current) return;
+      if (succeeded > 0) {
+        setQueuedFiles((prev) => prev.slice(succeeded));
+      }
       setUploadError(error instanceof Error ? error.message : "本地预判分执行失败");
     } finally {
-      setGradingProgress(null);
+      if (batchAbortRef.current === controller) batchAbortRef.current = null;
+      gradingActiveRef.current = false;
+      if (mountedRef.current) setGradingProgress(null);
     }
   };
 
@@ -377,7 +414,23 @@ export function StandaloneCommercialWorkbench({
 
   return (
     <div className="desktop-job-page commercial-workbench" data-product-mode={productMode.mode}>
-      <section className="commercial-local-upload-card commercial-toolbar" aria-label="本地答卷上传与预判分">
+      <section
+        className={`commercial-local-upload-card commercial-toolbar ${dragActive ? "drag-active" : ""}`}
+        aria-label="本地答卷上传与预判分"
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!dragActive) setDragActive(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragActive(false);
+          if (gradingProgress) return;
+          handleSelectFiles(event.dataTransfer.files);
+        }}
+      >
         <div className="commercial-upload-controls">
           <img className="commercial-banner-illustration" src={complianceShieldIllustration} width={36} height={36} alt="" />
           <label className="commercial-template-select">
@@ -405,10 +458,11 @@ export function StandaloneCommercialWorkbench({
               type="button"
               className="desktop-secondary-action"
               disabled={Boolean(gradingProgress)}
+              title="支持点击选择、拖入图片或选中窗口后按 Ctrl+V 粘贴"
               onClick={() => fileInputRef.current?.click()}
             >
               <ImagePlus size={14} />
-              {queuedFiles.length > 0 ? `已选 ${queuedFiles.length} 份答卷` : "选择本地答卷图片"}
+              {queuedFiles.length > 0 ? `已选 ${queuedFiles.length} 份答卷` : "选择 / Ctrl+V 粘贴答卷"}
             </button>
             <button
               type="button"

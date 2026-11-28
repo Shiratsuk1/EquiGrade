@@ -57,7 +57,7 @@ const MAX_TARGET_IMAGE_BYTES = MAX_IMAGE_BYTES;
 const DEFAULT_PLUGIN_PREFERENCES: PluginUiPreferences = {
   accent: "teal",
   visible: true,
-  defaultCollapsed: false,
+  defaultCollapsed: true,
   position: "bottom-right",
   confirmBeforeStart: true,
   material: "mica",
@@ -213,7 +213,7 @@ export class EmbeddedBrowserSession {
         sandbox: false,
         partition: "persist:hengzhun-target",
         offscreen: offscreenRendering,
-        backgroundThrottling: !offscreenRendering
+        backgroundThrottling: false
       }
     });
     this.targetSession = this.view.webContents.session;

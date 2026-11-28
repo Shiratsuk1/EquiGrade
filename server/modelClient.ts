@@ -1180,6 +1180,10 @@ export async function callStructured<T>(
         if (isAgyCli) {
           await assertSafeModelBaseUrl(config.baseUrl);
           let lastAcpProgressAt = 0;
+          let lastAcpPhase: LiveModelStreamPhase = "connecting";
+          let lastAcpReasoning = 0;
+          let lastAcpOutput = 0;
+          const ACP_TELEMETRY_THROTTLE_MS = 150;
           const acpResult = await callAgyAcpStructuredAttempt({
             model: protectedInput.model,
             reasoningEffort,
@@ -1192,18 +1196,33 @@ export async function callStructured<T>(
             schemaName: protectedInput.schemaName,
             schema: protectedInput.schema,
             signal: deadline.signal,
-            ...(!protectedInput.singleHttpRequest ? {
-              onProgress: () => {
+            onProgress: (progress) => {
+              if (!protectedInput.singleHttpRequest) {
                 deadline!.progress();
-                const now = performance.now();
-                if (now - lastAcpProgressAt >= 150) {
-                  lastAcpProgressAt = now;
-                  emitLiveTelemetry("streaming", {
-                    headersMs: liveHeadersMs ?? Math.round(now - attemptStartedAt)
-                  });
-                }
               }
-            } : {}),
+              if (progress.headersMs !== undefined) liveHeadersMs = progress.headersMs;
+              if (progress.firstContentMs !== undefined) liveFirstContentMs = progress.firstContentMs;
+              liveReasoningChars = progress.reasoningChars;
+              liveOutputChars = progress.outputChars;
+              const phaseChanged = progress.phase !== lastAcpPhase;
+              if (!phaseChanged && progress.reasoningChars === lastAcpReasoning && progress.outputChars === lastAcpOutput) {
+                return;
+              }
+              const now = performance.now();
+              if (!phaseChanged && now - lastAcpProgressAt < ACP_TELEMETRY_THROTTLE_MS) {
+                return;
+              }
+              lastAcpProgressAt = now;
+              lastAcpPhase = progress.phase;
+              lastAcpReasoning = progress.reasoningChars;
+              lastAcpOutput = progress.outputChars;
+              emitLiveTelemetry(progress.phase, {
+                ...(progress.headersMs !== undefined ? { headersMs: progress.headersMs } : {}),
+                ...(progress.firstContentMs !== undefined ? { firstContentMs: progress.firstContentMs } : {}),
+                reasoningChars: progress.reasoningChars,
+                outputChars: progress.outputChars
+              });
+            },
             timeoutMs: config.timeoutMs
           });
           const rawEnvelope = JSON.stringify({
@@ -1218,7 +1237,10 @@ export async function callStructured<T>(
               usage: {
                 ...(acpResult.usage.promptTokens !== undefined ? { prompt_tokens: acpResult.usage.promptTokens } : {}),
                 ...(acpResult.usage.completionTokens !== undefined ? { completion_tokens: acpResult.usage.completionTokens } : {}),
-                ...(acpResult.usage.reasoningTokens !== undefined ? { reasoning_tokens: acpResult.usage.reasoningTokens } : {})
+                ...(acpResult.usage.reasoningTokens !== undefined ? { reasoning_tokens: acpResult.usage.reasoningTokens } : {}),
+                ...(acpResult.usage.cachedPromptTokens !== undefined
+                  ? { prompt_tokens_details: { cached_tokens: acpResult.usage.cachedPromptTokens } }
+                  : {})
               }
             } : {}),
             _transport: "agy_acp",
@@ -1228,11 +1250,18 @@ export async function callStructured<T>(
             raw: rawEnvelope,
             status: 200,
             durationMs: acpResult.durationMs,
+            ...(acpResult.responseHeadersMs !== undefined ? { responseHeadersMs: acpResult.responseHeadersMs } : {}),
             ...(acpResult.firstContentMs !== undefined ? { firstContentMs: acpResult.firstContentMs } : {}),
+            ...(acpResult.streamDurationMs !== undefined ? { streamDurationMs: acpResult.streamDurationMs } : {}),
             outputChars: acpResult.content.length,
+            ...(acpResult.streamEventCount !== undefined ? { streamEventCount: acpResult.streamEventCount } : {}),
+            ...(acpResult.streamEventCount ? { streamContentMode: "delta" as const } : {}),
             ...(acpResult.usage ? { usage: acpResult.usage } : {})
           };
-          if (acpResult.reasoningContent) liveReasoningChars = acpResult.reasoningContent.length;
+          if (acpResult.responseHeadersMs !== undefined) liveHeadersMs = acpResult.responseHeadersMs;
+          if (acpResult.firstContentMs !== undefined) liveFirstContentMs = acpResult.firstContentMs;
+          liveReasoningChars = acpResult.reasoningContent.length;
+          liveOutputChars = acpResult.content.length;
         } else {
           const body: Record<string, unknown> = {
             model: protectedInput.model,

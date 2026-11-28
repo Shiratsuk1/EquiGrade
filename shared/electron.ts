@@ -369,6 +369,25 @@ export interface ReportHtmlPreviewRequest {
   fullscreenPreferred?: boolean;
 }
 
+export type ClipboardFileAccept = "image" | "document" | "all";
+
+export interface ReadClipboardFilesRequest {
+  accept?: ClipboardFileAccept;
+  allowMultiple?: boolean;
+  maxFiles?: number;
+}
+
+export interface ClipboardFilePayload {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+export interface ReadClipboardFilesResult {
+  files: ClipboardFilePayload[];
+  rejectedNames: string[];
+}
+
 export interface ElectronHostBridge {
   isElectron: true;
   version: string;
@@ -401,6 +420,7 @@ export interface ElectronHostBridge {
   exportAnalyticsPdf?(request: AnalyticsPdfExportRequest): Promise<AnalyticsPdfExportResult>;
   revealExportedPdf?(filePath: string): Promise<BrowserActionResult>;
   openReportHtmlPreview?(request: ReportHtmlPreviewRequest): Promise<BrowserActionResult>;
+  readClipboardFiles?(request?: ReadClipboardFilesRequest): Promise<ReadClipboardFilesResult>;
 }
 
 export const EMPTY_PLUGIN_STATUS: PluginStatus = {

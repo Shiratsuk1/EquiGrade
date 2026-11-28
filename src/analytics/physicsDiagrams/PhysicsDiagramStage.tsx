@@ -192,12 +192,15 @@ export function PhysicsDiagramStage({
   };
 
   const handleParamChange = (key: string, nextVal: number) => {
+    if (!Number.isFinite(nextVal)) return;
+    const spec = template.params.find((item) => item.key === key);
+    const safeVal = spec ? clampNumber(nextVal, spec.min, spec.max) : nextVal;
     setPlaying(false);
     setParamsByTemplate((prev) => {
       const base = prev[activeId] ?? getDefaultParams(template.params);
       return {
         ...prev,
-        [activeId]: { ...base, [key]: nextVal }
+        [activeId]: { ...base, [key]: safeVal }
       };
     });
   };
@@ -393,7 +396,7 @@ export function PhysicsDiagramStage({
               value={safeTime}
               onChange={(event) => {
                 setPlaying(false);
-                const val = Number(event.target.value);
+                const val = clampNumber(Number(event.target.value), 0, sim.totalTime);
                 timeRef.current = val;
                 setTime(val);
               }}

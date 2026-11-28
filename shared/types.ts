@@ -363,6 +363,55 @@ export interface ExtractedDocumentResult {
   images: ExtractedDocumentImage[];
 }
 
+export interface ParsedExamPaperQuestion {
+  questionNumber: number;
+  sectionTitle?: string;
+  questionType: QuestionType;
+  inferredTotalScore?: number;
+  inferredPerBlankScore?: number;
+  questionText: string;
+  referenceText: string;
+  hasReferenceAnswer: boolean;
+  figures: ExtractedDocumentImage[];
+  warnings: string[];
+}
+
+export interface ParsedExamPaperResult {
+  fileName: string;
+  paperTitle?: string;
+  availableQuestionNumbers: number[];
+  requestedQuestionNumbers: number[];
+  missingQuestionNumbers: number[];
+  questions: ParsedExamPaperQuestion[];
+  warnings: string[];
+}
+
+export interface PaperBatchImportItemOverride {
+  questionNumber: number;
+  questionType?: QuestionType;
+  expectedTotalScore?: number;
+  questionText?: string;
+  referenceText?: string;
+}
+
+export interface PaperBatchImportItemResult {
+  questionNumber: number;
+  status: "imported" | "failed";
+  template?: GradingTemplateSummary;
+  error?: string;
+  warnings: string[];
+}
+
+export interface PaperBatchImportResult {
+  fileName: string;
+  requestedQuestionNumbers: number[];
+  missingQuestionNumbers: number[];
+  importedCount: number;
+  failedCount: number;
+  items: PaperBatchImportItemResult[];
+  warnings: string[];
+}
+
 export interface ExtractedQuestionFigure extends ExtractedDocumentImage {
   id: string;
   label: string;

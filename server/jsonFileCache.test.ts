@@ -183,4 +183,92 @@ describe("history JSON snapshot cache", () => {
       renameMock.mockImplementation(actualFs.rename);
     }
   });
+
+  it("decouples async mirror backups from primary writes, coalesces bursts, and flushes cleanly via flushBackup/readBackup", async () => {
+    const backupFile = path.join(directory, "backups", "shard.bak.json");
+    const actualFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const renameMock = vi.mocked(fs.rename);
+    let backupRenames = 0;
+    renameMock.mockImplementation(async (from, to) => {
+      if (String(to) === backupFile) backupRenames += 1;
+      return actualFs.rename(from, to);
+    });
+
+    const cache = new JsonFileCache(file, () => ({ count: 0 }), decoder(), {
+      compact: true,
+      backupFilePath: backupFile,
+      asyncBackup: true,
+      backupMinIntervalMs: 120
+    });
+    try {
+      await cache.write({ count: 1 });
+      await cache.write({ count: 2 });
+      await cache.write({ count: 3 });
+
+      // Primary file must already be synchronously committed on disk before async backup fires.
+      expect(await fs.readFile(file, "utf8")).toBe('{"count":3}');
+      expect(backupRenames).toBe(0);
+
+      // readBackup() flushes the coalesced latest snapshot once instead of writing all 3 versions.
+      expect(await cache.readBackup()).toEqual({ count: 3 });
+      expect(backupRenames).toBe(1);
+
+      // Another rapid burst followed by explicit flushBackup().
+      await Promise.all([
+        cache.write({ count: 4 }),
+        cache.write({ count: 5 }),
+        cache.write({ count: 6 })
+      ]);
+      expect(await fs.readFile(file, "utf8")).toBe('{"count":6}');
+      await cache.flushBackup();
+      expect(backupRenames).toBe(2);
+      expect(await fs.readFile(backupFile, "utf8")).toBe('{"count":6}');
+    } finally {
+      renameMock.mockImplementation(actualFs.rename);
+      cache.close({ discardPendingBackup: true });
+      await cache.flushBackup();
+    }
+  });
+
+  it("handles async mirror backup write errors safely without unhandled rejections and discards pending backups on close", async () => {
+    const backupFile = path.join(directory, "backups", "broken.bak.json");
+    const actualFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const renameMock = vi.mocked(fs.rename);
+    renameMock.mockImplementation(async (from, to) => {
+      if (String(to) === backupFile) {
+        throw Object.assign(new Error("simulated backup disk error"), { code: "EIO" });
+      }
+      return actualFs.rename(from, to);
+    });
+
+    const cache = new JsonFileCache(file, () => ({ count: 0 }), decoder(), {
+      compact: true,
+      backupFilePath: backupFile,
+      asyncBackup: true,
+      backupMinIntervalMs: 20
+    });
+    try {
+      await cache.write({ count: 11 });
+      // Primary write succeeded despite backup failure; flushBackup settles cleanly without throwing.
+      await expect(cache.flushBackup()).resolves.toBeUndefined();
+      expect((await cache.read()).value.count).toBe(11);
+    } finally {
+      renameMock.mockImplementation(actualFs.rename);
+      cache.close({ discardPendingBackup: true });
+      await cache.flushBackup();
+    }
+
+    // Discarding pending backup on close prevents writing the backup file.
+    const discardedBackup = path.join(directory, "backups", "discarded.bak.json");
+    const cache2 = new JsonFileCache(path.join(directory, "shard2.json"), () => ({ count: 0 }), decoder(), {
+      compact: true,
+      backupFilePath: discardedBackup,
+      asyncBackup: true,
+      backupMinIntervalMs: 500
+    });
+    await cache2.write({ count: 77 });
+    cache2.close({ discardPendingBackup: true });
+    await cache2.flushBackup();
+    await expect(fs.stat(discardedBackup)).rejects.toThrow();
+  });
 });

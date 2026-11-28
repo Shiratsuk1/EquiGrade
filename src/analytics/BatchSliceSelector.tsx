@@ -107,6 +107,8 @@ export function BatchSliceSelector({
     try {
       await onRenameBatch(batchId, draftName.trim());
       setEditingBatchId(null);
+    } catch {
+      // Keep the rename bar open so the teacher can adjust or retry.
     } finally {
       setSavingRename(false);
     }
@@ -304,7 +306,7 @@ export function BatchSliceSelector({
                                   ? "high"
                                   : "mid"
                             }
-                            style={{ width: `${Math.max(4, Math.round(batch.difficultyIndex * 100))}%` }}
+                            style={{ width: `${Math.min(100, Math.max(4, Math.round((Number.isFinite(batch.difficultyIndex) ? batch.difficultyIndex : 0) * 100)))}%` }}
                           />
                         </span>
                       </div>

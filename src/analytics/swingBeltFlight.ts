@@ -23,16 +23,19 @@ while (swingAngles.at(-1)! > 0) {
 const lastAngle = swingAngles.at(-2)!;
 const swingEnd = (swingAngles.length - 2 + lastAngle / (lastAngle - swingAngles.at(-1)!)) * swingStep;
 
-export function createMotion(beltSpeed: number) {
+export function createMotion(rawBeltSpeed: number) {
   const { length, radius, gravity, acceleration, entrySpeed } = motionConstants;
+  const beltSpeed = Number.isFinite(rawBeltSpeed) ? Math.max(0.1, rawBeltSpeed) : optimalBeltSpeed;
   const signedAcceleration = Math.sign(beltSpeed - entrySpeed) * acceleration;
   const potentialSlipTime = Math.abs(beltSpeed - entrySpeed) / acceleration;
   const potentialSlipDistance = (entrySpeed + beltSpeed) / 2 * potentialSlipTime;
   const reachesBeltSpeed = potentialSlipDistance <= length;
-  const exitSpeed = reachesBeltSpeed ? beltSpeed : Math.sqrt(entrySpeed ** 2 + 2 * signedAcceleration * length);
-  const slipTime = reachesBeltSpeed ? potentialSlipTime : 2 * length / (entrySpeed + exitSpeed);
+  const exitSpeed = reachesBeltSpeed
+    ? beltSpeed
+    : Math.sqrt(Math.max(0.01, entrySpeed ** 2 + 2 * signedAcceleration * length));
+  const slipTime = reachesBeltSpeed ? potentialSlipTime : 2 * length / Math.max(0.01, entrySpeed + exitSpeed);
   const slipDistance = reachesBeltSpeed ? potentialSlipDistance : length;
-  const commonTime = (length - slipDistance) / exitSpeed;
+  const commonTime = Math.max(0, length - slipDistance) / Math.max(0.01, exitSpeed);
   const slipEnd = swingEnd + slipTime;
   const beltEnd = slipEnd + commonTime;
   const flightTime = Math.sqrt(2 * radius ** 2 / (exitSpeed ** 2 + Math.hypot(exitSpeed ** 2, gravity * radius)));
@@ -42,10 +45,12 @@ export function createMotion(beltSpeed: number) {
     beltDistanceWhileSlipping: beltSpeed * slipTime,
     motorWork: signedAcceleration * beltSpeed * slipTime,
     landingEnergy: (exitSpeed ** 2 + (gravity * flightTime) ** 2) / 2,
-    stateAt(time: number) {
+    stateAt(rawTime: number) {
+      const time = Number.isFinite(rawTime) ? Math.min(totalTime, Math.max(0, rawTime)) : 0;
       if (time < swingEnd) {
-        const index = Math.floor(time / swingStep);
-        const ratio = time / swingStep - index;
+        const maxIndex = Math.max(0, swingAngles.length - 2);
+        const index = Math.min(maxIndex, Math.max(0, Math.floor(time / swingStep)));
+        const ratio = Math.min(1, Math.max(0, time / swingStep - index));
         const theta = swingAngles[index]! * (1 - ratio) + swingAngles[index + 1]! * ratio;
         return { phase: "swing" as const, x: -Math.sin(theta), y: Math.cos(theta) - 1, speed: Math.sqrt(Math.max(0, 2 * gravity * (Math.cos(theta) - 0.8))) };
       }

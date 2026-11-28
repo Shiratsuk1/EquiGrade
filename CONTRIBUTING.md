@@ -9,8 +9,8 @@
 请严格遵守 [`.gitignore`](./.gitignore) 规则，以下内容绝对禁止提交到 Git：
 
 1. **运行时数据与答卷隐私**：
-   - `.data/` 目录（包含本地题目模板、学生答卷原图、评分历史记录、本地加密配置文件）；
-   - `grading-artifacts/` 目录（批改过程切图与模型调用中间产物）；
+   - `.data/` 目录（包含本地题目模板、分片历史记录 `.data/history-records/`、学生答卷原图、本地加密配置文件与原子备份 `.data/config-backups/`、批切脱敏 PII 映射库）；
+   - `grading-artifacts/` 与 `output/` 目录（批改过程切图、模型调用中间产物与离线分析导出）；
    - 任何真实学生答卷图片（PNG/JPG/WEBP 等）或包含真实考卷的本地私有文稿（DOCX/PDF）。
 2. **敏感凭据与认证信息**：
    - 所有密钥与令牌文件：`*.key`（如 `master.key`）、`*.token`、`*.pem`、`*.p12`、`*.cert`；
@@ -42,14 +42,19 @@ npx tsc -b
 npx tsc -p tsconfig.server.json
 npx tsc -p tsconfig.electron.json
 
-# 3. 全量单元测试与集成测试回归（438+ 用例）
+# 3. 全量单元测试与集成测试回归
 npm test
 
-# 4. 构建验证（确保打包无破坏性依赖问题）
+# 4. 构建与冒烟验证（确保打包与核心接口无破坏性依赖问题）
 npm run build
 npm run build:server
 npm run build:electron
+npm run test:smoke
 ```
+
+> **前端 UI 与活文档同步要求**：
+> - 涉及前端界面、布局或交互改动时，还应使用后台无感 Electron 巡检入口（`npm run ui:inspect -- start --session <任务名>` → `scan --scroll` → `stop`，详见 [`docs/background-ui-inspection.md`](docs/background-ui-inspection.md)）完成真实运行态与最小窗口（`1180×720`）核验。
+> - 涉及新增/重构子系统、变更默认链路、调整 API/IPC/存储契约或路由/脚本的大改动时，须在同一变更中同步更新 [`README.md`](./README.md)、[`docs/architecture-and-invariants.md`](docs/architecture-and-invariants.md) 与 [`docs/background-ui-inspection.md`](docs/background-ui-inspection.md)（如改动批改阶段顺序，同步更新 `src/gradingFlowDemoModel.ts`）。
 
 ---
 

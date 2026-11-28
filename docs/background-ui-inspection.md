@@ -15,8 +15,8 @@ npm run ui:inspect -- stop
 
 `start` 自动编译当前 Electron 源码与两个 preload，动态分配端口，等待 React 挂载，然后返回独立运行目录。命令返回后后台进程继续运行。无需单独启动 `npm run dev`。
 
-- 默认复制项目 `.data/` 中的历史数据库、答卷/题目图片和加密模型配置，使用独立副本；不复用正式浏览器登录会话。
-- 默认目标为本地 `/zhixue-mock`，初始化时关闭该会话的自动打开真实站点、桌面通知和页面动效。静态检查关闭动效，可避免隐藏窗口的 View Transition 快照滞后；要检查动效，可在此独立会话的设置中打开并另行验证。没有调用模型或提交分数的启动动作。
+- 默认复制项目 `.data/` 中的历史索引与分片记录（`history.json`、`history-records/`）、答卷/题目图片（`history-assets/`）、学情缓存（`learning-analytics/`）和加密模型配置（`master.key`、`model-config.enc.json`），使用独立副本；不复用正式浏览器登录会话。
+- 默认目标为本地 `/zhixue-mock`（当运行于 `standalone_commercial` 独立商用合规模式时，`start` 会自动跳过内嵌网页导航），初始化时关闭该会话的自动打开真实站点、桌面通知和页面动效。静态检查关闭动效，可避免隐藏窗口的 View Transition 快照滞后；要检查动效，可在此独立会话的设置中打开并另行验证。没有调用模型或提交分数的启动动作。
 - `--empty`：使用空数据库和空模型配置，快速检查空状态。
 - `--data-dir PATH`：从指定数据目录复制快照，例如桌面版的数据目录。
 - `--with-artifacts`：额外复制完整 `grading-artifacts/`，检查答案切图、OCR 和模型调用审计证据时使用。默认不复制这些产物；未复制导致的证据图片缺失不应判为界面缺陷。
@@ -55,7 +55,7 @@ npm run ui:inspect -- scan
 npm run ui:inspect -- scan --scroll
 ```
 
-覆盖工作台、评分标准、批改记录、运行日志、教师模型、浏览器诊断、插件诊断、应用设置八个主入口。每页保存截图和 `.layout.json`，汇总写入 `scan.json`。
+覆盖工作台（`/`）、学情洞察（`/analytics`）、评分标准（`/templates`）、批改记录（`/history`）、运行日志（`/logs`）、教师模型（`/models`）、浏览器诊断（`/debug/browser`）、插件诊断（`/debug/plugins`）、应用设置（`/settings`）九个主入口。每页保存截图和 `.layout.json`，汇总写入 `scan.json`。
 
 `--scroll` 以约 85% 视口高度逐段滚动 `main` 并截图，最多每页 20 段，保留重叠区域。默认 `scan` 只截各页首屏。它不会自动展开所有折叠项、弹窗或详情记录；这些状态须按下节操作后截图。嵌套滚动容器也需要分别操作。长页面超过 20 段时可自行继续滚动。
 
@@ -78,7 +78,7 @@ npm run ui:inspect -- evaluate --file tmp/inspect-current-page.js
 npm run ui:inspect -- screenshot --name scrolled
 ```
 
-可用 DOM `.click()` 展开“高级筛选”、打开已有答卷详情或图片预览；可用原生 input setter 配合 `input` / `change` 事件操作 React 表单。导航可用 `navigate --path /templates/<id>`、`/templates/new`、`/history/<recordId>`、`/jobs/new`。`navigate` 优先点击真实导航链接，无对应链接时通过 history/popstate 进入应用路由，保留 React 对内嵌网页的挂载/卸载管理。
+可用 DOM `.click()` 展开“高级筛选”、打开已有答卷详情或图片预览；可用原生 input setter 配合 `input` / `change` 事件操作 React 表单。导航可用 `navigate --path /templates/<id>`、`/templates/new`、`/analytics/<templateId>`、`/history/<recordId>`、`/ambient`、`/jobs/current`、`/jobs/new`（注意：`navigate --path` 仅接受不含 `?` 与 `#` 的纯路径，如需进入带查询参数的子模式如 `/templates/new?mode=paper` 整卷批量导入，请通过 `evaluate --file` 点击页面对应入口链接或切换标签）。`navigate` 优先点击真实导航链接，无对应链接时通过 history/popstate 进入应用路由，保留 React 对内嵌网页的挂载/卸载管理。
 
 `evaluate --target target --file tmp/target-inspection.js` 在内嵌网页中执行；默认 `target=host` 在 React 桌面页面执行。也可从 host 使用真实 `window.electronHost` IPC 桥操作测试页面。
 

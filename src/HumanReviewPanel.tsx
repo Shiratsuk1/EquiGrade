@@ -814,6 +814,7 @@ export function AiDecisionProcessPanel({
   const partialQuestionCount = record.result.subquestions.filter((sub) => sub.score < sub.maxScore && !isUnattemptedBlankSubquestion(sub)).length;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wideViewSubqIds, setWideViewSubqIds] = useState<Set<string>>(() => new Set());
+  const [brokenCropUrls, setBrokenCropUrls] = useState<Set<string>>(() => new Set());
   const [confirming, setConfirming] = useState(false);
   const activeRecordIdRef = useRef(record.id);
   activeRecordIdRef.current = record.id;
@@ -822,6 +823,7 @@ export function AiDecisionProcessPanel({
   useEffect(() => {
     setDrawerOpen(false);
     setWideViewSubqIds(new Set());
+    setBrokenCropUrls(new Set());
     confirmingRef.current = false;
     setConfirming(false);
   }, [record.id, record.humanReview?.status]);
@@ -1020,21 +1022,36 @@ export function AiDecisionProcessPanel({
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="ai-nextgen-crop-stage"
-                    title="点击联动左侧画布放大检视该处笔迹"
-                    onClick={() => syncOpticalStageToArtifact(activeInlineCrop)}
-                  >
-                    <img
-                      src={activeInlineCrop.url}
-                      alt={`${displayHeading} 原卷笔迹特写`}
-                      loading="lazy"
-                    />
-                    <span className="ai-nextgen-crop-hint">
-                      <Maximize2 size={11} />联动左栏放大
-                    </span>
-                  </button>
+                  {brokenCropUrls.has(activeInlineCrop.url) ? (
+                    <div className="ai-nextgen-crop-fallback" role="status">
+                      <FileWarning size={14} />
+                      <span>笔迹特写图像暂不可用（原文件缺失或已清理）</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="ai-nextgen-crop-stage"
+                      title="点击联动左侧画布放大检视该处笔迹"
+                      onClick={() => syncOpticalStageToArtifact(activeInlineCrop)}
+                    >
+                      <img
+                        src={activeInlineCrop.url}
+                        alt={`${displayHeading} 原卷笔迹特写`}
+                        loading="lazy"
+                        onError={() =>
+                          setBrokenCropUrls((prev) => {
+                            if (prev.has(activeInlineCrop.url)) return prev;
+                            const next = new Set(prev);
+                            next.add(activeInlineCrop.url);
+                            return next;
+                          })
+                        }
+                      />
+                      <span className="ai-nextgen-crop-hint">
+                        <Maximize2 size={11} />联动左栏放大
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1237,9 +1254,11 @@ export function OpticalEvidenceStage({
   const cleanTitle = cleanRecordDisplayTitle(label.title);
   const cleanClue = stripRawFingerprintClue(label.clue);
   const displayUrl = activeArtifact?.url || record.answerImage.url;
+  const [brokenImageUrl, setBrokenImageUrl] = useState<string | null>(null);
   const activeViewLabel = activeArtifact
     ? formatArtifactTeacherLabel(activeArtifact, record.result)
     : "原图";
+  const imageUnavailable = !displayUrl || brokenImageUrl === displayUrl;
 
   return (
     <div className="optical-evidence-well">
@@ -1273,11 +1292,25 @@ export function OpticalEvidenceStage({
       </header>
 
       <div className="optical-evidence-canvas" ref={canvas}>
-        <img
-          src={displayUrl}
-          alt={`${label.title} · ${activeViewLabel}`}
-          style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
-        />
+        {imageUnavailable ? (
+          <div className="optical-evidence-fallback" role="status">
+            <FileWarning size={24} />
+            <strong>答卷图像暂不可用</strong>
+            <p>当前记录对应的图像文件已缺失或尚未生成（{activeViewLabel}）。</p>
+            {activeArtifact && (
+              <button type="button" onClick={() => setActiveArtifact(null)}>
+                返回查看原图
+              </button>
+            )}
+          </div>
+        ) : (
+          <img
+            src={displayUrl}
+            alt={`${label.title} · ${activeViewLabel}`}
+            style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
+            onError={() => setBrokenImageUrl(displayUrl)}
+          />
+        )}
       </div>
 
       <footer className="optical-evidence-strip">

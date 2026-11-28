@@ -133,6 +133,77 @@ function clearTransientPageSnapshots() {
   recentInspectionSnapshot = null;
 }
 
+export type SubmissionRecordPayload = {
+  resultId: string;
+  status: "submitted_verified" | "submit_uncertain";
+  adapterId: string;
+  submittedScore?: number;
+  submittedMaxScore?: number;
+  markedExcellent?: boolean;
+  pageKey?: string;
+  imageHash?: string;
+  verificationSummary?: string;
+};
+
+/**
+ * 轻量有序异步提交审计队列：
+ * - `submitted_verified` 在验证成功后入队即返回，不阻塞自动翻页热路径；
+ * - 严格按入队顺序串行调用 `pipeline:record-submission`，避免并发覆写历史分片；
+ * - 单条失败仅记录可审计错误事件，绝不污染后续队列；
+ * - 在暂停、停止、批次完成与异常收尾时通过 `flush()` 完整排空，不丢失任何审计记录。
+ */
+export function createSubmissionRecordQueue(
+  send: (payload: SubmissionRecordPayload) => Promise<unknown>,
+  onError?: (payload: SubmissionRecordPayload, error: unknown) => void
+) {
+  let tail: Promise<void> = Promise.resolve();
+  let pendingCount = 0;
+
+  const enqueue = (payload: SubmissionRecordPayload): Promise<void> => {
+    pendingCount += 1;
+    const task = tail.then(async () => {
+      try {
+        await send(payload);
+      } catch (error) {
+        try {
+          onError?.(payload, error);
+        } catch {
+          // Swallow telemetry errors so queue draining cannot break.
+        }
+      } finally {
+        pendingCount -= 1;
+      }
+    });
+    tail = task.catch(() => undefined);
+    return task;
+  };
+
+  const flush = async (): Promise<void> => {
+    await tail;
+  };
+
+  return {
+    enqueue,
+    flush,
+    pendingCount: () => pendingCount
+  };
+}
+
+const submissionRecordQueue = createSubmissionRecordQueue(
+  (payload) => ipcRenderer.invoke("pipeline:record-submission", payload),
+  (payload, error) => {
+    const reason = readableRemoteError(error, "提交审计记录回写失败");
+    record({
+      type: "submission_record_failed",
+      message: `提交审计记录回写失败：${reason}`,
+      resultId: payload.resultId,
+      status: payload.status,
+      pageKey: payload.pageKey,
+      reason
+    });
+  }
+);
+
 export function normalizeCalibrationLimit(options?: PipelineStartOptions): number | undefined {
   const raw = options?.pauseAfterCount;
   if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
@@ -142,7 +213,7 @@ export function normalizeCalibrationLimit(options?: PipelineStartOptions): numbe
 let pluginPreferences: PluginUiPreferences = {
   accent: "teal",
   visible: true,
-  defaultCollapsed: false,
+  defaultCollapsed: true,
   position: "bottom-right",
   confirmBeforeStart: true,
   material: "mica",
@@ -528,6 +599,7 @@ async function confirmCurrentAnswer(expected: ExtractedAnswer, options?: { bypas
   if (
     !options?.bypassCache
     && recentVerifiedAnswer
+    && Boolean(currentPageKey)
     && Date.now() - recentVerifiedAnswer.verifiedAt <= RECENT_VERIFIED_ANSWER_TTL_MS
     && samePreflightTarget(recentVerifiedAnswer.target, target)
     && recentVerifiedAnswer.livePageKey === currentPageKey
@@ -589,6 +661,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
     let lastHandledPageKey: string | undefined;
     while (!stopRequested && !pauseRequested) {
       if (adapter.isBatchComplete()) {
+        await submissionRecordQueue.flush();
         phase("completed", "本批次答卷已全部提交");
         record({ type: "pipeline_completed" });
         return;
@@ -602,6 +675,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
           rubricTitle: activeRubricTitle
         });
         if (!alignment.ok) {
+          await submissionRecordQueue.flush();
           const reason = alignment.issues[0] || "检测到网页题目切换，与当前评分标准不一致";
           phase("paused", reason, { pageKey: adapter.currentPageKey() });
           record({
@@ -684,7 +758,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
         await adapter.writeScore(score);
         commitStage = "score_written";
         checkInterruption();
-        await confirmCurrentAnswer(answer, { bypassCache: true });
+        await confirmCurrentAnswer(answer);
         recentVerifiedAnswer = null;
         phase("submitting", "正在提交当前答卷分数", { pageKey: transitionKey });
         commitStage = "submit_started";
@@ -697,7 +771,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
           record({ type: "page_marked_excellent", pageKey: transitionKey });
         }
         if (gradedResultId) {
-          await ipcRenderer.invoke("pipeline:record-submission", {
+          void submissionRecordQueue.enqueue({
             resultId: gradedResultId,
             status: "submitted_verified",
             adapterId: adapter.manifest.id,
@@ -707,7 +781,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
             pageKey: answer.sourcePageKey ?? answer.pageKey,
             imageHash: grading.imageHash ?? answer.imageHash,
             verificationSummary: "目标网页保存提交与变更已通过校验"
-          }).catch(() => null);
+          });
         }
         record({
           type: "page_completed",
@@ -725,11 +799,13 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
         publish({ consecutiveFailures: 0, lastScore: grading.score, maxScore: grading.maxScore });
         completedInSession += 1;
         if (stopRequested) {
+          await submissionRecordQueue.flush();
           phase("idle", "当前答卷已确认提交，流水线已停止", { pageKey: transitionKey });
           record({ type: "pipeline_stopped", pageKey: transitionKey });
           return;
         }
         if (pauseRequested) {
+          await submissionRecordQueue.flush();
           phase("paused", "当前答卷已确认提交，流水线已按要求暂停", { pageKey: transitionKey });
           record({ type: "pipeline_paused", pageKey: transitionKey, reason: "用户暂停", consecutiveFailures: 0 });
           return;
@@ -739,6 +815,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
         await adapter.goToNext();
         const transition = await adapter.detectPageChange(transitionKey);
         if (transition === "completed") {
+          await submissionRecordQueue.flush();
           phase("completed", "本批次答卷已全部提交");
           record({ type: "pipeline_completed" });
           return;
@@ -746,17 +823,20 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
         unsafeRetryAttempt = 0;
         lastHandledPageKey = undefined;
         if (stopRequested) {
+          await submissionRecordQueue.flush();
           phase("idle", "流水线已停止");
           record({ type: "pipeline_stopped" });
           return;
         }
         if (pauseRequested) {
+          await submissionRecordQueue.flush();
           phase("paused", "流水线已按要求暂停");
           record({ type: "pipeline_paused", reason: "用户暂停", consecutiveFailures: status.consecutiveFailures });
           return;
         }
         if (!(await runPreflight())) return;
         if (calibrationLimit !== undefined && completedInSession >= calibrationLimit) {
+          await submissionRecordQueue.flush();
           const calibrationReason = `已完成前 ${completedInSession} 份试批改并自动暂停，抽查确认无误后点击开始批改即可继续流水线批改`;
           const nextPageKey = adapter.currentPageKey();
           phase("paused", calibrationReason, { pageKey: nextPageKey });
@@ -780,14 +860,16 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
           const currentKey = answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
           const message = commitFailureMessage(commitStage, reason);
           if (gradedResultId && commitStage !== "verified") {
-            await ipcRenderer.invoke("pipeline:record-submission", {
+            await submissionRecordQueue.enqueue({
               resultId: gradedResultId,
               status: "submit_uncertain",
               adapterId: adapter.manifest.id,
               pageKey: currentKey,
               imageHash: answer?.imageHash,
               verificationSummary: message
-            }).catch(() => null);
+            });
+          } else {
+            await submissionRecordQueue.flush();
           }
           phase("paused", message, { pageKey: currentKey });
           record({
@@ -800,11 +882,13 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
           return;
         }
         if (stopRequested || reason === "任务已被用户强制停止") {
+          await submissionRecordQueue.flush();
           phase("idle", "流水线已强制停止");
           record({ type: "pipeline_force_stopped", pageKey: answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey });
           return;
         }
         if (isStaleAnswerError(error)) {
+          await submissionRecordQueue.flush();
           const currentKey = adapter.currentPageKey() ?? answer?.sourcePageKey ?? answer?.pageKey ?? fallbackPageKey;
           const message = `检测到当前答卷已变化，已停止写分：${reason}`;
           phase("paused", message, { pageKey: currentKey });
@@ -821,10 +905,12 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
         if (error instanceof PipelineInterruptError) {
           switch (error.code) {
             case "stopped":
+              await submissionRecordQueue.flush();
               phase("idle", "流水线已停止");
               record({ type: "pipeline_stopped" });
               return;
             case "paused":
+              await submissionRecordQueue.flush();
               phase("paused", "流水线已按要求暂停");
               record({ type: "pipeline_paused", reason: "用户暂停", consecutiveFailures: status.consecutiveFailures });
               return;
@@ -851,6 +937,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
             continue;
           }
           if (pauseRequested || stopRequested) {
+            await submissionRecordQueue.flush();
             // 等待退避期间用户请求暂停/停止：直接按对应状态收尾。
             if (pauseRequested) {
               phase("paused", "流水线已按要求暂停");
@@ -873,11 +960,13 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
         publish({ consecutiveFailures: failures });
         record({ type: "page_failed", pageKey: currentKey, reason: skipped ? "用户跳过当前答卷" : reason, consecutiveFailures: failures });
         if (failures >= 3) {
+          await submissionRecordQueue.flush();
           phase("paused", "连续 3 份答卷处理失败，已自动暂停", { pageKey: currentKey });
           record({ type: "pipeline_paused", pageKey: currentKey, reason: "连续 3 次失败", consecutiveFailures: failures });
           return;
         }
         if (!status.capabilities.skip) {
+          await submissionRecordQueue.flush();
           // 当前阅卷页面批完前无法进入下一份（如智学网、睿芽云）：跳过不可行，直接暂停等人工，
           // 避免一次注定失败的翻页尝试。
           const message = `当前答卷处理失败且页面不支持跳过，请人工处理：${reason}`;
@@ -889,22 +978,26 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
           const transition = await skipAnswer(currentKey);
           record({ type: "page_skipped", pageKey: currentKey, reason });
           if (transition === "completed") {
+            await submissionRecordQueue.flush();
             phase("completed", "异常答卷已跳过，本批次处理完成");
             record({ type: "pipeline_completed_after_skip" });
             return;
           }
           if (stopRequested) {
+            await submissionRecordQueue.flush();
             phase("idle", "流水线已停止");
             record({ type: "pipeline_stopped" });
             return;
           }
           if (pauseRequested) {
+            await submissionRecordQueue.flush();
             phase("paused", "流水线已按要求暂停");
             record({ type: "pipeline_paused", reason: "用户暂停", consecutiveFailures: status.consecutiveFailures });
             return;
           }
           if (!(await runPreflight())) return;
         } catch (skipError) {
+          await submissionRecordQueue.flush();
           const skipReason = readableRemoteError(skipError, "异常答卷跳过失败");
           phase("paused", skipReason, { pageKey: currentKey });
           record({ type: "pipeline_paused", pageKey: currentKey, reason: skipReason, consecutiveFailures: failures });
@@ -913,6 +1006,7 @@ async function runPipeline(explicitRubricTitle?: string, options?: PipelineStart
       }
     }
   } finally {
+    await submissionRecordQueue.flush();
     running = false;
     if (busyOperation === "pipeline") busyOperation = null;
     updateWidget();

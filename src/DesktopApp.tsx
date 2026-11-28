@@ -37,10 +37,21 @@ import {
 import type {
   ExtractedQuestionFigure, FinalAnswerPrecisionPolicy, FinalAnswerRule, FinalAnswerSignPolicy,
   GradingArtifact, GradingHistoryRecord, GradingResult, GradingTemplateDetail, GradingTemplateSummary,
-  LiveModelStreamTelemetry, ModelConfigInput, ModelCallHistoryEntry, PublicModelConfig, QuestionType, Rubric,
+  LiveModelStreamTelemetry, ModelConfigInput, ModelCallHistoryEntry,
+  PaperBatchImportItemOverride, PaperBatchImportResult, ParsedExamPaperQuestion, ParsedExamPaperResult,
+  PublicModelConfig, QuestionType, Rubric,
   SavedAsset, StructuredRubricResult, SystemLogEntry, SystemLogSnapshot, SystemLogStreamEvent
 } from "../shared/types";
 import { api, subscribeAuthorizedSse, uploadDocument } from "./api";
+import {
+  formatRejectedClipboardHint,
+  hasNativeClipboardFileReader,
+  isSupportedDocumentFile,
+  isSupportedImageFile,
+  markPasteEventHandled,
+  resolvePastedFiles,
+  useWindowFilePaste
+} from "./clipboardFiles";
 import { importedMaterialImages, materialImageFromBase64 } from "./materialImages";
 import emptyRecordsIllustration from "./assets/illustrations/empty-records.svg";
 import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
@@ -467,7 +478,7 @@ const defaultDesktopPreferences: DesktopPreferences = {
   windowsNotificationEnabled: true,
   notificationSoundEnabled: true,
   visible: true,
-  defaultCollapsed: false,
+  defaultCollapsed: true,
   position: "bottom-right",
   confirmBeforeStart: true
 };
@@ -2085,7 +2096,7 @@ function TemplatesPage({ template, onBindTemplate, commercialStandalone = false 
   onBindTemplate: (templateId: string) => Promise<TemplateContext>;
   commercialStandalone?: boolean;
 }) {
-  return <div className="desktop-page-body"><section className="desktop-section"><div className="desktop-section-heading"><div><span>本地模板库</span><h2>已保存的评分标准</h2><p className="desktop-section-description">{commercialStandalone ? "在独立商业合规模式下，点击任意评分标准即可直接上传本地答卷执行 AI 证据级预判分。" : "评分标准可以继续修改；绑定后流水线固定使用当时选定的版本。"}</p></div><a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={15} />新建评分标准</a></div><TemplateTable activeTemplateId={template?.templateId} onBind={onBindTemplate} commercialStandalone={commercialStandalone} /></section></div>;
+  return <div className="desktop-page-body"><section className="desktop-section"><div className="desktop-section-heading"><div><span>本地模板库</span><h2>已保存的评分标准</h2><p className="desktop-section-description">{commercialStandalone ? "在独立商业合规模式下，点击任意评分标准即可直接上传本地答卷执行 AI 证据级预判分。" : "评分标准可以继续修改；绑定后流水线固定使用当时选定的版本。"}</p></div><div className="desktop-heading-actions"><a className="desktop-secondary-action" href="/templates/new?electron=1&mode=paper"><FileText size={15} />整卷批量导入</a><a className="desktop-save-button" href="/templates/new?electron=1"><Plus size={15} />新建评分标准</a></div></div><TemplateTable activeTemplateId={template?.templateId} onBind={onBindTemplate} commercialStandalone={commercialStandalone} /></section></div>;
 }
 
 function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, onText, onImages, onDocument, onNotice }: {
@@ -2102,18 +2113,32 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
 }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const documentInput = useRef<HTMLInputElement>(null);
-  const latestImagesRef = useRef<TemplateMaterialImage[]>(images);
+  const mountedRef = useRef(true);
   const pasteSeqRef = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const [previewLightbox, setPreviewLightbox] = useState<{ url: string; name: string } | null>(null);
 
-  latestImagesRef.current = images;
-  useEffect(() => () => {
-    latestImagesRef.current.forEach((img) => URL.revokeObjectURL(img.preview));
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
+  useEffect(() => {
+    if (!previewLightbox) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPreviewLightbox(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewLightbox]);
+
   const appendImages = (files: File[], source: TemplateMaterialImage["source"]) => {
-    const imageFiles = files.filter((file) => file.type.startsWith("image/"));
+    const imageFiles = files.filter((file) => isSupportedImageFile(file));
     if (!imageFiles.length) return;
     const oversized = imageFiles.find((file) => file.size > MAX_IMAGE_BYTES);
     if (oversized) {
@@ -2146,13 +2171,32 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
   };
 
   const handlePaste = (event: React.ClipboardEvent<HTMLElement>) => {
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => Boolean(file));
-    if (!files.length) return;
-    event.preventDefault();
-    appendImages(files, "paste");
+    const domHasFiles = (event.clipboardData.files?.length ?? 0) > 0
+      || Array.from(event.clipboardData.items || []).some((item) => item.kind === "file");
+    const plainText = event.clipboardData.getData("text/plain") ?? "";
+    if (!domHasFiles && plainText.length > 0) return;
+    if (domHasFiles) {
+      event.preventDefault();
+      markPasteEventHandled(event);
+    } else if (!hasNativeClipboardFileReader()) {
+      return;
+    } else {
+      markPasteEventHandled(event);
+    }
+    void resolvePastedFiles(event.clipboardData, {
+      accept: "all",
+      allowMultiple: true,
+      target: event.target
+    }).then(({ files, rejectedNames }) => {
+      if (!mountedRef.current) return;
+      const imageFiles = files.filter(isSupportedImageFile);
+      const docFile = files.find(isSupportedDocumentFile);
+      if (imageFiles.length) appendImages(imageFiles, "paste");
+      if (docFile && !busy) onDocument(docFile);
+      if (!imageFiles.length && !docFile && rejectedNames.length) {
+        onNotice?.(formatRejectedClipboardHint(rejectedNames, "all"));
+      }
+    });
   };
 
   const handleDrop = (event: React.DragEvent<HTMLElement>) => {
@@ -2160,10 +2204,10 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
     setDragActive(false);
     const dropped = Array.from(event.dataTransfer.files || []);
     if (!dropped.length) return;
-    const imageFiles = dropped.filter((file) => file.type.startsWith("image/"));
-    const docFile = dropped.find((file) => /\.(txt|md|docx|pdf)$/i.test(file.name));
+    const imageFiles = dropped.filter(isSupportedImageFile);
+    const docFile = dropped.find(isSupportedDocumentFile);
     if (imageFiles.length) appendImages(imageFiles, "upload");
-    if (docFile) onDocument(docFile);
+    if (docFile && !busy) onDocument(docFile);
     if (!imageFiles.length && !docFile) {
       onNotice?.("请拖入 PNG/JPG/WEBP 图片，或 TXT/MD/DOCX/文本型 PDF 文档");
     }
@@ -2188,7 +2232,7 @@ function TemplateMaterialInput({ title, icon, text, images, placeholder, busy, o
     <input ref={imageInput} hidden type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => { appendImages(Array.from(event.target.files || []), "upload"); event.currentTarget.value = ""; }} />
     <input ref={documentInput} hidden type="file" accept=".txt,.md,.docx,.pdf,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => { const file = event.target.files?.[0]; if (file) onDocument(file); event.currentTarget.value = ""; }} />
     {images.length > 0 && <div className="desktop-template-image-list">{images.map((image) => <article key={image.id}><button type="button" className="desktop-template-thumb-btn" title="点击放大核对截图" onClick={() => setPreviewLightbox({ url: image.preview, name: image.file.name })}><img src={image.preview} alt={`${title}附图`} /></button><div><strong>{image.file.name}</strong><span>{image.source === "paste" ? "剪贴板截图 · 点击缩略图放大" : "本地图片 · 点击缩略图放大"}</span></div><button type="button" className="desktop-template-remove-img" title="移除图片" onClick={() => removeImage(image.id)}><Trash2 size={14} /></button></article>)}</div>}
-    <footer><span>{text.length ? `${text.length} 个字符` : "可留空（传图即可）"}</span><span>{images.length} / {MAX_RUBRIC_MATERIAL_IMAGES} 张图片</span><span><ImagePlus size={12} />支持拖拽文件或 Ctrl+V 粘贴截图</span></footer>
+    <footer><span>{text.length ? `${text.length} 个字符` : "可留空（传图即可）"}</span><span>{images.length} / {MAX_RUBRIC_MATERIAL_IMAGES} 张图片</span><span><ImagePlus size={12} />支持拖拽或 Ctrl+V 粘贴图片/文档</span></footer>
     {previewLightbox && createPortal(
       <div className="desktop-material-lightbox" role="dialog" aria-modal="true" aria-label="素材原图预览" onClick={() => setPreviewLightbox(null)}>
         <div className="desktop-material-lightbox-card" onClick={(event) => event.stopPropagation()}>
@@ -2207,6 +2251,7 @@ function QuestionFiguresStrip({
   existingAssets = [],
   images,
   busy = false,
+  enableWindowPaste = false,
   onRemoveExisting,
   onAddFiles,
   onRemoveImage,
@@ -2217,18 +2262,39 @@ function QuestionFiguresStrip({
   existingAssets?: SavedAsset[];
   images: TemplateMaterialImage[];
   busy?: boolean;
+  enableWindowPaste?: boolean;
   onRemoveExisting?: (id: string) => void;
   onAddFiles: (files: File[], source: "upload" | "paste") => void;
   onRemoveImage: (id: string) => void;
   onNotice?: (message: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
   const [dragActive, setDragActive] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const totalCount = existingAssets.length + images.length;
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setLightbox(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox]);
+
   const validateAndForward = (files: File[], source: "upload" | "paste") => {
-    const valid = files.filter((file) => file.type.startsWith("image/"));
+    const valid = files.filter(isSupportedImageFile);
     if (!valid.length) {
       if (source === "upload") onNotice?.("请选择 PNG、JPG 或 WEBP 格式的纯题图");
       return;
@@ -2249,18 +2315,44 @@ function QuestionFiguresStrip({
     onAddFiles(valid.slice(0, available), source);
   };
 
+  useWindowFilePaste({
+    enabled: Boolean(enableWindowPaste && !busy),
+    accept: "image",
+    allowMultiple: true,
+    onFiles: (files) => validateAndForward(files, "paste"),
+    onRejected: (message) => onNotice?.(message)
+  });
+
   return (
     <div
       className={`desktop-figure-strip ${dragActive ? "drag-active" : ""}`}
       tabIndex={0}
       onPaste={(event) => {
-        const pasted = Array.from(event.clipboardData.items)
-          .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
-          .map((item) => item.getAsFile())
-          .filter((file): file is File => Boolean(file));
-        if (!pasted.length) return;
-        event.preventDefault();
-        validateAndForward(pasted, "paste");
+        if (busy) return;
+        const domHasFiles = (event.clipboardData.files?.length ?? 0) > 0
+          || Array.from(event.clipboardData.items || []).some((item) => item.kind === "file");
+        const plainText = event.clipboardData.getData("text/plain") ?? "";
+        if (!domHasFiles && plainText.length > 0) return;
+        if (domHasFiles) {
+          event.preventDefault();
+          markPasteEventHandled(event);
+        } else if (!hasNativeClipboardFileReader()) {
+          return;
+        } else {
+          markPasteEventHandled(event);
+        }
+        void resolvePastedFiles(event.clipboardData, {
+          accept: "image",
+          allowMultiple: true,
+          target: event.target
+        }).then(({ files, rejectedNames }) => {
+          if (!mountedRef.current || busy) return;
+          if (files.length > 0) {
+            validateAndForward(files, "paste");
+          } else if (rejectedNames.length > 0) {
+            onNotice?.(formatRejectedClipboardHint(rejectedNames, "image"));
+          }
+        });
       }}
       onDragOver={(event) => { event.preventDefault(); if (!dragActive) setDragActive(true); }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false); }}
@@ -2367,10 +2459,824 @@ function roundRubricScore(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+type TemplateCreateMode = "single" | "paper";
+
+function readTemplateCreateMode(): TemplateCreateMode {
+  if (typeof window === "undefined") return "single";
+  return new URLSearchParams(window.location.search).get("mode") === "paper" ? "paper" : "single";
+}
+
+function buildTemplateCreateUrl(mode: TemplateCreateMode): string {
+  const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "electron=1");
+  if (!params.has("electron")) params.set("electron", "1");
+  if (mode === "paper") params.set("mode", "paper");
+  else params.delete("mode");
+  const qs = params.toString();
+  return `/templates/new${qs ? `?${qs}` : ""}`;
+}
+
+function formatPaperFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${bytes} B`;
+}
+
+function formatQuestionNumberSummary(numbers: number[]): string {
+  if (!numbers.length) return "无";
+  const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+  for (let index = 1; index < sorted.length; index += 1) {
+    const current = sorted[index];
+    if (current === prev + 1) {
+      prev = current;
+      continue;
+    }
+    ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+    start = current;
+    prev = current;
+  }
+  ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+  return `第 ${ranges.join("、")} 题`;
+}
+
+function isSupportedExamPaperFile(file: File): boolean {
+  if (/\.(docx|txt|md|pdf)$/i.test(file.name)) return true;
+  return [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/pdf",
+    "text/plain",
+    "text/markdown"
+  ].includes(file.type);
+}
+
+type PaperQuestionDraft = {
+  questionType: QuestionType;
+  expectedTotalScore: string;
+  questionText: string;
+  referenceText: string;
+  editingText: boolean;
+  expanded: boolean;
+};
+
+function ExamPaperBatchImportPanel() {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+  const [questionNumbers, setQuestionNumbers] = useState("");
+  const [parsed, setParsed] = useState<ParsedExamPaperResult | null>(null);
+  const [drafts, setDrafts] = useState<Record<number, PaperQuestionDraft>>({});
+  const [importResult, setImportResult] = useState<PaperBatchImportResult | null>(null);
+  const [busy, setBusy] = useState<"parse" | "import" | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [error, setError] = useState("");
+  const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.max(1, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setLightbox(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox]);
+
+  const selectPaperFile = (next: File | undefined) => {
+    if (!next) return;
+    setError("");
+    if (!isSupportedExamPaperFile(next)) {
+      setError("请上传 Word（.docx）、PDF（.pdf）或纯文本（.txt / .md）格式的整卷文档");
+      return;
+    }
+    if (next.size <= 0) {
+      setError(`试卷文档“${next.name}”为空文件，请检查后重新选择`);
+      return;
+    }
+    if (next.size > MAX_IMAGE_BYTES) {
+      setError(`试卷文档“${next.name}”超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB 上限，请精简后重试`);
+      return;
+    }
+    setFile(next);
+    setParsed(null);
+    setDrafts({});
+    setImportResult(null);
+  };
+
+  useWindowFilePaste({
+    enabled: busy === null,
+    accept: "document",
+    allowMultiple: false,
+    onFiles: (files) => {
+      if (files[0]) selectPaperFile(files[0]);
+    },
+    onRejected: (message) => setError(message)
+  });
+
+  const clearPaperFile = () => {
+    if (busy) return;
+    setFile(null);
+    setParsed(null);
+    setDrafts({});
+    setImportResult(null);
+    setError("");
+  };
+
+  const cancelActiveRequest = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(null);
+    setError("已取消当前请求，试卷文件与已填内容仍完整保留");
+  };
+
+  const updateDraft = (questionNumber: number, patch: Partial<PaperQuestionDraft>) => {
+    setDrafts((current) => {
+      const existing = current[questionNumber];
+      if (!existing) return current;
+      return { ...current, [questionNumber]: { ...existing, ...patch } };
+    });
+  };
+
+  const parsePaper = async () => {
+    if (!file || !questionNumbers.trim() || busy || abortRef.current) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy("parse");
+    setError("");
+    setImportResult(null);
+    try {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      form.append("questionNumbers", questionNumbers.trim());
+      form.append("resolveFloatingFigures", "true");
+      const result = await api<ParsedExamPaperResult>("/api/documents/parse-paper", {
+        method: "POST",
+        body: form,
+        signal: controller.signal
+      });
+      const nextDrafts: Record<number, PaperQuestionDraft> = {};
+      for (const question of result.questions) {
+        nextDrafts[question.questionNumber] = {
+          questionType: question.questionType,
+          expectedTotalScore: question.inferredTotalScore !== undefined ? String(question.inferredTotalScore) : "",
+          questionText: question.questionText,
+          referenceText: question.referenceText,
+          editingText: false,
+          expanded: true
+        };
+      }
+      setParsed(result);
+      setDrafts(nextDrafts);
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setError(reason instanceof Error ? reason.message : "整卷文档解析失败");
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(null);
+      }
+    }
+  };
+
+  const runBatchImport = async () => {
+    if (!file || !parsed || parsed.questions.length === 0 || busy || abortRef.current) return;
+    for (const question of parsed.questions) {
+      const rawScore = drafts[question.questionNumber]?.expectedTotalScore.trim() ?? "";
+      if (rawScore !== "") {
+        const numericScore = Number(rawScore);
+        if (!Number.isFinite(numericScore) || numericScore <= 0 || numericScore > 500) {
+          setError(`第 ${question.questionNumber} 题的满分设置「${rawScore}」无效，请输入 0.5 至 500 之间的正数（或留空自动识别）`);
+          return;
+        }
+      }
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy("import");
+    setError("");
+    try {
+      const overrides: PaperBatchImportItemOverride[] = parsed.questions.map((question) => {
+        const draft = drafts[question.questionNumber];
+        const rawScore = draft?.expectedTotalScore.trim() ?? "";
+        const numericScore = rawScore ? Number(rawScore) : undefined;
+        const override: PaperBatchImportItemOverride = {
+          questionNumber: question.questionNumber,
+          questionType: draft?.questionType ?? question.questionType
+        };
+        if (numericScore !== undefined && Number.isFinite(numericScore) && numericScore > 0) {
+          override.expectedTotalScore = roundRubricScore(numericScore);
+        }
+        if (draft && draft.questionText !== question.questionText) {
+          override.questionText = draft.questionText;
+        }
+        if (draft && draft.referenceText !== question.referenceText) {
+          override.referenceText = draft.referenceText;
+        }
+        return override;
+      });
+
+      const form = new FormData();
+      form.append("file", file, file.name);
+      form.append(
+        "questionNumbers",
+        parsed.questions.map((item) => item.questionNumber).join("、")
+      );
+      form.append("overrides", JSON.stringify(overrides));
+      const result = await api<PaperBatchImportResult>("/api/templates/import-paper", {
+        method: "POST",
+        body: form,
+        signal: controller.signal
+      });
+      setImportResult(result);
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setError(reason instanceof Error ? reason.message : "批量生成评分标准失败");
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(null);
+      }
+    }
+  };
+
+  const step1Done = Boolean(parsed);
+  const step2Done = Boolean(importResult && importResult.importedCount > 0);
+  const canParse = Boolean(file && questionNumbers.trim()) && busy === null;
+  const matchedCount = parsed?.questions.length ?? 0;
+
+  return (
+    <div className="paper-import-flow">
+      <nav className="desktop-template-create-progress" aria-label="整卷批量导入进度">
+        <span className={step1Done ? "complete" : "active"}>
+          {step1Done ? <Check size={14} /> : "1"} 上传整卷并输入题号
+        </span>
+        <i />
+        <span className={step2Done ? "complete" : step1Done ? "active" : ""}>
+          {step2Done ? <Check size={14} /> : "2"} 核对拆题与纯题图
+        </span>
+        <i />
+        <span className={step2Done ? "complete" : matchedCount > 0 ? "active" : ""}>
+          {step2Done ? <Check size={14} /> : "3"} 一键生成并入库
+        </span>
+      </nav>
+
+      {error && (
+        <div className="desktop-error-state" role="alert">
+          <AlertTriangle size={17} />
+          <span>{error}</span>
+          {/模型配置|API Key|模型/.test(error) && <a href="/models?electron=1">检查教师模型</a>}
+        </div>
+      )}
+
+      <section className="desktop-section">
+        <div className="desktop-section-heading">
+          <div>
+            <span>步骤 1</span>
+            <h2>上传整卷文档并输入题号</h2>
+            <p className="desktop-section-description">
+              上传同时包含原题与参考答案、赋分细则的整份试卷，指定需要批改的题号后，系统会自动拆出各题公式、答案并匹配对应纯题图。
+            </p>
+          </div>
+          <span className="desktop-status-label">支持拖拽 · 点击 · Ctrl+V 粘贴 DOCX / PDF / TXT / MD</span>
+        </div>
+
+        <div className="paper-import-setup-grid">
+          <div
+            className={`paper-dropzone ${file ? "has-file" : "empty"} ${dragActive ? "drag-active" : ""}`}
+            onClick={() => { if (!file && !busy) fileInputRef.current?.click(); }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              if (!dragActive) setDragActive(true);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragActive(false);
+              if (busy) return;
+              const dropped = event.dataTransfer.files?.[0];
+              if (dropped) selectPaperFile(dropped);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              hidden
+              type="file"
+              accept=".docx,.txt,.md,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf,text/plain,text/markdown"
+              onChange={(event) => {
+                selectPaperFile(event.target.files?.[0]);
+                event.currentTarget.value = "";
+              }}
+            />
+            {file ? (
+              <>
+                <div className="paper-selected-file">
+                  <div className="paper-dropzone-icon"><FileText size={20} /></div>
+                  <div className="paper-selected-file-meta">
+                    <strong>{file.name}</strong>
+                    <span>
+                      <span>{formatPaperFileSize(file.size)}</span>
+                      <span>·</span>
+                      <span>已就绪，可按题号解析（也可按 Ctrl+V 直接替换）</span>
+                    </span>
+                  </div>
+                </div>
+                <div className="paper-selected-file-actions">
+                  <button
+                    type="button"
+                    className="desktop-secondary-action"
+                    disabled={busy !== null}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload size={14} />更换试卷文档
+                  </button>
+                  <button
+                    type="button"
+                    className="desktop-secondary-action"
+                    disabled={busy !== null}
+                    onClick={clearPaperFile}
+                  >
+                    <Trash2 size={14} />移除
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="paper-dropzone-icon"><Upload size={20} /></div>
+                <div className="paper-dropzone-empty-title">拖拽、点击选择，或选中窗口后按 Ctrl+V 粘贴整卷文档</div>
+                <div className="paper-dropzone-empty-hint">
+                  推荐使用含原题与参考答案的 Word（.docx）文档，数学公式与浮动插图可自动还原并匹配到对应题号。
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="paper-qnum-panel">
+            <label className="paper-qnum-label" htmlFor="paper-import-qnums">
+              <span>目标题号</span>
+              <small>支持多题与区间</small>
+            </label>
+            <input
+              id="paper-import-qnums"
+              className="paper-qnum-input"
+              value={questionNumbers}
+              disabled={busy !== null}
+              placeholder="例如：9、10、11、16 或 9-11、16"
+              onChange={(event) => setQuestionNumbers(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && canParse) {
+                  event.preventDefault();
+                  void parsePaper();
+                }
+              }}
+            />
+            <p className="paper-qnum-help">
+              可用顿号、逗号、空格分隔单个题号，或用短横线表示连续区间；仅拆取你指定的题目，不影响卷内其他题。
+            </p>
+            <div className="paper-qnum-actions">
+              {busy === "parse" && (
+                <button type="button" className="desktop-secondary-action" onClick={cancelActiveRequest}>
+                  <X size={14} />取消
+                </button>
+              )}
+              <button
+                type="button"
+                className="desktop-save-button"
+                disabled={!canParse}
+                onClick={() => void parsePaper()}
+              >
+                {busy === "parse" ? <LoaderCircle className="spin" size={15} /> : <Search size={15} />}
+                {busy === "parse"
+                  ? `正在解析试卷与匹配题图 · ${elapsedSeconds}s`
+                  : parsed
+                    ? "重新解析试卷与匹配题图"
+                    : "解析试卷与匹配题图"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {parsed && (
+        <section className="desktop-section">
+          <div className="desktop-section-heading">
+            <div>
+              <span>步骤 2</span>
+              <h2>核对拆题结果（题干公式、参考答案、纯题图与分值）</h2>
+              <p className="desktop-section-description">
+                请核对各题题型、满分与纯题图归属；如需微调题干或参考答案文字，可点击对应卡片右上角的“编辑文本”。
+              </p>
+            </div>
+            <span className="desktop-status-label active">
+              已识别试卷共 {parsed.availableQuestionNumbers.length} 题 · 本次选中 {parsed.questions.length} 题
+            </span>
+          </div>
+
+          <div className="paper-review-summary-strip">
+            <strong className="paper-review-title">{parsed.paperTitle || parsed.fileName}</strong>
+            <span className="paper-review-stat-pill">
+              卷内题号：{formatQuestionNumberSummary(parsed.availableQuestionNumbers)}
+            </span>
+            <span className="paper-review-stat-pill primary">
+              本次核对 {parsed.questions.length} 题
+            </span>
+          </div>
+
+          {parsed.missingQuestionNumbers.length > 0 && (
+            <div className="desktop-template-warning">
+              <AlertTriangle size={17} />
+              <div>
+                <strong>部分指定题号未在试卷中找到</strong>
+                <p>
+                  未找到：第 {parsed.missingQuestionNumbers.join("、")} 题。当前文档已识别的题号为 {formatQuestionNumberSummary(parsed.availableQuestionNumbers)}，请检查题号后重新解析。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {(() => {
+            const visibleWarnings =
+              parsed.missingQuestionNumbers.length > 0
+                ? parsed.warnings.filter((warning) => !/以下题号未在试卷中找到/.test(warning))
+                : parsed.warnings;
+            if (visibleWarnings.length === 0) return null;
+            return (
+              <div className="desktop-template-warning">
+                <AlertTriangle size={17} />
+                <div>
+                  <strong>试卷解析提示</strong>
+                  {visibleWarnings.map((warning, idx) => (
+                    <p key={`${warning}-${idx}`}>{warning}</p>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          {parsed.questions.length === 0 ? (
+            <div className="desktop-figure-strip-empty" style={{ marginTop: 14, borderRadius: 8, border: "1px solid var(--desktop-line)" }}>
+              未匹配到任何可导入的题目，请核对上方输入的目标题号并重新解析。
+            </div>
+          ) : (
+            <>
+              <div className="paper-question-list">
+                {parsed.questions.map((question: ParsedExamPaperQuestion) => {
+                  const draft = drafts[question.questionNumber] ?? {
+                    questionType: question.questionType,
+                    expectedTotalScore: question.inferredTotalScore !== undefined ? String(question.inferredTotalScore) : "",
+                    questionText: question.questionText,
+                    referenceText: question.referenceText,
+                    editingText: false,
+                    expanded: true
+                  };
+                  return (
+                    <article key={question.questionNumber} className="paper-question-card">
+                      <header className="paper-question-card-header">
+                        <div className="paper-question-card-title-group">
+                          <span className="paper-qnum-badge">第 {question.questionNumber} 题</span>
+                          {question.sectionTitle && (
+                            <span className="paper-meta-tag" title={question.sectionTitle}>
+                              {question.sectionTitle}
+                            </span>
+                          )}
+                          <span className={`paper-meta-tag ${question.figures.length > 0 ? "figure" : ""}`}>
+                            <ImagePlus size={12} />
+                            {question.figures.length > 0 ? `${question.figures.length} 张纯题图` : "无配图"}
+                          </span>
+                          <span className={`paper-meta-tag ${question.hasReferenceAnswer ? "ok" : "warn"}`}>
+                            {question.hasReferenceAnswer ? "已匹配参考答案" : "未匹配参考答案"}
+                          </span>
+                          {question.inferredPerBlankScore !== undefined && (
+                            <span className="paper-meta-tag">
+                              每空 {question.inferredPerBlankScore} 分
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="paper-question-card-controls">
+                          <div className="paper-type-toggle" role="group" aria-label={`第 ${question.questionNumber} 题题型`}>
+                            <button
+                              type="button"
+                              className={draft.questionType === "small" ? "active" : ""}
+                              disabled={busy !== null}
+                              onClick={() => updateDraft(question.questionNumber, { questionType: "small" })}
+                            >
+                              小题
+                            </button>
+                            <button
+                              type="button"
+                              className={draft.questionType === "large" ? "active" : ""}
+                              disabled={busy !== null}
+                              onClick={() => updateDraft(question.questionNumber, { questionType: "large" })}
+                            >
+                              大题
+                            </button>
+                          </div>
+
+                          <label className="paper-score-input">
+                            <span>满分</span>
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={500}
+                              step={0.5}
+                              disabled={busy !== null}
+                              aria-label={`第 ${question.questionNumber} 题满分`}
+                              value={draft.expectedTotalScore}
+                              placeholder="自动"
+                              onChange={(event) => updateDraft(question.questionNumber, { expectedTotalScore: event.target.value })}
+                            />
+                            <em>分</em>
+                          </label>
+
+                          <button
+                            type="button"
+                            className={`paper-card-icon-btn ${draft.editingText ? "active" : ""}`}
+                            disabled={busy !== null}
+                            onClick={() => updateDraft(question.questionNumber, { editingText: !draft.editingText, expanded: true })}
+                          >
+                            {draft.editingText ? <Eye size={13} /> : <SlidersHorizontal size={13} />}
+                            {draft.editingText ? "公式预览" : "编辑文本"}
+                          </button>
+
+                          <button
+                            type="button"
+                            className="paper-card-icon-btn"
+                            aria-expanded={draft.expanded}
+                            onClick={() => updateDraft(question.questionNumber, { expanded: !draft.expanded })}
+                          >
+                            <span>{draft.expanded ? "收起" : "展开"}</span>
+                            <ChevronDown size={13} className={`chevron ${draft.expanded ? "open" : ""}`} />
+                          </button>
+                        </div>
+                      </header>
+
+                      {question.warnings.length > 0 && (
+                        <div className="paper-question-warnings">
+                          {question.warnings.map((warning, idx) => (
+                            <span key={`${warning}-${idx}`}>提示：{warning}</span>
+                          ))}
+                        </div>
+                      )}
+
+                      {draft.expanded && (
+                        <div className="paper-question-card-body">
+                          <div className="paper-question-columns">
+                            <div className="paper-question-pane">
+                              <div className="paper-question-pane-label">
+                                <span>题目原文</span>
+                              </div>
+                              {draft.editingText ? (
+                                <>
+                                  <textarea
+                                    value={draft.questionText}
+                                    disabled={busy !== null}
+                                    placeholder="在此修正或补充题干文字（数学公式使用 $...$ 或 $$...$$）"
+                                    onChange={(event) => updateDraft(question.questionNumber, { questionText: event.target.value })}
+                                  />
+                                  <MaterialFormulaPreview text={draft.questionText} />
+                                </>
+                              ) : (
+                                <div className={`paper-formula-surface ${draft.questionText.trim() ? "" : "is-empty"}`}>
+                                  <MathText value={draft.questionText.trim() || "（暂未提取到题干文字）"} />
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="paper-question-pane">
+                              <div className="paper-question-pane-label">
+                                <span>参考答案与赋分</span>
+                              </div>
+                              {draft.editingText ? (
+                                <>
+                                  <textarea
+                                    value={draft.referenceText}
+                                    disabled={busy !== null}
+                                    placeholder="在此修正或补充参考答案与给分细则"
+                                    onChange={(event) => updateDraft(question.questionNumber, { referenceText: event.target.value })}
+                                  />
+                                  <MaterialFormulaPreview text={draft.referenceText} />
+                                </>
+                              ) : (
+                                <div className={`paper-formula-surface ${draft.referenceText.trim() ? "" : "is-empty"}`}>
+                                  <MathText value={draft.referenceText.trim() || "（未匹配到参考答案，可点击右上角“编辑文本”手动补充）"} />
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {question.figures.length > 0 && (
+                            <div className="paper-figures-strip">
+                              <div className="paper-figures-strip-header">
+                                <ImagePlus size={14} />
+                                <strong>本题纯题图（{question.figures.length} 张）</strong>
+                                <span>点击缩略图放大核对装置与坐标标注</span>
+                              </div>
+                              <div className="paper-figure-grid">
+                                {question.figures.map((figure, idx) => {
+                                  const dataUrl = `data:${figure.mimeType || "image/png"};base64,${figure.base64}`;
+                                  const caption = `第 ${question.questionNumber} 题 · 图 ${idx + 1}`;
+                                  return (
+                                    <button
+                                      key={`${question.questionNumber}-${figure.fileName}-${idx}`}
+                                      type="button"
+                                      className="paper-figure-thumb"
+                                      title="点击放大查看纯题图"
+                                      onClick={() => setLightbox({ url: dataUrl, name: caption })}
+                                    >
+                                      <img src={dataUrl} alt={caption} />
+                                      <span>{caption}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+
+              <div className="paper-import-commit-bar">
+                <div className="paper-import-commit-info">
+                  <strong>
+                    {busy === "import"
+                      ? `正在批量生成并保存 ${matchedCount} 道题的评分标准 · 已用时 ${elapsedSeconds}s`
+                      : `已核对 ${matchedCount} 道题，准备一键生成并保存到模板库`}
+                  </strong>
+                  <span>
+                    {busy === "import"
+                      ? "系统正在逐题整理规范命名、拆分小问得分点、校验总分并写入本地模板库，请稍候…"
+                      : "生成过程会自动采用你上方核对后的题型、满分、文本与纯题图，全部完成后即可直接用于阅卷。"}
+                  </span>
+                </div>
+                <div className="paper-import-commit-actions">
+                  {busy === "import" && (
+                    <button type="button" className="desktop-secondary-action" onClick={cancelActiveRequest}>
+                      <X size={14} />取消
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="desktop-save-button"
+                    disabled={matchedCount === 0 || busy !== null}
+                    onClick={() => void runBatchImport()}
+                  >
+                    {busy === "import" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}
+                    {busy === "import"
+                      ? `正在生成并保存（${elapsedSeconds}s）…`
+                      : `一键生成并保存 ${matchedCount} 题评分标准`}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {importResult && (
+        <section className="desktop-section">
+          <div className="desktop-section-heading">
+            <div>
+              <span>步骤 3</span>
+              <h2>批量导入结果</h2>
+              <p className="desktop-section-description">
+                已保存的评分标准已同步进入本地模板库，可点击下方链接逐题查看细则，或直接前往模板库开始批改。
+              </p>
+            </div>
+            <div className="desktop-heading-actions">
+              <a className="desktop-save-button" href="/templates?electron=1">
+                <BookOpenCheck size={15} />前往模板库
+              </a>
+            </div>
+          </div>
+
+          <div className="paper-result-metrics">
+            <div className="paper-result-metric ok">
+              <span>成功保存</span>
+              <strong>{importResult.importedCount} 题</strong>
+            </div>
+            <div className={`paper-result-metric ${importResult.failedCount > 0 ? "fail" : ""}`}>
+              <span>导入失败</span>
+              <strong>{importResult.failedCount} 题</strong>
+            </div>
+            <div className={`paper-result-metric ${importResult.missingQuestionNumbers.length > 0 ? "warn" : ""}`}>
+              <span>未找到题号</span>
+              <strong>{importResult.missingQuestionNumbers.length} 题</strong>
+            </div>
+          </div>
+
+          {importResult.warnings.length > 0 && (
+            <div className="desktop-template-warning">
+              <AlertTriangle size={17} />
+              <div>
+                <strong>批量导入提示</strong>
+                {importResult.warnings.map((warning, idx) => (
+                  <p key={`${warning}-${idx}`}>{warning}</p>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="paper-result-list">
+            {importResult.items.map((item) => (
+              <div key={item.questionNumber} className={`paper-result-item ${item.status === "failed" ? "failed" : ""}`}>
+                <div className="paper-result-item-main">
+                  <span className={`paper-result-status-icon ${item.status === "imported" ? "ok" : "fail"}`}>
+                    {item.status === "imported" ? <Check size={14} /> : <XCircle size={14} />}
+                  </span>
+                  <div className="paper-result-item-body">
+                    <strong>
+                      {item.status === "imported" && item.template
+                        ? item.template.title
+                        : `第 ${item.questionNumber} 题导入失败`}
+                    </strong>
+                    {item.status === "imported" && item.template ? (
+                      <div className="paper-result-item-meta">
+                        <span>第 {item.questionNumber} 题</span>
+                        <span>·</span>
+                        <span>{questionTypeLabel(item.template.questionType)}</span>
+                        <span>·</span>
+                        <span>满分 {item.template.totalScore} 分</span>
+                        <span>·</span>
+                        <span>{item.template.questionImageCount} 张纯题图</span>
+                      </div>
+                    ) : (
+                      <p className="paper-result-item-error">{item.error || "生成或保存评分标准时出现异常"}</p>
+                    )}
+                    {item.warnings.length > 0 && (
+                      <p className="paper-result-item-warnings">提示：{item.warnings.join("；")}</p>
+                    )}
+                  </div>
+                </div>
+                {item.status === "imported" && item.template && (
+                  <a
+                    className="desktop-secondary-action"
+                    href={`/templates/${encodeURIComponent(item.template.id)}?electron=1`}
+                  >
+                    <Eye size={14} />查看评分标准
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {lightbox && createPortal(
+        <div
+          className="desktop-material-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="纯题图放大预览"
+          onClick={() => setLightbox(null)}
+        >
+          <div className="desktop-material-lightbox-card" onClick={(event) => event.stopPropagation()}>
+            <header>
+              <strong>{lightbox.name}</strong>
+              <button type="button" onClick={() => setLightbox(null)} aria-label="关闭预览">
+                <X size={16} />
+              </button>
+            </header>
+            <div className="desktop-material-lightbox-body">
+              <img src={lightbox.url} alt={lightbox.name} />
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
 function TemplateCreatePage({ browser, onBindTemplate }: {
   browser?: EmbeddedBrowserState;
   onBindTemplate?: (templateId: string) => Promise<TemplateContext>;
 }) {
+  const [createMode, setCreateMode] = useState<TemplateCreateMode>(readTemplateCreateMode);
   const [questionText, setQuestionText] = useState("");
   const [referenceText, setReferenceText] = useState("");
   const [questionType, setQuestionType] = useState<QuestionType>(DEFAULT_QUESTION_TYPE);
@@ -2392,7 +3298,11 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
   const [error, setError] = useState("");
   const [refinementMessage, setRefinementMessage] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  const questionImagesRef = useRef<TemplateMaterialImage[]>([]);
+  const referenceImagesRef = useRef<TemplateMaterialImage[]>([]);
   const figureImagesRef = useRef<TemplateMaterialImage[]>([]);
+  questionImagesRef.current = questionImages;
+  referenceImagesRef.current = referenceImages;
   figureImagesRef.current = figureImages;
 
   const pageQuestionLabel = browser?.plugin.questionLabel?.trim() || "";
@@ -2418,8 +3328,24 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
 
   useEffect(() => () => {
     abortRef.current?.abort();
+    questionImagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
+    referenceImagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
     figureImagesRef.current.forEach((image) => URL.revokeObjectURL(image.preview));
   }, []);
+
+  useEffect(() => {
+    const syncModeFromUrl = () => {
+      setCreateMode(readTemplateCreateMode());
+    };
+    window.addEventListener("popstate", syncModeFromUrl);
+    return () => window.removeEventListener("popstate", syncModeFromUrl);
+  }, []);
+
+  const switchCreateMode = (nextMode: TemplateCreateMode) => {
+    if (nextMode === createMode) return;
+    setCreateMode(nextMode);
+    replaceRoute(buildTemplateCreateUrl(nextMode));
+  };
 
   const syncDraftRubric = (next: Rubric) => {
     const draft: Rubric = { ...next, questionType, status: "draft" };
@@ -2500,6 +3426,49 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
     }
   };
 
+  useWindowFilePaste({
+    enabled: createMode === "single" && busy === null && !editingJson,
+    accept: "all",
+    allowMultiple: true,
+    onFiles: (files) => {
+      const docFile = files.find(isSupportedDocumentFile);
+      const imgFiles = files.filter(isSupportedImageFile);
+      if (docFile) {
+        const target: "question" | "reference" = questionText.trim() && !referenceText.trim() ? "reference" : "question";
+        void extractDocument(docFile, target);
+      }
+      if (imgFiles.length > 0) {
+        const oversized = imgFiles.find((item) => item.size > MAX_IMAGE_BYTES);
+        if (oversized) {
+          setError(`图片“${oversized.name}”超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB 安全上限`);
+          return;
+        }
+        if (rubric) {
+          const available = Math.max(0, 10 - figureImages.length);
+          if (available <= 0) {
+            setError("纯题图已达 10 张上限");
+          } else {
+            addFigureFiles(imgFiles.slice(0, available), "paste");
+          }
+          return;
+        }
+        const available = Math.max(0, MAX_RUBRIC_MATERIAL_IMAGES - questionImages.length);
+        if (available <= 0) {
+          setError(`题目原文图片已达 ${MAX_RUBRIC_MATERIAL_IMAGES} 张上限`);
+          return;
+        }
+        const appended: TemplateMaterialImage[] = imgFiles.slice(0, available).map((file) => ({
+          id: crypto.randomUUID(),
+          file,
+          preview: URL.createObjectURL(file),
+          source: "paste"
+        }));
+        updateQuestionImages([...questionImages, ...appended]);
+      }
+    },
+    onRejected: (message) => setError(message)
+  });
+
   const structure = async () => {
     if (!materialReady) return;
     const controller = new AbortController();
@@ -2547,8 +3516,10 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
       if (controller.signal.aborted) return;
       setError(reason instanceof Error ? reason.message : "评分标准生成失败");
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      setBusy(null);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(null);
+      }
     }
   };
 
@@ -2629,8 +3600,10 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
       setError(reason instanceof Error ? reason.message : "评分细节补充失败");
       throw reason;
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      setBusy(null);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(null);
+      }
     }
   };
 
@@ -2677,6 +3650,36 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
   const extractedRubricNumber = rubric ? parseQuestionNumber(rubric.title) : undefined;
 
   return <div className="desktop-page-body desktop-template-create">
+    <div className="paper-mode-switcher" role="tablist" aria-label="评分标准录入方式">
+      <div className="paper-mode-segmented">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={createMode === "single"}
+          className={createMode === "single" ? "active" : ""}
+          onClick={() => switchCreateMode("single")}
+        >
+          <FileCheck2 size={15} />
+          <span>单题录入</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={createMode === "paper"}
+          className={createMode === "paper" ? "active" : ""}
+          onClick={() => switchCreateMode("paper")}
+        >
+          <ListChecks size={15} />
+          <span>整卷按题号批量导入</span>
+        </button>
+      </div>
+      <p className="paper-mode-switcher-hint">
+        {createMode === "paper"
+          ? "上传整份试卷与参考答案文档，按题号一次拆题、核对公式与题图并批量入库。"
+          : "支持单题文字、整页截图或文档导入，生成并微调单道题的评分标准。"}
+      </p>
+    </div>
+    {createMode === "paper" ? <ExamPaperBatchImportPanel /> : <>
     <nav className="desktop-template-create-progress" aria-label="新建评分标准进度"><span className="complete"><Check size={14} />1 导入材料</span><i /><span className={rubric ? "complete" : materialReady ? "active" : ""}>{rubric ? <Check size={14} /> : "2"} 生成与核对命名/细则</span><i /><span className={rubric ? "active" : ""}>3 保存{canBindCurrentPage ? "并用于阅卷" : ""}</span></nav>
     {error && <div className="desktop-error-state"><AlertTriangle size={17} /><span>{error}</span>{/模型配置|API Key|模型/.test(error) && <a href="/models?electron=1">检查教师模型</a>}</div>}
     {docWarnings.length > 0 && <div className="desktop-template-warning desktop-doc-warning"><AlertTriangle size={17} /><div><strong>文档导入提示</strong>{docWarnings.map((warning) => <p key={warning}>{warning}</p>)}</div><button type="button" className="desktop-secondary-action" onClick={() => setDocWarnings([])}>知道了</button></div>}
@@ -2805,12 +3808,17 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
       {rubric.warnings.length > 0 && <div className="desktop-template-warning"><AlertTriangle size={17} /><div><strong>保存前请检查以下提示</strong>{rubric.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
       {editingJson ? <div className="desktop-template-json-editor"><textarea value={rubricJson} onChange={(event) => setRubricJson(event.target.value)} spellCheck={false} /><footer><button type="button" className="desktop-secondary-action" onClick={() => { setRubricJson(JSON.stringify(rubric, null, 2)); setEditingJson(false); }}>取消修改</button><button type="button" className="desktop-save-button" onClick={applyJson}><Check size={15} />应用修改</button></footer></div> : <div className="desktop-rubric-table desktop-template-rubric-preview">{rubric.subquestions.map((question, subIdx) => <div key={question.id}><header><div><strong><MathText value={prettifyInlinePhysicsLabel(formatSubquestionShortLabel(question.title, question.id, rubric.questionType))} /></strong><span>{question.scorePoints.length} 个评分点</span></div><b>{question.maxScore} 分</b></header><FinalAnswerRulesDisplay finalAnswers={question.finalAnswers} />{question.scorePoints.map((point, ptIdx) => <article key={point.id}><span className="rubric-point-code">{formatTeacherPointCode(point.id, subIdx, ptIdx)}</span><div className="rubric-table-point-body"><strong><MathText value={prettifyInlinePhysicsLabel(point.title)} /></strong>{point.description && <div className="rubric-point-desc"><MathText value={point.description} formulaByDefault /></div>}{point.expected && <div className="desktop-rubric-expected"><span className="rubric-expected-label">判分依据</span><div className="rubric-expected-formula"><MathText value={point.expected} formulaByDefault /></div></div>}<ScorePointGuidance point={point} defaultOpen /></div>{quickScoreEdit ? <label className="desktop-inline-score-edit"><input type="number" min={0.5} max={200} step={0.5} aria-label={`${point.title}分值`} value={point.score} onChange={(event) => updatePointScore(subIdx, ptIdx, event.target.value)} /><span>分</span></label> : <b>{point.score} 分</b>}</article>)}</div>)}</div>}
     </section>}
+    </>}
   </div>;
 }
 
-function ManualTemplateGrade({ templateId }: { templateId: string }) {
+function ManualTemplateGrade({ templateId, disableWindowPaste = false }: {
+  templateId: string;
+  disableWindowPaste?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
   const [studentId, setStudentId] = useState("");
@@ -2822,7 +3830,7 @@ function ManualTemplateGrade({ templateId }: { templateId: string }) {
   const selectFile = (next: File | undefined) => {
     setError("");
     if (!next) return;
-    if (!next.type.startsWith("image/")) {
+    if (!isSupportedImageFile(next)) {
       setError("请选择 JPG、PNG 或 WEBP 格式的试卷图片");
       return;
     }
@@ -2835,6 +3843,21 @@ function ManualTemplateGrade({ templateId }: { templateId: string }) {
     setPreview(URL.createObjectURL(next));
     if (!studentId) setStudentId(next.name.replace(/\.[^.]+$/, ""));
   };
+
+  useWindowFilePaste({
+    enabled: !busy && !disableWindowPaste,
+    accept: "image",
+    allowMultiple: false,
+    onFiles: (files) => {
+      if (!files[0]) return;
+      setOpen(true);
+      selectFile(files[0]);
+    },
+    onRejected: (message) => {
+      setOpen(true);
+      setError(message);
+    }
+  });
 
   const grade = async () => {
     if (!file || busy) return;
@@ -2853,17 +3876,41 @@ function ManualTemplateGrade({ templateId }: { templateId: string }) {
     }
   };
 
-  if (!open) return <div className="desktop-template-grade-launch"><button type="button" className="desktop-save-button" onClick={() => setOpen(true)}><Upload size={14} />上传试卷评分</button></div>;
+  if (!open) {
+    return (
+      <div className="desktop-template-grade-launch">
+        <span className="desktop-template-grade-paste-hint">选中窗口后可直接按 Ctrl+V 粘贴试卷图片</span>
+        <button type="button" className="desktop-save-button" onClick={() => setOpen(true)}><Upload size={14} />上传试卷评分</button>
+      </div>
+    );
+  }
 
   return <div className="desktop-template-grade-panel">
-    <div className="desktop-template-grade-heading"><div><strong>手动上传试卷评分</strong><span>使用当前已保存版本评分，完成后自动保存到批改记录。</span></div><button type="button" title="收起上传区" onClick={() => setOpen(false)}><X size={15} /></button></div>
+    <div className="desktop-template-grade-heading"><div><strong>手动上传试卷评分</strong><span>使用当前已保存版本评分，支持点击选择、拖入图片或选中窗口后直接按 Ctrl+V 粘贴。</span></div><button type="button" title="收起上传区" onClick={() => setOpen(false)}><X size={15} /></button></div>
     <div className="desktop-template-grade-content">
-      <button type="button" className={`desktop-template-grade-preview ${preview ? "selected" : ""}`} onClick={() => inputRef.current?.click()}>
-        {preview ? <img src={preview} alt="待评分试卷预览" /> : <><ImagePlus size={24} /><strong>选择试卷图片</strong><span>JPG、PNG、WEBP，最大 {Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB</span></>}
+      <button
+        type="button"
+        className={`desktop-template-grade-preview ${preview ? "selected" : ""} ${dragActive ? "drag-active" : ""}`}
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!dragActive) setDragActive(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragActive(false);
+          if (busy) return;
+          selectFile(event.dataTransfer.files?.[0]);
+        }}
+      >
+        {preview ? <img src={preview} alt="待评分试卷预览" /> : <><ImagePlus size={24} /><strong>点击选择、拖入或按 Ctrl+V 粘贴试卷图片</strong><span>支持 JPG、PNG、WEBP 或剪贴板截图，最大 {Math.round(MAX_IMAGE_BYTES / 1024 / 1024)} MB</span></>}
       </button>
       <div className="desktop-template-grade-fields">
         <label><span>本机测试备注（选填）</span><input value={studentId} maxLength={100} placeholder="例如：实验补测样卷 #01（非平台身份）" onChange={(event) => setStudentId(event.target.value)} /></label>
-        <div className="desktop-template-grade-file"><span>答卷文件</span><strong>{file?.name || "尚未选择"}</strong>{file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}</div>
+        <div className="desktop-template-grade-file"><span>答卷文件</span><strong>{file?.name || "尚未选择（可直接按 Ctrl+V 粘贴）"}</strong>{file && <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>}</div>
         {error && <div className="desktop-template-grade-error"><AlertTriangle size={14} />{error}</div>}
         <div className="desktop-template-grade-actions"><button type="button" className="desktop-secondary-action" disabled={busy} onClick={() => inputRef.current?.click()}><ImagePlus size={14} />{file ? "更换图片" : "选择图片"}</button><button type="button" className="desktop-save-button" disabled={!file || busy} onClick={() => void grade()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}{busy ? "正在调用模型评分" : "开始评分"}</button></div>
       </div>
@@ -3134,7 +4181,7 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
       </div>
       <div className="desktop-template-summary"><div><span>满分</span><strong style={sharedElementStyle(sharedElementName("prism-template-score", template.id))}>{rubric.totalScore} 分</strong></div><div><span>{rubric.questionType === "small" ? "拆分空数" : "小问"}</span><strong>{rubric.subquestions.length}</strong></div><div><span>历史答卷</span><strong>{template.records.length}</strong></div><div><span>素材</span><strong>{template.imageStorageKind === "figures_only" || template.questionImageCount + template.referenceImageCount === 0 ? (template.questionImageCount > 0 ? `题图 ${template.questionImageCount} 张` : "纯文本") : `旧版图 ${template.questionImageCount + template.referenceImageCount} 张`}</strong></div></div>
       {changed && <div className="desktop-template-unsaved"><AlertTriangle size={14} />当前修改尚未保存；上传评分仍使用已保存的 v{template.rubric.version}。</div>}
-      <ManualTemplateGrade templateId={template.id} />
+      <ManualTemplateGrade templateId={template.id} disableWindowPaste={editingMaterials || editingJson} />
     </section>
     {(() => {
       const displayQuestionText = !isPlaceholderMaterialText(template.questionText)
@@ -3198,10 +4245,11 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
               </div>
               <QuestionFiguresStrip
                 title="纯题图（供阅卷与讲评识图）"
-                subtitle={isLegacyFullPages ? "保存后将替换为下方保留/新增的纯题图，并自动清理旧版题目/答案整页截图。" : "仅保留题干插图/装置图/坐标图；点击右上角上传或聚焦后 Ctrl+V 粘贴。"}
+                subtitle={isLegacyFullPages ? "保存后将替换为下方保留/新增的纯题图，并自动清理旧版题目/答案整页截图。" : "仅保留题干插图/装置图/坐标图；点击右上角上传、拖入或选中窗口后直接按 Ctrl+V 粘贴。"}
                 existingAssets={keptExistingFigures}
                 images={editNewFigures}
                 busy={materialsBusy}
+                enableWindowPaste={editingMaterials}
                 onRemoveExisting={(id) => setKeepFigureIds((prev) => prev.filter((item) => item !== id))}
                 onAddFiles={addEditFigureFiles}
                 onRemoveImage={removeEditNewFigure}
@@ -4805,10 +5853,18 @@ function useRealtimeSystemLogs() {
 
     const connectSse = () => {
       if (disposed) return;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       unsubscribeSse?.();
       unsubscribeSse = subscribeAuthorizedSse<SystemLogStreamEvent>("/api/logs/stream?limit=400", {
         onOpen: () => {
           if (disposed) return;
+          if (reconnectTimer !== null) {
+            window.clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
           setLiveStreamConnected(true);
           setLoadError("");
           stopFallbackPoll();
@@ -5405,7 +6461,7 @@ function BrowserDebugPage({ browser }: { browser: EmbeddedBrowserState }) {
         detail: result.pageKey
       });
     } catch (error) {
-      if (recordResult) appendRecord({ ok: false, title: "页面检测", message: error instanceof Error ? error.message : "页面检测失败" });
+      if (recordResult) appendRecord({ ok: false, title: "页面检测", message: cleanPipelineError(error instanceof Error ? error.message : error) || "页面检测失败" });
     } finally {
       setPending(null);
     }
@@ -5436,7 +6492,7 @@ function BrowserDebugPage({ browser }: { browser: EmbeddedBrowserState }) {
       });
       if (action === "previous-page" || action === "next-page") await inspect(false);
     } catch (error) {
-      appendRecord({ ok: false, title: titles[action], message: error instanceof Error ? error.message : "插件行为测试失败" });
+      appendRecord({ ok: false, title: titles[action], message: cleanPipelineError(error instanceof Error ? error.message : error) || "插件行为测试失败" });
     } finally {
       setPending(null);
     }

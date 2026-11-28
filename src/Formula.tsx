@@ -98,20 +98,21 @@ export function Formula({ value, display = false, auto = false, className = "", 
   subject?: SubjectId;
   autoDetectInlineFormula?: boolean;
 }) {
+  const safeValue = typeof value === "string" ? value : "";
   const effectiveAutoDetect = autoDetectInlineFormula ?? (subject ? getSubjectPack(subject).rendererPolicy.autoDetectInlineFormula : true);
-  const shouldRender = !auto || isLikelyFormula(value, { autoDetectInlineFormula: effectiveAutoDetect });
+  const shouldRender = !auto || isLikelyFormula(safeValue, { autoDetectInlineFormula: effectiveAutoDetect });
   const html = useMemo(
-    () => shouldRender ? renderFormulaHtml(value, display) : null,
-    [display, shouldRender, value]
+    () => shouldRender ? renderFormulaHtml(safeValue, display) : null,
+    [display, shouldRender, safeValue]
   );
 
-  if (!shouldRender) return <span className={className}>{value}</span>;
-  if (!html) return <code className={`formula-fallback ${className}`} title="公式解析失败，已显示原文"><span className="formula-fallback-label">原文</span><span>{value}</span></code>;
+  if (!shouldRender) return <span className={className}>{safeValue}</span>;
+  if (!html) return <code className={`formula-fallback ${className}`} title="公式解析失败，已显示原文"><span className="formula-fallback-label">原文</span><span>{safeValue}</span></code>;
 
   return <span
     className={`formula-rendered${display ? " display" : ""}${className ? ` ${className}` : ""}`}
-    aria-label={value}
-    title={value}
+    aria-label={safeValue}
+    title={safeValue}
     dangerouslySetInnerHTML={{ __html: html }}
   />;
 }
@@ -123,9 +124,10 @@ export function MathText({ value, className = "", formulaByDefault = false, subj
   subject?: SubjectId;
   autoDetectInlineFormula?: boolean;
 }) {
+  const safeValue = typeof value === "string" ? value : "";
   const effectiveAutoDetect = autoDetectInlineFormula ?? (subject ? getSubjectPack(subject).rendererPolicy.autoDetectInlineFormula : true);
   const { wholeFormula, parts } = useMemo(() => {
-    const normalizedValue = unescapeAnalyticsLineBreaks(value);
+    const normalizedValue = unescapeAnalyticsLineBreaks(safeValue);
     const explicitBlocks = splitFormulaTextBlocks(normalizedValue);
     const hasExplicitFormula = explicitBlocks.some((block) => block.type === "math");
     if (formulaByDefault && !hasExplicitFormula && canRenderAsWholeFormula(normalizedValue, effectiveAutoDetect)) {
@@ -136,7 +138,7 @@ export function MathText({ value, className = "", formulaByDefault = false, subj
       return splitMixedFormulaText(block.value, effectiveAutoDetect);
     });
     return { wholeFormula: null as string | null, parts: nextParts };
-  }, [value, formulaByDefault, effectiveAutoDetect]);
+  }, [safeValue, formulaByDefault, effectiveAutoDetect]);
 
   if (wholeFormula !== null) {
     return <span className={`math-text math-format-deterministic${className ? ` ${className}` : ""}`}><Formula value={wholeFormula} display /></span>;
@@ -149,9 +151,10 @@ export function MathText({ value, className = "", formulaByDefault = false, subj
 }
 
 export function MaterialFormulaPreview({ text }: { text: string }) {
-  if (!text.includes("$") || !splitFormulaTextBlocks(text).some((block) => block.type === "math")) return null;
+  const safeText = typeof text === "string" ? text : "";
+  if ((!safeText.includes("$") && !safeText.includes("\\(") && !safeText.includes("\\[")) || !splitFormulaTextBlocks(safeText).some((block) => block.type === "math")) return null;
   return <details className="material-formula-preview">
     <summary>查看公式排版</summary>
-    <MathText value={text} />
+    <MathText value={safeText} />
   </details>;
 }

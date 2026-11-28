@@ -39,6 +39,7 @@ export function subscribeAuthorizedSse<T>(
 ): () => void {
   const controller = new AbortController();
   let closed = false;
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
   void (async () => {
     try {
@@ -47,17 +48,20 @@ export function subscribeAuthorizedSse<T>(
         headers: { Accept: "text/event-stream" },
         signal: controller.signal
       });
+      if (closed) return;
       if (!response.ok || !response.body) {
         throw new Error(`实时日志流连接失败：${response.status}`);
       }
       handlers.onOpen?.();
+      if (closed) return;
       const reader = response.body.getReader();
+      activeReader = reader;
       const decoder = new TextDecoder();
       let buffer = "";
       let dataLines: string[] = [];
 
       const flushEvent = () => {
-        if (dataLines.length === 0) return;
+        if (closed || dataLines.length === 0) return;
         const raw = dataLines.join("\n").trim();
         dataLines = [];
         if (!raw) return;
@@ -70,10 +74,10 @@ export function subscribeAuthorizedSse<T>(
 
       while (!closed) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done || closed) break;
         buffer += decoder.decode(value, { stream: true });
         let newlineIdx = buffer.indexOf("\n");
-        while (newlineIdx >= 0) {
+        while (newlineIdx >= 0 && !closed) {
           const rawLine = buffer.slice(0, newlineIdx);
           buffer = buffer.slice(newlineIdx + 1);
           const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
@@ -91,11 +95,15 @@ export function subscribeAuthorizedSse<T>(
     } catch (error) {
       if (closed || controller.signal.aborted) return;
       handlers.onError?.(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      activeReader = null;
     }
   })();
 
   return () => {
     closed = true;
     controller.abort();
+    void activeReader?.cancel().catch(() => undefined);
+    activeReader = null;
   };
 }

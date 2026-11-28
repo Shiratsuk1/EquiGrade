@@ -427,4 +427,55 @@ describe("model configuration persistence", () => {
       expect(restoredRaw).not.toContain("sk-backup-recovery-secret-8888");
     });
   });
+
+  it("caches decrypted model config by file stat, isolates caller mutations, and invalidates on writes/deletes/external edits", async () => {
+    await withConfig(async (store) => {
+      await store.saveModelConfig(config({
+        name: "缓存验证初始配置",
+        apiKey: "sk-cache-secret-0001",
+        customEndpoints: [{
+          id: "ep-cache",
+          name: "缓存备选渠道",
+          baseUrl: "https://alt.example.test/v1",
+          apiKey: "sk-alt-secret-0002",
+          defaultModel: "alt-model"
+        }]
+      }));
+
+      // First read populates cache; mutating the returned object must not pollute subsequent hits.
+      const first = await store.readModelConfig();
+      expect(first?.name).toBe("缓存验证初始配置");
+      first!.name = "被调用方篡改";
+      first!.customEndpoints![0]!.name = "被篡改渠道";
+
+      const second = await store.readModelConfig();
+      expect(second?.name).toBe("缓存验证初始配置");
+      expect(second?.customEndpoints?.[0]?.name).toBe("缓存备选渠道");
+
+      // saveProductModePreference invalidates cache immediately.
+      await store.saveProductModePreference({ productMode: "standalone_commercial" });
+      const afterMode = await store.readModelConfig();
+      expect(afterMode?.productMode).toBe("standalone_commercial");
+
+      // Snapshot encrypted payload before switching endpoint to test external file replacement invalidation.
+      const configFile = path.join(temporaryDirectory!, "model-config.enc.json");
+      const snapshotBeforeActivate = await readFile(configFile, "utf8");
+
+      // activateCustomEndpoint invalidates cache immediately.
+      await store.activateCustomEndpoint("ep-cache");
+      const afterActivate = await store.readModelConfig();
+      expect(afterActivate?.name).toBe("缓存备选渠道");
+      expect(afterActivate?.apiKey).toBe("sk-alt-secret-0002");
+
+      // External file edit (replacing config on disk) invalidates stat-keyed cache.
+      await writeFile(configFile, snapshotBeforeActivate, "utf8");
+      const afterExternalEdit = await store.readModelConfig();
+      expect(afterExternalEdit?.name).toBe("缓存验证初始配置");
+      expect(afterExternalEdit?.apiKey).toBe("sk-cache-secret-0001");
+
+      // External deletion (ENOENT) clears cache and returns null.
+      await rm(configFile, { force: true });
+      expect(await store.readModelConfig()).toBeNull();
+    });
+  });
 });

@@ -235,10 +235,18 @@ export function SideBySideContrastBoard({
   const [leftFullSheet, setLeftFullSheet] = useState(false);
   const [rightFullSheet, setRightFullSheet] = useState(false);
 
+  const safeIndex = cases.length > 0 ? Math.max(0, Math.min(cases.length - 1, index)) : 0;
+
+  useEffect(() => {
+    if (cases.length > 0 && index >= cases.length) {
+      setIndex(cases.length - 1);
+    }
+  }, [cases.length, index]);
+
   useEffect(() => {
     setLeftFullSheet(false);
     setRightFullSheet(false);
-  }, [index]);
+  }, [safeIndex]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -257,7 +265,7 @@ export function SideBySideContrastBoard({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [cases.length, onClose]);
 
-  const current = cases[index];
+  const current = cases[safeIndex];
   if (!current) return null;
 
   const canLeftZoom = Boolean(current.wrongSide && (current.wrongSide.sample.cropImageUrl || current.wrongSide.sample.focusBoxNormalized));
@@ -290,7 +298,7 @@ export function SideBySideContrastBoard({
               已脱敏 · 零姓名考号
             </span>
             <span className="analytics-projector-counter">
-              {index + 1} / {cases.length}
+              {safeIndex + 1} / {cases.length}
             </span>
             <button
               type="button"
@@ -375,10 +383,10 @@ export function SideBySideContrastBoard({
                         aria-hidden="true"
                       >
                         <rect
-                          x={current.wrongSide.sample.focusBoxNormalized[0]}
-                          y={current.wrongSide.sample.focusBoxNormalized[1]}
-                          width={current.wrongSide.sample.focusBoxNormalized[2] - current.wrongSide.sample.focusBoxNormalized[0]}
-                          height={current.wrongSide.sample.focusBoxNormalized[3] - current.wrongSide.sample.focusBoxNormalized[1]}
+                          x={Math.max(0, Math.min(current.wrongSide.sample.focusBoxNormalized[0], current.wrongSide.sample.focusBoxNormalized[2]))}
+                          y={Math.max(0, Math.min(current.wrongSide.sample.focusBoxNormalized[1], current.wrongSide.sample.focusBoxNormalized[3]))}
+                          width={Math.max(0, Math.abs(current.wrongSide.sample.focusBoxNormalized[2] - current.wrongSide.sample.focusBoxNormalized[0]))}
+                          height={Math.max(0, Math.abs(current.wrongSide.sample.focusBoxNormalized[3] - current.wrongSide.sample.focusBoxNormalized[1]))}
                           fill="rgba(220, 38, 38, 0.08)"
                           stroke="#dc2626"
                           strokeWidth="6"
@@ -478,10 +486,10 @@ export function SideBySideContrastBoard({
                         aria-hidden="true"
                       >
                         <rect
-                          x={current.rightSide.sample.focusBoxNormalized[0]}
-                          y={current.rightSide.sample.focusBoxNormalized[1]}
-                          width={current.rightSide.sample.focusBoxNormalized[2] - current.rightSide.sample.focusBoxNormalized[0]}
-                          height={current.rightSide.sample.focusBoxNormalized[3] - current.rightSide.sample.focusBoxNormalized[1]}
+                          x={Math.max(0, Math.min(current.rightSide.sample.focusBoxNormalized[0], current.rightSide.sample.focusBoxNormalized[2]))}
+                          y={Math.max(0, Math.min(current.rightSide.sample.focusBoxNormalized[1], current.rightSide.sample.focusBoxNormalized[3]))}
+                          width={Math.max(0, Math.abs(current.rightSide.sample.focusBoxNormalized[2] - current.rightSide.sample.focusBoxNormalized[0]))}
+                          height={Math.max(0, Math.abs(current.rightSide.sample.focusBoxNormalized[3] - current.rightSide.sample.focusBoxNormalized[1]))}
                           fill="rgba(8, 123, 88, 0.08)"
                           stroke="#087b58"
                           strokeWidth="6"
@@ -550,8 +558,8 @@ export function SideBySideContrastBoard({
                 key={item.caseId}
                 type="button"
                 role="tab"
-                aria-selected={idx === index}
-                className={`contrast-pill-btn ${idx === index ? "active" : ""}`}
+                aria-selected={idx === safeIndex}
+                className={`contrast-pill-btn ${idx === safeIndex ? "active" : ""}`}
                 onClick={() => setIndex(idx)}
               >
                 {item.pillLabel}

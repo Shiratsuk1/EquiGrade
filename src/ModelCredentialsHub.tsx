@@ -1503,7 +1503,7 @@ export function ModelCredentialsHub({
                         }
                       >
                         <option value="inherit">
-                          跟随默认（{REASONING_LABELS[teacherDefaultReasoning]}）
+                          跟随默认 · {REASONING_LABELS[teacherDefaultReasoning].replace(/\s*（[^）]+）$/, "")}
                         </option>
                         {TEACHER_REASONING_EFFORTS.map((eff) => (
                           <option value={eff} key={eff}>

@@ -262,6 +262,7 @@ const indexCache = new JsonFileCache<HistoryDatabase>(
 );
 
 const SHARD_CACHE_LRU_LIMIT = 16;
+const SHARD_ASYNC_BACKUP_MIN_INTERVAL_MS = 1_000;
 const shardCaches = new Map<string, { filePath: string; cache: JsonFileCache<StoredTemplateRecordsShard> }>();
 const recordTemplateIndex = new Map<string, string>();
 const indexedRecordKeysByTemplate = new Map<string, Set<string>>();
@@ -367,17 +368,29 @@ function getShardCache(templateId: string, shardRelPath?: string): JsonFileCache
     filePath,
     () => ({ version: 1, templateId, records: [] }),
     (text) => decodeRecordsShard(templateId, text),
-    { compact: true, backupFilePath: shardBackupPath(templateId), fsync: false }
+    {
+      compact: true,
+      backupFilePath: shardBackupPath(templateId),
+      fsync: false,
+      asyncBackup: true,
+      backupMinIntervalMs: SHARD_ASYNC_BACKUP_MIN_INTERVAL_MS
+    }
   );
   shardCaches.set(templateId, { filePath, cache });
   return cache;
 }
 
-function closeShardCache(templateId: string): void {
+async function closeAndDiscardShardCache(templateId: string): Promise<void> {
   const existing = shardCaches.get(templateId);
   if (!existing) return;
-  existing.cache.close();
   shardCaches.delete(templateId);
+  existing.cache.close({ discardPendingBackup: true });
+  await existing.cache.flushBackup();
+}
+
+/** Flush all pending async shard mirror backups to disk (useful for clean shutdown & tests). */
+export async function flushHistoryShardBackups(): Promise<void> {
+  await Promise.all([...shardCaches.values()].map(({ cache }) => cache.flushBackup()));
 }
 
 /** Diagnostic helper for unit tests to verify shard cache LRU eviction bounds. */
@@ -666,7 +679,7 @@ async function persistDatabaseChanges(
   assembledSnapshotCache = undefined;
 
   for (const stale of staleShardPathsToRemove) {
-    closeShardCache(stale.templateId);
+    await closeAndDiscardShardCache(stale.templateId);
     await rm(stale.filePath, { force: true }).catch(() => undefined);
     await rm(shardBackupPath(stale.templateId), { force: true }).catch(() => undefined);
   }
@@ -1535,7 +1548,7 @@ export async function deleteTemplates(templateIds: string[]): Promise<{ deletedT
     const remainingTemplates = indexSnap.value.templates.filter((template) => !ids.has(template.id));
     await persistDatabaseChanges(remainingTemplates, new Set(), new Set());
     await Promise.all(targets.map(async (template) => {
-      closeShardCache(template.id);
+      await closeAndDiscardShardCache(template.id);
       clearRecordTemplateIndex(template.id);
       await rm(resolveRecordsShardPath(template.id, template.recordsShardFile), { force: true });
       await rm(shardBackupPath(template.id), { force: true }).catch(() => undefined);

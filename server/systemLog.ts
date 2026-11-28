@@ -71,24 +71,43 @@ export function getSystemLogStreamListenerCount(): number {
   return streamListeners.size;
 }
 
+function sanitizeNonNegativeMetric(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.round(value))
+    : fallback;
+}
+
+function sanitizeOptionalNonNegativeMetric(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.round(value))
+    : undefined;
+}
+
 export function publishModelStreamTelemetry(telemetry: LiveModelStreamTelemetry): void {
-  const ttfbMs = telemetry.ttfbMs ?? telemetry.headersMs;
-  const reasoningChars = Math.max(0, Math.round(telemetry.reasoningChars));
-  const outputChars = Math.max(0, Math.round(telemetry.outputChars));
-  const receivedChars = telemetry.receivedChars !== undefined
-    ? Math.max(0, Math.round(telemetry.receivedChars))
+  const {
+    ttfbMs: rawTtfbMs,
+    headersMs: rawHeadersMs,
+    firstContentMs: rawFirstContentMs,
+    ...rest
+  } = telemetry;
+  const ttfbMs = sanitizeOptionalNonNegativeMetric(rawTtfbMs) ?? sanitizeOptionalNonNegativeMetric(rawHeadersMs);
+  const firstContentMs = sanitizeOptionalNonNegativeMetric(rawFirstContentMs);
+  const reasoningChars = sanitizeNonNegativeMetric(telemetry.reasoningChars);
+  const outputChars = sanitizeNonNegativeMetric(telemetry.outputChars);
+  const receivedChars = telemetry.receivedChars !== undefined && Number.isFinite(telemetry.receivedChars)
+    ? sanitizeNonNegativeMetric(telemetry.receivedChars)
     : reasoningChars + outputChars;
   const snapshot: LiveModelStreamTelemetry = {
-    ...telemetry,
+    ...rest,
     model: redactSecrets(telemetry.model),
     schemaName: redactSecrets(telemetry.schemaName),
-    elapsedMs: Math.max(0, Math.round(telemetry.elapsedMs)),
-    ...(ttfbMs !== undefined ? { ttfbMs: Math.max(0, Math.round(ttfbMs)), headersMs: Math.max(0, Math.round(ttfbMs)) } : {}),
-    ...(telemetry.firstContentMs !== undefined ? { firstContentMs: Math.max(0, Math.round(telemetry.firstContentMs)) } : {}),
+    elapsedMs: sanitizeNonNegativeMetric(telemetry.elapsedMs),
+    ...(ttfbMs !== undefined ? { ttfbMs, headersMs: ttfbMs } : {}),
+    ...(firstContentMs !== undefined ? { firstContentMs } : {}),
     receivedChars,
     reasoningChars,
     outputChars,
-    charsPerSec: Math.max(0, Math.round(telemetry.charsPerSec))
+    charsPerSec: sanitizeNonNegativeMetric(telemetry.charsPerSec)
   };
   if (isTerminalModelStreamPhase(snapshot.phase)) {
     activeModelStreams.delete(snapshot.callId);

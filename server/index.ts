@@ -22,7 +22,8 @@ import {
   toPublicConfig
 } from "./configStore.js";
 import { createDemoResults, demoQuestion, demoReference, demoRubric } from "./demoData.js";
-import { extractDocumentContent } from "./documentExtractor.js";
+import { DocumentExtractError, extractDocumentContent } from "./documentExtractor.js";
+import { ExamPaperImportInputError, importExamPaperTemplates, parseExamPaper } from "./examPaperImporter.js";
 import { shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
 import { testModelConnection } from "./modelClient.js";
 import { testResponsesAgentConnection } from "./responsesAgentClient.js";
@@ -62,6 +63,7 @@ import {
   getGradingRecordModelCalls,
   getTemplateGradingContext,
   ensurePipelineFixtureTemplate,
+  flushHistoryShardBackups,
   getHistoryRecordsSnapshot,
   getHistoryRevision,
   listTemplates,
@@ -569,7 +571,7 @@ app.post("/api/model-config/test", asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/documents/extract", upload.single("file"), asyncRoute(async (req, res) => {
-  if (!req.file) throw new Error("没有收到文档文件");
+  if (!req.file) throw new DocumentExtractError("DOCUMENT_MISSING_FILE", "没有收到文档文件");
   const extracted = await extractDocumentContent(req.file);
   res.json({
     fileName: normalizeUploadedFileName(req.file.originalname),
@@ -577,6 +579,61 @@ app.post("/api/documents/extract", upload.single("file"), asyncRoute(async (req,
     warnings: extracted.warnings,
     images: extracted.images
   });
+}));
+
+function parseOptionalBooleanFlag(value: unknown, defaultValue: boolean): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") return true;
+    if (normalized === "false" || normalized === "0") return false;
+  }
+  return defaultValue;
+}
+
+const paperBatchImportOverrideSchema = z.object({
+  questionNumber: z.number().int().min(1).max(200),
+  questionType: z.enum(["large", "small"]).optional(),
+  expectedTotalScore: z.number().positive("满分必须大于 0").max(500, "满分不能超过 500").optional(),
+  questionText: z.string().max(100_000).optional(),
+  referenceText: z.string().max(100_000).optional()
+});
+
+app.post("/api/documents/parse-paper", upload.single("file"), asyncRoute(async (req, res) => {
+  if (!req.file) throw new ExamPaperImportInputError("没有收到试卷文档文件");
+  const input = z.object({
+    questionNumbers: z.string().max(400).optional().default(""),
+    resolveFloatingFigures: z.union([z.boolean(), z.string()]).optional()
+  }).parse(req.body ?? {});
+  const resolveFloatingFigures = parseOptionalBooleanFlag(input.resolveFloatingFigures, true);
+  const config = resolveFloatingFigures ? await readModelConfig() : null;
+  const parsed = await parseExamPaper(req.file, {
+    questionNumbers: input.questionNumbers,
+    resolveFloatingFigures,
+    config
+  });
+  res.json(parsed);
+}));
+
+app.post("/api/templates/import-paper", upload.single("file"), asyncRoute(async (req, res) => {
+  if (!req.file) throw new ExamPaperImportInputError("没有收到试卷文档文件");
+  const input = z.object({
+    questionNumbers: z.string().trim().min(1, "请填写需要导入的题号").max(400),
+    overrides: z.string().optional(),
+    resolveFloatingFigures: z.union([z.boolean(), z.string()]).optional()
+  }).parse(req.body ?? {});
+  const resolveFloatingFigures = parseOptionalBooleanFlag(input.resolveFloatingFigures, true);
+  let overrides: Array<z.infer<typeof paperBatchImportOverrideSchema>> = [];
+  if (input.overrides && input.overrides.trim()) {
+    const rawOverrides = JSON.parse(input.overrides) as unknown;
+    overrides = z.array(paperBatchImportOverrideSchema).max(200).parse(rawOverrides);
+  }
+  const result = await importExamPaperTemplates(await requireModelConfig(), req.file, {
+    questionNumbers: input.questionNumbers,
+    overrides,
+    resolveFloatingFigures
+  });
+  res.json(result);
 }));
 
 app.post("/api/rubrics/structure", upload.fields([
@@ -1404,6 +1461,14 @@ app.use((error: unknown, _req: express.Request, res: express.Response, next: exp
   } else if (error instanceof RubricCalibrationPreconditionError) {
     status = 400;
     rawMessage = error.message;
+  } else if (error instanceof DocumentExtractError) {
+    status = error.statusCode;
+    rawMessage = error.message;
+    errorCode = error.code;
+  } else if (error instanceof ExamPaperImportInputError) {
+    status = 400;
+    rawMessage = error.message;
+    errorCode = error.code;
   } else if (isCommercialComplianceError(error)) {
     status = 403;
     rawMessage = error.message;
@@ -1440,15 +1505,19 @@ async function startServer() {
   }
 }
 
+function handleGracefulShutdown(): void {
+  shutdownAgyAcpDaemon();
+  void Promise.race([
+    flushHistoryShardBackups().catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, 1500))
+  ]).finally(() => {
+    process.exit(0);
+  });
+}
+
 process.once("exit", () => shutdownAgyAcpDaemon());
-process.once("SIGINT", () => {
-  shutdownAgyAcpDaemon();
-  process.exit(0);
-});
-process.once("SIGTERM", () => {
-  shutdownAgyAcpDaemon();
-  process.exit(0);
-});
+process.once("SIGINT", handleGracefulShutdown);
+process.once("SIGTERM", handleGracefulShutdown);
 
 void startServer().catch((error) => {
   console.error("[api] failed to initialize local data", error);
