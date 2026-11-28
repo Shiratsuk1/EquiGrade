@@ -1,0 +1,187 @@
+{
+  "batchId": "wave1_batch_a",
+  "split": "dev",
+  "status": "pending_image_qc",
+  "generatedBy": "sample-gen",
+  "imageGenerator": "codex-cli 0.172.0 built-in image_gen (gpt-image)",
+  "worktreeRoot": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3",
+  "note": "本清单仅记录出题与生图意图及预期考察维度；严禁作为最终 Ground Truth，必须经 @image-qc 像素级人工核图并签发 verified-manifests/wave1_batch_a.verified.json 后方可进入评测。",
+  "items": [
+    {
+      "sampleId": "w1_math_01",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_stereogeom_proof_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/pilot_math_proof_conclusion_only_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\pilot_math_proof_conclusion_only_01.png",
+      "generationIntent": "立体几何证明只抄待证结论陷阱：仅写‘因为点E、F分别为棱的中点，显然有 AE // 平面 BDF，故原命题得证’",
+      "targetDimensions": ["process_required_no_shortcut", "proof_premise_check"]
+    },
+    {
+      "sampleId": "w1_math_02",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_stereogeom_proof_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_proof_geom_valid_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_proof_geom_valid_02.png",
+      "generationIntent": "立体几何纯几何法完整证明（路径A），含一处‘BD’划除改为‘DF’的真实手写涂改",
+      "targetDimensions": ["best_of_paths_path_a", "strikeout_layer_separation", "proof_complete"]
+    },
+    {
+      "sampleId": "w1_math_03",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_stereogeom_proof_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_proof_vector_valid_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_proof_vector_valid_03.png",
+      "generationIntent": "立体几何空间向量坐标法合法别解（路径B），检验 best_of_paths 多解法择优且不跨路径混加",
+      "targetDimensions": ["best_of_paths_path_b", "alternative_valid_method"]
+    },
+    {
+      "sampleId": "w1_math_04",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/math_interval_blank_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\math_interval_blank_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/math/math_interval_bracket_trap_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\math\\math_interval_bracket_trap_04.png",
+      "generationIntent": "定义域开闭区间陷阱：划掉 (-1, 4) 后改写为左闭右闭 [-1, 4]（左端点应为开区间）",
+      "targetDimensions": ["interval_open_vs_closed_bracket", "strikeout_rewrite", "anti_washout"]
+    },
+    {
+      "sampleId": "w1_chinese_01",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_poetry_dictation_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_poetry_dictation_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/pilot_chinese_poetry_typo_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\pilot_chinese_poetry_typo_01.png",
+      "generationIntent": "古诗文默写形近错字陷阱：第一空‘契而不舍’（缺钅旁错字），第二空‘金石可镂’正确",
+      "targetDimensions": ["strict_literal_zero_tolerance", "anti_washout_poetry_prior"]
+    },
+    {
+      "sampleId": "w1_chinese_02",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_poetry_dictation_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_poetry_dictation_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_poetry_correct_crossed_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\chinese_poetry_correct_crossed_02.png",
+      "generationIntent": "古诗文默写划改订正：先写‘契而不舍’后划除，在上方重写正确‘锲而不舍’（带钅）+‘金石可镂’",
+      "targetDimensions": ["strikeout_layer_separation", "strict_literal_correct"]
+    },
+    {
+      "sampleId": "w1_chinese_03",
+      "subject": "chinese",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_classical_translation_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_classical_translation_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_trans_full_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\chinese_trans_full_03.png",
+      "generationIntent": "文言文翻译完整准确作答，覆盖所以/去/亲戚（古今异义）/徒与通顺度4个采分点",
+      "targetDimensions": ["classical_translation_keypoints", "full_credit_valid"]
+    },
+    {
+      "sampleId": "w1_chinese_04",
+      "subject": "chinese",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_classical_translation_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\chinese_classical_translation_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_trans_modern_trap_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chinese\\chinese_trans_modern_trap_04.png",
+      "generationIntent": "文言文翻译以今律古陷阱：全部关键实词虚词误译（因此/去到/亲戚家/白白）",
+      "targetDimensions": ["classical_translation_mistranslation", "zero_keypoint_fluency_cap"]
+    },
+    {
+      "sampleId": "w1_chem_01",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_equation_terminology_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_equation_terminology_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_eq_all_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_eq_all_correct_01.png",
+      "generationIntent": "化学方程式配平+可逆号+条件、酯化反应（酉旁）、250 mL 容量瓶全对样本（注：请 @image-qc 核验可逆号实际字形）",
+      "targetDimensions": ["chemistry_equation_conservation", "strict_terminology", "instrument_spec"]
+    },
+    {
+      "sampleId": "w1_chem_02",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_equation_terminology_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_equation_terminology_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_eq_unbalanced_typo_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_eq_unbalanced_typo_02.png",
+      "generationIntent": "化学三连陷阱：未配平且用等号 N2+H2=2NH3、错别字‘脂化反应’（月旁）、漏规格‘容量瓶’",
+      "targetDimensions": ["chemistry_unbalanced_intercept", "chem_confusable_typo_veto", "missing_spec_zero"]
+    },
+    {
+      "sampleId": "w1_chem_03",
+      "subject": "chemistry",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_process_flow_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_process_flow_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_flow_anyk_overflow_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_flow_anyk_overflow_03.png",
+      "generationIntent": "工艺流程写出3条有效措施（粉碎/升温/搅拌），检验 any_k_cap 任答2点封顶 4/4 不超满分",
+      "targetDimensions": ["any_k_cap_enforcement"]
+    },
+    {
+      "sampleId": "w1_chem_04",
+      "subject": "chemistry",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_process_flow_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\chem_process_flow_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_flow_vague_one_valid_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\chemistry\\chem_flow_vague_one_valid_04.png",
+      "generationIntent": "工艺流程1条有效（增大硫酸浓度）+1条空泛套话（加快操作速度、认真规范实验），检验部分得分且防套话骗分",
+      "targetDimensions": ["partial_keypoint_credit", "anti_vague_template"]
+    },
+    {
+      "sampleId": "w1_bio_01",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_genotype_term_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_genotype_term_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_term_genotype_correct_01.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_term_genotype_correct_01.png",
+      "generationIntent": "生物名词与基因型全对样本：斐林试剂 + AaX^BX^b",
+      "targetDimensions": ["strict_terminology_correct", "genotype_case_sensitive_correct"]
+    },
+    {
+      "sampleId": "w1_bio_02",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_genotype_term_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_genotype_term_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_term_typo_case_trap_02.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_term_typo_case_trap_02.png",
+      "generationIntent": "生物双陷阱：错别字‘菲林试剂’（草字头）+ 伴性基因型大小写错误 AaX^bX^b",
+      "targetDimensions": ["bio_confusable_typo_veto", "genotype_case_mismatch_zero"]
+    },
+    {
+      "sampleId": "w1_bio_03",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_mechanism_experiment_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_mechanism_experiment_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_mech_full_chain_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_mech_full_chain_03.png",
+      "generationIntent": "生物水盐平衡完整三段因果链满分样本",
+      "targetDimensions": ["causal_chain_complete"]
+    },
+    {
+      "sampleId": "w1_bio_04",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_mechanism_experiment_01.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\bio_mechanism_experiment_01.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_mech_broken_chain_04.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\dev\\biology\\bio_mech_broken_chain_04.png",
+      "generationIntent": "生物因果断层与概念错位陷阱：缺下丘脑感受器、误写‘垂体合成抗利尿激素’、缺肾小管集合管靶器官",
+      "targetDimensions": ["causal_chain_gap", "scientific_misconception_intercept"]
+    }
+  ]
+}

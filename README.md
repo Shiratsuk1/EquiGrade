@@ -28,7 +28,7 @@
   - 仅用于大题且完全免 OCR，通过 `POST {baseUrl}/responses`（固定 `store: false`）由单一主 Agent 按需调用只读局部放大工具完成结构化判定。
 
 ### 2. 多学科底座、整卷批量导入与批切脱敏
-- **多学科基础底座（`shared/subjectPacks.ts`）**：默认高中物理，同时内置数学、化学、生物、语文、英语、历史、政治、地理 9 学科配置包，支持 5 种判分范式、4 种计分聚合（含 `any_k_cap` 任答 K 点封顶、`best_of_paths` 多解法择优）及化学 `mhchem` 渲染。
+- **多学科模块化 Pika 架构（`shared/subjectPacks/`、`server/nextgenGrading/verifiers/`）**：以高中物理为默认黄金标杆（100% 向后兼容），内置数学、化学、生物、语文、英语、历史、政治、地理全部 9 学科独立 Pika 知识包与 8 科可插拔确定性校验器插件；支持 5 种评分范式（客观短空 / 过程推导 / 主观采点 / 作图图解 / 分档作文）、4 种计分聚合（`sum_points` / `any_k_cap` 任答 K 点封顶 / `best_of_paths` 多解法择优 / `band_matrix` 分档矩阵与全局确定性扣分）、方格纸/四线三格视觉预处理及化学 `mhchem` 渲染。
 - **Word 公式还原与整卷按题号批量导入**：纯 TypeScript 解析 `.docx` 内嵌图片、OOXML OMML 公式与 MathType MTEF v5 二进制公式（`Equation.DSMT4`）为标准 LaTeX；支持按自然语言题号（如 `9-11、16`）自动拆分题干/参考答案/浮动配图并批量生成评分标准模板，同时支持系统剪贴板直接粘贴本地图片与文档。
 - **批量 PDF/图像切题与本地加密脱敏（`/api/batch-slicing/*`）**：支持多页扫描 PDF/图片按框切题或页码映射切分、页眉与指定区域打码、AES-256-GCM 本地加密 PII 映射库以及匿名批改结果安全回填。
 
@@ -41,7 +41,7 @@
 - **双运行模式（`shared/productMode.ts`）**：
   - `full_internal`（默认）：内嵌智学网与睿芽云阅卷页，支持防串题门禁（`verifyQuestionAlignment`）、防串卷三重门禁（`pageKey` / `pageToken` / `imageHash`）、MutationObserver 低延迟提交回读、先试批改 5 份与异常队列闭环。
   - `standalone_commercial`（独立商用合规模式，支持环境变量锁定）：物理隔离第三方网阅连接器、DOM 注入、自动填分与自动点击提交，定位为「AI 证据级预判分 · 教师终审放行」。
-- **100% 后端计分权威与全自动自主裁决**：常规物理阅卷尺度由引擎结合题干物理语境自主裁决；最终总分始终由 `gradingEngine.ts` 按锁定评分标准权威重算，最终答案 `correct` 无条件满分，历史记录不可变（版本链追加）。
+- **100% 后端计分权威与全自动自主裁决**：常规阅卷尺度由引擎结合学科语境与锁定评分标准自主裁决；最终总分始终由 `gradingEngine.ts` 权威重算（默认物理与 `full_credit` 题型支持终值正确满分，证明/采点/作图/作文按 `process_required`、`any_k_cap`、`best_of_paths`、`band_matrix` 与全局扣分/封顶规则确定性结算），历史记录不可变（版本链追加）。
 
 ---
 
@@ -95,11 +95,11 @@ npm run package:win
 ## ⚙️ 模型配置与约定
 
 1. **多渠道接口协议与凭据中心（`ModelCredentialsHub`）**：
-   - 支持 OpenAI 兼容 `POST {baseUrl}/chat/completions`（Base URL 需带 `/v1`）、Responses API `POST {baseUrl}/responses`（固定 `store: false`），以及本地 **AGY ACP 通道（`agy-cli://local` / `agy-cli://acp`）**（独立 `~/.hengzhun-agy` profile 隔离 + 热备会话预热）。
+   - 支持 OpenAI 兼容 `POST {baseUrl}/chat/completions`（Base URL 需带 `/v1`）、Responses API `POST {baseUrl}/responses`（固定 `store: false`），以及本地 **AGY ACP 通道（`agy-cli://local` / `agy-cli://acp`）**（独立 `~/.hengzhun-agy` profile 隔离、自动剥离宿主 SSH/文件存储冲突环境变量、多槽位预热会话池、崩溃自动拉起与健康端点 `/api/health/agy-acp`）。
    - 支持不限数量的命名渠道池（`customEndpoints`），按批改步骤路由灵活混搭不同服务商与推理强度。
 2. **结构化输出约束**：
    - 所有模型调用强制启用严格服务端 `json_schema` 模式，禁止降级到宽松 JSON；`finish_reason=length` 或 `incomplete/failed` 整次作废。
-   - 物理公式要求模型直接输出标准 LaTeX，反斜杠由系统在 `JSON.parse` 前自动转义修复。
+   - 数理化等学科公式要求模型直接输出标准 LaTeX，反斜杠由系统在 `JSON.parse` 前自动转义修复。
 3. **默认免 OCR 极简部署**：
    - 小题链路默认完全免 PaddleOCR；大题稳定分阶段链路现已默认采用 `model_native` 原生视觉分块，仅凭单一多模态模型配置即可全功能运行。
 

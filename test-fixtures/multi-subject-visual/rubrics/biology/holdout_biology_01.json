@@ -1,0 +1,68 @@
+{
+  "title": "[Holdout] 生物-原核细胞名词与人类伴X遗传基因型",
+  "recognizedQuestionText": "H3.（1）原核细胞中没有核膜包被的细胞核，其环状 DNA 分子主要集中分布的区域称为________。（2分）\n（2）白化病（a）为常染色体隐性遗传，红绿色盲（b）为伴 X 染色体隐性遗传。某表型正常但携带白化病基因的男性，其基因型为________。（2分）",
+  "recognizedReferenceText": "（1）拟核（错别字如“拟和”计 0 分）。\n（2）AaX^BY（大小写严格敏感，错写 AaX^bY 或 aaX^BY 均计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "biology",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h3_1",
+      "title": "第（1）空（拟核）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "拟核",
+          "label": "原核DNA分布区"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "准确书写“拟核”",
+          "description": "错写为“拟和/以核”计 0 分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "拟核"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h3_2",
+      "title": "第（2）空（男性基因型）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [
+        {
+          "expression": "AaX^BY",
+          "label": "男性基因型"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "准确书写大小写敏感基因型 AaX^BY",
+          "description": "白化病携带 Aa 且不患色盲男性 X^BY，大小写须严格正确。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "result",
+          "expected": "AaX^BY",
+          "acceptedEquivalents": ["AaX^{B}Y", "X^BYAa"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

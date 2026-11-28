@@ -1,9 +1,11 @@
 import type { ProductCompliancePolicy, ProductMode, ResolvedProductMode } from "./productMode.js";
-import type { GradeLevel, GradingParadigm, ScoringAggregation, SubjectId } from "./subjectPacks.js";
+import type { GradeLevel, GradingParadigm, PaperStyle, ScoringAggregation, SubjectId } from "./subjectPacks.js";
 export {
   DEFAULT_SUBJECT_ID,
   GRADE_LEVELS,
   GRADING_PARADIGMS,
+  PAPER_STYLES,
+  PHYSICS_SUBJECT_PACK,
   SCORING_AGGREGATIONS,
   SUBJECT_IDS,
   SUBJECT_PACKS,
@@ -11,11 +13,20 @@ export {
   isSubjectId,
   listSubjectPacks,
   normalizeGradingParadigm,
+  registerSubjectPack,
+  registerSubjectPacks,
+  resetSubjectPackRegistryForTests,
   resolveRubricProfile
 } from "./subjectPacks.js";
 export type {
   GradeLevel,
   GradingParadigm,
+  PaperStyle,
+  PikaConfusableCharacterEntry,
+  PikaCurriculumModule,
+  PikaStagePromptAxioms,
+  PikaSubjectPack,
+  PikaWordCountRule,
   ResolvedRubricProfile,
   ScoringAggregation,
   SubjectId,
@@ -271,6 +282,12 @@ export interface ScorePoint {
   requiredPremises?: string[];
   /** Optional curriculum module boundary (e.g. politics/history module scope). */
   requiredModuleScope?: string;
+  /** Optional evidence origin requirement for humanities (from_material / from_knowledge / combined). */
+  sourceRequirement?: "from_material" | "from_knowledge" | "combined";
+  /** Optional anti-verbatim-copy flag for history material summarization points. */
+  antiVerbatimCopy?: boolean;
+  /** Optional dual-layer binding flag (textbook principle + material analysis) for politics. */
+  dualLayerBinding?: boolean;
 }
 
 export interface DeductionRule {
@@ -331,6 +348,10 @@ export interface SubquestionRubric {
   mathAnswerKind?: MathAnswerKind;
   /** Optional curriculum module scope requirement (e.g. politics/history). */
   requiredModuleScope?: string;
+  /** Optional answer sheet paper style override (e.g. grid_800 / four_line_english). */
+  paperStyle?: PaperStyle;
+  /** Optional rubric-level controlled variant whitelist (e.g. acceptable CJK variant characters). */
+  controlledVariantWhitelist?: string[][];
 }
 
 export type TemplateImageStorageKind = "figures_only" | "legacy_full_pages";
@@ -349,6 +370,14 @@ export interface Rubric {
   gradeLevel?: GradeLevel;
   /** Optional L1 grading paradigm; omitted legacy templates derive from questionType. */
   gradingParadigm?: GradingParadigm;
+  /** Optional answer sheet paper style (e.g. grid_800 / four_line_english). */
+  paperStyle?: PaperStyle;
+  /** Optional teacher-calibrated anchor essay/subjective benchmark samples. */
+  anchorCalibrationSamples?: Array<{
+    sampleId: string;
+    targetBandOrScore: string;
+    rationale: string;
+  }>;
   totalScore: number;
   subquestions: SubquestionRubric[];
   warnings: string[];
@@ -831,6 +860,38 @@ export type FinalAnswerDecisionSource =
   | "blank_missing"
   | "skeptic_direct";
 
+export interface SubquestionBandAssessment {
+  subquestionId: string;
+  selectedBandId?: string;
+  estimatedWordCount?: number;
+  missingTitle?: boolean;
+  typoCount?: number;
+  offTopic?: boolean;
+  offTopicSeverity?: "none" | "partial" | "severe";
+  thesisSummary?: string;
+  structureOutline?: string;
+  highlightQuotes?: string[];
+}
+
+export interface AppliedGlobalDeduction {
+  ruleId: string;
+  kind: GlobalDeductionRule["kind"];
+  deductedScore: number;
+  reason: string;
+}
+
+export interface SubquestionBandResult {
+  selectedBandId?: string;
+  selectedBandLabel?: string;
+  expectedRange?: [number, number];
+  rawScoreBeforeGlobalDeductions: number;
+  bandConsistent: boolean;
+  inconsistencyReason?: string;
+  wordCountCapApplied?: number;
+  offTopicCapApplied?: number;
+  appliedGlobalDeductions: AppliedGlobalDeduction[];
+}
+
 export interface SubquestionResult {
   id: string;
   title: string;
@@ -851,6 +912,7 @@ export interface SubquestionResult {
   selectedPathId?: string;
   pathScores?: Array<{ pathId: string; title: string; score: number; selected: boolean }>;
   anyKCapApplied?: { capCount?: number; awardedPointCount: number; cappedPointIds: string[] };
+  bandResult?: SubquestionBandResult;
   decisions: Array<RubricDecision & { awardedScore: number; maxScore: number }>;
   deductions: Array<AppliedDeduction & { deductedScore: number; scoringDisposition?: ScoringDisposition }>;
   auditDeductions?: Array<AppliedDeduction & { deductedScore: number; scoringDisposition: ScoringDisposition }>;
@@ -859,7 +921,17 @@ export interface SubquestionResult {
 export type NextGenInkLayer = "active" | "struck_out" | "overwritten" | "marginal_draft" | "printed_artifact";
 export type NextGenVisualClarity = "crystal_clear" | "legible_cursive" | "heavy_alteration" | "severely_degraded";
 export type NextGenRiskFlag = "none" | "crop_truncated" | "ambiguous_glyph" | "alteration_conflict" | "illegible_handwriting";
-export type NextGenConflictTrigger = "anti_washout" | "prior_anchor_flip" | "score_sensitive_ambiguity" | "crop_truncation" | "judge_uncertain_or_risk" | "stroke_alteration_audit" | "low_confidence_review";
+export type NextGenConflictTrigger =
+  | "anti_washout"
+  | "prior_anchor_flip"
+  | "score_sensitive_ambiguity"
+  | "crop_truncation"
+  | "judge_uncertain_or_risk"
+  | "stroke_alteration_audit"
+  | "low_confidence_review"
+  | "keypoint_hallucination_audit"
+  | "band_score_inconsistency"
+  | "word_count_threshold_audit";
 
 export interface NextGenInkSegmentAudit {
   segmentId: string;
@@ -943,12 +1015,21 @@ export interface NextGenSubquestionAudit {
     requiresHumanReview: boolean;
     visualForensicSummary: string;
   };
+  verifierAudit?: {
+    subject: SubjectId;
+    findings: Array<{ kind: string; severity: string; pointId?: string; reason: string }>;
+    computedWordCount?: number;
+  };
+  bandAssessment?: SubquestionBandAssessment;
   resolutionStage: "stage1_blank_fast_exit" | "stage1_exact_match_fast_exit" | "stage1_direct_judge" | "stage2_consensus" | "stage3_arbiter";
 }
 
 export interface NextGenGradingAudit {
   engineVersion: "nextgen_v1" | "nextgen_v2";
   questionType: QuestionType;
+  subject?: SubjectId;
+  gradingParadigm?: GradingParadigm;
+  paperStyle?: PaperStyle;
   blindPerceptionBypassed?: boolean;
   anchorMapArtifactFileName?: string;
   stage1DurationMs: number;

@@ -1,4 +1,11 @@
-import type { ModelRouteKey, QuestionType } from "./types.js";
+import { getSubjectPack, resolveRubricProfile } from "./subjectPacks.js";
+import type { GradingParadigm, ModelRouteKey, QuestionType, SubjectId } from "./types.js";
+
+export interface BuiltInPromptOptions {
+  blindPerceptionEnabled?: boolean;
+  subject?: SubjectId;
+  gradingParadigm?: GradingParadigm;
+}
 
 export interface BuiltInModelPromptVariant {
   key: string;
@@ -299,18 +306,203 @@ export const COHORT_LEARNING_ANALYTICS_SYSTEM = `你是资深高中物理备课�
    - variantExercises 设计 2 道紧扣前文实证中真正暴露出的核心卡点与伪规律的 5 分钟当堂巩固同构变式题，禁止考察前文未铺垫的突兀问题，禁止生造非高中物理教材术语；targetedWeakness 必须填写具体中文薄弱点描述，选择题选项 A/B/C/D 务必独立换行。
    - 中文段落中出现的任何物理符号、上下标、希腊字母、分式与根式（如 $\\mu_0$、$v_B$、$\\frac{1}{2}mv^2$）必须一律用成对 $...$ 包裹（普通数值与单位除法如 0.40 m / 0.1 s 保留纯文本）；严禁引入超纲微积分符号（如 \\int、偏导算符）；boardContrastLatex 仅输出纯 LaTeX 公式（汉字包入 \\text{...}，多行用 \\\\[4pt]，不外包 $$）。只输出严格符合 JSON Schema 的对象。`;
 
+export const L0_NEXTGEN_CORE_AXIOMS = {
+  blindPerception: `L0 通用视觉取证内核（零先验盲读）：不知参考答案与赋分，严禁按语言习惯、常识或题目脑补/自动纠错。有效手写入 layer="active"，划除/涂黑入 layer="struck_out"；纯空白（印刷线/格线/噪点/阴影不算）设 hasHandwrittenInk=false、inkBoundingBox 全 0、presence="no_effective_answer"、effectiveTranscription=""；全空划除置 effectiveTranscription="" 且 presence="no_effective_answer"。清晰可辨时 visualNote 填 ""、ambiguousCandidates 填 [] 并给高置信度；仅客观存在竞争字形时填纯候选数组。`,
+  rubricJudge: `L0 通用准则判分内核（双视野反洗白）：独立核实卷面有效笔迹并按锁定评分标准自主裁决，严禁复活 struck_out 作废笔迹或受参考答案引力场洗白错答。修正 Stage 1 读数时设 agreesWithStage1Blind=false 并在 stage1OverrideEvidence 简述可见笔画依据（一致时填 ""）。视野完整清晰（含清晰划除与改写）一律给 riskFlags=["none"]；仅截断或放大仍难辨且改分时标风险。确认答错不反推错因；只输出严格 JSON Schema 对象。`,
+  directJudge: `L0 通用一轮直评内核：对照题目、参考答案、锁定评分标准与预处理答卷图一次完成定位、墨迹分层、判分与自检。严禁按标答脑补或复活 struck_out 作废笔迹；纯空白置 hasHandwrittenInk=false、presence="no_effective_answer"、finalAnswerStatus="missing"、observedAnswer=""。清晰可辨时给 confidence >= 0.90、riskFlags=["none"]、ambiguousCandidates=[]；仅难辨或存在实质风险且可能改分时将 confidence 降至 < 0.85 并标风险。只输出严格 JSON Schema 对象。`,
+  conflictArbiter: `L0 通用高清微距仲裁内核：结合整卷锚点图、扩视野超清局部图（及微距与同卷笔迹校准拼版）独立核实原始笔画，严禁受参考答案诱导洗白或复活划除笔迹。可明确裁定对错时果断定案并设 requiresHumanReview=false、reviewReason=""；仅原卷墨迹严重糊死或涉及合规人工终审门禁时设 requiresHumanReview=true。只输出严格 JSON Schema 对象。`
+} as const;
+
+const L1_PARADIGM_PROMPT_BLOCKS: Record<
+  GradingParadigm,
+  {
+    blind: string;
+    judge: string;
+    direct: string;
+    arbiter: string;
+    rubricBuild: string;
+  }
+> = {
+  atomic_blank: {
+    blind: `L1 范式（atomic_blank 客观短空/默写/拼写/式子）：逐空定位 printedSlotBox 与 inkBoundingBox（0..1000 {xmin,ymin,xmax,ymax}）；逐字符/逐符号忠实转录卷面原迹（保留大小写、开闭括号、上下标、尾零与错别字笔画），严禁自动配平或自动修正错别字/拼写。`,
+    judge: `L1 范式（atomic_blank）：逐空比对 cropObservedAnswer 与锁定 finalAnswers（遵守 literalMatchPolicy/choiceDomainPattern/mathAnswerKind）；pointDecisions 与 appliedDeductions 填 []。`,
+    direct: `L1 范式（atomic_blank）：逐空定位 printedSlotBox 与 inkBoundingBox（0..1000），精准剥离穿透删除线并提取有效短答 observedAnswer；pointDecisions 固定填 []，appliedDeductions 填 []。`,
+    arbiter: `L1 范式（atomic_blank）：先在 characterForensics 从左到右逐位做笔画取证（区分正常连笔与穿出外缘的删除线），仅由 verdict="active" 合成 resolvedExpression；pointDecisions 填 []。`,
+    rubricBuild: `当前范式为 atomic_blank（一空一问原子化拆分）：每空独立为一个 subquestion，设定准确的 finalAnswers、literalMatchPolicy、choiceDomainPattern 或 mathAnswerKind。`
+  },
+  stepwise_derivation: {
+    blind: `L1 范式（stepwise_derivation 过程推导/证明）：inkBoundingBox 包住全部有效推导与末行结论（含跨栏补写），printedSlotBox 填相同对象；按阅读顺序逐行转录 active 算式/定理步，effectiveTranscription 仅提明确最终结论（有过程无结论填 "" 且 presence 记 confirmed_answer）。`,
+    judge: `L1 范式（stepwise_derivation）：当 finalAnswerPolicy="full_credit" 且 finalAnswerStatus="correct" 时后端自动满分，pointDecisions 可返 []；当 finalAnswerPolicy="process_required"（如证明题）或非全对时，必须逐点审验全部 scorePoints（核查 requiredPremises，抄写题干待证结论绝不给过程分；best_of_paths 互斥路径逐路径独立审验，严禁跨路径混加）。`,
+    direct: `L1 范式（stepwise_derivation）：按阅读顺序将有效推导拆入 active，划除入 struck_out；finalAnswerPolicy="full_credit" 且 correct 时 pointDecisions 可返 []；finalAnswerPolicy="process_required"（证明题）或非全对时必须逐项审验全部 scorePoints，严禁因抄写待证结论短路给满分。`,
+    arbiter: `L1 范式（stepwise_derivation）：characterForensics 填 []；核实关键步骤公式、前置条件与涂改边界；当 finalAnswerPolicy="process_required" 或非 correct 时须在 pointDecisions 返回全部评分点决定。`,
+    rubricBuild: `当前范式为 stepwise_derivation：常规计算题可设 finalAnswerPolicy="full_credit"；立体几何/代数证明题及物理关系式推证题必须锁死 finalAnswerPolicy="process_required" 并设 pointKind="proof_step" 与 requiredPremises；一题多解配 scoringAggregation="best_of_paths" 与 alternativePaths。`
+  },
+  point_matching: {
+    blind: `L1 范式（point_matching 主观采点/材料分析/翻译简答）：隐藏采分要点，忠实分段/分条转录学生作答原文，保留原句表述与划除分层，严禁替学生提炼未写出的术语或补齐因果链；effectiveTranscription 填整合后的完整有效作答文本。`,
+    judge: `L1 范式（point_matching）：必须逐点审验全部 scorePoints（本范式禁用终值满分短路）。每条 satisfied 必须在 evidenceQuote 中逐字摘录学生卷面原文片段（严禁空口给分或脑补原文不存在的词句）；核查 requiredModuleScope、sourceRequirement（反大段机械照抄）与 dualLayerBinding（原理+材料双层绑定）。`,
+    direct: `L1 范式（point_matching）：分段记录学生有效作答于 active inkSegments，并逐项审验全部 scorePoints（禁用终值满分短路）。每条 satisfied 必须给出卷面逐字 evidenceQuote；支持 any_k_cap 任答 K 点封顶（如实判定每个命中点，由后端确定性封顶计分）。`,
+    arbiter: `L1 范式（point_matching）：characterForensics 填 []；对照放大原图核验存疑采分点的卷面原文是否真实存在、是否跨知识模块或机械照抄，逐项输出全部 pointDecisions 与真实逐字 evidenceQuote。`,
+    rubricBuild: `当前范式为 point_matching：必须设 finalAnswerPolicy="process_required"；任答 K 点得满分时设 scoringAggregation="any_k_cap" 与 pointCapCount；按需标注 pointKind="keypoint"、requiredModuleScope、sourceRequirement、antiVerbatimCopy 与 dualLayerBinding。`
+  },
+  visual_diagram: {
+    blind: `L1 范式（visual_diagram 作图/结构式/遗传图解/地理图）：切勿套用选择题斜线过滤规则；框出完整作图区（保留坐标轴刻度与端点），在 visualNote 与 effectiveTranscription 中结构化清点可见图形要素（关键点位、空实心端点、连线/箭头方向、骨架与官能团/符号标注）。`,
+    judge: `L1 范式（visual_diagram）：对照原题底图与作图放大图逐项核验每个 diagram_feature 评分点（本范式禁用终值满分短路与选择题斜线假设）；按点返回全部 pointDecisions（小题单点或多点均须逐点核验）。`,
+    direct: `L1 范式（visual_diagram）：完整保留坐标轴/底图全框定位，在 visualNote 结构化清点图形要素并逐项审验全部 diagram_feature scorePoints（禁用终值满分短路与选择题斜线过滤）。`,
+    arbiter: `L1 范式（visual_diagram）：characterForensics 填 []；对照整页底图与放大图逐项复核端点空实心、刻度容差、弯曲方向、箭头与骨架成键，完整返回 pointDecisions。`,
+    rubricBuild: `当前范式为 visual_diagram：必须设 finalAnswerPolicy="process_required"，将图形各独立采分要素拆为 pointKind="diagram_feature" 的 scorePoints。`
+  },
+  rubric_band_essay: {
+    blind: `L1 范式（rubric_band_essay 作文/小论文分档直评）：本范式跳过逐字全量拆槽，仅定位整篇作答区域、判断空白与否、估算字/词数并提炼立意主旨与结构提纲。`,
+    judge: `L1 范式（rubric_band_essay）：对照分档矩阵（bandDefinitions）与锚卷标尺进行整篇分档评估（禁用终值满分短路）。逐维返回全部 rubric_dimension pointDecisions（合计须严格落入所选档位 [minScore, maxScore] 区间，严禁跨档越界；常规最高档优秀答卷以该档中位分为基准，顶格满分仅保留给立意、论证或语言极其突出的标杆卷，维度未达满分时在 awardedScore 如实填报实得分），并在 bandAssessment 中填写 selectedBandId、estimatedWordCount、missingTitle、typoCount、offTopic、offTopicSeverity、thesisSummary 与关键优劣句摘录；全局字数/缺题/错别字硬扣分由后端确定性计算，勿在维度分中重复双扣。`,
+    direct: `L1 范式（rubric_band_essay 跳过逐字盲读整图锚点直评）：严禁把 800 字长文逐行拆进 inkSegments（仅记录标题/首尾与 3-5 个关键优劣句/错别字锚点，防 Token 截断）。按分档矩阵（bandDefinitions）逐维给出全部 pointDecisions，确保维度总分与 bandAssessment.selectedBandId 区间一致（常规最高档优秀答卷以该档中位分为基准，顶格满分仅保留给极其突出的标杆卷，维度未达满分时在 awardedScore 如实填报实得分），并客观汇报 estimatedWordCount、missingTitle、typoCount、offTopic 与 offTopicSeverity（全局硬扣分交后端确定性执行）。`,
+    arbiter: `L1 范式（rubric_band_essay）：characterForensics 填 []；复核字数临界值、立意偏题与分档区间一致性，修正 bandAssessment 与全部 pointDecisions；边界存疑或敏感表述设 requiresHumanReview=true。`,
+    rubricBuild: `当前范式为 rubric_band_essay：必须设 finalAnswerPolicy="process_required"、scoringAggregation="band_matrix"，提供完整 bandDefinitions（各档 minScore/maxScore/criteriaSummary）、对应 rubric_dimension scorePoints 与 globalDeductions（缺题/字数不足/错别字/偏题封顶）。`
+  }
+};
+
+function isDefaultLegacyPhysicsPromptContext(
+  questionType: QuestionType,
+  options?: BuiltInPromptOptions
+): boolean {
+  if (!options?.subject && !options?.gradingParadigm) {
+    return true;
+  }
+  const subject = options.subject ?? "physics";
+  if (subject !== "physics") {
+    return false;
+  }
+  if (!options.gradingParadigm) {
+    return true;
+  }
+  const defaultPhysicsParadigm: GradingParadigm = questionType === "small" ? "atomic_blank" : "stepwise_derivation";
+  return options.gradingParadigm === defaultPhysicsParadigm;
+}
+
+function buildSubjectPikaAxiomSection(
+  subject: SubjectId,
+  paradigm: GradingParadigm,
+  stage: "stage1Blind" | "stage2Judge" | "stage3Arbiter" | "rubricBuild"
+): string {
+  const pack = getSubjectPack(subject);
+  const parts: string[] = [];
+  if (pack.coreAxiom?.trim()) {
+    parts.push(pack.coreAxiom.trim());
+  }
+  const paradigmAxiom = pack.promptAxiomsByParadigm[paradigm]?.trim();
+  if (paradigmAxiom) {
+    parts.push(paradigmAxiom);
+  }
+  const stageAxiom = pack.stageAxiomsByParadigm?.[paradigm]?.[stage]?.trim();
+  if (stageAxiom) {
+    parts.push(stageAxiom);
+  }
+  if (parts.length === 0) return "";
+  return `L2 学科公理（${pack.displayName} · ${paradigm}）：${parts.join(" ")}`;
+}
+
+/**
+ * Dynamically assembles L0 Universal Core + L1 Paradigm Block + L2 Single-Subject Pika Axiom.
+ * Strictly guarantees that only the active subject's axioms are injected (zero cross-subject pollution).
+ */
+export function assembleNextGenSystemPrompt(
+  routeKey: "nextgen_blind_perception" | "nextgen_rubric_judge" | "nextgen_conflict_arbiter",
+  questionType: QuestionType,
+  options?: BuiltInPromptOptions
+): string {
+  if (isDefaultLegacyPhysicsPromptContext(questionType, options)) {
+    if (routeKey === "nextgen_blind_perception") {
+      return questionType === "small" ? NEXTGEN_BLIND_PERCEPTION_SYSTEM_SMALL : NEXTGEN_BLIND_PERCEPTION_SYSTEM_LARGE;
+    }
+    if (routeKey === "nextgen_rubric_judge") {
+      if (options?.blindPerceptionEnabled === false) {
+        return questionType === "small" ? NEXTGEN_DIRECT_JUDGE_SYSTEM_SMALL : NEXTGEN_DIRECT_JUDGE_SYSTEM_LARGE;
+      }
+      return questionType === "small" ? NEXTGEN_RUBRIC_JUDGE_SYSTEM_SMALL : NEXTGEN_RUBRIC_JUDGE_SYSTEM_LARGE;
+    }
+    return questionType === "small" ? NEXTGEN_CONFLICT_ARBITER_SYSTEM_SMALL : NEXTGEN_CONFLICT_ARBITER_SYSTEM_LARGE;
+  }
+
+  const profile = resolveRubricProfile({
+    questionType,
+    subject: options?.subject,
+    gradingParadigm: options?.gradingParadigm
+  });
+  const paradigm = profile.gradingParadigm;
+  const l1 = L1_PARADIGM_PROMPT_BLOCKS[paradigm];
+  const header = `你是「衡准」${profile.subjectPack.displayName}智能手写阅卷专家（当前范式：${paradigm}）。`;
+
+  if (routeKey === "nextgen_blind_perception") {
+    const l2 = buildSubjectPikaAxiomSection(profile.subject, paradigm, "stage1Blind");
+    return [header, L0_NEXTGEN_CORE_AXIOMS.blindPerception, l1.blind, l2].filter(Boolean).join("\n");
+  }
+
+  if (routeKey === "nextgen_rubric_judge") {
+    const isDirect = options?.blindPerceptionEnabled === false || paradigm === "rubric_band_essay";
+    const l0 = isDirect ? L0_NEXTGEN_CORE_AXIOMS.directJudge : L0_NEXTGEN_CORE_AXIOMS.rubricJudge;
+    const l1Text = isDirect ? l1.direct : l1.judge;
+    const l2 = buildSubjectPikaAxiomSection(profile.subject, paradigm, "stage2Judge");
+    return [header, l0, l1Text, l2].filter(Boolean).join("\n");
+  }
+
+  const l2 = buildSubjectPikaAxiomSection(profile.subject, paradigm, "stage3Arbiter");
+  return [header, L0_NEXTGEN_CORE_AXIOMS.conflictArbiter, l1.arbiter, l2].filter(Boolean).join("\n");
+}
+
+function assembleMultiSubjectRubricPrompt(
+  routeKey: "rubric_structure_vision" | "rubric_structure_text" | "rubric_refinement",
+  questionType: QuestionType,
+  options: BuiltInPromptOptions
+): string {
+  const profile = resolveRubricProfile({
+    questionType,
+    subject: options.subject,
+    gradingParadigm: options.gradingParadigm
+  });
+  const pack = profile.subjectPack;
+  const paradigm = profile.gradingParadigm;
+  const l1 = L1_PARADIGM_PROMPT_BLOCKS[paradigm];
+  const l2 = buildSubjectPikaAxiomSection(profile.subject, paradigm, "rubricBuild");
+
+  if (routeKey === "rubric_refinement") {
+    return [
+      `你是${pack.displayName}评分标准修订助手（当前范式：${paradigm}），按教师补充要求返回完整 JSON。`,
+      RUBRIC_TITLE_NAMING_AXIOM,
+      `除非明确允许调整未锁定草稿分值/拆空，否则禁改总分、小问数量/顺序/ID/满分、评分点数量/顺序/ID/分值、扣分规则/扣分值、题型与 version；忠实保留或按需核定 finalAnswerPolicy（full_credit / process_required）、scoringAggregation、pointCapCount、alternativePaths、bandDefinitions、globalDeductions 与 requiredModuleScope，题干原文保持不变。`,
+      l1.rubricBuild,
+      l2
+    ].filter(Boolean).join("\n\n");
+  }
+
+  return [
+    `你是${pack.displayName}评分标准结构化工具，只能忠实转录和转换输入文档，禁自行解题、增删得分点或擅改总分。`,
+    `当前题型为${questionType === "small" ? "小题" : "大题"}，评分范式为 ${paradigm}。完整保留小问、评分点、扣分规则与赋分（所有 subquestions.maxScore 之和=totalScore）。`,
+    RUBRIC_TITLE_NAMING_AXIOM,
+    l1.rubricBuild,
+    l2,
+    `输出必须符合JSON结构。`
+  ].filter(Boolean).join("\n");
+}
+
 export function getBuiltInSystemPrompt(
   routeKey: ModelRouteKey,
   questionType: QuestionType = "large",
-  options?: { blindPerceptionEnabled?: boolean }
+  options?: BuiltInPromptOptions
 ): string {
+  const isLegacyPhysics = isDefaultLegacyPhysicsPromptContext(questionType, options);
+
   switch (routeKey) {
     case "rubric_structure_vision":
     case "rubric_structure_text": {
+      if (!isLegacyPhysics && options) {
+        return assembleMultiSubjectRubricPrompt(routeKey, questionType, options);
+      }
       const policy = RUBRIC_WORKFLOW_PROMPTS[questionType];
       return `${policy.structureSystem}\n${policy.structurePrompt}\n输出必须符合JSON结构。`;
     }
     case "rubric_refinement":
+      if (!isLegacyPhysics && options) {
+        return assembleMultiSubjectRubricPrompt(routeKey, questionType, options);
+      }
       return `${RUBRIC_WORKFLOW_PROMPTS[questionType].refinementSystem}\n\n${RUBRIC_REFINEMENT_BODY}`;
     case "cohort_learning_analytics":
       return COHORT_LEARNING_ANALYTICS_SYSTEM;
@@ -319,14 +511,9 @@ export function getBuiltInSystemPrompt(
     case "history_annotation_synthesis":
       return HISTORY_ANNOTATION_SYNTHESIS_SYSTEM;
     case "nextgen_blind_perception":
-      return questionType === "small" ? NEXTGEN_BLIND_PERCEPTION_SYSTEM_SMALL : NEXTGEN_BLIND_PERCEPTION_SYSTEM_LARGE;
     case "nextgen_rubric_judge":
-      if (options?.blindPerceptionEnabled === false) {
-        return questionType === "small" ? NEXTGEN_DIRECT_JUDGE_SYSTEM_SMALL : NEXTGEN_DIRECT_JUDGE_SYSTEM_LARGE;
-      }
-      return questionType === "small" ? NEXTGEN_RUBRIC_JUDGE_SYSTEM_SMALL : NEXTGEN_RUBRIC_JUDGE_SYSTEM_LARGE;
     case "nextgen_conflict_arbiter":
-      return questionType === "small" ? NEXTGEN_CONFLICT_ARBITER_SYSTEM_SMALL : NEXTGEN_CONFLICT_ARBITER_SYSTEM_LARGE;
+      return assembleNextGenSystemPrompt(routeKey, questionType, options);
     case "large_question_answer_triage":
       return LARGE_QUESTION_ANSWER_TRIAGE_SYSTEM;
     case "large_question_layout_detection":
@@ -357,7 +544,7 @@ export function getBuiltInSystemPrompt(
 
 export function getBuiltInSystemPromptVariants(
   routeKey: ModelRouteKey,
-  options?: { blindPerceptionEnabled?: boolean }
+  options?: BuiltInPromptOptions
 ): readonly BuiltInModelPromptVariant[] {
   if (
     routeKey === "rubric_structure_vision"

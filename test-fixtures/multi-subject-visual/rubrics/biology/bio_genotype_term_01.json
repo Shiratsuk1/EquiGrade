@@ -1,0 +1,68 @@
+{
+  "title": "生物-专有名词错别字与伴性遗传基因型大小写校验",
+  "recognizedQuestionText": "17.（1）鉴定生物组织中还原糖常用的化学试剂是________。（2分）\n（2）已知果蝇长翅（A）对残翅（a）为常染色体显性，红眼（B）对白眼（b）为伴X染色体显性。某双杂合红眼长翅雌果蝇的基因型为________。（2分）",
+  "recognizedReferenceText": "（1）斐林试剂（写“菲林试剂”计0分）。\n（2）AaX^BX^b（大小写及上下标严格敏感，错写为 AaX^bX^b 或 aaX^BX^b 均计0分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "biology",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "q17_1",
+      "title": "第（1）空（还原糖检测试剂）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "斐林试剂",
+          "label": "化学试剂名称"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "准确书写“斐林试剂”",
+          "description": "“斐”不可错写为草字头“菲”；错别字直接计 0 分。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "斐林试剂"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q17_2",
+      "title": "第（2）空（果蝇基因型）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [
+        {
+          "expression": "AaX^BX^b",
+          "label": "双杂合雌果蝇基因型"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "准确书写大小写敏感基因型 AaX^BX^b",
+          "description": "常染色体杂合 Aa 与伴 X 杂合 X^BX^b 大小写必须完全准确（允许 X^BX^bAa 顺序等价）。",
+          "score": 2,
+          "type": "formula",
+          "pointKind": "result",
+          "expected": "AaX^BX^b",
+          "acceptedEquivalents": ["AaX^{B}X^{b}", "X^BX^bAa"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

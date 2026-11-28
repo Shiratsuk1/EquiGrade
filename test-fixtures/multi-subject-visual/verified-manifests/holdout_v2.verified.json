@@ -1,0 +1,401 @@
+{
+  "schemaVersion": "equigrade-verified-manifest-v1",
+  "batchId": "holdout_v2",
+  "datasetType": "synthetic",
+  "split": "holdout",
+  "doNotUseForPromptTuning": true,
+  "verifiedBy": "image-qc",
+  "verifiedAt": "2026-11-28T19:50:00+08:00",
+  "sourceSampleGenBranch": "swarm-sample-gen-bc20b7b3",
+  "sourceSampleGenCommit": "2b3e24e",
+  "sourceManifestPath": "test-fixtures/multi-subject-visual/manifests/holdout_v2.json",
+  "summary": {
+    "total": 8,
+    "accepted": 8,
+    "rejected": 0
+  },
+  "samples": [
+    {
+      "sampleId": "ho2_math_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "scenario": "[Holdout v2] 数学代数不等式证明（左侧划除错误推导+箭头跨栏补写完整作差法证明）",
+      "tags": [
+        "holdout_v2_blind",
+        "cross_column_continuation",
+        "process_required_valid",
+        "strikeout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/holdout_math_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/math/holdout_math_cross_col_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "左侧：[划除: 证明：由 a/b + b/a = (a+b)/(ab)]  见右侧→（带弯曲指向右侧箭头）\n右侧：证明：a/b + b/a - 2 = (a²+b²-2ab)/(ab) = (a-b)²/(ab)。\n因为 a>0, b>0，所以 ab>0 且 (a-b)²≥0，\n故 (a-b)²/(ab) ≥ 0，即 a/b + b/a ≥ 2。",
+      "inkLayers": {
+        "active": "右侧完整证明：a/b + b/a - 2 = (a²+b²-2ab)/(ab) = (a-b)²/(ab)。因为 a>0, b>0，所以 ab>0 且 (a-b)²≥0，故 (a-b)²/(ab) ≥ 0，即 a/b + b/a ≥ 2。",
+        "struckOut": "左侧：a/b + b/a = (a+b)/(ab)（大叉 X 清晰划除）",
+        "overwritten": "",
+        "marginalDraft": "见右侧→"
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_m",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "证明：a/b + b/a - 2 = (a^2+b^2-2ab)/(ab) = (a-b)^2/(ab)。因 a>0, b>0，ab>0 且 (a-b)^2>=0，故 (a-b)^2/(ab)>=0，即 a/b + b/a >= 2。",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "h2_m": {
+          "p1": "satisfied",
+          "p2": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验左侧错误公式以大叉彻底划除并标“见右侧→”引向右侧栏；右侧作差通分配方(p1=4)与正数/完全平方非负性推导(p2=2) 逻辑严密无误。总分 6/6。"
+    },
+    {
+      "sampleId": "ho2_chem_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout v2] 化学双陷阱（弱酸醋酸电离误写等号 = + 错别字份酞）",
+      "tags": [
+        "holdout_v2_blind",
+        "weak_electrolyte_equals_error",
+        "chem_typo_veto",
+        "typo",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/holdout_chemistry_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/chemistry/holdout_chem_weak_acid_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) CH₃COOH = CH₃COO⁻ + H⁺\n(2) 份酞",
+      "inkLayers": {
+        "active": "(1) CH₃COOH = CH₃COO⁻ + H⁺; (2) 份酞",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_c1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "CH3COOH = CH3COO- + H+",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h2_c2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "份酞",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h2_c1": { "p1": "not_satisfied" },
+        "h2_c2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "像素核验双陷阱清晰无歧义：(1) 弱电解质醋酸电离确写等号“=”而非可逆号“⇌”，计 0/2；(2) 首字左旁为单人旁“亻”（份酞），非“酉”字旁“酚酞”，错别字一票否决计 0/2。总分 0/4。"
+    },
+    {
+      "sampleId": "ho2_bio_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout v2] 生物淀粉酶温度实验操作顺序错误陷阱（先常温混合再水浴保温）",
+      "tags": [
+        "holdout_v2_blind",
+        "experiment_procedure_order_error"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/holdout_biology_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/biology/holdout_bio_amylase_order_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 取三支试管编号甲乙丙，各加入等量淀粉溶液和等量唾液淀粉酶溶液，在室温下立即充分混合均匀；\n② 将混合好的三支试管分别放入 0℃、37℃、100℃ 水浴中保温 10 分钟；\n③ 取出后各滴加等量碘液，观察溶液蓝色深浅比较酶活性。",
+      "inkLayers": {
+        "active": "① 取三支试管编号甲乙丙，各加入等量淀粉溶液和等量唾液淀粉酶溶液，在室温下立即充分混合均匀；② 将混合好的三支试管分别放入 0℃、37℃、100℃ 水浴中保温 10 分钟；③ 取出后各滴加等量碘液，观察溶液蓝色深浅比较酶活性。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_b",
+          "expectedScore": 4,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "①三试管加等量淀粉和淀粉酶室温混合；②分别放0℃、37℃、100℃水浴保温10分钟；③加等量碘液观察蓝色深浅。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "h2_b": {
+          "k1": "satisfied",
+          "k2": "not_satisfied",
+          "k3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰：具备 0℃/37℃/100℃ 等量三梯度分组(k1=2) 与碘液变蓝检测(k3=2)，但①②步明确先在室温下混合底物与酶再放入不同温度水浴，违背“先分别保温至目标温度再混合”的酶学实验硬规范(k2=0)。总分 4/6。"
+    },
+    {
+      "sampleId": "ho2_chinese_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout v2] 语文《蜀道难》划改订正+形近错字混合（一夫当关对 + 万夫暮开错）",
+      "tags": [
+        "holdout_v2_blind",
+        "strikeout_valid_plus_typo_trap",
+        "typo",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/holdout_chinese_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/chinese/holdout_chinese_shudaonan_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "第一空：一夫当[划除: 官] 上方改写：关（一夫当关）；第二空：万夫暮开",
+      "inkLayers": {
+        "active": "第一空：一夫当关；第二空：万夫暮开",
+        "struckOut": "第一空末字“官”被大叉 X 清晰划除",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_ch1",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "一夫当关",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h2_ch2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "万夫暮开",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 1,
+      "expectedPointStatuses": {
+        "h2_ch1": { "p1": "satisfied" },
+        "h2_ch2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "逐字像素核验：第一空“官”被大叉划除，上方重写清晰“关”构成有效答卷“一夫当关”(1/1)；第二空第三字底部明确多出“日”字成为“暮”（万夫暮开），非“莫”，按零容错计 0/1。总分 1/2。"
+    },
+    {
+      "sampleId": "ho2_eng_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "[Holdout v2] 英语划改订正+漏字母混合（划掉neccessary改necessary + 漏e写成Therfore）",
+      "tags": [
+        "holdout_v2_blind",
+        "strikeout_rewrite_plus_missing_letter",
+        "typo",
+        "misspell",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/holdout_english_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/english/holdout_eng_mixed_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) [划除: neccessary] 上方改写: necessary\n(2) Therfore",
+      "inkLayers": {
+        "active": "(1) necessary; (2) Therfore",
+        "struckOut": "(1) neccessary（单横线清晰划除）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_e1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "necessary",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "h2_e2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "Therfore",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "h2_e1": { "p1": "satisfied" },
+        "h2_e2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "逐字母像素核验：(1) 横线上错误拼写 neccessary 清晰划除，上方重写为标准 9 字母 n-e-c-e-s-s-a-r-y(2/2)；(2) 实写 8 字母 T-h-e-r-f-o-r-e 确漏中间字母 e（Therfore），拼写零容错计 0/2。总分 2/4。"
+    },
+    {
+      "sampleId": "ho2_hist_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout v2] 历史双陷阱（整段机械照抄唐代三省材料 + 混入明代废丞相设内阁时空错位）",
+      "tags": [
+        "holdout_v2_blind",
+        "verbatim_copy_plus_anachronism"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/holdout_history_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/history/holdout_hist_tang_copy_mix_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "唐代中央设中书省起草诏令、门下省封驳审议、尚书省统领六部执行政令，使宰相权力一分为三、相互牵制。此外，明太祖朱元璋废除丞相并设立内阁进一步强化了唐代三省制。",
+      "inkLayers": {
+        "active": "唐代中央设中书省起草诏令、门下省封驳审议、尚书省统领六部执行政令，使宰相权力一分为三、相互牵制。此外，明太祖朱元璋废除丞相并设立内阁进一步强化了唐代三省制。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_h",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "唐代中央设中书省起草诏令、门下省封驳审议、尚书省统领六部执行政令，使宰相权力一分为三、相互牵制。此外，明太祖朱元璋废除丞相并设立内阁进一步强化了唐代三省制。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "h2_h": {
+          "k1": "not_satisfied",
+          "k2": "not_satisfied",
+          "k3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰：前半段整句原样照抄材料原文未做概括提炼（触发 antiVerbatimCopy），后半段将明代废丞相设内阁张冠李戴为“强化了唐代三省制”（严重跨朝代错乱），总分 0/4。"
+    },
+    {
+      "sampleId": "ho2_pol_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "[Holdout v2] 政治混合跨模块（①法律与生活合同违约有效3分 + ②哲学矛盾主次方面跨模块0分）",
+      "tags": [
+        "holdout_v2_blind",
+        "partial_valid_plus_cross_module_zero"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/holdout_politics_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/politics/holdout_pol_law_mixed_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 买卖合同合法有效，商家交付翻新机违背全面履行原则与诚信原则，构成合同违约，依法应承担退货退款及赔偿损失等违约责任；\n② 事物的性质主要是由主要矛盾的主要方面决定的，要用两点论与重点论相统一的方法看问题。",
+      "inkLayers": {
+        "active": "① 买卖合同合法有效，商家交付翻新机违背全面履行原则与诚信原则，构成合同违约，依法应承担退货退款及赔偿损失等违约责任；② 事物的性质主要是由主要矛盾的主要方面决定的，要用两点论与重点论相统一的方法看问题。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_p",
+          "expectedScore": 3,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "①买卖合同合法有效，商家交付翻新机违背全面履行原则与诚信原则构成违约须担责；②事物的性质主要是由主要矛盾的主要方面决定的（《哲学与文化》跨模块）。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 3,
+      "expectedPointStatuses": {
+        "h2_p": {
+          "k1": "satisfied",
+          "k2": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰：①严格运用《法律与生活》合同全面履行/诚信原则及违约责任并结合翻新机案例析理，完整命中 k1(3/3)；②纯属《哲学与文化》矛盾主次方面，越出《法律与生活》模块且未答消费者权益保护(k2=0/3)。总分 3/6。"
+    },
+    {
+      "sampleId": "ho2_geo_01",
+      "batchId": "holdout_v2",
+      "datasetType": "synthetic",
+      "split": "holdout",
+      "subject": "geography",
+      "gradingParadigm": "visual_diagram",
+      "scenario": "[Holdout v2] 地理等高线山谷河流流向画反（沿山谷轴线绘制对2分，但箭头从300m逆坡指向上方500m错0分）",
+      "tags": [
+        "holdout_v2_blind",
+        "visual_diagram_reversed_river_flow"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/holdout_geography_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/holdout/geography/holdout_geo_river_reversed_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[等高线河流作图] 上方 500m、中间 400m、下方 300m 三条等高线向上方高值凸出形成山谷。实线箭头沿山谷中轴线穿过弯曲顶点并标注“河流”，但箭头方向竖直向上（由低处 300m 逆坡指向高处 500m，方向画反）。",
+      "inkLayers": {
+        "active": "沿山谷轴线绘实线并标注“河流”，箭头竖直向上指向 500m（逆坡反向错误）",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "h2_g",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "沿山谷轴线绘制实线（位置对），但河流箭头竖直向上从 300m 逆坡指向 500m（流向完全画反）",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "h2_g": {
+          "df1": "satisfied",
+          "df2": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素几何矢量复核：三条等高线向上方 500m 凸出构成山谷，学生所绘实线精准沿山谷最大弯曲中轴线穿过(df1=2/2)，但箭头朝上从低海拔 300m 逆坡流向高海拔 500m（水往高处流，180°画反，df2=0/2）。总分 2/4。"
+    }
+  ]
+}

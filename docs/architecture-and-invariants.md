@@ -32,9 +32,13 @@
 
 ## 2. 多学科底座、商用合规模式与扩展子系统现状
 
-### 2.1 多学科基础底座（`shared/subjectPacks.ts`）
-- 已内置 9 学科配置包（`physics` 默认、`math`、`chemistry`、`biology`、`chinese`、`english`、`history`、`politics`、`geography`），支持 5 种判分范式（`atomic_blank` / `stepwise_derivation` / `point_matching` / `visual_diagram` / `rubric_band_essay`）与 4 种计分聚合策略（`sum_points` / `any_k_cap` 任答 K 点封顶 / `best_of_paths` 互斥多解法择优 / `band_matrix`）。
-- 渲染策略支持化学 `mhchem` 与行内公式自动识别；`server/nextgenGrading/` 内保留数学表达式与化学方程式校验模块（`mathExpressionVerifier.ts`、`chemistryVerifier.ts`）及多学科端到端回归测试（`server/multiSubjectFoundation.e2e.test.ts`）。
+### 2.1 多学科模块化 Pika 知识库与统一引擎（`shared/subjectPacks/`、`server/nextgenGrading/verifiers/`）
+- **模块化 Pika 注册中心（`shared/subjectPacks.ts` 兼容门面 + `shared/subjectPacks/{types,registry}.ts` + `packs/*.ts`）**：内置全部 9 学科独立配置包（`physics` 黄金默认包、`math`、`chemistry`、`biology`、`chinese`、`english`、`history`、`politics`、`geography`），支持 5 种评分范式（`atomic_blank` / `stepwise_derivation` / `point_matching` / `visual_diagram` / `rubric_band_essay`）与 4 种计分聚合策略（`sum_points` / `any_k_cap` 任答 K 点封顶 / `best_of_paths` 互斥多解法择优 / `band_matrix` 分档矩阵）。
+- **单科防污染动态提示词装配（`shared/modelPrompts.ts`）**：按 `(subject, gradingParadigm)` 动态装配 `L0 通用视觉取证内核 + L1 范式协议 + L2 单科 Pika 公理`，严格隔离其余 8 科规则；默认/缺省物理路由与既有物理提示词保持 100% 向后兼容。
+- **确定性计分权威与分档扣分（`server/gradingEngine.ts`）**：在物理旧模板 100% 向后兼容前提下，显式多学科/v3 Rubric 严格执行 `process_required`（禁止抄结论短路满分）、`any_k_cap`、`best_of_paths`、`band_matrix` 档位区间一致性校验、`GlobalDeductionRule` 确定性扣分与封顶（`word_count_shortfall` 兼容固定 `deductAmount` 与阶梯 `stepWords`/`deductPerStep` 及 `floorCapWords`/`floorCapMaxScore`、`missing_title`、`typo_per_char`、`off_topic_cap`）、`subquestionScoreCaps`、`pointScoreCaps`（严格 `Math.min` 上限截断、绝不抬分）及显式多学科 `satisfied` 部分分透传。
+- **可插拔 8 科确定性校验器插件（`server/nextgenGrading/verifiers/`）**：通过 `registry.ts` 默认挂载数学/化学/生物/语文/英语/历史/政治/地理 8 科独立插件（保留历史 `mathExpressionVerifier.ts`、`chemistryVerifier.ts` 兼容模块），`physics` 刻意保持未注册以确保物理评判彻底由教师模型自主裁定、零局部覆写；NextGen 链路在调用主观审计前经 `buildDeduplicatedActiveTranscription` 去重，杜绝 `observedAnswer` 与 `active inkSegments` 双倍拼接。
+- **五大范式感知、视觉预处理与冲突触发器（`server/nextgenGrading/`）**：`rubric_band_essay` 自动跳过 Stage 1 逐字盲读直入整图锚点分档以防长文 Token 截断；`visualComposer.ts` 支持 `grid_800` / `four_line_english` 彩色格线衰减与禁用过紧裁边，作图题（`visual_diagram`）禁用选择题斜线滤镜，选择题支持动态 `choiceDomainPattern`（`A-G` / `T/F`）；新增 `keypoint_hallucination_audit`、`band_score_inconsistency`、`word_count_threshold_audit` 三类多学科冲突触发器，并在 Stage 3 高置信明确结案后收敛残留复核态。
+- **多学科渲染与自动化端到端评测闭环**：渲染层支持化学 `mhchem` 与行内公式自动识别；提供多学科真实端到端评测脚本 `scripts/eval-multi-subject.ts`、独立分层视觉评测夹具库 `test-fixtures/multi-subject-visual/`（严格隔离合成 Dev 与未见 Holdout）及核心架构/端到端回归测试（`server/nextgenGrading/multiSubjectCoreArch.test.ts`、`server/multiSubjectFoundation.e2e.test.ts`）。
 
 ### 2.2 双运行模式与独立商用合规隔离（`shared/productMode.ts`）
 - 支持 `full_internal`（默认，完整内嵌网阅工作台）与 `standalone_commercial`（独立商用合规模式：定位为「AI 证据级预判分 · 教师终审放行」，物理隔离第三方网阅连接器、DOM 注入、自动填分与自动点击提交）。
@@ -56,7 +60,7 @@
 
 ### 2.6 实时流式遥测与本地 AGY ACP 通道
 - **实时流式遥测（`model_stream_telemetry`）**：通过 `GET /api/logs/stream` SSE 推送内存态实时推理/正文流进度，联动桌面端 `src/AmbientMonitorView.tsx`（`/ambient`）、`src/ambient/` 零空转实时监控视图与 `src/LogsObservatory.tsx`（`/logs`）。
-- **本地 AGY ACP 通道（`server/agyAcpClient.ts`、`AGY_CLI_BASE_URL = "agy-cli://local"`）**：`outboundUrlPolicy.ts` 允许 `agy-cli://local` 与 `agy-cli://acp`；启动本地常驻 ACP 守护进程时强制挂载独立隔离 Profile 目录（`~/.hengzhun-agy`、`--include-default-customizations=false`、`--disable-telemetry`），并维护 5 分钟 TTL 的热备会话（`StandbySession`、`warmupAgyAcpDaemon()`）降低首字延迟；前端由 `src/ModelCredentialsHub.tsx` 统一管理多渠道凭据导入、批量解析与状态核验。
+- **本地 AGY ACP 通道（`server/agyAcpClient.ts`、`server/agyAcpPool.ts`、`server/agyAcpHealth.ts`、`AGY_CLI_BASE_URL = "agy-cli://local"`）**：`outboundUrlPolicy.ts` 允许 `agy-cli://local` 与 `agy-cli://acp`；启动本地常驻 ACP 守护进程时强制挂载独立隔离 Profile 目录（`~/.hengzhun-agy`、`--include-default-customizations=false`、`--disable-telemetry`），经 `buildSanitizedAgyAcpEnv()` 大小写无关剥离宿主可能注入的 `AGY_ACP_FORCE_FILE_STORAGE` / `SSH_CONNECTION` / `SSH_CLIENT` / `SSH_TTY` / `GEMINI_HOME`（不污染父进程 `process.env`，防止 `agy.exe` 误判 SSH 环境而跳过 Windows Credential Manager 本地凭据）；内置可配置多槽位预热会话池（默认 `HENGZHUN_AGY_POOL_SIZE=3`、5 分钟 TTL、`warmupAgyAcpDaemon()` 并发补仓、模型感知优先选槽）与常驻守护监督器（周期保活 `runAgyAcpHealthCheck()`、崩溃指数退避自动拉起、熔断降级及只读健康端点 `GET /api/health/agy-acp` / `getAgyAcpDaemonStatus()`）；CLI 评测脚本退出前统一调用 `shutdownAgyAcpDaemon()` 释放常驻守护进程与池内会话；前端由 `src/ModelCredentialsHub.tsx` 统一管理多渠道凭据导入、批量解析与状态核验。
 
 ### 2.7 统一品牌与视觉资产体系
 - **单源品牌资产生成（`scripts/generate-brand-assets.mjs`）**：统一生成并同步桌面端标识（`public/brand/hengzhun-mark.svg`、`hengzhun-wordmark-light.svg`、`hengzhun-wordmark-dark.svg`、`public/favicon.{svg,ico}`、`public/icons/icon-{192,512}.png`）、空态与报告插画（`src/assets/illustrations/*.svg`，含 `report-cover-crest.svg` 随安装包 `asarUnpack` 透出）以及 Windows NSIS 安装器图标与侧栏/顶栏位图（`build/icon.ico`、`build/installerHeader.bmp`、`build/installerSidebar.bmp`），确保桌面主窗、登录引导页、安装程序与导出报告品牌一致。
@@ -120,6 +124,7 @@
 | `npm run replay:cached-large` | 缓存大题真实样本回归重放 |
 | `npm run analyze:model-latency` | 本地模型调用耗时与分阶段延迟分布分析 |
 | `npm run benchmark:nextgen` / `benchmark:nextgen:large` | NextGen 疑难小题 / 代表性大题基准实测 |
+| `npx tsx scripts/eval-multi-subject.ts` | 多学科真实端到端评测（支持 Dev/Holdout 分层、断点续跑与跨轮对比） |
 | `npm run ui:inspect -- start --session <名>` | 后台无感 Electron UI 巡检（详见 `docs/background-ui-inspection.md`） |
 | `node scripts/generate-brand-assets.mjs` | 重新生成统一 EquiGrade 品牌图标、SVG 标识与 Windows 安装器位图 |
 

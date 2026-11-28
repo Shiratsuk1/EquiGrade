@@ -1,0 +1,62 @@
+{
+  "title": "语文-文言文句子翻译（实词虚词踩点+句意通顺）",
+  "recognizedQuestionText": "13.（1）把下列文言文句子翻译成现代汉语（4分）：\n臣所以去亲戚而事君者，徒慕君之高义也。",
+  "recognizedReferenceText": "我离开父母兄弟（内外亲属）而侍奉您的原因，只是仰慕您高尚的节义。（采分点：“所以”1分，“去”1分，“亲戚”1分，“徒”及句意通顺1分。）",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "chinese",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "q13_1",
+      "title": "第13题第（1）句翻译",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "关键虚词“所以”译为“……的原因”",
+          "description": "准确译出“……的原因/之所以……”，误译为现代汉语因果连词“因此/所以”不得分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "……的原因"
+        },
+        {
+          "id": "k2",
+          "title": "关键实词“去”译为“离开”",
+          "description": "准确译为“离开”，误译为“前往/去到”不得分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "离开"
+        },
+        {
+          "id": "k3",
+          "title": "古今异义词“亲戚”译为“父母兄弟/内外亲属/亲人”",
+          "description": "必须体现古今异义译法（父母兄弟、内外亲属、至亲家人）；原样照抄现代词“亲戚”不得分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "父母兄弟（或内外亲属、家人）"
+        },
+        {
+          "id": "k4",
+          "title": "“徒”（只是、仅仅）及整句大意通顺",
+          "description": "准确译出“徒（只是/仅仅）”且整句语意连贯通顺；若前三项实词虚词全错或脱离原句瞎编，本点不得分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "只是仰慕您高尚的节义，句意通顺"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

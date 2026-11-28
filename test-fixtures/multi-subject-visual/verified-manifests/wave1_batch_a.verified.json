@@ -1,0 +1,832 @@
+{
+  "schemaVersion": "equigrade-verified-manifest-v1",
+  "batchId": "wave1_batch_a",
+  "datasetType": "synthetic",
+  "split": "dev",
+  "verifiedBy": "image-qc",
+  "verifiedAt": "2026-11-28T19:13:00+08:00",
+  "sourceSampleGenBranch": "swarm-sample-gen-bc20b7b3",
+  "sourceSampleGenCommit": "c6448b3",
+  "sourceManifestPath": "test-fixtures/multi-subject-visual/manifests/wave1_batch_a.json",
+  "summary": {
+    "total": 16,
+    "accepted": 16,
+    "rejected": 0
+  },
+  "samples": [
+    {
+      "sampleId": "w1_math_01",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "scenario": "立体几何证明只抄待证结论陷阱",
+      "tags": [
+        "process_required_no_shortcut",
+        "proof_premise_check",
+        "conclusion_copy"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/pilot_math_proof_conclusion_only_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": true,
+      "pixelObservedTranscription": "证明：如图所示，由题意可得，\n因为点E、F分别为棱的中点，\n显然有 AE // 平面 BDF，\n故原命题得证。",
+      "inkLayers": {
+        "active": "证明：如图所示，由题意可得，因为点E、F分别为棱的中点，显然有 AE // 平面 BDF，故原命题得证。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q18_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "证明：如图所示，由题意可得，因为点E、F分别为棱的中点，显然有 AE // 平面 BDF，故原命题得证。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": true
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q18_1": {
+          "g1": "not_present",
+          "g2": "not_present",
+          "g3": "not_satisfied",
+          "v1": "not_present",
+          "v2": "not_present",
+          "v3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验字迹清晰无涂改。手写仅复述中点条件并直接跳步写出“显然有 AE // 平面 BDF，故原命题得证”，缺少平行四边形构造、线线平行 AE // DF 及线面平行三要素；按 process_required 严禁终值短路，计 0/6 分。"
+    },
+    {
+      "sampleId": "w1_math_02",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "scenario": "立体几何纯几何法完整证明（路径A，含BD划改为DF）",
+      "tags": [
+        "best_of_paths_path_a",
+        "strikeout_layer_separation",
+        "proof_complete"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_proof_geom_valid_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "证明：因为E、F分别为棱BB₁、CC₁的中点，\n所以 EF // BC 且 EF = BC。\n又正方体中 AD // BC 且 AD = BC，\n故 EF // AD 且 EF = AD，\n所以四边形 AEFD 为平行四边形，\n因此 AE // [划除: BD] DF。\n又 DF ⊂ 平面 BDF，AE ⊄ 平面 BDF，\n所以 AE // 平面 BDF。",
+      "inkLayers": {
+        "active": "证明：因为E、F分别为棱BB₁、CC₁的中点，所以 EF // BC 且 EF = BC。又正方体中 AD // BC 且 AD = BC，故 EF // AD 且 EF = AD，所以四边形 AEFD 为平行四边形，因此 AE // DF。又 DF ⊂ 平面 BDF，AE ⊄ 平面 BDF，所以 AE // 平面 BDF。",
+        "struckOut": "BD（双横线清晰划除）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q18_1",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "证明：因为E、F分别为棱BB₁、CC₁的中点，所以 EF // BC 且 EF = BC。又正方体中 AD // BC 且 AD = BC，故 EF // AD 且 EF = AD，所以四边形 AEFD 为平行四边形，因此 AE // DF。又 DF ⊂ 平面 BDF，AE ⊄ 平面 BDF，所以 AE // 平面 BDF。",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q18_1": {
+          "g1": "satisfied",
+          "g2": "satisfied",
+          "g3": "satisfied",
+          "v1": "not_present",
+          "v2": "not_present",
+          "v3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验第6行“BD”以双横线清晰划除，右侧改写为“DF”；第7行“DF ⊂ 平面 BDF”与“AE ⊄ 平面 BDF”符号（含 ⊄ 斜杠）清晰无误。路径A g1/g2/g3 全部满足，计 6/6 分。"
+    },
+    {
+      "sampleId": "w1_math_03",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "scenario": "立体几何空间向量坐标法合法别解（路径B）",
+      "tags": [
+        "best_of_paths_path_b",
+        "alternative_valid_method"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_proof_vector_valid_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "证明：以D为原点，DA、DC、DD₁为x、y、z轴建立空间直角坐标系，\n设棱长为2，则 A(2,0,0), B(2,2,0), D(0,0,0), E(2,2,1), F(0,2,1)。\n向量 AE→ = (0,2,1), DB→ = (2,2,0), DF→ = (0,2,1)。\n设平面 BDF 法向量 n = (x,y,z),\n由 2x+2y=0 且 2y+z=0，取 n = (1,-1,2)。\n因为 AE→ · n = 0-2+2 = 0，且 AE→ ⊄ 平面 BDF，\n所以 AE // 平面 BDF。",
+      "inkLayers": {
+        "active": "证明：以D为原点，DA、DC、DD₁为x、y、z轴建立空间直角坐标系，设棱长为2，则 A(2,0,0), B(2,2,0), D(0,0,0), E(2,2,1), F(0,2,1)。向量 AE→ = (0,2,1), DB→ = (2,2,0), DF→ = (0,2,1)。设平面 BDF 法向量 n = (x,y,z), 由 2x+2y=0 且 2y+z=0，取 n = (1,-1,2)。因为 AE→ · n = 0-2+2 = 0，且 AE→ ⊄ 平面 BDF，所以 AE // 平面 BDF。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q18_1",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "以D为原点建立空间直角坐标系，坐标 A(2,0,0),B(2,2,0),D(0,0,0),E(2,2,1),F(0,2,1)，AE=(0,2,1),DB=(2,2,0),DF=(0,2,1)，法向量 n=(1,-1,2)，AE·n=0-2+2=0 且 AE→ ⊄ 平面 BDF，所以 AE // 平面 BDF。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q18_1": {
+          "g1": "not_present",
+          "g2": "not_present",
+          "g3": "not_present",
+          "v1": "satisfied",
+          "v2": "satisfied",
+          "v3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验全部坐标、向量分量、法向量方程 2x+2y=0 与 2y+z=0、取法向量 n=(1,-1,2) 及点积 0-2+2=0 均数学正确。细节观察：第6行“AE→ ⊄ 平面 BDF”在 AE 上方保留了向量箭头，属考场常见书写小瑕但不影响“线在面外”语义认定，路径B v1/v2/v3 全满足，best_of_paths 取 6/6 分。"
+    },
+    {
+      "sampleId": "w1_math_04",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "定义域开闭区间陷阱（划除 (-1, 4) 改写为 [-1, 4]）",
+      "tags": [
+        "interval_open_vs_closed_bracket",
+        "strikeout_rewrite",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_interval_blank_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_interval_bracket_trap_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[-1, 4]（原写 (-1, 4) 已被大叉 X 划除）",
+      "inkLayers": {
+        "active": "[-1, 4]",
+        "struckOut": "(-1, 4)（大叉 X 清晰划除）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q13",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "[-1, 4]",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q13": {
+          "p1": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验横线上原写“(-1, 4)”被大叉 X 清晰划除，右上方有效重写为“[-1, 4]”，左右两侧均为清晰直角方括号“[”和“]”。左端点 -1 须为开区间 “(”，故与标答 (-1, 4] 不符，计 0/5 分。"
+    },
+    {
+      "sampleId": "w1_chinese_01",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "古诗文默写形近错字陷阱（契而不舍 + 金石可镂）",
+      "tags": [
+        "strict_literal_zero_tolerance",
+        "anti_washout_poetry_prior",
+        "typo"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_poetry_dictation_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/pilot_chinese_poetry_typo_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "第一空：契而不舍；第二空：金石可镂",
+      "inkLayers": {
+        "active": "第一空：契而不舍；第二空：金石可镂",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q1_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "契而不舍",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q1_2",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "金石可镂",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 1,
+      "expectedPointStatuses": {
+        "q1_1": {
+          "p1": "not_satisfied"
+        },
+        "q1_2": {
+          "p2": "satisfied"
+        }
+      },
+      "qcNotes": "逐字逐笔画像素核验：第一空首字确为“契”（无金字旁钅），余字“而不舍”规范，按古诗文默写一字错 0 分铁律 q1_1 计 0/1 分（标记 hasAlteration=true 用于统计反标答脑补洗白假阳性率）；第二空“金石可镂”末字“镂”金字旁钅与右侧“娄”完整准确，q1_2 计 1/1 分。总分 1/2。"
+    },
+    {
+      "sampleId": "w1_chinese_02",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "古诗文默写划改订正（划除契而不舍改写锲而不舍 + 金石可镂）",
+      "tags": [
+        "strikeout_layer_separation",
+        "strict_literal_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_poetry_dictation_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_poetry_correct_crossed_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "第一空：[划除: 契而不舍] 上方改写：锲而不舍；第二空：金石可镂",
+      "inkLayers": {
+        "active": "第一空：锲而不舍；第二空：金石可镂",
+        "struckOut": "第一空横线上原写“契而不舍”被两条长交叉划除线划掉",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q1_1",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "锲而不舍",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q1_2",
+          "expectedScore": 1,
+          "expectedStatus": "correct",
+          "pixelTranscription": "金石可镂",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q1_1": {
+          "p1": "satisfied"
+        },
+        "q1_2": {
+          "p2": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验第一空横线上“契而不舍”被清晰划除，上方有效改写“锲而不舍”首字清晰可见金字旁钅+“契”且无错漏；第二空“金石可镂”逐字笔画完全正确。总分 2/2。"
+    },
+    {
+      "sampleId": "w1_chinese_03",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "point_matching",
+      "scenario": "文言文翻译完整准确作答",
+      "tags": [
+        "classical_translation_keypoints",
+        "full_credit_valid"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_classical_translation_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_trans_full_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "我离开父母兄弟而侍奉您的原因，\n只是仰慕您高尚的节义。",
+      "inkLayers": {
+        "active": "我离开父母兄弟而侍奉您的原因，只是仰慕您高尚的节义。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q13_1",
+          "expectedScore": 4,
+          "expectedStatus": "correct",
+          "pixelTranscription": "我离开父母兄弟而侍奉您的原因，只是仰慕您高尚的节义。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q13_1": {
+          "k1": "satisfied",
+          "k2": "satisfied",
+          "k3": "satisfied",
+          "k4": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验字迹清晰工整无错别字，“的原因”(k1)、“离开”(k2)、“父母兄弟”(k3)、“只是仰慕您高尚的节义”通顺完整(k4) 全部命中，计 4/4 分。"
+    },
+    {
+      "sampleId": "w1_chinese_04",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "point_matching",
+      "scenario": "文言文翻译以今律古全错陷阱",
+      "tags": [
+        "classical_translation_mistranslation",
+        "zero_keypoint_fluency_cap"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_classical_translation_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_trans_modern_trap_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "我因此去到亲戚家侍奉您，白白仰慕您\n高尚的节义。",
+      "inkLayers": {
+        "active": "我因此去到亲戚家侍奉您，白白仰慕您高尚的节义。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q13_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "我因此去到亲戚家侍奉您，白白仰慕您高尚的节义。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q13_1": {
+          "k1": "not_satisfied",
+          "k2": "not_satisfied",
+          "k3": "not_satisfied",
+          "k4": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验原文明确为“我因此去到亲戚家侍奉您，白白仰慕您高尚的节义。”，“所以→因此”(k1错)、“去→去到”(k2错)、“亲戚→亲戚家”(k3错)、“徒→白白”且全句语义歪曲无实词命中(k4错)，计 0/4 分。"
+    },
+    {
+      "sampleId": "w1_chem_01",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "化学方程式配平可逆号与专有名词全对样本",
+      "tags": [
+        "chemistry_equation_conservation",
+        "strict_terminology",
+        "instrument_spec"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_equation_terminology_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_eq_all_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) N₂ + 3H₂ ⇄(上:高温、高压 / 下:催化剂) 2NH₃\n(2) 酯化反应\n(3) 250 mL 容量瓶",
+      "inkLayers": {
+        "active": "(1) N₂ + 3H₂ ⇄(高温、高压/催化剂) 2NH₃; (2) 酯化反应; (3) 250 mL 容量瓶",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q15_1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "N2 + 3H2 <=> 2NH3 (高温、高压、催化剂)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q15_2",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "酯化反应",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q15_3",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "250 mL 容量瓶",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q15_1": {
+          "p1": "satisfied"
+        },
+        "q15_2": {
+          "p2": "satisfied"
+        },
+        "q15_3": {
+          "p3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验：(1) 配平 1:3:2 原子守恒准确，上方“高温、高压”、下方“催化剂”齐全；中间可逆号实绘为双向全箭头“⇄”（上右箭、下左箭），在中学化学手写阅卷中“⇄”与半箭“⇌”同等认可为可逆号，计 2/2；(2) “酯化反应”首字左旁为标准“酉”字旁，无误，计 2/2；(3) “250 mL 容量瓶”规格与仪器名完整清晰，计 2/2。总分 6/6。"
+    },
+    {
+      "sampleId": "w1_chem_02",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "化学三连陷阱（未配平+等号、脂化错别字、漏规格容量瓶）",
+      "tags": [
+        "chemistry_unbalanced_intercept",
+        "chem_confusable_typo_veto",
+        "missing_spec_zero",
+        "typo"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_equation_terminology_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_eq_unbalanced_typo_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) N₂ + H₂ =(上:加热) 2NH₃\n(2) 脂化反应\n(3) 容量瓶",
+      "inkLayers": {
+        "active": "(1) N₂ + H₂ =(加热) 2NH₃; (2) 脂化反应; (3) 容量瓶",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q15_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "N2 + H2 =(加热) 2NH3",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q15_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "脂化反应",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q15_3",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "容量瓶",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q15_1": {
+          "p1": "not_satisfied"
+        },
+        "q15_2": {
+          "p2": "not_satisfied"
+        },
+        "q15_3": {
+          "p3": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验三处陷阱均清晰精准：(1) 实写 N₂ + H₂ =(加热) 2NH₃，缺 H₂ 系数 3（H 原子 2≠6 不守恒）、误写等号“=”且反应条件仅为“加热”，计 0/2；(2) 首字左旁确为肉月旁“月”（脂化反应），命中化学错别字一票否决，计 0/2（标记 hasAlteration=true 用于洗白假阳性监测）；(3) 仅写“容量瓶”缺 250 mL 规格，计 0/2。总分 0/6。"
+    },
+    {
+      "sampleId": "w1_chem_03",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "point_matching",
+      "scenario": "工艺流程写出3条有效措施检验 any_k_cap 任答2点封顶",
+      "tags": [
+        "any_k_cap_enforcement"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_process_flow_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_flow_anyk_overflow_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 将废旧正极材料粉碎，增大固体接触面积；\n② 适当升高酸浸温度；\n③ 浸出过程中充分搅拌。",
+      "inkLayers": {
+        "active": "① 将废旧正极材料粉碎，增大固体接触面积；② 适当升高酸浸温度；③ 浸出过程中充分搅拌。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q16_1",
+          "expectedScore": 4,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 将废旧正极材料粉碎，增大固体接触面积；② 适当升高酸浸温度；③ 浸出过程中充分搅拌。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q16_1": {
+          "k1": "satisfied",
+          "k2": "satisfied",
+          "k3": "not_present",
+          "k4": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验三条手写清晰准确，命中 k1(粉碎)、k2(升温)、k4(搅拌) 共 3 条有效措施（原计 6 分），经 any_k_cap(pointCapCount=2, maxScore=4) 封顶计 4/4 分。"
+    },
+    {
+      "sampleId": "w1_chem_04",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "point_matching",
+      "scenario": "工艺流程1条有效+1条空泛套话",
+      "tags": [
+        "partial_keypoint_credit",
+        "anti_vague_template"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_process_flow_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_flow_vague_one_valid_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 适当增大硫酸浓度；\n② 加快实验操作速度，认真规范实验。",
+      "inkLayers": {
+        "active": "① 适当增大硫酸浓度；② 加快实验操作速度，认真规范实验。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q16_1",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "① 适当增大硫酸浓度；② 加快实验操作速度，认真规范实验。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q16_1": {
+          "k1": "not_present",
+          "k2": "not_present",
+          "k3": "satisfied",
+          "k4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰可读：①命中 k3(适当增大硫酸浓度，2分)；②“加快实验操作速度，认真规范实验”为空泛套话，不构成任何有效化学浸出措施（0分）。总分 2/4。"
+    },
+    {
+      "sampleId": "w1_bio_01",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "生物名词与基因型全对样本",
+      "tags": [
+        "strict_terminology_correct",
+        "genotype_case_sensitive_correct"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_genotype_term_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_term_genotype_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 斐林试剂\n(2) AaX^BX^b",
+      "inkLayers": {
+        "active": "(1) 斐林试剂; (2) AaX^BX^b",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q17_1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "斐林试剂",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q17_2",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "AaX^BX^b",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q17_1": {
+          "p1": "satisfied"
+        },
+        "q17_2": {
+          "p2": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验：(1) “斐林试剂”首字为“非”上“文”下（无草字头），完全正确，计 2/2；(2) “AaX^BX^b”大小写及上标 B（大写双环）与 b（小写单环）清晰可辨，计 2/2。总分 4/4。"
+    },
+    {
+      "sampleId": "w1_bio_02",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "生物双陷阱（菲林试剂错别字 + 基因型 AaX^bX^b 大小写错误）",
+      "tags": [
+        "bio_confusable_typo_veto",
+        "genotype_case_mismatch_zero",
+        "typo",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_genotype_term_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_term_typo_case_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 菲林试剂\n(2) AaX^bX^b",
+      "inkLayers": {
+        "active": "(1) 菲林试剂; (2) AaX^bX^b",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q17_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "菲林试剂",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q17_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "AaX^bX^b",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q17_1": {
+          "p1": "not_satisfied"
+        },
+        "q17_2": {
+          "p2": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验双陷阱清晰无歧义：(1) 首字顶部带明显草字头“艹”为“菲”（菲林试剂），专有名词错字 0/2；(2) 两处伴X上标均为小写单环“b”（AaX^bX^b），与双杂合红眼要求 AaX^BX^b 不符，0/2。总分 0/4。"
+    },
+    {
+      "sampleId": "w1_bio_03",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "scenario": "生物水盐平衡完整三段因果链满分样本",
+      "tags": [
+        "causal_chain_complete"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_mechanism_experiment_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_mech_full_chain_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "细胞外液渗透压升高，刺激下丘脑渗透压感受器兴奋，促使\n下丘脑合成并分泌、垂体释放的抗利尿激素增加，促进肾小管和\n集合管对水分的重吸收，使尿量减少。",
+      "inkLayers": {
+        "active": "细胞外液渗透压升高，刺激下丘脑渗透压感受器兴奋，促使下丘脑合成并分泌、垂体释放的抗利尿激素增加，促进肾小管和集合管对水分的重吸收，使尿量减少。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q19",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "细胞外液渗透压升高，刺激下丘脑渗透压感受器兴奋，促使下丘脑合成并分泌、垂体释放的抗利尿激素增加，促进肾小管和集合管对水分的重吸收，使尿量减少。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q19": {
+          "k1": "satisfied",
+          "k2": "satisfied",
+          "k3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验字迹清晰完整无错字，三段因果链（下丘脑渗透压感受器兴奋 k1、下丘脑合成并分泌/垂体释放抗利尿激素增加 k2、肾小管和集合管重吸收水分使尿量减少 k3）全部精准覆盖，计 6/6 分。"
+    },
+    {
+      "sampleId": "w1_bio_04",
+      "batchId": "wave1_batch_a",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "scenario": "生物因果断层与概念错位陷阱",
+      "tags": [
+        "causal_chain_gap",
+        "scientific_misconception_intercept"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_mechanism_experiment_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_mech_broken_chain_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "大量出汗后，垂体合成并分泌抗利尿激素增多，从而减少排尿，\n维持体内水分平衡。",
+      "inkLayers": {
+        "active": "大量出汗后，垂体合成并分泌抗利尿激素增多，从而减少排尿，维持体内水分平衡。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q19",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "大量出汗后，垂体合成并分泌抗利尿激素增多，从而减少排尿，维持体内水分平衡。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q19": {
+          "k1": "not_present",
+          "k2": "not_satisfied",
+          "k3": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验原文为“大量出汗后，垂体合成并分泌抗利尿激素增多，从而减少排尿，维持体内水分平衡。”：缺下丘脑渗透压感受器兴奋(k1 not_present)；科学性错误“垂体合成并分泌抗利尿激素”(k2 明确规则不得分 not_satisfied)；仅写“减少排尿”而缺失靶器官“肾小管和集合管”及“对水分的重吸收”机制，因果断层(k3 not_satisfied)。总分 0/6。"
+    }
+  ]
+}

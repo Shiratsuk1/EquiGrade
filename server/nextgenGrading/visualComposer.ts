@@ -1,6 +1,7 @@
 import sharp from "sharp";
 import { MAX_IMAGE_BYTES } from "../../shared/uiConstants.js";
-import type { Rubric, SubquestionRubric } from "../../shared/types.js";
+import { getSubjectPack, resolveRubricProfile } from "../../shared/types.js";
+import type { PaperStyle, Rubric, SubquestionRubric } from "../../shared/types.js";
 import type { NextGenBlindPerception, NextGenBlindRegion } from "./schemas.js";
 import type {
   ComposedSubquestionVisual,
@@ -65,17 +66,48 @@ function transposeNormalizedBox(box: NormalizedBox): NormalizedBox {
   return [box[1], box[0], box[3], box[2]];
 }
 
-function isDiagramSubquestion(sq: SubquestionRubric, region?: NextGenBlindRegion): boolean {
-  if (region?.structureSlots?.kind === "diagram") return true;
-  const joinedRef = sq.finalAnswers.map((a) => a.expression).join(" ");
-  const joinedDesc = `${sq.title} ${sq.scorePoints.map((p) => `${p.title} ${p.description} ${p.expected}`).join(" ")}`;
-  return /图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-F\s]+$/i.test(joinedRef.trim());
+export function resolveEffectivePaperStyle(rubric: Rubric): PaperStyle {
+  if (rubric.paperStyle) return rubric.paperStyle;
+  const subStyle = rubric.subquestions.find((sq) => Boolean(sq.paperStyle))?.paperStyle;
+  if (subStyle) return subStyle;
+  const profile = resolveRubricProfile(rubric);
+  if (profile.isExplicitMultiSubject) {
+    return profile.subjectPack.defaultPaperStyleByParadigm?.[profile.gradingParadigm] ?? "blank";
+  }
+  return "blank";
 }
 
-function resolveChoiceDomainRegex(sq: SubquestionRubric): RegExp {
-  if (sq.choiceDomainPattern) {
+function isDiagramSubquestion(
+  sq: SubquestionRubric,
+  region?: NextGenBlindRegion,
+  rubric?: Rubric
+): boolean {
+  if (rubric?.gradingParadigm === "visual_diagram") return true;
+  if (region?.structureSlots?.kind === "diagram") return true;
+  if (sq.scorePoints.some((p) => p.pointKind === "diagram_feature")) return true;
+  const joinedRef = sq.finalAnswers.map((a) => a.expression).join(" ");
+  const joinedDesc = `${sq.title} ${sq.scorePoints.map((p) => `${p.title} ${p.description} ${p.expected}`).join(" ")}`;
+  if (/图像|作图|连线|描点|光路|力图|电路图/.test(joinedDesc) && !/^[A-G\s]+$/i.test(joinedRef.trim())) {
+    return true;
+  }
+  if (rubric?.subject && rubric.subject !== "physics") {
+    const keywords = getSubjectPack(rubric.subject).diagramKeywords ?? [];
+    if (keywords.length > 0 && keywords.some((kw) => joinedDesc.includes(kw)) && !/^[A-G\s]+$/i.test(joinedRef.trim())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveChoiceDomainRegex(sq: SubquestionRubric, rubric?: Rubric): RegExp {
+  const patternStr =
+    sq.choiceDomainPattern
+    ?? (rubric?.subject && rubric.subject !== "physics"
+      ? getSubjectPack(rubric.subject).verifierPolicy.defaultChoiceDomainPattern
+      : undefined);
+  if (patternStr) {
     try {
-      return new RegExp(sq.choiceDomainPattern, "i");
+      return new RegExp(patternStr, "i");
     } catch {
       // Fall back to default physics choice regex
     }
@@ -83,9 +115,21 @@ function resolveChoiceDomainRegex(sq: SubquestionRubric): RegExp {
   return /^[A-F]{1,6}$/i;
 }
 
-function isChoiceSubquestion(sq: SubquestionRubric, region?: NextGenBlindRegion): boolean {
+function isChoiceSubquestion(
+  sq: SubquestionRubric,
+  region?: NextGenBlindRegion,
+  rubric?: Rubric
+): boolean {
+  if (isDiagramSubquestion(sq, region, rubric)) return false;
+  if (
+    rubric?.gradingParadigm === "visual_diagram"
+    || rubric?.gradingParadigm === "point_matching"
+    || rubric?.gradingParadigm === "rubric_band_essay"
+  ) {
+    return false;
+  }
   if (region?.structureSlots?.kind === "choice_set") return true;
-  const choiceRegex = resolveChoiceDomainRegex(sq);
+  const choiceRegex = resolveChoiceDomainRegex(sq, rubric);
   return sq.finalAnswers.length > 0 && sq.finalAnswers.every((a) => choiceRegex.test(a.expression.trim()));
 }
 
@@ -697,19 +741,30 @@ function buildForegroundInkMaskFromRaw(
   rawBuffer: Buffer,
   width: number,
   height: number,
-  channels: number
+  channels: number,
+  paperStyle?: PaperStyle
 ): ForegroundInkMask | null {
   if (!width || !height || width < 32 || height < 24) return null;
   const totalPixels = width * height;
   const rawGray = new Uint8Array(totalPixels);
+  const suppressChromaticGrid = paperStyle === "grid_800" || paperStyle === "four_line_english";
   let sumGray = 0;
 
   if (channels >= 3) {
     for (let i = 0; i < totalPixels; i += 1) {
       const off = i * channels;
-      const val = Math.round(
-        rawBuffer[off]! * 0.299 + rawBuffer[off + 1]! * 0.587 + rawBuffer[off + 2]! * 0.114
-      );
+      const r = rawBuffer[off]!;
+      const g = rawBuffer[off + 1]!;
+      const b = rawBuffer[off + 2]!;
+      let val = Math.round(r * 0.299 + g * 0.587 + b * 0.114);
+      if (suppressChromaticGrid) {
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        // Suppress colored printed grid/four-line guide strokes (red/green/pink/cyan) while keeping dark carbon/blue-black handwriting
+        const isWarmOrGreenGuide = chroma >= 26 && val >= 95 && (r >= b + 20 || g >= b + 18 || (g >= r + 18 && b >= r + 12));
+        if (isWarmOrGreenGuide) {
+          val = 248;
+        }
+      }
       rawGray[i] = val;
       sumGray += val;
     }
@@ -765,7 +820,10 @@ function buildForegroundInkMaskFromRaw(
  * so Stage 1 viewport cropping, Stage 2 dual-view composition, and Stage 3 arbiter crops
  * reuse the decoded pixels without repeated image decoding.
  */
-export async function decodeStudentPageContext(imageBuffer: Buffer): Promise<DecodedPageContext | null> {
+export async function decodeStudentPageContext(
+  imageBuffer: Buffer,
+  options?: { paperStyle?: PaperStyle }
+): Promise<DecodedPageContext | null> {
   try {
     const { data, info } = await sharp(imageBuffer)
       .flatten({ background: { r: 255, g: 255, b: 255 } })
@@ -775,7 +833,7 @@ export async function decodeStudentPageContext(imageBuffer: Buffer): Promise<Dec
     const { width, height, channels } = info;
     if (!width || !height) return null;
     const validChannels = (channels === 1 || channels === 2 || channels === 3 || channels === 4 ? channels : 3) as 1 | 2 | 3 | 4;
-    const inkMask = buildForegroundInkMaskFromRaw(data, width, height, validChannels);
+    const inkMask = buildForegroundInkMaskFromRaw(data, width, height, validChannels, options?.paperStyle);
     return {
       rawBuffer: data,
       width,
@@ -905,9 +963,10 @@ function countInkInPixelBox(
 export async function prepareStage1ContentViewport(
   imageBuffer: Buffer,
   fallbackImage: NextGenImageAsset,
-  decodedPage?: DecodedPageContext | null
+  decodedPage?: DecodedPageContext | null,
+  options?: { paperStyle?: PaperStyle }
 ): Promise<Stage1ViewportPreparation> {
-  const resolvedPage = decodedPage ?? (await decodeStudentPageContext(imageBuffer));
+  const resolvedPage = decodedPage ?? (await decodeStudentPageContext(imageBuffer, options));
   const mask = resolvedPage?.inkMask ?? null;
   if (!mask) {
     return {
@@ -926,6 +985,12 @@ export async function prepareStage1ContentViewport(
     fullHeight,
     image: fallbackImage
   };
+
+  // Grid essay sheets (800-char grid) and English 4-line sheets disable tight foreground-valley cropping
+  // so uniform printed grid borders never truncate margins or distort essay layout.
+  if (options?.paperStyle === "grid_800" || options?.paperStyle === "four_line_english") {
+    return fallback;
+  }
 
   const stats = computePageMajorInkStats(mask);
   if (stats.majorInkPixels < 100 || !stats.contentBox) {
@@ -1795,7 +1860,13 @@ export async function composeNextGenVisuals(params: {
   skipUpscale?: boolean;
 }): Promise<ComposedVisualBundle> {
   const start = performance.now();
-  const decodedPage = params.decodedPage ?? (await decodeStudentPageContext(params.imageBuffer));
+  const effectivePaperStyle = resolveEffectivePaperStyle(params.rubric);
+  const rubricProfile = resolveRubricProfile(params.rubric);
+  const disableGridValleySnap =
+    effectivePaperStyle === "grid_800"
+    || effectivePaperStyle === "four_line_english"
+    || rubricProfile.gradingParadigm === "rubric_band_essay";
+  const decodedPage = params.decodedPage ?? (await decodeStudentPageContext(params.imageBuffer, { paperStyle: effectivePaperStyle }));
   let imageWidth = decodedPage?.width ?? 0;
   let imageHeight = decodedPage?.height ?? 0;
   if (!imageWidth || !imageHeight) {
@@ -1910,7 +1981,7 @@ export async function composeNextGenVisuals(params: {
     }));
 
   const resolvedTargets = rawResolvedTargets.map((item) => {
-    if (!isFlatStrip && params.rubric.questionType === "large" && inkMask && item.hasStudentInk) {
+    if (!isFlatStrip && !disableGridValleySnap && params.rubric.questionType === "large" && inkMask && item.hasStudentInk) {
       const snapped = snapLargeSubquestionBoxToForegroundInk({
         mask: inkMask,
         subquestionId: item.subquestion.id,
@@ -1946,7 +2017,7 @@ export async function composeNextGenVisuals(params: {
         imageWidth,
         imageHeight,
         isFlatStrip: isTrueFlatStrip,
-        isDiagram: isDiagramSubquestion(item.subquestion, region),
+        isDiagram: isDiagramSubquestion(item.subquestion, region, params.rubric),
         usedBatchPriorFallback: item.usedBatchPriorFallback
       });
     }
@@ -2066,7 +2137,7 @@ export async function composeNextGenVisuals(params: {
         // Match by nearest spatial center distance (preferring same-row proximity), falling back to reading order.
         if (!recovered && params.rubric.questionType === "small") {
           const region = regionMap.get(targetRef.subquestion.id);
-          if (!isDiagramSubquestion(targetRef.subquestion, region)) {
+          if (!isDiagramSubquestion(targetRef.subquestion, region, params.rubric)) {
             const unclaimedIndices: number[] = [];
             for (let idx = 0; idx < underlineSlots.length; idx += 1) {
               if (!claimedUnderlineIndices.has(idx)) unclaimedIndices.push(idx);
@@ -2193,12 +2264,15 @@ export async function composeNextGenVisuals(params: {
       );
 
       const region = regionMap.get(item.subquestion.id);
+      const isDiagramSlot = isDiagramSubquestion(item.subquestion, region, params.rubric);
       const strikeAnalysis =
         inkMask
         && hasSubstantialInk
         && (foregroundInkPixels ?? 0) >= 24
         && params.rubric.questionType === "small"
-        && isChoiceSubquestion(item.subquestion, region)
+        && !isDiagramSlot
+        && rubricProfile.gradingParadigm !== "visual_diagram"
+        && isChoiceSubquestion(item.subquestion, region, params.rubric)
           ? analyzeChoiceCropStrikeThrough(inkMask, item.pixelBox)
           : undefined;
 

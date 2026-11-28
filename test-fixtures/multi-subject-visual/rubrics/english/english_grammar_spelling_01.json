@@ -1,0 +1,122 @@
+{
+  "title": "英语-七选五A-G选项域与单词拼写/句首大写填空",
+  "recognizedQuestionText": "阅读七选五（从 A-G 中选择）：36. ________  37. ________\n语法填空与拼写：56. Protecting the natural ________ (环境) is everyone's duty.  57. ________ (然而), the experiment failed unexpectedly.",
+  "recognizedReferenceText": "36. F（1.5分，选项域 A-G）\n37. G（1.5分，选项域 A-G）\n56. environment（1.5分，拼写零容错，漏字母如 enviroment 计 0 分）\n57. However（1.5分，句首首字母必须大写，写小写 however 计 0 分）",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "paperStyle": "four_line_english",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q36",
+      "title": "第36题（七选五 A-G）",
+      "maxScore": 1.5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "choiceDomainPattern": "^[A-G]$",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [
+        {
+          "expression": "F",
+          "label": "七选五选项"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "选出正确选项 F",
+          "description": "选项域为 A-G，唯一正确答案为 F。",
+          "score": 1.5,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "F"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q37",
+      "title": "第37题（七选五 A-G）",
+      "maxScore": 1.5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "choiceDomainPattern": "^[A-G]$",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [
+        {
+          "expression": "G",
+          "label": "七选五选项"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "选出正确选项 G",
+          "description": "选项域为 A-G，唯一正确答案为 G。",
+          "score": 1.5,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "G"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q56",
+      "title": "第56题（单词拼写 environment）",
+      "maxScore": 1.5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [
+        {
+          "expression": "environment",
+          "label": "单词拼写"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p3",
+          "title": "精准拼写 environment",
+          "description": "必须完整包含字母 n（e-n-v-i-r-o-n-m-e-n-t）；漏写 n 写成 enviroment 计 0 分。",
+          "score": 1.5,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "environment"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q57",
+      "title": "第57题（句首大写 However）",
+      "maxScore": 1.5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [
+        {
+          "expression": "However",
+          "label": "句首大写连词"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p4",
+          "title": "精准拼写且首字母大写 However",
+          "description": "位于句首，首字母 H 必须大写；写作小写 however 计 0 分。",
+          "score": 1.5,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "However"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

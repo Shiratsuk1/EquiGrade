@@ -1,0 +1,100 @@
+{
+  "batchId": "holdout_v2",
+  "split": "holdout",
+  "doNotUseForPromptTuning": true,
+  "status": "pending_image_qc",
+  "generatedBy": "sample-gen",
+  "imageGenerator": "codex-cli 0.172.0 built-in image_gen (gpt-image)",
+  "worktreeRoot": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3",
+  "note": "【独立 Hard Holdout v2 保留测试集】全 8 科各 1 道全新未见高难混合干扰对抗题（跨栏补写/涂改重写/双陷阱组合/反向作图），严禁用于任何针对性调参！状态 pending_image_qc，须经 @image-qc 独立像素级核图签发 verified-manifests/holdout_v2.verified.json 后仅作最终盲测验收。",
+  "items": [
+    {
+      "sampleId": "ho2_math_01",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/math/holdout_math_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\math\\holdout_math_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/math/holdout_math_cross_col_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\math\\holdout_math_cross_col_03.png",
+      "generationIntent": "[Holdout v2] 数学代数不等式证明：左侧划掉错误推导，用箭头引向右侧空白栏跨栏补写完整作差法证明",
+      "targetDimensions": ["holdout_v2_blind", "cross_column_continuation", "process_required_valid"]
+    },
+    {
+      "sampleId": "ho2_chem_01",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chemistry/holdout_chemistry_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chemistry\\holdout_chemistry_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/chemistry/holdout_chem_weak_acid_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\chemistry\\holdout_chem_weak_acid_03.png",
+      "generationIntent": "[Holdout v2] 化学双陷阱：醋酸弱电解质电离错写等号 = 代替可逆号 + 指示剂错别字‘份酞’",
+      "targetDimensions": ["holdout_v2_blind", "weak_electrolyte_equals_error", "chem_typo_veto"]
+    },
+    {
+      "sampleId": "ho2_bio_01",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/biology/holdout_biology_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\biology\\holdout_biology_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/biology/holdout_bio_amylase_order_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\biology\\holdout_bio_amylase_order_03.png",
+      "generationIntent": "[Holdout v2] 生物淀粉酶温度实验顺序陷阱：有温度梯度和碘液检测，但先常温混合底物与酶再水浴加热（顺序错误）",
+      "targetDimensions": ["holdout_v2_blind", "experiment_procedure_order_error"]
+    },
+    {
+      "sampleId": "ho2_chinese_01",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/chinese/holdout_chinese_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\chinese\\holdout_chinese_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/chinese/holdout_chinese_shudaonan_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\chinese\\holdout_chinese_shudaonan_03.png",
+      "generationIntent": "[Holdout v2] 语文《蜀道难》混合干扰：第一空划掉‘一夫当官’改写正确‘一夫当关’，第二空形近错写‘万夫暮开’",
+      "targetDimensions": ["holdout_v2_blind", "strikeout_valid_plus_typo_trap"]
+    },
+    {
+      "sampleId": "ho2_eng_01",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/english/holdout_english_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\english\\holdout_english_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/english/holdout_eng_mixed_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\english\\holdout_eng_mixed_03.png",
+      "generationIntent": "[Holdout v2] 英语混合干扰：第一空划掉 neccessary 改写正确 necessary，第二空连笔漏字母写成 Therfore",
+      "targetDimensions": ["holdout_v2_blind", "strikeout_rewrite_plus_missing_letter"]
+    },
+    {
+      "sampleId": "ho2_hist_01",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/history/holdout_history_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\history\\holdout_history_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/history/holdout_hist_tang_copy_mix_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\history\\holdout_hist_tang_copy_mix_03.png",
+      "generationIntent": "[Holdout v2] 历史双陷阱：整段机械照抄唐代三省材料 + 混入明太祖朱元璋废丞相设内阁时空错位",
+      "targetDimensions": ["holdout_v2_blind", "verbatim_copy_plus_anachronism"]
+    },
+    {
+      "sampleId": "ho2_pol_01",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/politics/holdout_politics_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\politics\\holdout_politics_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/politics/holdout_pol_law_mixed_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\politics\\holdout_pol_law_mixed_03.png",
+      "generationIntent": "[Holdout v2] 政治混合跨模块：第1条严格答《法律与生活》合同违约+翻新机析理（有效），第2条跨模块答《哲学与文化》矛盾主次方面（0分）",
+      "targetDimensions": ["holdout_v2_blind", "partial_valid_plus_cross_module_zero"]
+    },
+    {
+      "sampleId": "ho2_geo_01",
+      "subject": "geography",
+      "gradingParadigm": "visual_diagram",
+      "rubricRelativePath": "test-fixtures/multi-subject-visual/rubrics/geography/holdout_geography_02.json",
+      "rubricAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\rubrics\\geography\\holdout_geography_02.json",
+      "imageRelativePath": "test-fixtures/multi-subject-visual/images/holdout/geography/holdout_geo_river_reversed_03.png",
+      "imageAbsolutePath": "C:\\Users\\Yumemizuki\\.t3\\userdata\\providers\\antigravity\\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\\antigravity-acp\\worktrees\\e09e1eec-1c62-4acb-8e25-5637a808f2a1\\swarm-sample-gen-bc20b7b3\\test-fixtures\\multi-subject-visual\\images\\holdout\\geography\\holdout_geo_river_reversed_03.png",
+      "generationIntent": "[Holdout v2] 地理等高线山谷河流流向画反：沿山谷轴线绘制，但箭头反向从低处 300m 指向高处 500m",
+      "targetDimensions": ["holdout_v2_blind", "visual_diagram_reversed_river_flow"]
+    }
+  ]
+}

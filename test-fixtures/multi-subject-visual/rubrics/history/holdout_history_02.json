@@ -1,0 +1,30 @@
+{
+  "title": "[Holdout v2] 历史-唐代三省六部制材料解析（反照抄+防跨朝代错乱）",
+  "recognizedQuestionText": "材料：唐代中央设中书省起草诏令、门下省封驳审议、尚书省统领六部执行政令，使宰相权力一分为三、相互牵制，同时分工明确提升了行政效率。\n问题：根据材料并结合所学知识，概括唐代三省六部制的主要特点与历史作用。（4分，任答2点即可，严禁原段机械照抄材料，不得混入明代废丞相设内阁史实）",
+  "recognizedReferenceText": "任答2点得满分4分（每点2分）：①分散相权、加强皇权；②分工明确、相互牵制，提高中央行政效率；③减少决策失误，标志中国古代中央官制走向成熟。机械照抄整段材料不提炼或混入明太祖废丞相设内阁不得分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "history",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h2_h",
+      "title": "唐代三省六部制特点与作用",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 2,
+      "finalAnswers": [],
+      "scorePoints": [
+        { "id": "k1", "title": "分散相权，加强皇权", "description": "提炼出削弱相权、强化君主专制（不可大段机械照抄原文）。", "score": 2, "type": "text", "pointKind": "keypoint", "sourceRequirement": "combined", "antiVerbatimCopy": true, "expected": "分散相权，加强皇权" },
+        { "id": "k2", "title": "分工协作与相互牵制，提高行政效率", "description": "抽象概括三省分工明确、相互制衡且提升效率。", "score": 2, "type": "text", "pointKind": "keypoint", "sourceRequirement": "from_material", "antiVerbatimCopy": true, "expected": "分工明确、相互牵制，提高行政效率" },
+        { "id": "k3", "title": "减少决策失误，完善古代中央官制", "description": "结合所学指出集体议政减少决策失误、影响后世官制。", "score": 2, "type": "text", "pointKind": "keypoint", "sourceRequirement": "from_knowledge", "expected": "减少决策失误，完善中央官制" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

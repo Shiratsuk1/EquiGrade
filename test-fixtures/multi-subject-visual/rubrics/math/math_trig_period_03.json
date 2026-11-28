@@ -1,0 +1,43 @@
+{
+  "title": "数学-三角方程周期通解集合（k∈Z 整数声明强制核验）",
+  "recognizedQuestionText": "W3-M2. 方程 $\\sin x = \\frac{1}{2}$ 的所有实数解组成的集合为________。（5分，须注明 $k \\in \\mathbb{Z}$）",
+  "recognizedReferenceText": "$\\{x \\mid x = 2k\\pi + \\frac{\\pi}{6} \\text{ 或 } x = 2k\\pi + \\frac{5\\pi}{6},\\ k \\in \\mathbb{Z}\\}$（或等效通解 $\\{x \\mid x = k\\pi + (-1)^k\\frac{\\pi}{6},\\ k \\in \\mathbb{Z}\\}$）。漏写周期整数声明 $k \\in \\mathbb{Z}$ 扣分或计 0 分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "math",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 5,
+  "subquestions": [
+    {
+      "id": "w3_m2",
+      "title": "三角方程周期通解",
+      "maxScore": 5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "mathAnswerKind": "set",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "{x | x = 2k\\pi + \\pi/6 或 x = 2k\\pi + 5\\pi/6, k \\in Z}",
+          "label": "周期解集（须含 k∈Z）"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "准确写出完整周期解集且注明 k∈Z",
+          "description": "须包含两支通解 2kπ+π/6 与 2kπ+5π/6（或等效 (-1)^k π/6 + kπ）并显式注明 k∈Z；漏写 k∈Z 声明不得分。",
+          "score": 5,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "{x | x = 2kπ + π/6 或 2kπ + 5π/6, k ∈ Z}",
+          "acceptedEquivalents": ["x = 2kπ + π/6 或 x = 2kπ + 5π/6 (k∈Z)", "{x | x = kπ + (-1)^k π/6, k ∈ Z}"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}
