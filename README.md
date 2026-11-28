@@ -28,7 +28,7 @@
   - 仅用于大题且完全免 OCR，通过 `POST {baseUrl}/responses`（固定 `store: false`）由单一主 Agent 按需调用只读局部放大工具完成结构化判定。
 
 ### 2. 多学科底座、整卷批量导入与批切脱敏
-- **多学科模块化 Pika 架构（`shared/subjectPacks/`、`server/nextgenGrading/verifiers/`）**：以高中物理为默认黄金标杆（100% 向后兼容），内置数学、化学、生物、语文、英语、历史、政治、地理全部 9 学科独立 Pika 知识包与 8 科可插拔确定性校验器插件；支持 5 种评分范式（客观短空 / 过程推导 / 主观采点 / 作图图解 / 分档作文）、4 种计分聚合（`sum_points` / `any_k_cap` 任答 K 点封顶 / `best_of_paths` 多解法择优 / `band_matrix` 分档矩阵与全局确定性扣分）、方格纸/四线三格视觉预处理及化学 `mhchem` 渲染。
+- **多学科模块化 Pika 架构与全套可视化适配（`shared/subjectPacks/`、`shared/multiSubjectHelpers.ts`、`server/nextgenGrading/verifiers/`、`src/MultiSubjectComponents.tsx`）**：以高中物理为默认黄金标杆（100% 向后兼容），内置数学、化学、生物、语文、英语、历史、政治、地理全部 9 学科独立 Pika 知识包与 8 科可插拔确定性校验器插件；支持 5 种评分范式（精准填空 / 分步推导 / 踩点给分 / 看图作图 / 分档作文）、4 种计分聚合（`sum_points` / `any_k_cap` 任答 K 点封顶 / `best_of_paths` 多解法择优 / `band_matrix` 分档矩阵与全局确定性扣分）、方格纸/四线三格视觉预处理与化学 `mhchem` 渲染；桌面端全面贯通模板库按学科筛选、建标/编辑页学科与评分方式联动（含自动识别与按需答题纸样式）、整卷导入按科与单题覆写、分档矩阵表与批改详情全范式展示（明暗液态玻璃一致）。
 - **Word 公式还原与整卷按题号批量导入**：纯 TypeScript 解析 `.docx` 内嵌图片、OOXML OMML 公式与 MathType MTEF v5 二进制公式（`Equation.DSMT4`）为标准 LaTeX；支持按自然语言题号（如 `9-11、16`）自动拆分题干/参考答案/浮动配图并批量生成评分标准模板，同时支持系统剪贴板直接粘贴本地图片与文档。
 - **批量 PDF/图像切题与本地加密脱敏（`/api/batch-slicing/*`）**：支持多页扫描 PDF/图片按框切题或页码映射切分、页眉与指定区域打码、AES-256-GCM 本地加密 PII 映射库以及匿名批改结果安全回填。
 

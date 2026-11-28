@@ -401,6 +401,9 @@ export interface ParsedExamPaperQuestion {
   questionType: QuestionType;
   inferredTotalScore?: number;
   inferredPerBlankScore?: number;
+  detectedSubject?: SubjectId;
+  detectedParadigm?: GradingParadigm;
+  detectedPaperStyle?: PaperStyle;
   questionText: string;
   referenceText: string;
   hasReferenceAnswer: boolean;
@@ -411,6 +414,7 @@ export interface ParsedExamPaperQuestion {
 export interface ParsedExamPaperResult {
   fileName: string;
   paperTitle?: string;
+  detectedSubject?: SubjectId;
   availableQuestionNumbers: number[];
   requestedQuestionNumbers: number[];
   missingQuestionNumbers: number[];
@@ -422,6 +426,9 @@ export interface PaperBatchImportItemOverride {
   questionNumber: number;
   questionType?: QuestionType;
   expectedTotalScore?: number;
+  subject?: SubjectId | "auto";
+  gradingParadigm?: GradingParadigm | "auto";
+  paperStyle?: PaperStyle;
   questionText?: string;
   referenceText?: string;
 }
@@ -1330,6 +1337,9 @@ export interface GradingTemplateSummary {
   id: string;
   title: string;
   questionType: QuestionType;
+  subject?: SubjectId;
+  gradingParadigm?: GradingParadigm;
+  paperStyle?: PaperStyle;
   totalScore: number;
   builtIn?: boolean;
   createdAt: string;

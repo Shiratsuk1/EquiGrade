@@ -159,6 +159,9 @@ export function toTemplateSummaryFromMeta(input: {
   id: string;
   title: string;
   questionType: Rubric["questionType"];
+  subject?: Rubric["subject"];
+  gradingParadigm?: Rubric["gradingParadigm"];
+  paperStyle?: Rubric["paperStyle"];
   totalScore: number;
   builtIn: boolean;
   createdAt: string;
@@ -172,6 +175,9 @@ export function toTemplateSummaryFromMeta(input: {
     id: input.id,
     title: input.title,
     questionType: input.questionType,
+    ...(input.subject ? { subject: input.subject } : {}),
+    ...(input.gradingParadigm ? { gradingParadigm: input.gradingParadigm } : {}),
+    ...(input.paperStyle ? { paperStyle: input.paperStyle } : {}),
     totalScore: input.totalScore,
     builtIn: input.builtIn,
     createdAt: input.createdAt,

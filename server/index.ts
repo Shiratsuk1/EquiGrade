@@ -24,6 +24,13 @@ import {
 import { createDemoResults, demoQuestion, demoReference, demoRubric } from "./demoData.js";
 import { DocumentExtractError, extractDocumentContent } from "./documentExtractor.js";
 import { ExamPaperImportInputError, importExamPaperTemplates, parseExamPaper } from "./examPaperImporter.js";
+import {
+  optionalGradeLevelSchema,
+  optionalPaperStyleSchema,
+  optionalParadigmSelectionSchema,
+  optionalSubjectSelectionSchema,
+  resolveMultiSubjectRequestOptions
+} from "./multiSubjectRequest.js";
 import { getAgyAcpDaemonStatus, shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
 import { testModelConnection } from "./modelClient.js";
 import { assertSafeModelBaseUrl, assertSafePublicHttpsUrl } from "./outboundUrlPolicy.js";
@@ -608,30 +615,42 @@ const paperBatchImportOverrideSchema = z.object({
   questionNumber: z.number().int().min(1).max(200),
   questionType: z.enum(["large", "small"]).optional(),
   expectedTotalScore: z.number().positive("满分必须大于 0").max(500, "满分不能超过 500").optional(),
+  subject: optionalSubjectSelectionSchema,
+  gradingParadigm: optionalParadigmSelectionSchema,
+  paperStyle: optionalPaperStyleSchema,
   questionText: z.string().max(100_000).optional(),
   referenceText: z.string().max(100_000).optional()
 });
 
-app.post("/api/documents/parse-paper", upload.single("file"), asyncRoute(async (req, res) => {
+const parseExamPaperHandler = asyncRoute(async (req, res) => {
   if (!req.file) throw new ExamPaperImportInputError("没有收到试卷文档文件");
   const input = z.object({
     questionNumbers: z.string().max(400).optional().default(""),
+    subject: optionalSubjectSelectionSchema,
     resolveFloatingFigures: z.union([z.boolean(), z.string()]).optional()
   }).parse(req.body ?? {});
   const resolveFloatingFigures = parseOptionalBooleanFlag(input.resolveFloatingFigures, true);
   const config = resolveFloatingFigures ? await readModelConfig() : null;
   const parsed = await parseExamPaper(req.file, {
     questionNumbers: input.questionNumbers,
+    subject: input.subject,
     resolveFloatingFigures,
     config
   });
   res.json(parsed);
-}));
+});
+
+app.post("/api/documents/parse-paper", upload.single("file"), parseExamPaperHandler);
+app.post("/api/templates/parse-paper", upload.single("file"), parseExamPaperHandler);
 
 app.post("/api/templates/import-paper", upload.single("file"), asyncRoute(async (req, res) => {
   if (!req.file) throw new ExamPaperImportInputError("没有收到试卷文档文件");
   const input = z.object({
     questionNumbers: z.string().trim().min(1, "请填写需要导入的题号").max(400),
+    subject: optionalSubjectSelectionSchema,
+    gradeLevel: optionalGradeLevelSchema,
+    gradingParadigm: optionalParadigmSelectionSchema,
+    paperStyle: optionalPaperStyleSchema,
     overrides: z.string().optional(),
     resolveFloatingFigures: z.union([z.boolean(), z.string()]).optional()
   }).parse(req.body ?? {});
@@ -643,6 +662,10 @@ app.post("/api/templates/import-paper", upload.single("file"), asyncRoute(async 
   }
   const result = await importExamPaperTemplates(await requireModelConfig(), req.file, {
     questionNumbers: input.questionNumbers,
+    subject: input.subject,
+    gradeLevel: input.gradeLevel,
+    gradingParadigm: input.gradingParadigm,
+    paperStyle: input.paperStyle,
     overrides,
     resolveFloatingFigures
   });
@@ -661,6 +684,10 @@ app.post("/api/rubrics/structure", upload.fields([
     questionText: z.string().default(""),
     referenceText: z.string().default(""),
     questionType: z.enum(["large", "small"]).default("large"),
+    subject: optionalSubjectSelectionSchema,
+    gradeLevel: optionalGradeLevelSchema,
+    gradingParadigm: optionalParadigmSelectionSchema,
+    paperStyle: optionalPaperStyleSchema,
     questionNumberHint: z.string().trim().max(40).optional(),
     pageQuestionLabel: z.string().trim().max(120).optional()
   }).parse(req.body ?? {});
@@ -684,13 +711,34 @@ app.post("/api/rubrics/structure", upload.fields([
   for (const file of [...questionImages, ...referenceImages, ...figureImages]) {
     if (!file.mimetype.startsWith("image/")) throw new Error(`${file.originalname} 不是支持的图片文件`);
   }
-  res.json(await structureRubric(await requireModelConfig(), {
-    ...input,
+  const resolvedMultiSubject = resolveMultiSubjectRequestOptions({
+    subject: input.subject,
+    gradeLevel: input.gradeLevel,
+    gradingParadigm: input.gradingParadigm,
+    paperStyle: input.paperStyle,
+    questionType: input.questionType,
+    questionText: input.questionText,
+    referenceText: input.referenceText
+  });
+  const structured = await structureRubric(await requireModelConfig(), {
+    questionText: input.questionText,
+    referenceText: input.referenceText,
+    questionType: input.questionType,
+    questionNumberHint: input.questionNumberHint,
+    pageQuestionLabel: input.pageQuestionLabel,
+    ...(resolvedMultiSubject.subject ? { subject: resolvedMultiSubject.subject } : {}),
+    ...(resolvedMultiSubject.gradeLevel ? { gradeLevel: resolvedMultiSubject.gradeLevel } : {}),
+    ...(resolvedMultiSubject.gradingParadigm ? { gradingParadigm: resolvedMultiSubject.gradingParadigm } : {}),
+    ...(resolvedMultiSubject.paperStyle ? { paperStyle: resolvedMultiSubject.paperStyle } : {}),
     expectedTotalScore,
     questionImages,
     referenceImages,
     figureImages
-  }));
+  });
+  if (resolvedMultiSubject.warnings.length > 0) {
+    structured.warnings = [...new Set([...structured.warnings, ...resolvedMultiSubject.warnings])];
+  }
+  res.json(structured);
 }));
 
 app.post("/api/rubrics/refine", asyncRoute(async (req, res) => {
