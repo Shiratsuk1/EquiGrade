@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -33,6 +33,7 @@ import {
   inferSourceContextFromRecord
 } from "../shared/gradingPlatform";
 import { api } from "./api";
+import { prefetchAnswerImage } from "./answerImage";
 import { MathText } from "./Formula";
 import { prettifyInlinePhysicsLabel } from "./math";
 import { subquestionDeductionOverview } from "./teacherWorkspace";
@@ -792,7 +793,7 @@ export function HumanReviewPanel({
  * 优先高亮展示 AI 的逐小问判分过程、局部超清笔迹特写、涂改双态对照与扣分点，
  * 使教师 3 秒内即可确认判分是否可靠；本机人工复核表单默认收纳在底部抽屉中按需展开。
  */
-export function AiDecisionProcessPanel({
+export const AiDecisionProcessPanel = memo(function AiDecisionProcessPanel({
   row,
   onUpdated,
   onJumpToBrowser,
@@ -814,6 +815,7 @@ export function AiDecisionProcessPanel({
   const partialQuestionCount = record.result.subquestions.filter((sub) => sub.score < sub.maxScore && !isUnattemptedBlankSubquestion(sub)).length;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [wideViewSubqIds, setWideViewSubqIds] = useState<Set<string>>(() => new Set());
+  const [expandedSubqIds, setExpandedSubqIds] = useState<Set<string>>(() => new Set());
   const [brokenCropUrls, setBrokenCropUrls] = useState<Set<string>>(() => new Set());
   const [confirming, setConfirming] = useState(false);
   const activeRecordIdRef = useRef(record.id);
@@ -823,6 +825,7 @@ export function AiDecisionProcessPanel({
   useEffect(() => {
     setDrawerOpen(false);
     setWideViewSubqIds(new Set());
+    setExpandedSubqIds(new Set());
     setBrokenCropUrls(new Set());
     confirmingRef.current = false;
     setConfirming(false);
@@ -1086,35 +1089,52 @@ export function AiDecisionProcessPanel({
               )}
 
               {!isFull && !isBlank && sub.decisions.length > 0 && <div className="ai-point-scan" aria-label="评分点得失分概览">{sub.decisions.slice(0, 5).map((decision, ptIdx) => <div key={decision.pointId}><span><MathText value={prettifyInlinePhysicsLabel(rubricSub?.points.get(decision.pointId)?.title || `要点 ${formatTeacherPointCode(decision.pointId, subIndex, ptIdx)}`)} /></span><b className={decision.awardedScore >= decision.maxScore ? "awarded" : "deducted"}>{decision.awardedScore} / {decision.maxScore}</b></div>)}</div>}
-              <details className="ai-subq-fold">
+              <details
+                className="ai-subq-fold"
+                open={expandedSubqIds.has(sub.id)}
+                onToggle={(event) => {
+                  const isOpen = event.currentTarget.open;
+                  setExpandedSubqIds((prev) => {
+                    if (isOpen === prev.has(sub.id)) return prev;
+                    const next = new Set(prev);
+                    if (isOpen) next.add(sub.id);
+                    else next.delete(sub.id);
+                    return next;
+                  });
+                }}
+              >
                 <summary title="点击展开全部评分点、扣分原因和最终答案判定">{!isFull && !isBlank && sub.decisions.length > 0 && <span className="ai-fold-detail-label">展开全部 {sub.decisions.length} 个评分点的详细依据</span>}<span className="ai-fold-compact-label">{!isFull && !isBlank && deductionOverview.count > 0 ? <>扣分项：{deductionOverview.labels.map((label, idx) => <span key={`${label}-${idx}`}>{idx > 0 ? "、" : ""}<MathText value={prettifyInlinePhysicsLabel(label)} /></span>)}{deductionOverview.remaining > 0 ? ` 等 ${deductionOverview.count} 项` : ""}</> : <>查看 {sub.decisions.length} 个评分点与判分依据</>}</span><ChevronDown size={15} /></summary>
-                {cleanedFinalReason && !hideDuplicateFinalReason && (
-                  <div className="ai-subq-final-reason">
-                    <strong>判分说明</strong>
-                    <MathText value={cleanedFinalReason} formulaByDefault />
-                  </div>
+                {expandedSubqIds.has(sub.id) && (
+                  <>
+                    {cleanedFinalReason && !hideDuplicateFinalReason && (
+                      <div className="ai-subq-final-reason">
+                        <strong>判分说明</strong>
+                        <MathText value={cleanedFinalReason} formulaByDefault />
+                      </div>
+                    )}
+                    {allDirectFullCreditPass && !cleanedFinalReason && (
+                      <div className="ai-subq-final-reason">
+                        <strong>判分说明</strong>
+                        <span>最终结论与标准一致，本问各得分点直接赋满分。</span>
+                      </div>
+                    )}
+                    <ul className="ai-decision-points">
+                      {sub.decisions.map((decision, ptIdx) => {
+                        const rubricPoint = rubricSub?.points.get(decision.pointId);
+                        const fullPoint = decision.awardedScore >= decision.maxScore;
+                        const zeroPoint = decision.awardedScore === 0;
+                        const tone = fullPoint ? "awarded" : zeroPoint ? "zero" : "partial";
+                        const cleanedDecisionReason = allDirectFullCreditPass ? "" : sanitizeTeacherCopy(decision.reason);
+                        const displayPointCode = formatTeacherPointCode(decision.pointId, subIndex, ptIdx);
+                        return <li key={decision.pointId} className={tone}>
+                          <div className="ai-decision-point-head"><div><code>{displayPointCode}</code><strong><MathText value={prettifyInlinePhysicsLabel(rubricPoint?.title || "评分要点")} /></strong></div><span className={"point-score " + tone}>{(fullPoint ? "+" : "") + decision.awardedScore + "/" + decision.maxScore}</span></div>
+                          {cleanedDecisionReason && <div className="ai-decision-reason"><MathText value={cleanedDecisionReason} formulaByDefault /></div>}
+                          {!fullPoint && rubricPoint?.expected && <div className="ai-decision-expected"><span>评分依据：</span><MathText value={rubricPoint.expected} formulaByDefault /></div>}
+                        </li>;
+                      })}
+                    </ul>
+                  </>
                 )}
-                {allDirectFullCreditPass && !cleanedFinalReason && (
-                  <div className="ai-subq-final-reason">
-                    <strong>判分说明</strong>
-                    <span>最终结论与标准一致，本问各得分点直接赋满分。</span>
-                  </div>
-                )}
-                <ul className="ai-decision-points">
-                  {sub.decisions.map((decision, ptIdx) => {
-                    const rubricPoint = rubricSub?.points.get(decision.pointId);
-                    const fullPoint = decision.awardedScore >= decision.maxScore;
-                    const zeroPoint = decision.awardedScore === 0;
-                    const tone = fullPoint ? "awarded" : zeroPoint ? "zero" : "partial";
-                    const cleanedDecisionReason = allDirectFullCreditPass ? "" : sanitizeTeacherCopy(decision.reason);
-                    const displayPointCode = formatTeacherPointCode(decision.pointId, subIndex, ptIdx);
-                    return <li key={decision.pointId} className={tone}>
-                      <div className="ai-decision-point-head"><div><code>{displayPointCode}</code><strong><MathText value={prettifyInlinePhysicsLabel(rubricPoint?.title || "评分要点")} /></strong></div><span className={"point-score " + tone}>{(fullPoint ? "+" : "") + decision.awardedScore + "/" + decision.maxScore}</span></div>
-                      {cleanedDecisionReason && <div className="ai-decision-reason"><MathText value={cleanedDecisionReason} formulaByDefault /></div>}
-                      {!fullPoint && rubricPoint?.expected && <div className="ai-decision-expected"><span>评分依据：</span><MathText value={rubricPoint.expected} formulaByDefault /></div>}
-                    </li>;
-                  })}
-                </ul>
               </details>
             </section>
           );
@@ -1160,13 +1180,13 @@ export function AiDecisionProcessPanel({
       </footer>
     </div>
   );
-}
+});
 
 /**
  * 暗钛金光学答卷检视井 (#141a26)：用于离线/非切页状态高对比查验答卷原图、局部裁剪与识别摘要，
  * 避免与原生 Electron WebContentsView 视觉冲突。
  */
-export function OpticalEvidenceStage({
+export const OpticalEvidenceStage = memo(function OpticalEvidenceStage({
   record,
   sequenceIndex,
   onReturnToBrowser,
@@ -1255,6 +1275,9 @@ export function OpticalEvidenceStage({
   const cleanClue = stripRawFingerprintClue(label.clue);
   const displayUrl = activeArtifact?.url || record.answerImage.url;
   const [brokenImageUrl, setBrokenImageUrl] = useState<string | null>(null);
+  useEffect(() => {
+    setBrokenImageUrl((prev) => (prev && prev !== displayUrl ? null : prev));
+  }, [displayUrl]);
   const activeViewLabel = activeArtifact
     ? formatArtifactTeacherLabel(activeArtifact, record.result)
     : "原图";
@@ -1331,6 +1354,8 @@ export function OpticalEvidenceStage({
                 type="button"
                 data-artifact-id={artifact.id}
                 className={activeArtifact?.id === artifact.id ? "active" : ""}
+                onMouseEnter={() => { void prefetchAnswerImage(artifact.url); }}
+                onFocus={() => { void prefetchAnswerImage(artifact.url); }}
                 onClick={() => setActiveArtifact(artifact)}
                 title={`切换查看：${semanticLabel}`}
               >
@@ -1353,4 +1378,4 @@ export function OpticalEvidenceStage({
       </footer>
     </div>
   );
-}
+});
