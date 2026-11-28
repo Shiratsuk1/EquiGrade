@@ -24,7 +24,7 @@ import {
 import { createDemoResults, demoQuestion, demoReference, demoRubric } from "./demoData.js";
 import { DocumentExtractError, extractDocumentContent } from "./documentExtractor.js";
 import { ExamPaperImportInputError, importExamPaperTemplates, parseExamPaper } from "./examPaperImporter.js";
-import { shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
+import { getAgyAcpDaemonStatus, shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
 import { testModelConnection } from "./modelClient.js";
 import { assertSafeModelBaseUrl, assertSafePublicHttpsUrl } from "./outboundUrlPolicy.js";
 import {
@@ -337,6 +337,14 @@ app.get("/api/health", asyncRoute(async (_req, res) => {
     lockedByEnv: productMode.lockedByEnv
   });
 }));
+
+app.get("/api/health/agy-acp", (_req, res) => {
+  res.json({
+    ok: true,
+    time: new Date().toISOString(),
+    ...getAgyAcpDaemonStatus()
+  });
+});
 
 app.get("/api/product-mode", asyncRoute(async (_req, res) => {
   res.json(await readEffectiveProductMode());
