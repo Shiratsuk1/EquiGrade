@@ -1,0 +1,43 @@
+{
+  "title": "[Holdout] 数学-二次不等式与集合交集区间填空",
+  "recognizedQuestionText": "H1. 已知集合 $A=\\{x \\mid x^2-3x-4 \\le 0\\}$，$B=\\{x \\mid x > 1\\}$，则 $A \\cap B =$ ________（用区间表示）。（5分）",
+  "recognizedReferenceText": "解得 $A=[-1, 4]$，与 $B=(1, +\\infty)$ 取交集得 $(1, 4]$。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "math",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 5,
+  "subquestions": [
+    {
+      "id": "h1",
+      "title": "第H1题（集合交集区间）",
+      "maxScore": 5,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "mathAnswerKind": "interval",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "(1, 4]",
+          "label": "交集区间"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "准确写出左开右闭区间 (1, 4]",
+          "description": "左端点 1 为开括号 (，右端点 4 为闭括号 ]；错写 [1, 4] 或 (1, 4) 均计 0 分。",
+          "score": 5,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "(1, 4]",
+          "acceptedEquivalents": ["(1,4]", "\\left(1,4\\right]"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

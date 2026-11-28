@@ -1,0 +1,63 @@
+{
+  "title": "地理-吐鲁番盆地葡萄自然区位条件分析（any_k_cap 任答3点封顶）",
+  "recognizedQuestionText": "25. 结合新疆吐鲁番盆地地理特征，分析当地葡萄品质优良的自然区位条件。（6分，任答3点即可；须结合西北内陆干旱盆地特征，与区域实际矛盾如“降水丰沛”不得分）",
+  "recognizedReferenceText": "任答以下3点得满分6分（每点2分）：①温带大陆性气候，降水少晴天多，光照充足；②昼夜温差大，白天光合作用强、夜间呼吸消耗少，利于糖分积累；③周边高山冰雪融水（及坎儿井地下水）提供较稳定的灌溉水源；④气候干燥且冬季气温低，病虫害少。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "geography",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q25",
+      "title": "第25题（葡萄品质优良自然区位）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 3,
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "geo1",
+          "title": "晴天多、光照充足",
+          "description": "结合温带大陆性气候降水少、晴天多的区域特征指出夏季光照充足。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "温带大陆性气候，晴天多，光照充足"
+        },
+        {
+          "id": "geo2",
+          "title": "昼夜温差大，利于糖分/有机质积累",
+          "description": "指出昼夜温差大，有利于光合产物（糖分/有机质）积累。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "昼夜温差大，利于糖分积累"
+        },
+        {
+          "id": "geo3",
+          "title": "高山冰雪融水提供灌溉水源",
+          "description": "指出天山等高山冰雪融水（或坎儿井地下水）提供灌溉水源（错写“大气降水丰沛”不得分）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "有高山冰雪融水提供稳定灌溉水源"
+        },
+        {
+          "id": "geo4",
+          "title": "气候干燥/冬季寒冷，病虫害少",
+          "description": "指出气候干燥或冬季气温低，病虫害少、农药使用少。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "气候干燥、冬季气温低，病虫害少"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

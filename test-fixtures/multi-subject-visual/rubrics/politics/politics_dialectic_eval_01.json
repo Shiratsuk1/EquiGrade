@@ -1,0 +1,57 @@
+{
+  "title": "思想政治-《哲学与文化》辩证辨析题（正反双侧定性）",
+  "recognizedQuestionText": "23. 有人认为：“人工智能算法日益强大，终将完全取代人类创造力。”请运用《哲学与文化》中意识本质与实践观的相关知识对此观点加以辨析。（6分）",
+  "recognizedReferenceText": "①定性判断：该观点具有片面性（或错误）（2分）；\n②合理之处：人工智能作为人类实践的产物和延伸工具，能极大拓展人类认识和改造世界的广度与深度（2分）；\n③本质局限：意识是人脑特有的机能，是对客观存在的能动反映，实践具有社会历史性与主观能动性；人工智能没有自主意识和价值创造主体性，不能完全取代人类创造力（2分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "politics",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q23",
+      "title": "第23题（AI与人类创造力辩证辨析）",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "requiredModuleScope": "哲学与文化",
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "pd1",
+          "title": "明确指出该观点片面/不科学",
+          "description": "先对题干观点作出明确辩证定性（指出其片面性或错误，不能全盘肯定）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "哲学与文化",
+          "expected": "该观点具有片面性（或错误的）"
+        },
+        {
+          "id": "pd2",
+          "title": "肯定人工智能作为实践工具的积极作用",
+          "description": "指出人工智能是人类实践的产物/认识工具的延伸，能够辅助提升实践与认识效率。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "哲学与文化",
+          "expected": "人工智能是人类实践产物与工具延伸，能拓展人类认识与实践能力"
+        },
+        {
+          "id": "pd3",
+          "title": "指出意识是人脑特有功能，AI无法完全取代人类创造力",
+          "description": "阐明意识是人脑的机能、人具有主观能动性与社会实践主体性，人工智能无自主意识，不能完全取代人类创造力。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "requiredModuleScope": "哲学与文化",
+          "expected": "意识是人脑特有机能，AI无自主意识与实践主体性，不能完全取代人类"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}
