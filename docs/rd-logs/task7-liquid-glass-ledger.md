@@ -45,23 +45,49 @@
 
 ---
 
-## 3. 阶段二：`src/design-system/*` 引擎实现与单测记录（待 `glass-architect` 合流后回填）
+## 3. 阶段二：`src/design-system/*` 引擎实现与单测记录（已完成并合流）
 
-- **负责人**：`glass-architect`
-- **计划交付**：`tokens.css`、`surfaces.css`、`refractionMap.ts`、`capabilities.ts`、`GlassFilterRegistry.tsx`、`GlassContext.tsx`、`usePointerSheen.ts`、`useScrollEdgeState.ts`、全套 Primitives（`GlassSurface`、`GlassControl`、`GlassNavBar`、`GlassToolbar`、`GlassSheet`、`GlassPopover`、`GlassPortalBoundary`、`ScrollEdgeVeil`）及全量 Vitest 单测。
-- **验收状态**：`[PENDING]`（待规范合流后进入实现）
+- **负责人**：`glass-architect`（独占目录 `src/design-system/*`）
+- **状态**：`[DONE · PASSED]`
+- **提交与合流链**：
+  1. **初版实现**：`dac9e62`（22 个文件，合流至 `feat/liquid-glass-design-system`）
+     - 样式与 Token：`styles.css`、`tokens.css`（完整 `--lg-*` 明/暗双态 Platinum Pearl / Obsidian Champagne + `system` 自动解析 + L0/L1/L2 语义变量 + Z-Index 阶梯 + 悬浮安全距 + L2 专用桥接 + 无障碍媒体查询降级）、`surfaces.css`；
+     - 光学引擎与预算：`optics/refractionMap.ts`（Snell + Convex Squircle $h(x)=\sqrt[4]{1-(1-x)^4}$ 无损 PNG 位移图生成 + 中心安全区恒 `R=128,G=128` + 32 项 LRU 缓存）、`optics/GlassFilterRegistry.tsx`（单例隐藏 SVG `<defs>` 滤镜池 + 同屏 `maxOpticalSurfaces = 4` 硬上限）、`optics/capabilities.ts`、`optics/contrast.ts`（WCAG 2.1 对比度工具）；
+     - 上下文与防嵌套守卫：`context/GlassContext.tsx`（`GlassProvider` 同步 `html[data-theme]`、`GlassPortalBoundary` 深度归零、`glassDepth > 0` 自动降级 `data-glass-degraded="nested-inner"` + `onNestingViolation` 告警）；
+     - 钩子与原语：`hooks/usePointerSheen.ts`、`hooks/useScrollEdgeState.ts`、`primitives/GlassSurface.tsx`、`GlassControl.tsx`（多态 `as="button"|"a"|"div"|"span"`，零 `backdrop-filter`）、`GlassNavBar.tsx`、`GlassToolbar.tsx`、`GlassSheet.tsx`、`GlassPopover.tsx`（16px 钳位翻转）、`ScrollEdgeVeil.tsx`（支持 `top|bottom|both|left|right|horizontal` + `getScrollMaskStyle`）；
+     - 单元测试：`__tests__/refractionMap.test.ts`、`capabilitiesAndBudget.test.ts`、`contrastAndTokens.test.ts`（含 §7 全量 WCAG 断言与 §11.2 零衡准业务词汇守门）、`primitivesAndGuards.test.tsx`（共 4 文件 20 项新增断言）。
+  2. **第 1 轮真机盲审精修**：`e9464c6`（主工作树合流提交 `1d0d9ae`，6 个文件）
+     - `[P1-1]` `ScrollEdgeVeil` 新增 `--lg-edge-veil-seal: 10px`（默认总高 `36px`）与 `sealPx` prop，在窗口外缘 `0–10px` 实色封边彻底封死外缝半字漏出；
+     - `[P1-2]` `useScrollEdgeState` 新增 `MutationObserver` + 首子元素 `ResizeObserver`，异步加载列表自动重算羽化；
+     - `[P2-1]` 暗态 Obsidian Champagne 45° 镜面高光棱边微提亮（`--lg-glass-rim-specular-top: 0.24→0.34`、`--lg-glass-rim-gradient` 顶角 `0.28→0.38` / 底角香槟 `0.18→0.24`）。
+- **构建与测试实证（Exit Code 0）**：`npm run build` 通过；`npm test` 全量 `117 passed | 6 skipped (123)`，`935 passed | 125 skipped (1060)`，0 失败。
 
 ---
 
-## 4. 阶段三：桌面端悬浮壳层克制化落地记录（待 `desktop-ui` 合流后回填）
+## 4. 阶段三：桌面端悬浮壳层克制化落地与多轮精修记录（已完成并合流）
 
-- **负责人**：`desktop-ui`
-- **计划交付**：`src/desktop.css`、`src/styles.css`、`src/DesktopApp.tsx` 接入 `src/design-system/*`，完成明/暗双态切换、全高穿底滚动容器、`ScrollEdgeVeil`、轻量命令面板（`Ctrl+K`）及全套 L1 保护校验；严守任务 1/2/3/6 文件零触碰红线。
-- **验收状态**：`[PENDING]`（待阶段二引擎合流后启动）
+- **负责人**：`desktop-ui`（独占文件 `src/main.tsx`、`src/DesktopApp.tsx`、`src/DesktopCommandPalette.tsx`、`src/desktop.css`、`src/styles.css`；严守任务 1/2/3/6 文件零触碰红线）
+- **状态**：`[DONE · PASSED]`
+- **提交与合流链**：
+  1. **初版全量接入**：`b111b9c`（5 个独占文件）
+     - 移除 `.desktop-main` 与 `.desktop-page-header` 的 `backdrop-filter`，清除 `.desktop-shell::after` 静态蓝斑污渍，弹窗/灯箱遮罩改为纯色 Scrim；
+     - 非浏览器页全面改造为全高穿底滚动容器 + 顶部悬浮 `GlassNavBar` + 底部悬浮 `GlassToolbar` + 顶/底 `ScrollEdgeVeil` + 水平胶囊羽化；
+     - 剥离 `DesktopApp.tsx` 内联 `teacherUiTokens` 颜色覆盖，打通 Platinum Pearl / Obsidian Champagne / System 三态切换与 L2 专用透明度/模糊滑块；
+     - 新增轻量 `Ctrl+K` 命令面板（`DesktopCommandPalette.tsx`），诊断 `GlassPopover`、确认弹窗与命令面板开启时自动隐藏原生 `WebContentsView` 防穿模；
+     - 修复 `1180×720` 窄屏顶栏收敛、历史表反向 `min-width: 850px` 缺陷及 `/history/:id` 原卷暗井视口高度（`333px → 377px`，`+44px`）。
+  2. **第 1 轮真机盲审精修**：`d20337c`（主工作树合流提交 `ff8da86`，仅改 `src/DesktopApp.tsx`、`src/desktop.css`）
+     - 清零 `[P0-1]` 暗色 `/analytics` 讲义与 KaTeX 白底白字（零触碰 `src/analytics/*`）、`[P0-2]` 暗色 `/models` 25+ 亮白块、`[P0-3]` 其余 5 路由暗态亮白控件、`[P0-4]` `/models` 滚动态 `.desktop-page-header` 滞留遮盖；
+     - 落实 `[P1-1]` 0–10px 外缝实色封边协同、`[P1-2]` `.analytics-cohort-strip` 异步加载横滑遮罩立即激活、`[P1-3]` 暗态禁用主按钮降饱和、`[P2-2]` 暗态空态 SVG 插图柔和融合。
+  3. **第 2 轮残余终修**：`9ff9055`（主工作树合流提交 `be28303`，仅改 `src/DesktopApp.tsx`、`src/desktop.css`）
+     - 清零暗色 `/history/:id` 折叠线以下按钮/证据卡/标签与 `/analytics` 分数段卡 `.analytics-band-chip` 白底白字；
+     - 暗态自动保存 Toast（含 `solid` 降级态）统一为深翡翠底 + 亮翠绿字；
+     - 穿底模式下顶/底 `ScrollEdgeVeil` 置 `active={true}` 实现 0 帧延迟恒定外缝封边；
+     - 补齐暗态 4 色强调色 `--desktop-green-soft` 与「按题归档导引」胶囊暗态柔底。
+- **构建与测试实证（Exit Code 0）**：每轮合流后均跑通 `npm run build` 与 `npm test`（`117 passed | 6 skipped (123)`，`935 passed | 125 skipped (1060)`，0 失败）。
 
 ---
 
-## 5. 阶段四：真机 Electron 视觉盲审与多轮打磨记录（待 `visual-auditor` 回填）
+## 5. 阶段四：真机 Electron 视觉盲审与多轮打磨记录（FINAL PASS）
 
 ### 5.1 改造前真机视觉基线（Baseline Audit — `visual-auditor` `#10` & `ia-auditor` `#9` 实证闭环）
 - **负责人**：`visual-auditor`（真机 Electron 实拍） / `ia-auditor`（源码 DOM 与架构审计）
@@ -69,26 +95,44 @@
 - **实证资产绝对路径**：
   - 巡检输出目录：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-baseline\2026-11-28T11-42-27-929Z`
   - 全量 DOM 指标 JSON：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-baseline\2026-11-28T11-42-27-929Z\baseline-audit-metrics.json`
-  - 代表性基线全窗对比图：
-    - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\baseline-dashboard-std.png`
-    - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\baseline-history-std.png`
-    - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\baseline-history-detail-std.png`
-    - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\baseline-analytics-large-std.png`
-    - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\baseline-settings-std.png`
-- **基线检出 P0/P1 核心痛点（改造必解）**：
-  1. **P0 三重 `backdrop-filter: blur(20px)` 叠加 + 死板硬切无穿底**：`header.optical-top-chrome` + `main.desktop-main` + `header.desktop-page-header` 三层糊模糊，且空白加载态（`std-05-history-detail-gaosan.png`）暴露 `.desktop-shell::after` 径向蓝斑污渍。
-  2. **P0 垂直与水平滚动硬刀切**：`/analytics` 下滚 `480px` 在顶栏黑线处生硬切断；`.analytics-cohort-strip`（`/history`）与 `.optical-evidence-capsules`（`/history/:id`）右侧水平硬切文字，零边缘羽化。
-  3. **P1 窄屏 `1180×720` 垂直视口过度压缩**：`/` 顶部四层叠栏 + 底栏占去 `33.1%`（`~226px / 683px`）；`/history/:id` 冗余 79px `desktop-page-header` 将原卷暗井压榨至仅 `333px` 高。
-  4. **P1 暗色模式缺失与内联 `teacherUiTokens` 锁死隐患**：`src/DesktopApp.tsx:7104-7115` 将 `shared/uiConstants.ts` 浅色变量以内联 `style` 写入 `.desktop-shell`，必须在落地暗色模式前移出内联样式交由 `[data-theme]` 接管；同时全仓缺少 `prefers-reduced-transparency` 与 `prefers-contrast: more` 支持。
-  5. **P1 `z-index` 割裂与顶栏内嵌 Popover 嵌套风险**：`.desktop-shell > * { z-index: 1 }` 形成堆叠陷阱，`.optical-diag-popover` 嵌在顶栏 DOM 内必须 Portal 至顶层并挂载 `GlassPortalBoundary`。
-  6. **须死守的 L1 既有优点**：暗井原卷手写笔迹与学情页 KaTeX 公式当前锐利清晰，改造绝不允许对其施加任何玻璃雾化。
+  - 代表性基线对比图：`C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\baseline-{dashboard,history,history-detail,analytics-large,settings}-std.png`
+- **基线检出 6 项核心痛点**：三重 `backdrop-filter: blur(20px)` 伪玻璃与静态蓝斑污渍、垂直/水平滚动硬刀切、`1180×720` 垂直视口压缩（`/` 占 `33.1%`、`/history/:id` 暗井仅 `333px`）、暗色模式空白 + `teacherUiTokens` 内联锁死、`z-index` 割裂与顶栏内嵌 Popover 嵌套风险。
 
-### 5.2 改造后正式真机盲审轮次（Round 1+ 一票否决门禁）
-- **六道硬性验收门禁（对齐 `#10` `visual-auditor`）**：
-  1. **真实穿底与零伪玻璃**：`<main>` 移除 `backdrop-filter`；`/history`、`/analytics`、`/models`、`/settings` 实拍 `scrollTop=0` vs `scrollTop=480` 肉眼可见平滑穿底 + 光学高光 + `ScrollEdgeVeil`（含水平滚条羽化），零静态假光斑污渍；
-  2. **零玻璃叠玻璃（Glass-on-Glass = 0）**：全 DOM 任意 `backdrop-filter != none` 节点不得存在同轴祖先/重叠后代亦具 `backdrop-filter`；
-  3. **L1 神圣不可侵犯 + WCAG 对比度**：明/暗双态下原卷暗井、红框证据、KaTeX 公式、得分树、学情表、打印讲义 100% 实面高对比，玻璃面文字 $\ge 4.5:1$、非文本控件 $\ge 3.0:1$；
-  4. **`1180×720` 零溢出且垂直视口不退化**：横向溢出元素数 = `0`，顶栏新增主题切换/`Ctrl+K` 不折行，`/` 与 `/history/:id` 有效阅卷高度不低于基线；
-  5. **明/暗双态 + 无障碍降级实拍闭环 + `WebContentsView` 防穿模**：`/settings` 可实时切换 Light/Dark/System 及 `solid`/`reduced-transparency` 降级，暗色零浅色内联残留，打开弹窗/命令面板/Popover 时不出现原生网页穿模；
-  6. **教师 UX 四道红线零退化 + 切换流畅**：不引入新机器术语、公式零错乱、答卷切换流畅无闪烁。
-- **状态**：`[PENDING]`
+### 5.2 第 1 轮真机盲审（Round 1 — `lg-r1`，`#17`：驳回精修）
+- **巡检目录**：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-r1\2026-11-28T12-14-37-421Z`
+- **指标 JSON**：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-r1\2026-11-28T12-14-37-421Z\r1-audit-metrics.json`
+- **实拍规模与判定**：31 张合成 PNG 逐张 `read_file` 盲审；底层硬门禁首轮即达标（`nested=0, overlap=0, opt=1, ovf=0, doc=0`，`/analytics` 30 步滚动均值 `0.06ms`，`/history/:id` 原卷暗井 `+44px`），但检出 **4 项 P0**（暗色 `/analytics`、`/models` 与多页白底白字、`/models` 滚动页头压盖）+ **3 项 P1**（0–8px 外缝漏字、`.analytics-cohort-strip` 异步未激活水平羽化、暗态禁用主按钮过高饱和）+ **2 项 P2** → **驳回进入第 1 轮双路精修**。
+
+### 5.3 第 2 轮真机复审（Round 2 — `lg-r2`，`#22`：剩余 3 处残余快速终修）
+- **巡检目录**：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-r2\2026-11-28T12-35-07-520Z`
+- **指标 JSON**：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-r2\2026-11-28T12-35-07-520Z\r2-audit-metrics.json`
+- **实拍规模与判定**：22 张合成 PNG 逐张盲审；`glass-architect` 100% 过关，第 1 轮全部主项销项（暗色 `/analytics` 公式对比度 **15.95:1**、`/models` `whiteInDark=0`、`/settings` 纯色降级 `mat=solid, bf=0, opt=0`、`/history` 横滑羽化生效、30 步滚动均值 **`0.03ms`**）；仅检出最后 **3 处细微残余**（`/history/:id` 折线以下 + `/analytics` 分数段条白底白字、暗态自动保存 Toast 白胶囊、快速滚动 `rAF` 间隙 0–8px 顶边残字）+ 1 项 P2 胶囊 → **驳回进入 2 分钟快速终修**。
+
+### 5.4 第 3 轮真机终审（Round 3 — `lg-r3`，`#25`：✅ FINAL PASS）
+- **巡检目录**：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-r3\2026-11-28T12-45-34-485Z`
+- **指标 JSON**：`C:\Users\Yumemizuki\.t3\worktrees\改卷系统\feat-liquid-glass-desig-314f73fd4f7d437e\tmp\ui-inspection\lg-r3\2026-11-28T12-45-34-485Z\r3-audit-metrics.json`
+- **代表性终审全窗截图绝对路径**：
+  - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\final-dark-history-scrolled-std.png`
+  - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\final-dark-history-detail-bottom-std.png`
+  - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\final-dark-analytics-bands-std.png`
+  - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\final-dark-templates-std.png`
+  - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\final-dark-solid-toast-std.png`
+  - `C:\Users\Yumemizuki\.t3\userdata\providers\antigravity\27cf404822e3c79eee6d4f547cac955e3a4c9a96ed1b72c6db2de26c559deae3\antigravity-acp\brain\6b20a069-9b91-486f-bf8d-e8578ccd63bb\final-dark-1180-dashboard.png`
+- **六道硬性真机门禁终审结论（15 张终审 PNG / 改造后累计 68 张实拍，全部 `read_file` 盲审，会话已 `stop` 释放）**：
+
+| 门禁项 | 终审实测指标 | 结论 |
+|---|---|---|
+| 1. 真实穿底滚动 & 零伪玻璃 | `<main>` `backdrop-filter = none`；0–10px 外缝恒定实色封边（`topVeil=true/1`）+ 双向 `ScrollEdgeVeil` 羽化 | **PASS** |
+| 2. 零玻璃叠玻璃 & 光学预算 | 全改造 68 张实拍严格 `nested = 0, overlap = 0`；同屏光学折射面 `opt ≤ 2`（上限 4） | **PASS** |
+| 3. L1 清晰度 & WCAG 对比度 | KaTeX 物理公式 **15.95:1–16.79:1**、主标题 **16.36:1–17.85:1**、按钮与 Toast **10.28:1–14.36:1**，暗态主路由 `whiteUI = 0` | **PASS** |
+| 4. `1180×720` 零溢出 & 视口优化 | `1440×900` 与 `1180×720` 均 `ovf = 0, doc = 0`；`/history/:id` 原卷暗井 `+44px`（`333px → 377px`） | **PASS** |
+| 5. 明/暗双态 + 纯色降级 + 防穿模 | Light / Dark 一键热切、`solid` 降级 `bf = 0, opt = 0`；诊断 Popover 与 `Ctrl+K` 自动隐藏原生 `WebContentsView` 零穿模 | **PASS** |
+| 6. 教师 UX 四道红线 & 流畅度 | 零新增机器黑话与公式错乱；`/analytics` 30 步滚动均值 `0.03–0.06ms`（p95 `0.1–0.2ms`），切卷平稳流畅 | **PASS** |
+
+- **非阻塞 P2 后续迭代备忘**（不阻塞本次交付）：`/history/:id` 默认折叠的开发者原始审计手风琴（旧 Web 端 `grading-reliability-metrics` / `decision-reference-card`）及 `/analytics` 跨蜂群红线只读区 `.pds-root` 仿真画布与极少数折线外徽章可在后续迭代按需补齐暗态细化。
+
+---
+
+## 6. 结项声明
+- **最终状态**：**`FINAL PASS · READY TO MERGE`**（2026-11-28）
+- **跨项目复用验证**：`src/design-system/*` 已通过 `contrastAndTokens.test.ts` 零衡准业务词汇守门测试，可直接按规范第 11.2 节覆写 6 组 Preset Token 迁移复用至 Cloudstay。

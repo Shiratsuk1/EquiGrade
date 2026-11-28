@@ -264,10 +264,10 @@
 | `--lg-glass-blur-clear` | `10px` | `12px` | `clear` 变体轻模糊（保底层画面细节） |
 | `--lg-glass-saturate` | `145%` | `155%` | Vibrancy 色彩饱和度增强（对齐 `Kyant0` `1.5x` 区间） |
 | `--lg-glass-brightness` | `1.03` | `1.06` | 玻璃层微提亮因子 |
-| `--lg-glass-rim-outer` | `rgba(15, 23, 42, 0.10)` | `rgba(241, 245, 249, 0.14)` | 外轮廓 1px 精密玻璃边线 |
-| `--lg-glass-rim-specular-top` | `rgba(255, 255, 255, 0.92)` | `rgba(255, 255, 255, 0.24)` | 顶部 1px 镜面内反射主高光 |
-| `--lg-glass-rim-specular-bottom` | `rgba(255, 255, 255, 0.42)` | `rgba(229, 184, 105, 0.12)` | 底缘二次折射微反光 |
-| `--lg-glass-rim-gradient` | `linear-gradient(135deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.28) 42%, rgba(59,91,219,0.14) 100%)` | `linear-gradient(135deg, rgba(255,255,255,0.28) 0%, rgba(255,255,255,0.06) 44%, rgba(229,184,105,0.18) 100%)` | 45° 定向镜面折射边缘渐变遮罩 |
+| `--lg-glass-rim-outer` | `rgba(15, 23, 42, 0.10)` | `rgba(241, 245, 249, 0.18)` | 外轮廓 1px 精密玻璃边线（经 R1 真机暗态实测校准） |
+| `--lg-glass-rim-specular-top` | `rgba(255, 255, 255, 0.92)` | `rgba(255, 255, 255, 0.34)` | 顶部 1px 镜面内反射主高光 |
+| `--lg-glass-rim-specular-bottom` | `rgba(255, 255, 255, 0.42)` | `rgba(229, 184, 105, 0.18)` | 底缘二次折射微反光 |
+| `--lg-glass-rim-gradient` | `linear-gradient(135deg, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.28) 42%, rgba(59,91,219,0.14) 100%)` | `linear-gradient(135deg, rgba(255,255,255,0.38) 0%, rgba(255,255,255,0.08) 44%, rgba(229,184,105,0.24) 100%)` | 45° 定向镜面折射边缘渐变遮罩 |
 | `--lg-glass-sheen-color` | `rgba(255, 255, 255, 0.42)` | `rgba(229, 184, 105, 0.14)` | 指针跟随微光径向光泽色（低频克制） |
 | `--lg-glass-sheen-radius` | `160px` | `180px` | 指针微光扩散半径 |
 | `--lg-glass-shadow-float` | `0 4px 16px rgba(15,23,42,0.06), 0 1px 3px rgba(15,23,42,0.05)` | `0 8px 24px rgba(0,0,0,0.42), 0 1px 3px rgba(0,0,0,0.32)` | `elevation="float"` / `chrome` 软分层投影 |
@@ -290,7 +290,8 @@
 | `--lg-radius-popover` | `12px` | `12px` | 锚定 Popover / 下拉菜单圆角 |
 | `--lg-chrome-top-offset` | `60px` | `60px` | 悬浮顶栏安全内边距（`46px` 胶囊 + `14px` 呼吸间隙） |
 | `--lg-chrome-bottom-offset` | `42px` | `42px` | 悬浮底栏安全内边距（`30px` 遥测条 + `12px` 呼吸间隙） |
-| `--lg-edge-veil-height` | `28px` | `28px` | `ScrollEdgeVeil` 滚动边缘渐隐高度 |
+| `--lg-edge-veil-height` | `36px` | `36px` | `ScrollEdgeVeil` 滚动边缘渐隐总高度（经 R1/R2 真机校准） |
+| `--lg-edge-veil-seal` | `10px` | `10px` | 贴窗口外边 `0–10px` 100% L0 画布实色封边带（零外缝漏字） |
 | `--lg-ease-spring` | `cubic-bezier(0.16, 1, 0.3, 1)` | `cubic-bezier(0.16, 1, 0.3, 1)` | 浮层展开与胶囊切换物理阻尼曲线 |
 | `--lg-ease-press` | `cubic-bezier(0.2, 0, 0, 1)` | `cubic-bezier(0.2, 0, 0, 1)` | 按压微触感即时响应曲线 |
 | `--lg-duration-fast` | `120ms` | `120ms` | 悬停 / 按压 / 指针响应时长 |
