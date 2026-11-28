@@ -391,5 +391,82 @@ describe("HISTORY_SUBJECT_PACK & historyVerifierPlugin", () => {
       const conclFinding = res.findings.find((f) => f.pointId === "concl");
       expect(conclFinding?.pointScoreCap).toEqual({ pointId: "concl", maxScore: 1 });
     });
+
+    it("Bug F regression: does not misparse parenthetical examples in open history essay as single-dynasty wall or trigger word_count_threshold_audit without word rule", () => {
+      const sq: SubquestionRubric = {
+        id: "q21",
+        title: "第21题（历史小论文）",
+        maxScore: 12,
+        finalAnswerPolicy: "process_required",
+        finalAnswers: [],
+        scoringAggregation: "band_matrix",
+        globalDeductions: [],
+        bandDefinitions: [
+          { bandId: "band_1", label: "一等（10-12分）", minScore: 10, maxScore: 12, criteriaSummary: "论题明确、史论结合充分" }
+        ],
+        scorePoints: [
+          { id: "d_thesis", title: "论题明确度", description: "形成清晰可辩护判断句。", score: 2, type: "text", expected: "明确论题", pointKind: "rubric_dimension" },
+          {
+            id: "d_arg",
+            title: "多维史论结合阐述",
+            description: "至少两项准确古代史实（如汉代张骞通西域、唐代玄奘/鉴真或造纸术西传）并紧扣论题展开因果阐释。",
+            score: 8,
+            type: "text",
+            expected: "两例及以上准确史实与紧扣论题的深度阐释",
+            pointKind: "rubric_dimension"
+          },
+          { id: "d_concl", title: "总结与规律升华", description: "首尾呼应并提炼规律。", score: 2, type: "text", expected: "总结升华", pointKind: "rubric_dimension" }
+        ],
+        deductions: []
+      };
+      const rubric = makeBaseRubric(sq, {
+        title: "历史-开放性历史小论文",
+        gradingParadigm: "rubric_band_essay",
+        recognizedQuestionText: "围绕“丝绸之路与中外文明互鉴”主题，自拟一个明确论题，并结合中国古代史至少两个具体史实予以阐述。（12分）"
+      });
+      const essay199Chars = [
+        "论题：丝绸之路推动了东西方物质与精神文明的双向互鉴。",
+        "阐述：汉代张骞通西域开辟陆上丝绸之路后，中国的丝绸、铁器与凿井技术传入西域，而西域的葡萄、苜蓿、汗血马与乐舞传入中原，极大丰富了双方社会生活与农业经济。唐宋时期，随着陆海丝路繁荣，玄奘西行求法促进佛教艺术与中国传统文化融合，中国四大发明中的造纸术、指南针亦外传欧亚，推动世界文明进程。",
+        "总之，丝绸之路不仅是商贸通道，更是文明交流互鉴、共同发展的历史纽带。"
+      ].join("\n");
+
+      const res = auditHistorySubjectiveResponse({
+        subject: "history",
+        gradingParadigm: "rubric_band_essay",
+        subquestion: sq,
+        rubric,
+        studentTranscription: essay199Chars,
+        questionText: rubric.recognizedQuestionText,
+        pointDecisions: [
+          { pointId: "d_thesis", status: "satisfied", awardedScore: 2, hasPartialScore: false, evidenceQuote: "论题：丝绸之路推动了东西方物质与精神文明的双向互鉴。", reason: "论题明确", confidence: 0.95, requiresReview: false, reviewReason: "" },
+          { pointId: "d_arg", status: "satisfied", awardedScore: 7, hasPartialScore: true, evidenceQuote: "汉代张骞通西域开辟陆上丝绸之路后，中国的丝绸、铁器与凿井技术传入西域", reason: "双维史论结合", confidence: 0.95, requiresReview: false, reviewReason: "" },
+          { pointId: "d_concl", status: "satisfied", awardedScore: 2, hasPartialScore: false, evidenceQuote: "总之，丝绸之路不仅是商贸通道，更是文明交流互鉴、共同发展的历史纽带。", reason: "升华恰当", confidence: 0.95, requiresReview: false, reviewReason: "" }
+        ],
+        bandAssessment: { selectedBandId: "band_1", estimatedWordCount: 199 }
+      });
+
+      expect(res.findings.some((f) => f.kind === "module_boundary_violation")).toBe(false);
+      expect(res.findings.some((f) => f.kind === "word_count_boundary")).toBe(false);
+      expect(res.extraConflictTriggers).toEqual([]);
+      expect(res.extraReviewReasons).toEqual([]);
+
+      // When rubric DOES declare an explicit word_count_shortfall rule, boundary audit still triggers
+      const withWordRuleSq: SubquestionRubric = {
+        ...sq,
+        globalDeductions: [
+          { id: "wc", kind: "word_count_shortfall", description: "不少于200字", params: { minWords: 200 } }
+        ]
+      };
+      const resWithRule = auditHistorySubjectiveResponse({
+        subject: "history",
+        gradingParadigm: "rubric_band_essay",
+        subquestion: withWordRuleSq,
+        rubric: makeBaseRubric(withWordRuleSq, { gradingParadigm: "rubric_band_essay" }),
+        studentTranscription: essay199Chars,
+        questionText: rubric.recognizedQuestionText,
+        pointDecisions: []
+      });
+      expect(resWithRule.extraConflictTriggers).toContain("word_count_threshold_audit");
+    });
   });
 });
