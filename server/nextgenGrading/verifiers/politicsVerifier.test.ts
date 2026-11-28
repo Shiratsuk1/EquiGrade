@@ -294,5 +294,126 @@ describe("POLITICS_SUBJECT_PACK & politicsVerifierPlugin", () => {
       const benign = auditPoliticsValueRedline("坚持党的领导、人民当家作主与依法治国有机统一，完善社会主义市场经济体制。");
       expect(benign.triggered).toBe(false);
     });
+
+    it("Bug D regression: does not falsely cap pure stance point or balanced philosophy dialectical answer", () => {
+      const sq: SubquestionRubric = {
+        id: "q23",
+        title: "第23题（AI与人类创造力辩证辨析）",
+        maxScore: 6,
+        finalAnswerPolicy: "process_required",
+        scoringAggregation: "sum_points",
+        requiredModuleScope: "哲学与文化",
+        finalAnswers: [],
+        scorePoints: [
+          {
+            id: "pd1",
+            title: "明确指出该观点片面/不科学",
+            description: "先对题干观点作出明确辩证定性（指出其片面性或错误）。",
+            score: 2,
+            type: "text",
+            pointKind: "keypoint",
+            requiredModuleScope: "哲学与文化",
+            expected: "该观点具有片面性"
+          },
+          {
+            id: "pd2",
+            title: "肯定人工智能作为实践工具的积极作用",
+            description: "指出人工智能是人类实践的产物/认识工具的延伸，能够辅助提升实践与认识效率。",
+            score: 2,
+            type: "text",
+            pointKind: "keypoint",
+            requiredModuleScope: "哲学与文化",
+            expected: "人工智能是人类实践产物与工具延伸"
+          },
+          {
+            id: "pd3",
+            title: "指出意识是人脑特有功能，AI无法完全取代人类创造力",
+            description: "阐明意识是人脑的机能、人具有主观能动性与社会实践主体性。",
+            score: 2,
+            type: "text",
+            pointKind: "keypoint",
+            requiredModuleScope: "哲学与文化",
+            expected: "意识是人脑特有机能，不能完全取代人类"
+          }
+        ],
+        deductions: []
+      };
+      const rubric = makePoliticsRubric(sq, {
+        title: "思想政治-《哲学与文化》辩证辨析题",
+        recognizedQuestionText:
+          "有人认为：“人工智能算法日益强大，终将完全取代人类创造力。”请运用《哲学与文化》中意识本质与实践观的相关知识对此观点加以辨析。（6分）"
+      });
+      const studentAnswer =
+        "该观点具有片面性。\n① 合理之处：人工智能是人类实践的产物和认识工具的延伸，能够大幅提升人类认识与改造世界的效率；\n② 本质局限：意识是人脑特有的机能，人类具有主观能动性与社会实践主体性，人工智能没有自主意识，因此不能完全取代人类的创造力。";
+
+      const res = auditPoliticsSubjectiveResponse({
+        subject: "politics",
+        gradingParadigm: "point_matching",
+        subquestion: sq,
+        rubric,
+        studentTranscription: studentAnswer,
+        questionText: rubric.recognizedQuestionText,
+        pointDecisions: [
+          { pointId: "pd1", status: "satisfied", awardedScore: 2, hasPartialScore: false, evidenceQuote: "该观点具有片面性。", reason: "定性准确", confidence: 0.95, requiresReview: false, reviewReason: "" },
+          { pointId: "pd2", status: "satisfied", awardedScore: 2, hasPartialScore: false, evidenceQuote: "人工智能是人类实践的产物和认识工具的延伸，能够大幅提升人类认识与改造世界的效率", reason: "正面分析准确", confidence: 0.95, requiresReview: false, reviewReason: "" },
+          { pointId: "pd3", status: "satisfied", awardedScore: 2, hasPartialScore: false, evidenceQuote: "本质局限：意识是人脑特有的机能，人类具有主观能动性与社会实践主体性，人工智能没有自主意识，因此不能完全取代人类的创造力。", reason: "反面局限准确", confidence: 0.95, requiresReview: false, reviewReason: "" }
+        ]
+      });
+
+      expect(res.findings.filter((f) => f.severity === "cap_score")).toEqual([]);
+      expect(res.extraConflictTriggers).toEqual([]);
+      expect(res.extraReviewReasons).toEqual([]);
+    });
+
+    it("Bug E regression: emits deterministic pointScoreCap double-insurance even when model already scored halfCap", () => {
+      const sq = makePoliticsSubquestion({
+        id: "q22",
+        maxScore: 9,
+        pointCapCount: 3,
+        scorePoints: [
+          {
+            id: "pol1",
+            title: "坚持创新发展理念 + 研发补贴材料分析",
+            description: "指出贯彻创新发展理念，并结合材料研发补贴分析。",
+            score: 3,
+            type: "text",
+            pointKind: "keypoint",
+            requiredModuleScope: "经济与社会",
+            expected: "贯彻创新发展理念，设立研发补贴",
+            ...({ dualLayerBinding: true } as object)
+          }
+        ]
+      });
+      const rubric = makePoliticsRubric(sq);
+      const roteQuote = "坚持创新发展理念，贯彻新发展理念。";
+
+      const res = auditPoliticsSubjectiveResponse({
+        subject: "politics",
+        gradingParadigm: "point_matching",
+        subquestion: sq,
+        rubric,
+        studentTranscription: roteQuote,
+        questionText: rubric.recognizedQuestionText,
+        pointDecisions: [
+          {
+            pointId: "pol1",
+            status: "satisfied",
+            awardedScore: 1.5,
+            hasPartialScore: true,
+            evidenceQuote: roteQuote,
+            reason: "仅背原理未联材料，按半扣分计1.5分",
+            confidence: 0.9,
+            requiresReview: false,
+            reviewReason: ""
+          }
+        ]
+      });
+
+      const capFinding = res.findings.find((f) => f.pointId === "pol1");
+      expect(capFinding).toBeDefined();
+      expect(capFinding?.severity).toBe("cap_score");
+      expect(capFinding?.pointScoreCap).toEqual({ pointId: "pol1", maxScore: 1.5 });
+      expect(capFinding?.requiresHumanReview).toBe(false);
+    });
   });
 });

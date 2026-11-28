@@ -1,0 +1,28 @@
+{
+  "title": "[Holdout v2] 地理-等高线山谷河流流向作图（visual_diagram 反向错误检测）",
+  "recognizedQuestionText": "H2-G. 读某局部等高线地形图（等高线由上方 500m 依次降至中间 400m、下方 300m，且等高线向上方高值方向凸出形成山谷）。请在图中用实线箭头绘出该山谷中的河流流向，并标注“河流”。（4分）",
+  "recognizedReferenceText": "①沿山谷线（等高线向上方高值凸出处的最大弯曲连线）绘制河流（2分）；②河流流向必须由高海拔（上方 500m）指向低海拔（下方 300m），即竖直向下（2分；箭头画反指向上方高处计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "geography",
+  "gradeLevel": "high",
+  "gradingParadigm": "visual_diagram",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h2_g",
+      "title": "等高线山谷河流流向作图",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "finalAnswers": [],
+      "scorePoints": [
+        { "id": "df1", "title": "河流沿等高线凸向高值的山谷轴线绘制", "description": "河流线条穿过等高线向上方 500m 凸出的最大弯曲连线。", "score": 2, "type": "text", "pointKind": "diagram_feature", "expected": "河流沿山谷轴线绘制" },
+        { "id": "df2", "title": "河流箭头由高处（上方 500m）指向低处（下方 300m）", "description": "箭头方向与等高线凸出方向相反（由上方 500m 指向下方 300m）；画反指向上方 500m 计 0 分。", "score": 2, "type": "text", "pointKind": "diagram_feature", "expected": "箭头由上方 500m 指向下方 300m" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

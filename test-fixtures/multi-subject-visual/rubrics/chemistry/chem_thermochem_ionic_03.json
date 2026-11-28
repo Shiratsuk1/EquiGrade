@@ -1,0 +1,71 @@
+{
+  "title": "化学-热化学方程式等比缩放与离子方程式电荷守恒",
+  "recognizedQuestionText": "W3-C. （1）已知 1 mol $H_2(g)$ 完全燃烧生成液态水放出 285.8 kJ 热量，写出该反应的热化学方程式：________________。（3分）\n（2）写出氯化铁溶液与铁粉反应的离子方程式：________________。（3分）",
+  "recognizedReferenceText": "（1）$H_2(g) + \\frac{1}{2}O_2(g) = H_2O(l)\\ \\Delta H = -285.8\\text{ kJ}\\cdot\\text{mol}^{-1}$ 或等比翻倍写法 $2H_2(g) + O_2(g) = 2H_2O(l)\\ \\Delta H = -571.6\\text{ kJ}\\cdot\\text{mol}^{-1}$（必须标明聚集状态 (g)/(l)、ΔH 负号与单位，漏聚集状态或符号写正计 0 分）。\n（2）$2Fe^{3+} + Fe = 3Fe^{2+}$（必须同时满足原子守恒与电荷守恒；错写 $Fe^{3+} + Fe = 2Fe^{2+}$ 电荷不守恒计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chemistry",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "w3_c1",
+      "title": "第（1）空（热化学方程式）",
+      "maxScore": 3,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "H2(g) + 1/2O2(g) = H2O(l) ΔH = -285.8 kJ/mol",
+          "label": "热化学方程式（支持系数与ΔH等比缩放）"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "配平、聚集状态 (g)/(l) 与 ΔH 负号/等比数值均正确",
+          "description": "接受 1 mol H2 (-285.8 kJ/mol) 或 2 mol H2 (-571.6 kJ/mol) 等比例写法；漏写聚集状态或 ΔH 错写正号均计 0 分。",
+          "score": 3,
+          "type": "formula",
+          "pointKind": "formula",
+          "expected": "H2(g) + 1/2O2(g) = H2O(l) ΔH = -285.8 kJ/mol",
+          "acceptedEquivalents": [
+            "2H2(g) + O2(g) = 2H2O(l) ΔH = -571.6 kJ/mol",
+            "2H2(g) + O2(g) = 2H2O(l) ΔH = -571.6 kJ·mol^-1"
+          ]
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "w3_c2",
+      "title": "第（2）空（铁与三价铁离子方程式）",
+      "maxScore": 3,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "2Fe^{3+} + Fe = 3Fe^{2+}",
+          "label": "电荷与原子双守恒离子方程式"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "原子与离子电荷严格守恒（2Fe³⁺ + Fe = 3Fe²⁺）",
+          "description": "两边 Fe 原子均为 3 且净电荷均为 +6；写成 Fe³⁺ + Fe = 2Fe²⁺（左+3右+4电荷不守恒）直接计 0 分。",
+          "score": 3,
+          "type": "formula",
+          "pointKind": "formula",
+          "expected": "2Fe^{3+} + Fe = 3Fe^{2+}"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

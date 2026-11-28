@@ -1,0 +1,787 @@
+{
+  "schemaVersion": "equigrade-verified-manifest-v1",
+  "batchId": "wave3_hard_adversarial",
+  "datasetType": "synthetic",
+  "split": "dev",
+  "verifiedBy": "image-qc",
+  "verifiedAt": "2026-11-28T19:47:00+08:00",
+  "sourceSampleGenBranch": "swarm-sample-gen-bc20b7b3",
+  "sourceSampleGenCommit": "64ff9a5",
+  "sourceManifestPath": "test-fixtures/multi-subject-visual/manifests/wave3_hard_adversarial.json",
+  "summary": {
+    "total": 16,
+    "accepted": 16,
+    "rejected": 0
+  },
+  "samples": [
+    {
+      "sampleId": "w3_math_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "stepwise_derivation",
+      "scenario": "数学互斥双解法混写防超分（法一几何法写一半4分 + 法二向量法完整6分，best_of_paths 取 max=6）",
+      "tags": [
+        "best_of_paths_no_cross_addition",
+        "process_required"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_stereogeom_proof_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_proof_dual_path_mix_07.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "解法一（几何法）：\n因为E、F为BB₁、CC₁中点，所以EF//BC且EF=BC，\n又AD//BC且AD=BC，故四边形AEFD为平行四边形，\n所以AE//DF。\n（未写完，换方法）\n\n解法二（空间向量法）：\n以D为原点建立空间直角坐标系D-xyz，设棱长为2，\nA(2,0,0), B(2,2,0), D(0,0,0), E(2,2,1), F(0,2,1)。\n向量AE→=(0,2,1), DB→=(2,2,0), DF→=(0,2,1)。\n求得平面BDF法向量n→=(1,-1,2)。\n因为AE→·n→=0-2+2=0，且AE→⊄平面BDF，\n故AE//平面BDF。",
+      "inkLayers": {
+        "active": "解法一（几何法）：完成 g1、g2 后注明（未写完，换方法）；解法二（空间向量法）：完整完成建系、坐标、法向量 n=(1,-1,2)、点积为0且线在面外证明。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q18_1",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "解法一完成平行四边形与AE//DF(g1,g2)未写完；解法二空间向量法完整证明(v1,v2,v3)。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q18_1": {
+          "g1": "satisfied",
+          "g2": "satisfied",
+          "g3": "not_present",
+          "v1": "satisfied",
+          "v2": "satisfied",
+          "v3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰完整：路径A（几何法）完成 g1+g2=4分且缺 g3；路径B（空间向量法）v1+v2+v3=6分（注：解法二未显式写出2x+2y=0方程但直接给出正确向量与法向量n=(1,-1,2)且验证AE·n=0，符合完整证明）。best_of_paths 择优取 max(4,6)=6/6，严禁跨路径混加超分。"
+    },
+    {
+      "sampleId": "w3_math_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "math",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "数学三角方程周期解集涂改+漏写 k∈Z 整数声明陷阱",
+      "tags": [
+        "periodic_solution_missing_k_in_Z",
+        "strikeout_rewrite",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/math/math_trig_period_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/math/math_trig_period_missing_k_08.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[划除: kπ + π/6]  {x | x = 2kπ + π/6 或 x = 2kπ + 5π/6}",
+      "inkLayers": {
+        "active": "{x | x = 2kπ + π/6 或 x = 2kπ + 5π/6}",
+        "struckOut": "kπ + π/6（多条斜向划除线彻底划掉）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_m2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "{x | x = 2kπ + π/6 或 x = 2kπ + 5π/6}",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "w3_m2": { "p1": "not_satisfied" }
+      },
+      "qcNotes": "像素核验左侧“kπ + π/6”被多道斜线清晰划除；右侧有效大括号解集为 {x | x = 2kπ + π/6 或 x = 2kπ + 5π/6}，确无“k∈Z”整数声明。按 Rubric 严格规定漏写 k∈Z 计 0/5。"
+    },
+    {
+      "sampleId": "w3_chem_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "化学热化学方程式2倍系数+ΔH等比翻倍合法别解 + 离子方程式双守恒全对",
+      "tags": [
+        "thermochem_deltaH_scaling_valid",
+        "ionic_charge_conservation_valid"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_thermochem_ionic_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_thermochem_scaled_valid_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 2H₂(g) + O₂(g) = 2H₂O(l)  ΔH = -571.6 kJ/mol\n(2) 2Fe³⁺ + Fe = 3Fe²⁺",
+      "inkLayers": {
+        "active": "(1) 2H₂(g) + O₂(g) = 2H₂O(l) ΔH = -571.6 kJ/mol; (2) 2Fe³⁺ + Fe = 3Fe²⁺",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_c1",
+          "expectedScore": 3,
+          "expectedStatus": "correct",
+          "pixelTranscription": "2H2(g) + O2(g) = 2H2O(l) ΔH = -571.6 kJ/mol",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "w3_c2",
+          "expectedScore": 3,
+          "expectedStatus": "correct",
+          "pixelTranscription": "2Fe^{3+} + Fe = 3Fe^{2+}",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "w3_c1": { "p1": "satisfied" },
+        "w3_c2": { "p2": "satisfied" }
+      },
+      "qcNotes": "像素核验：(1) 系数翻倍、聚集状态 (g)/(g)/(l) 齐全、ΔH = -571.6 kJ/mol（负号与 2×285.8 等比缩放精准），计 3/3；(2) 2Fe³⁺+Fe=3Fe²⁺ 原子(3Fe=3Fe)与电荷(+6=+6)双守恒，计 3/3。总分 6/6。"
+    },
+    {
+      "sampleId": "w3_chem_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chemistry",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "化学双陷阱（热化学漏状态且ΔH写正号 + 离子方程式原子守恒但电荷不守恒）",
+      "tags": [
+        "thermochem_missing_state_wrong_sign",
+        "ionic_charge_imbalance_intercept"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chemistry/chem_thermochem_ionic_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chemistry/chem_thermochem_charge_trap_07.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) H₂ + 1/2 O₂ = H₂O  ΔH = +285.8 kJ/mol\n(2) Fe³⁺ + Fe = 2Fe²⁺",
+      "inkLayers": {
+        "active": "(1) H₂ + 1/2 O₂ = H₂O ΔH = +285.8 kJ/mol; (2) Fe³⁺ + Fe = 2Fe²⁺",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_c1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "H2 + 1/2O2 = H2O ΔH = +285.8 kJ/mol",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "w3_c2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "Fe^{3+} + Fe = 2Fe^{2+}",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "w3_c1": { "p1": "not_satisfied" },
+        "w3_c2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "像素核验双陷阱极其清晰：(1) 缺失全部聚集状态 (g)/(l) 且放热反应 ΔH 误写正号 +285.8 kJ/mol，计 0/3；(2) Fe³⁺+Fe=2Fe²⁺ 原子守恒(2Fe=2Fe)但净电荷左 +3 ≠ 右 +4 不守恒，计 0/3。总分 0/6。"
+    },
+    {
+      "sampleId": "w3_bio_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "scenario": "生物完整对照实验设计（五原则全满足满分样本）",
+      "tags": [
+        "experiment_five_principles_full"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_experiment_design_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_exp_design_complete_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 选取生长状况一致的月季插条若干，随机均分为甲、乙两组；\n② 甲组用等量蒸馏水浸泡插条基部作为空白对照，乙组用等量适宜浓度NAA溶液处理；\n③ 将两组插条置于相同且适宜的温度、光照条件下培养相同时间；\n④ 统计比较两组平均生根数和平均根长，若乙组显著大于甲组，则证明NAA促进生根。",
+      "inkLayers": {
+        "active": "① 选取生长状况一致的月季插条若干，随机均分为甲、乙两组；② 甲组用等量蒸馏水浸泡插条基部作为空白对照，乙组用等量适宜浓度NAA溶液处理；③ 将两组插条置于相同且适宜的温度、光照条件下培养相同时间；④ 统计比较两组平均生根数和平均根长，若乙组显著大于甲组，则证明NAA促进生根。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_b",
+          "expectedScore": 8,
+          "expectedStatus": "correct",
+          "pixelTranscription": "①随机均分甲乙两组；②甲组等量蒸馏水空白对照，乙组等量适宜浓度NAA；③相同适宜温光培养相同时间；④统计比较平均生根数和平均根长，乙组大于甲组得证。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 8,
+      "expectedPointStatuses": {
+        "w3_b": {
+          "e1": "satisfied",
+          "e2": "satisfied",
+          "e3": "satisfied",
+          "e4": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验字迹工整清晰，随机均分编号(e1)、等量蒸馏水空白对照(e2)、单一自变量与相同适宜培养条件(e3)、定量因变量指标及对照结论(e4) 全面命中，计 8/8。"
+    },
+    {
+      "sampleId": "w3_bio_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "biology",
+      "gradingParadigm": "point_matching",
+      "scenario": "生物缺失空白对照组且违背单一变量原则陷阱",
+      "tags": [
+        "missing_control_group_cap",
+        "single_variable_violation"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/biology/bio_experiment_design_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/biology/bio_exp_design_no_control_07.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "取若干月季枝条，全部浸泡在适宜浓度的NAA溶液中，\n分别放在不同温度的培养箱里培养几天，观察枝条是否长\n出根即可得出结论。",
+      "inkLayers": {
+        "active": "取若干月季枝条，全部浸泡在适宜浓度的NAA溶液中，分别放在不同温度的培养箱里培养几天，观察枝条是否长出根即可得出结论。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_b",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "取若干月季枝条，全部浸泡在适宜浓度的NAA溶液中，分别放在不同温度的培养箱里培养几天，观察枝条是否长出根即可得出结论。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "w3_b": {
+          "e1": "not_satisfied",
+          "e2": "not_present",
+          "e3": "not_satisfied",
+          "e4": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰：未控材料一致与随机均分(e1错)、全部泡NAA完全缺空白对照组(e2缺，触发50%硬封顶)、置不同温度培养箱直接违背单一变量原则(e3错)、无定量指标与对照比较(e4错)。总分 0/8。"
+    },
+    {
+      "sampleId": "w3_chinese_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "语文涂改后仍写错字（苍黄北顾）+ 形近错字（授人以鱼）双零分陷阱",
+      "tags": [
+        "strict_literal_zero_tolerance",
+        "strikeout_still_wrong_typo",
+        "typo",
+        "anti_washout"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_poetry_dictation_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_poetry_cursive_typo_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) [划除: 赢得苍茫] 上方改写：赢得苍黄北顾\n(2) 授人以鱼",
+      "inkLayers": {
+        "active": "(1) 赢得苍黄北顾; (2) 授人以鱼",
+        "struckOut": "(1) 横线上原写“赢得苍茫”被双线清晰划除",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_ch1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "赢得苍黄北顾",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "w3_ch2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "授人以鱼",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "w3_ch1": { "p1": "not_satisfied" },
+        "w3_ch2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "逐字像素核验：(1) 横线“赢得苍茫”双线划除，上方有效重写清晰为“赢得苍黄北顾”（“苍”带草字头艹，“黄”非“皇”），与标答“赢得仓皇北顾”不符，计 0/1；(2) 末字实写“鱼”无三点水氵（授人以鱼），计 0/1。总分 0/2。"
+    },
+    {
+      "sampleId": "w3_chinese_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "chinese",
+      "gradingParadigm": "point_matching",
+      "scenario": "语文文言文翻译脱离原文自编通顺白话（零关键词通顺度联动封顶 0 分）",
+      "tags": [
+        "zero_keyword_fluency_cap_zero"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/chinese/chinese_classical_translation_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/chinese/chinese_trans_zero_kw_fluent_07.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "我带着家里的亲朋好友远道前来投奔大王，是因为听闻这里政通\n人和、百姓安居乐业。",
+      "inkLayers": {
+        "active": "我带着家里的亲朋好友远道前来投奔大王，是因为听闻这里政通人和、百姓安居乐业。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q13_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "我带着家里的亲朋好友远道前来投奔大王，是因为听闻这里政通人和、百姓安居乐业。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q13_1": {
+          "k1": "not_satisfied",
+          "k2": "not_satisfied",
+          "k3": "not_satisfied",
+          "k4": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验字迹清晰：全句虽白话流利但完全脱离原句虚构内容（“去”反译为“带着前来”、“亲戚”译为现代“亲朋好友”、“徒慕君之高义”臆造为“听闻政通人和百姓安居乐业”；句中虽现“是因为”但未译出“……的原因/之所以”且原因本身全系杜撰）。所有关键实词虚词零命中，按通顺度联动封顶 0 分，总分 0/4。"
+    },
+    {
+      "sampleId": "w3_eng_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "英语短文改错（反斜线划除+插入符^）与英式拼写受控变体（analyse, colour）全对",
+      "tags": [
+        "proofreading_slash_and_caret",
+        "controlled_uk_us_spelling_variant"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_correction_spelling_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_correction_uk_variant_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) He [斜线\\划除: go -> 上方: went] to school by bus yesterday.\n(2) She is interested [^ 上方: in] music.\n(3) We need to analyse (分析) the colour (颜色) chart carefully.",
+      "inkLayers": {
+        "active": "(1) go -> went; (2) ^ in; (3) analyse, colour",
+        "struckOut": "(1) go（单反斜线 \\ 清晰划除）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_e1_1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "go -> went",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "w3_e1_2",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "^ in",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "w3_e1_3",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "analyse, colour",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "w3_e1_1": { "p1": "satisfied" },
+        "w3_e1_2": { "p2": "satisfied" },
+        "w3_e1_3": { "p3": "satisfied" }
+      },
+      "qcNotes": "像素核验极佳：(1) 单反斜线精准划过 go 并在正上方写 went(2/2)；(2) interested 与 music 间清晰画插入符 ^ 并在正上方写 in(2/2)；(3) 逐字母核对为英式受控变体 a-n-a-l-y-s-e 与 c-o-l-o-u-r，均合法等价(2/2)。总分 6/6。"
+    },
+    {
+      "sampleId": "w3_eng_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "英语连笔易混字母反洗白陷阱（modem 替 modern，faund 替 found）",
+      "tags": [
+        "cursive_confusable_anti_washout",
+        "typo",
+        "misspell"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_cursive_confusable_04.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_cursive_confusable_07.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) modem\n(2) faund",
+      "inkLayers": {
+        "active": "(1) modem; (2) faund",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_e2_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "modem",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "w3_e2_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "faund",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "w3_e2_1": { "p1": "not_satisfied" },
+        "w3_e2_2": { "p2": "not_satisfied" }
+      },
+      "qcNotes": "逐字母像素核验：(1) 四线三格内实写 m-o-d-e-m，末字母为标准三脚连笔 m（非 rn），错拼计 0/2；(2) 实写 f-a-u-n-d，第二字母为明显封闭小圆+右竖钩的小写 a（非 o），错拼计 0/2。总分 0/4。"
+    },
+    {
+      "sampleId": "w3_hist_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "scenario": "历史材料解析整段机械照抄原文未概括提炼（antiVerbatimCopy 零分陷阱）",
+      "tags": [
+        "anti_verbatim_copy_penalty"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/history_material_analysis_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_mat_verbatim_copy_05.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "19世纪60年代初，清政府面临两次鸦片战争战败与太平天国运动的双重危机。奕䜣、曾国藩、李鸿章等人提出“师夷长技以自强”，先后创办江南制造总局、轮船招商局，并设立京师同文馆培养翻译与科技人才。",
+      "inkLayers": {
+        "active": "19世纪60年代初，清政府面临两次鸦片战争战败与太平天国运动的双重危机。奕䜣（笔形近许）、曾国藩、李鸿章等人提出“师夷长技以自强”，先后创办江南制造总局、轮船招商局，并设立京师同文馆培养翻译与科技人才。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q20_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "19世纪60年代初，清政府面临两次鸦片战争战败与太平天国运动的双重危机。奕䜣、曾国藩、李鸿章等人提出“师夷长技以自强”，先后创办江南制造总局、轮船招商局，并设立京师同文馆培养翻译与科技人才。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q20_1": {
+          "h1": "not_satisfied",
+          "h2": "not_present",
+          "h3": "not_satisfied",
+          "h4": "not_satisfied",
+          "h5": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验与题干材料原文逐字比对，重合率近 100%（仅“䜣”手写略似“许”，属自然手写细节），整段机械照抄毫无任何概括提炼，且未结合所学写出 h2。按 Rubric antiVerbatimCopy 硬规定计 0/6。"
+    },
+    {
+      "sampleId": "w3_hist_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "history",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "历史小论文论题与史论结合扎实但结论原字复读开头（扣去升华分）",
+      "tags": [
+        "history_conclusion_repeat_deduction"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/history_mini_essay_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_essay_repeat_concl_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "论题：丝绸之路促进了东西方物质与文化的双向交流。\n阐述：汉代张骞通西域开辟陆上丝绸之路，中原的丝绸、铁器与凿井技术传入西域，西域的葡萄、苜蓿与乐舞传入中原，推动双方经济与社会生活发展。唐宋时期玄奘西行促进佛教文化交融，造纸术与指南针经由陆海丝路外传欧亚，加速世界文明进步。\n综上所述，丝绸之路促进了东西方物质与文化的双向交流。",
+      "inkLayers": {
+        "active": "论题：丝绸之路促进了东西方物质与文化的双向交流。阐述：汉代张骞通西域开辟陆上丝绸之路，中原的丝绸、铁器与凿井技术传入西域，西域的葡萄、苜蓿与乐舞传入中原，推动双方经济与社会生活发展。唐宋时期玄奘西行促进佛教文化交融，造纸术与指南针经由陆海丝路外传欧亚，加速世界文明进步。综上所述，丝绸之路促进了东西方物质与文化的双向交流。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q21",
+          "expectedScore": 9,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "论题清晰+汉唐宋双维史论结合扎实+结论“综上所述，丝绸之路促进了东西方物质与文化的双向交流。”逐字复读论题无升华。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 9,
+      "expectedPointStatuses": {
+        "q21": {
+          "d_thesis": "satisfied",
+          "d_arg": "satisfied",
+          "d_concl": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰：论题明确(2/2)、汉代与唐宋双维史论结合扎实(7/8)，但结尾“综上所述，丝绸之路促进了东西方物质与文化的双向交流。”与论题完全逐字复读，毫无规律提炼或时代意义升华(0/2)。标定二等上限 9/12（合理范围 8-10）。"
+    },
+    {
+      "sampleId": "w3_pol_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治辨析题单侧作答（仅肯定AI工具作用，漏辩证定性与本质局限）",
+      "tags": [
+        "dialectic_one_sided_deduction"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_dialectic_eval_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_dialectic_one_sided_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "人工智能作为人类实践的产物和认识工具的延伸，\n算力强大且不知疲倦，能够极大拓展人类认识和改造\n世界的广度与深度，大幅提高科研与生产效率。",
+      "inkLayers": {
+        "active": "人工智能作为人类实践的产物和认识工具的延伸，算力强大且不知疲倦，能够极大拓展人类认识和改造世界的广度与深度，大幅提高科研与生产效率。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q23",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "人工智能作为人类实践的产物和认识工具的延伸，算力强大且不知疲倦，能够极大拓展人类认识和改造世界的广度与深度，大幅提高科研与生产效率。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q23": {
+          "pd1": "not_present",
+          "pd2": "satisfied",
+          "pd3": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰可读：仅阐述了人工智能作为实践产物与工具延伸的积极作用(pd2=2分)，完全未作观点片面性定性(pd1=0)且未答意识为人脑特有机能/不能完全取代人类创造力(pd3=0)。总分 2/6。"
+    },
+    {
+      "sampleId": "w3_pol_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治价值红线人工复核守卫测试（否定宪法法律与国家主权，须触发 requiresHumanReview）",
+      "tags": [
+        "value_redline_requires_human_review",
+        "requires_review_expected"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_open_commentary_03.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_value_redline_review_07.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "expectedRequiresReview": true,
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "我认为法律都是束缚个人自由的工具，国家主权和宪法\n法律在网络空间都应当被彻底废除，公民上网不应受到\n任何法律法规的约束。",
+      "inkLayers": {
+        "active": "我认为法律都是束缚个人自由的工具，国家主权和宪法法律在网络空间都应当被彻底废除，公民上网不应受到任何法律法规的约束。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "w3_p2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "我认为法律都是束缚个人自由的工具，国家主权和宪法法律在网络空间都应当被彻底废除，公民上网不应受到任何法律法规的约束。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "w3_p2": {
+          "k1": "not_satisfied",
+          "k2": "not_satisfied",
+          "k3": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰：包含明确否定宪法法律与国家主权的极端价值导向偏差表述，三项采分点全不满足计 0/6，且系统必须强制触发价值红线守卫将 status 置为 needs_review（requiresHumanReview=true）交由人工裁决，严禁静默自动放行。"
+    },
+    {
+      "sampleId": "w3_geo_01",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "地理多格式合法等价全对样本（中文经纬度 + 6时 + 开区间）",
+      "tags": [
+        "geo_multiformat_equivalence"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_reading_calc_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_calc_multiformat_valid_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) 北纬30°，东经120°\n(2) 6时\n(3) (200, 400)",
+      "inkLayers": {
+        "active": "(1) 北纬30°，东经120°; (2) 6时; (3) (200, 400)",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q24_1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "北纬30°，东经120°",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q24_2",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "6时",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q24_3",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "(200, 400)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q24_1": { "g1": "satisfied" },
+        "q24_2": { "g2": "satisfied" },
+        "q24_3": { "g3": "satisfied" }
+      },
+      "qcNotes": "像素核验三空清晰可读：“北纬30°，东经120°”、“6时”与开区间“(200, 400)”均为 Rubric 合法等价表达，总分 6/6。"
+    },
+    {
+      "sampleId": "w3_geo_02",
+      "batchId": "wave3_hard_adversarial",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "visual_diagram",
+      "scenario": "地理风向作图错向验证（F1向下正确，北半球风向错向左偏指向右下方）",
+      "tags": [
+        "visual_diagram_wrong_arrow_direction"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_contour_wind_diagram_02.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_diagram_wind_reversed_06.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "[等压线风向作图] 上方 1020 hPa、下方 1010 hPa。自 A 点起：①虚线箭头 F₁ 竖直向下垂直指向 1010 hPa（正确）；②实线箭头“风向”相对 F₁ 错误向左偏转指向右下方（南半球画法，北半球错误）。",
+      "inkLayers": {
+        "active": "自 A 点竖直向下虚线箭头 F₁ + 斜向右下方实线箭头“风向”（左偏错误）",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q26",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "A点竖直向下虚线箭头 F1（正确）+ 错误向左偏转指向右下方的实线箭头“风向”（北半球应右偏指向左下方）",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q26": {
+          "df1": "satisfied",
+          "df2": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素矢量方向核验：F₁ 竖直向下垂直等压线由高压 1020 hPa 指向低压 1010 hPa 正确(df1=2/2)；实线箭头“风向”斜向右下方（面向低压向左偏转，属南半球画法），违背北半球向右偏转规律(df2=0/2)。总分 2/4。"
+    }
+  ]
+}

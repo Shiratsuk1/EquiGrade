@@ -1,0 +1,98 @@
+{
+  "title": "地理-经纬度半球标识、区时换算与相对高差区间填空",
+  "recognizedQuestionText": "24. 读某区域等高线及经纬网图回答：\n（1）图中甲地的地理坐标为________。（2分，须标明东西经与南北纬）\n（2）当北京时间（东八区）为 14:00 时，伦敦（中时区）区时为________。（2分）\n（3）图中 A、B 两点间的相对高差取值范围是________米（用开区间表示）。（2分）",
+  "recognizedReferenceText": "（1）(30°N, 120°E) 或 30°N，120°E（漏写 N 或 E 半球标识计 0 分）。\n（2）06:00（接受 6:00、6时）。\n（3）(200, 400)（相对高差严格为开区间，错写为闭区间 [200, 400] 计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "geography",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "q24_1",
+      "title": "第（1）空（经纬度坐标）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "(30°N, 120°E)",
+          "label": "经纬度坐标"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "g1",
+          "title": "准确写出 30°N 与 120°E（含半球字母）",
+          "description": "必须同时标明北纬 N 与东经 E（顺序可互换）；缺失 N/E 或写成 S/W 计 0 分。",
+          "score": 2,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "30°N, 120°E",
+          "acceptedEquivalents": ["(30°N, 120°E)", "120°E, 30°N", "北纬30°，东经120°"]
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q24_2",
+      "title": "第（2）空（区时换算）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "06:00",
+          "label": "伦敦区时"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "g2",
+          "title": "准确算出伦敦区时 06:00",
+          "description": "东八区减8小时得 06:00，接受 6:00、6时、6点。",
+          "score": 2,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "06:00",
+          "acceptedEquivalents": ["6:00", "6时", "06时", "6点"]
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q24_3",
+      "title": "第（3）空（相对高差开区间）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "mathAnswerKind": "interval",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "(200, 400)",
+          "unit": "m",
+          "label": "相对高差区间"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "g3",
+          "title": "正确写出开区间 (200, 400)",
+          "description": "两端均必须为开区间圆括号 (200, 400) 或 200<ΔH<400；错写闭区间 [200, 400] 计 0 分。",
+          "score": 2,
+          "type": "result",
+          "pointKind": "result",
+          "expected": "(200, 400)",
+          "acceptedEquivalents": ["(200,400)", "200<ΔH<400", "200到400（不含端点）"]
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

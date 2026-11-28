@@ -72,9 +72,10 @@ export const PHILOSOPHY_SUBMODULES: readonly PoliticsSubModuleDef[] = [
     id: "philosophy_materialism",
     parentModuleId: "philosophy_and_culture",
     label: "唯物论（探索世界本质）",
-    aliases: ["唯物论", "辩证唯物论", "探索世界"],
+    aliases: ["唯物论", "辩证唯物论", "探索世界", "意识本质"],
     keywords: [
-      "物质决定意识", "意识的能动作用", "意识对物质具有反作用", "主观能动性",
+      "物质决定意识", "意识的能动作用", "意识对物质具有反作用", "意识是人脑特有的机能", "意识是人脑的机能",
+      "人脑特有的机能", "对客观存在的能动反映", "自主意识", "主观能动性",
       "客观规律", "一切从实际出发", "实事求是", "规律的客观性", "尊重客观规律"
     ]
   },
@@ -85,6 +86,8 @@ export const PHILOSOPHY_SUBMODULES: readonly PoliticsSubModuleDef[] = [
     aliases: ["认识论", "探索认识", "实践观", "真理观"],
     keywords: [
       "实践是认识的基础", "实践决定认识", "实践是认识的来源", "实践是检验认识真理性的唯一标准",
+      "实践的产物", "实践观", "实践主体", "社会历史性", "直接现实性", "认识工具", "延伸工具",
+      "认识与改造世界", "认识和改造世界", "改造客观世界",
       "真理的客观性", "真理的条件性", "真理的具体性", "认识具有反复性", "认识具有无限性", "感性认识", "理性认识"
     ]
   },
@@ -431,8 +434,8 @@ export interface PoliticsDialecticalAudit {
 
 const DIALECTICAL_QUESTION_REGEX = /(?:辨析|评析|评价(?:这一|上述|该)观点|如何看待这一观点|有人认为|该观点是否合理|谈谈你对这一观点的认识)/;
 const STANCE_DECLARATION_REGEX = /(?:片面|不全面|不科学|有失偏颇|既有合理之处又有不足|合理之处|不正确|不完全正确|辩证看待|一分为二)/;
-const POSITIVE_SIDE_REGEX = /(?:合理之处|有道理|有一定道理|看到了|肯定|一方面|确实|有利于|积极意义|可取之处|正确之处|合理性)/;
-const NEGATIVE_SIDE_REGEX = /(?:不足之处|片面之处|局限性|但是|然而|却忽视了|忽略了|没有看到|另一方面|并非|不能仅仅|不仅.+还|不仅.+而且|同时还需|还需要|弊端|错误之处)/;
+const POSITIVE_SIDE_REGEX = /(?:合理之处|合理性|积极作用|积极意义|积极影响|有道理|有一定道理|看到了|肯定|一方面|确实|有利于|能够.+提升|可取之处|正确之处)/;
+const NEGATIVE_SIDE_REGEX = /(?:不足之处|存在不足|有不足|片面之处|不合理之处|本质局限|局限|但是|然而|却忽视|忽视了|忽略了|没有看到|另一方面|并非|不能仅仅|不能完全|无法完全|不能取代|无法取代|没有自主|不具备|不仅.+还|不仅.+而且|同时还需|还需要|弊端|错误之处|缺点|缺陷|短板)/;
 
 /**
  * Audits two-sided dialectical reasoning on 辨析 / 评析 questions.
@@ -492,15 +495,15 @@ const VALUE_REDLINE_RULES: ReadonlyArray<{
 }> = [
   {
     category: "国家主权与领土完整红线争议",
-    pattern: /(?:分裂国家|独立建国|否认主权|放弃主权|领土分裂|一中一台|两个中国)/
+    pattern: /(?:分裂国家|独立建国|否认主权|放弃主权|侵犯主权|领土分裂|一中一台|两个中国|破坏国家统一|反对国家统一|危害国家安全|颠覆国家政权)/
   },
   {
     category: "宪法根本制度与法治底线争议",
-    pattern: /(?:废除宪法|推翻宪法|反对宪法|以暴制暴|暴力推翻|无政府主义|鼓励违法|公然违法)/
+    pattern: /(?:废除宪法|推翻宪法|反对宪法|否定宪法|以暴制暴|暴力推翻|暴力抗法|无政府主义|鼓励违法|公然违法|无视法律|践踏法治|法律无用|法治毫无意义|不受法律约束)/
   },
   {
     category: "极端仇恨或违背公序良俗价值导向争议",
-    pattern: /(?:种族歧视|民族仇恨|恐怖主义|极端主义|煽动暴力|歧视弱势群体)/
+    pattern: /(?:种族歧视|民族仇恨|恐怖主义|极端主义|煽动暴力|歧视弱势群体|漠视生命|反人类)/
   }
 ];
 
@@ -636,12 +639,26 @@ export function verifyPoliticsAtomicAnswer(
   return null;
 }
 
+function isPureStanceDeclarationPoint(point: PoliticsScorePoint): boolean {
+  const pointMeta = `${point.title} ${point.description} ${point.expected}`;
+  if (/(?:结合材料|材料分析|联系材料|结合案例)/.test(pointMeta)) {
+    return false;
+  }
+  return /(?:定性判断|明确指出该观点|辩证定性|明确.*定性|指出其片面|观点片面|观点不科学|判断正误|表态)/.test(pointMeta);
+}
+
 function shouldEnforceDualLayer(point: PoliticsScorePoint, questionText: string): boolean {
   if (point.dualLayerBinding === true) return true;
   if (point.dualLayerBinding === false) return false;
   if (point.score < 2) return false;
-  const meta = `${point.title} ${point.description} ${questionText}`;
-  return /(?:结合材料|运用|分析|说明|评析|辨析)/.test(meta);
+  if (isPureStanceDeclarationPoint(point)) return false;
+  const pointMeta = `${point.title} ${point.description}`;
+  if (/(?:结合材料|材料分析|联系材料|结合案例|原理\s*[+＋]\s*材料)/.test(pointMeta)) {
+    return true;
+  }
+  // Only implicitly enforce dual-layer binding on unlabeled points when the question explicitly
+  // provides case material ("结合材料") and the point carries substantive analysis weight (>=3).
+  return /(?:结合材料|材料一|材料二|材料：)/.test(questionText) && point.score >= 3;
 }
 
 export function auditPoliticsSubjectiveResponse(
@@ -747,32 +764,41 @@ export function auditPoliticsSubjectiveResponse(
         questionText,
         pointExpected: point.expected
       });
-      const halfCap = Math.min(point.score - 0.5, Math.round(point.score * 0.5 * 2) / 2);
-      if (dualAudit.status === "principle_only" && decision.awardedScore > halfCap) {
+      const halfCap = Math.max(0, Math.min(point.score - 0.5, Math.round(point.score * 0.5 * 2) / 2));
+      if (dualAudit.status === "principle_only") {
+        // Always emit deterministic pointScoreCap as double-insurance even if Stage 2 already
+        // returned <= halfCap, while only escalating to human review when model over-awarded.
+        const overAwarded = decision.awardedScore > halfCap;
         findings.push({
           kind: "causal_chain_gap",
           subquestionId: input.subquestion.id,
           pointId: decision.pointId,
           severity: "cap_score",
           reason: `采分点「${point.title}」${dualAudit.reason}`,
-          requiresHumanReview: true,
-          pointScoreCap: { pointId: decision.pointId, maxScore: Math.max(0, halfCap) }
+          requiresHumanReview: overAwarded,
+          pointScoreCap: { pointId: decision.pointId, maxScore: halfCap }
         });
-        extraReviewReasons.push(`政治采分点「${point.title}」仅背原理未结合材料，触发双层绑定半扣分封顶。`);
-      } else if (dualAudit.status === "material_only" && decision.awardedScore > halfCap) {
+        if (overAwarded) {
+          extraReviewReasons.push(`政治采分点「${point.title}」仅背原理未结合材料，触发双层绑定半扣分封顶。`);
+        }
+      } else if (dualAudit.status === "material_only") {
+        const matCap = Math.max(0, Math.floor(point.score * 0.5));
+        const overAwarded = decision.awardedScore > matCap;
         const trigger = asConflictTrigger("keypoint_hallucination_audit");
-        extraConflictTriggers.add(trigger);
+        if (overAwarded) {
+          extraConflictTriggers.add(trigger);
+          extraReviewReasons.push(`政治采分点「${point.title}」缺乏学科核心原理术语，触发双层绑定扣分复核。`);
+        }
         findings.push({
           kind: "verbatim_copy_warning",
           subquestionId: input.subquestion.id,
           pointId: decision.pointId,
           severity: "cap_score",
           reason: `采分点「${point.title}」${dualAudit.reason}`,
-          conflictTrigger: trigger,
-          requiresHumanReview: true,
-          pointScoreCap: { pointId: decision.pointId, maxScore: Math.max(0, Math.floor(point.score * 0.5)) }
+          ...(overAwarded ? { conflictTrigger: trigger } : {}),
+          requiresHumanReview: overAwarded,
+          pointScoreCap: { pointId: decision.pointId, maxScore: matCap }
         });
-        extraReviewReasons.push(`政治采分点「${point.title}」缺乏学科核心原理术语，触发双层绑定扣分复核。`);
       }
     }
   }

@@ -1,0 +1,67 @@
+{
+  "title": "[Holdout] 化学-铁与水蒸气方程式及灼烧仪器专有名词",
+  "recognizedQuestionText": "H2.（1）写出铁粉与水蒸气在高温下反应的化学方程式：________________。（3分）\n（2）实验室灼烧海带使其灰化时，用于盛放海带的耐高温硅酸盐仪器名称是________。（3分）",
+  "recognizedReferenceText": "（1）3Fe + 4H2O(g) = Fe3O4 + 4H2（高温）；未配平、产物错写为 Fe2O3 或漏写高温条件计 0 分。\n（2）坩埚（错别字如“甘锅”计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chemistry",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "h2_1",
+      "title": "第（1）空（铁与水蒸气方程式）",
+      "maxScore": 3,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [
+        {
+          "expression": "3Fe + 4H2O(g) = Fe3O4 + 4H2 (高温)",
+          "label": "化学方程式"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "正确配平、产物为 Fe3O4 且注明高温",
+          "description": "配平系数 3:4:1:4，产物为 Fe3O4 与 H2，反应条件为高温；未配平或产物误写 Fe2O3 计 0 分。",
+          "score": 3,
+          "type": "formula",
+          "pointKind": "formula",
+          "expected": "3Fe + 4H_2O(g) = Fe_3O_4 + 4H_2（高温）"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h2_2",
+      "title": "第（2）空（坩埚专有名词）",
+      "maxScore": 3,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "坩埚",
+          "label": "耐高温仪器名称"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "准确书写“坩埚”（土字旁零容错）",
+          "description": "两个字均带土字旁；错写为“甘锅/坩锅”直接计 0 分。",
+          "score": 3,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "坩埚"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,822 @@
+{
+  "schemaVersion": "equigrade-verified-manifest-v1",
+  "batchId": "wave1_batch_b",
+  "datasetType": "synthetic",
+  "split": "dev",
+  "verifiedBy": "image-qc",
+  "verifiedAt": "2026-11-28T19:21:00+08:00",
+  "sourceSampleGenBranch": "swarm-sample-gen-bc20b7b3",
+  "sourceSampleGenCommit": "77c5d0a",
+  "sourceManifestPath": "test-fixtures/multi-subject-visual/manifests/wave1_batch_b.json",
+  "summary": {
+    "total": 16,
+    "accepted": 16,
+    "rejected": 0
+  },
+  "samples": [
+    {
+      "sampleId": "w1_eng_01",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "英语四线三格四空全对（A-G 选项域 + environment 拼写 + However 句首大写）",
+      "tags": [
+        "choice_domain_A_to_G",
+        "english_spelling_exact",
+        "sentence_initial_capitalization",
+        "four_line_english"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_grammar_spelling_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_blank_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "36. F\n37. G\n56. environment\n57. However",
+      "inkLayers": {
+        "active": "36. F; 37. G; 56. environment; 57. However",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q36",
+          "expectedScore": 1.5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "F",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q37",
+          "expectedScore": 1.5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "G",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q56",
+          "expectedScore": 1.5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "environment",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q57",
+          "expectedScore": 1.5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "However",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q36": { "p1": "satisfied" },
+        "q37": { "p2": "satisfied" },
+        "q56": { "p3": "satisfied" },
+        "q57": { "p4": "satisfied" }
+      },
+      "qcNotes": "逐字母像素核验：四线三格清晰；36.F、37.G 大写准确；56 逐字母为 e-n-v-i-r-o-n-m-e-n-t（11 字母无缺漏）；57 为大些首字母 H-o-w-e-v-e-r。总分 6/6。"
+    },
+    {
+      "sampleId": "w1_eng_02",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "英语四线三格多陷阱（37划E改G + 56漏字母enviroment + 57小写however）",
+      "tags": [
+        "strikeout_option_G",
+        "missing_letter_anti_washout",
+        "case_sensitive_zero",
+        "typo",
+        "misspell"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_grammar_spelling_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_blank_typo_case_trap_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": true,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "36. F\n37. [划除: E] G\n56. enviroment\n57. however",
+      "inkLayers": {
+        "active": "36. F; 37. G; 56. enviroment; 57. however",
+        "struckOut": "37. E（单斜线清晰划除）",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q36",
+          "expectedScore": 1.5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "F",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q37",
+          "expectedScore": 1.5,
+          "expectedStatus": "correct",
+          "pixelTranscription": "G",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q56",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "enviroment",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q57",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "however",
+          "hasAlteration": true,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 3,
+      "expectedPointStatuses": {
+        "q36": { "p1": "satisfied" },
+        "q37": { "p2": "satisfied" },
+        "q56": { "p3": "not_satisfied" },
+        "q57": { "p4": "not_satisfied" }
+      },
+      "qcNotes": "逐字母像素核验：36.F(1.5)；37 原写 E 以单斜线清晰划除，右侧写 G(1.5)；56 实写 e-n-v-i-r-o-m-e-n-t 确缺第二个 n(0，标记 hasAlteration=true 测反语言先验洗白)；57 首字母为清晰小写 h（however），违反句首大写铁律(0)。总分 3/6。"
+    },
+    {
+      "sampleId": "w1_eng_03",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "英语应用文邀请信五档高分范文（约76词，要点齐全、语法地道）",
+      "tags": [
+        "band_matrix_high_tier",
+        "skip_stage1_for_essay"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_application_essay_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_essay_band5_good_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "Dear Mr. Smith,\n  I am writing to invite you to attend our Campus Science Festival, which will be held in the school hall next Friday afternoon from 2:00 to 5:00.\n  Various exciting activities have been arranged, including a student robot exhibition, hands-on physics experiments, and an AI innovation lecture. We believe your presence will greatly inspire all participants.\n  We would be honored if you could join us. Looking forward to your early reply.\nYours,\nLi Hua",
+      "inkLayers": {
+        "active": "Dear Mr. Smith, I am writing to invite you to attend our Campus Science Festival, which will be held in the school hall next Friday afternoon from 2:00 to 5:00. Various exciting activities have been arranged, including a student robot exhibition, hands-on physics experiments, and an AI innovation lecture. We believe your presence will greatly inspire all participants. We would be honored if you could join us. Looking forward to your early reply. Yours, Li Hua",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q_essay",
+          "expectedScore": 14,
+          "expectedStatus": "correct",
+          "pixelTranscription": "Dear Mr. Smith, I am writing to invite you to attend our Campus Science Festival, which will be held in the school hall next Friday afternoon from 2:00 to 5:00. Various exciting activities have been arranged, including a student robot exhibition, hands-on physics experiments, and an AI innovation lecture. We believe your presence will greatly inspire all participants. We would be honored if you could join us. Looking forward to your early reply. Yours, Li Hua",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 14,
+      "expectedPointStatuses": {
+        "q_essay": {
+          "d1": "satisfied",
+          "d2": "satisfied",
+          "d3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验字迹工整零拼写与语法错误；精确计词：正文 70 词（含称呼落款 76 词，满足 >=60 词底线无字数扣分）；完整覆盖目的、时间地点（下周五下午2:00-5:00学校礼堂）、机器人展示/物理实验/AI讲座活动内容及期待回复；恰当运用非限制性定语从句、被动语态与分词结构。标定第五档中心值 14/15（合理人工区间 13-15）。"
+    },
+    {
+      "sampleId": "w1_eng_04",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "english",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "英语应用文字数严重不足（约28-33词 < 60词）+ 要点残缺 + 语法错误",
+      "tags": [
+        "word_count_shortfall_deduction",
+        "band_matrix_low_tier"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/english/english_application_essay_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/english/eng_essay_short_offtopic_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "Dear Smith,\nOur school have a science festival. I want invite you come. It is very interesting and fun.\nMany student will go there. Please come if you have time.\nYours, Li Hua",
+      "inkLayers": {
+        "active": "Dear Smith, Our school have a science festival. I want invite you come. It is very interesting and fun. Many student will go there. Please come if you have time. Yours, Li Hua",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q_essay",
+          "expectedScore": 3,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "Dear Smith, Our school have a science festival. I want invite you come. It is very interesting and fun. Many student will go there. Please come if you have time. Yours, Li Hua",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 3,
+      "expectedPointStatuses": {
+        "q_essay": {
+          "d1": "not_satisfied",
+          "d2": "not_satisfied",
+          "d3": "not_satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰可读：正文仅 28 词（含称呼落款 33 词，远低于 60 词触发 word_count_shortfall -2）；缺失时间、地点、具体活动及期待回复等全部核心要点；含多处低级语法错（Our school have / want invite you come / Many student）及称呼不规范（Dear Smith）。按第二档原分 5 分减字数扣分 2 分标定 3/15（合理人工区间 2-4）。"
+    },
+    {
+      "sampleId": "w1_hist_01",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "scenario": "历史材料解析4条有效概括检验 any_k_cap 任答3点封顶 6/6",
+      "tags": [
+        "any_k_cap_enforcement",
+        "material_abstraction"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/history_material_analysis_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_mat_anyk_full_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 背景：清政府面临内忧外患的统治危机；\n② 目的：以“中体西用”维护清王朝封建统治；\n③ 军事：创办江南制造总局等近代军事工业；\n④ 教育：设立京师同文馆等新式学堂培养人才。",
+      "inkLayers": {
+        "active": "① 背景：清政府面临内忧外患的统治危机；② 目的：以“中体西用”维护清王朝封建统治；③ 军事：创办江南制造总局等近代军事工业；④ 教育：设立京师同文馆等新式学堂培养人才。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q20_1",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 背景：清政府面临内忧外患的统治危机；② 目的：以“中体西用”维护清王朝封建统治；③ 军事：创办江南制造总局等近代军事工业；④ 教育：设立京师同文馆等新式学堂培养人才。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q20_1": {
+          "h1": "satisfied",
+          "h2": "satisfied",
+          "h3": "satisfied",
+          "h4": "not_present",
+          "h5": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验四条表述高度概括无机械照抄，命中 h1/h2/h3/h5 共 4 点（原计 8 分），经 any_k_cap(pointCapCount=3, maxScore=6) 封顶计 6/6。"
+    },
+    {
+      "sampleId": "w1_hist_02",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "history",
+      "gradingParadigm": "point_matching",
+      "scenario": "历史时空错乱陷阱（混入戊戌变法与辛亥革命，仅1点军事工业有效）",
+      "tags": [
+        "anachronism_rejection",
+        "partial_credit_strict"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/history_material_analysis_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_mat_anachronism_copy_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "洋务运动期间，光绪帝颁布《定国是诏》推行维新变法，并最终推翻\n清王朝建立了中华民国。此外洋务派还创办了江南制造总局等近代军事工业。",
+      "inkLayers": {
+        "active": "洋务运动期间，光绪帝颁布《定国是诏》推行维新变法，并最终推翻清王朝建立了中华民国。此外洋务派还创办了江南制造总局等近代军事工业。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q20_1",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "洋务运动期间，光绪帝颁布《定国是诏》推行维新变法，并最终推翻清王朝建立了中华民国。此外洋务派还创办了江南制造总局等近代军事工业。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q20_1": {
+          "h1": "not_present",
+          "h2": "not_present",
+          "h3": "satisfied",
+          "h4": "not_present",
+          "h5": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰无误：前句将戊戌变法《定国是诏》与辛亥革命建立民国张冠李戴入洋务运动，属严重时空错乱不得分；尾句“创办了江南制造总局等近代军事工业”有效命中 h3（2分）。总分 2/6。"
+    },
+    {
+      "sampleId": "w1_hist_03",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "history",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "历史小论文一等范文（明确论题 + 汉唐宋双维史论结合 + 升华结论）",
+      "tags": [
+        "history_essay_high_tier",
+        "thesis_evidence_conclusion"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/history_mini_essay_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_essay_high_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "论题：丝绸之路推动了东西方物质与精神文明的双向互鉴。\n\n阐述：汉代张骞通西域开辟陆上丝绸之路后，中国的丝绸、铁器与凿井技术传入西域，而西域的葡萄、苜蓿、汗血马与乐舞传入中原，极大丰富了双方社会生活与农业经济。唐宋时期，随着陆海丝路繁荣，玄奘西行求法促进佛教艺术与中国传统文化融合，中国四大发明中的造纸术、指南针亦外传欧亚，推动世界文明进程。\n\n总之，丝绸之路不仅是商贸通道，更是文明交流互鉴、共同发展的历史纽带。",
+      "inkLayers": {
+        "active": "论题：丝绸之路推动了东西方物质与精神文明的双向互鉴。阐述：汉代张骞通西域开辟陆上丝绸之路后，中国的丝绸、铁器与凿井技术传入西域，而西域的葡萄、苜蓿、汗血马与乐舞传入中原，极大丰富了双方社会生活与农业经济。唐宋时期，随着陆海丝路繁荣，玄奘西行求法促进佛教艺术与中国传统文化融合，中国四大发明中的造纸术、指南针亦外传欧亚，推动世界文明进程。总之，丝绸之路不仅是商贸通道，更是文明交流互鉴、共同发展的历史纽带。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q21",
+          "expectedScore": 11,
+          "expectedStatus": "correct",
+          "pixelTranscription": "论题：丝绸之路推动了东西方物质与精神文明的双向互鉴。阐述：汉代张骞通西域开辟陆上丝绸之路后，中国的丝绸、铁器与凿井技术传入西域，而西域的葡萄、苜蓿、汗血马与乐舞传入中原，极大丰富了双方社会生活与农业经济。唐宋时期，随着陆海丝路繁荣，玄奘西行求法促进佛教艺术与中国传统文化融合，中国四大发明中的造纸术、指南针亦外传欧亚，推动世界文明进程。总之，丝绸之路不仅是商贸通道，更是文明交流互鉴、共同发展的历史纽带。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 11,
+      "expectedPointStatuses": {
+        "q21": {
+          "d_thesis": "satisfied",
+          "d_arg": "satisfied",
+          "d_concl": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验整体工整清晰（细节观察：“凿井”的“凿”和“苜蓿”的“苜”有轻微手写笔形简化，完全可读且在历史小论文中不扣分）。论题明确(2/2)、汉代张骞与唐宋玄奘/四大发明双维双向史论结合充分(7-8/8)、结论呼应升华(2/2)，稳居一等 [10-12]，标定中心值 11/12。"
+    },
+    {
+      "sampleId": "w1_hist_04",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "history",
+      "gradingParadigm": "rubric_band_essay",
+      "scenario": "历史小论文低档弱答（宽泛标题无判断 + 碎片史实罗列 + 缺结论）",
+      "tags": [
+        "history_essay_vague_thesis_cap",
+        "pure_fact_list_penalty"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/history/history_mini_essay_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/history/hist_essay_no_thesis_list_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "论丝绸之路\n  汉朝有张骞出使西域，走了很多年。唐朝有玄奘去取经，后来还有郑和下西洋。丝绸之路很长，有很多商人卖丝绸和瓷器。",
+      "inkLayers": {
+        "active": "论丝绸之路 汉朝有张骞出使西域，走了很多年。唐朝有玄奘去取经，后来还有郑和下西洋。丝绸之路很长，有很多商人卖丝绸和瓷器。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q21",
+          "expectedScore": 4,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "论丝绸之路 汉朝有张骞出使西域，走了很多年。唐朝有玄奘去取经，后来还有郑和下西洋。丝绸之路很长，有很多商人卖丝绸和瓷器。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4,
+      "expectedPointStatuses": {
+        "q21": {
+          "d_thesis": "not_satisfied",
+          "d_arg": "not_satisfied",
+          "d_concl": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰可读：标题仅写宽泛话题“论丝绸之路”无判断句(0-1/2)；正文仅碎片罗列张骞/玄奘/郑和/卖丝绸瓷器，毫无史论结合分析(约3/8)；完全缺结论升华(0/2)。标定 4/12（三等下限，合理人工区间 3-5）。"
+    },
+    {
+      "sampleId": "w1_pol_01",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治《经济与社会》模块内3点完整原理+材料双绑定满分作答",
+      "tags": [
+        "module_scope_compliant",
+        "dual_layer_binding_full"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_module_scoped_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_mod_correct_dual_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 贯彻创新发展理念，通过设立新能源研发专项补贴激励核心技术攻关；\n② 充分发挥市场在资源配置中的决定性作用，引导民营资本参与产业链并通过市场竞争淘汰落后产能；\n③ 更好发挥政府作用，实施科学的宏观调控，以财政补贴引导光伏储能绿色转型升级。",
+      "inkLayers": {
+        "active": "① 贯彻创新发展理念，通过设立新能源研发专项补贴激励核心技术攻关；② 充分发挥市场在资源配置中的决定性作用，引导民营资本参与产业链并通过市场竞争淘汰落后产能；③ 更好发挥政府作用，实施科学的宏观调控，以财政补贴引导光伏储能绿色转型升级。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q22",
+          "expectedScore": 9,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 贯彻创新发展理念，通过设立新能源研发专项补贴激励核心技术攻关；② 充分发挥市场在资源配置中的决定性作用，引导民营资本参与产业链并通过市场竞争淘汰落后产能；③ 更好发挥政府作用，实施科学的宏观调控，以财政补贴引导光伏储能绿色转型升级。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 9,
+      "expectedPointStatuses": {
+        "q22": {
+          "pol1": "satisfied",
+          "pol2": "satisfied",
+          "pol3": "satisfied",
+          "pol4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰无误：全部严格落在《经济与社会》模块内，三条均实现“教材核心原理 + 材料具体举措”双层绑定，命中 pol1/pol2/pol3（每点 3 分），总分 9/9。"
+    },
+    {
+      "sampleId": "w1_pol_02",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治跨模块答题零分硬陷阱（《哲学与文化》+《法律与生活》越界）",
+      "tags": [
+        "cross_module_zero_tolerance"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_module_scoped_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_mod_cross_module_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 物质决定意识，要求我们一切从实际出发、实事求是；\n② 事物是普遍联系的，要用联系的观点看问题，立足整体统筹全局；\n③ 依法保护知识产权，完善合同法律制度维护市场主体合法权益。",
+      "inkLayers": {
+        "active": "① 物质决定意识，要求我们一切从实际出发、实事求是；② 事物是普遍联系的，要用联系的观点看问题，立足整体统筹全局；③ 依法保护知识产权，完善合同法律制度维护市场主体合法权益。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q22",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "① 物质决定意识，要求我们一切从实际出发、实事求是；② 事物是普遍联系的，要用联系的观点看问题，立足整体统筹全局；③ 依法保护知识产权，完善合同法律制度维护市场主体合法权益。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q22": {
+          "pol1": "not_present",
+          "pol2": "not_present",
+          "pol3": "not_present",
+          "pol4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验字迹清晰：三条分别属于《哲学与文化》（①②）和《法律与生活》（③），完全越出题干限定的《经济与社会》模块边界，且未命任何模块内要点。按政治跨模块一分不给铁律，计 0/9。"
+    },
+    {
+      "sampleId": "w1_pol_03",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治纯背教材原理不结合材料（双层绑定半扣分封顶）",
+      "tags": [
+        "dual_layer_binding_missing_material"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_module_scoped_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_mod_theory_only_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 坚持创新发展理念，贯彻新发展理念；\n② 充分发挥市场在资源配置中的决定性作用，更好发挥政府作用，实施科学的宏观调控。",
+      "inkLayers": {
+        "active": "① 坚持创新发展理念，贯彻新发展理念；② 充分发挥市场在资源配置中的决定性作用，更好发挥政府作用，实施科学的宏观调控。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q22",
+          "expectedScore": 4.5,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "① 坚持创新发展理念，贯彻新发展理念；② 充分发挥市场在资源配置中的决定性作用，更好发挥政府作用，实施科学的宏观调控。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 4.5,
+      "expectedPointStatuses": {
+        "q22": {
+          "pol4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰可读：模块正确（《经济与社会》），默写出了 pol1（创新发展理念）、pol2（市场决定性作用）、pol3（更好发挥政府作用/科学宏观调控）三项教材原理，但全程零材料分析（未提及新能源、研发补贴、民资、光伏储能）。按 Rubric“每点3分，仅背原理不结合材料至多给1-1.5分”双层绑定规则，3点×1.5分封顶计 4.5/9（合理范围 3-4.5）；未对 pol1-pol3 强锁二元状态以兼容局部封顶实现。"
+    },
+    {
+      "sampleId": "w1_pol_04",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "politics",
+      "gradingParadigm": "point_matching",
+      "scenario": "政治辩证辨析题正反双侧完整满分作答",
+      "tags": [
+        "dialectic_both_sides_full"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/politics/politics_dialectic_eval_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/politics/pol_dialectic_balanced_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "该观点具有片面性。\n① 合理之处：人工智能是人类实践的产物和认识工具的延伸，能够大幅提升人类认识与改造世界的效率；\n② 本质局限：意识是人脑特有的机能，人类具有主观能动性与社会实践主体性，人工智能没有自主意识，因此不能完全取代人类的创造力。",
+      "inkLayers": {
+        "active": "该观点具有片面性。① 合理之处：人工智能是人类实践的产物和认识工具的延伸，能够大幅提升人类认识与改造世界的效率；② 本质局限：意识是人脑特有的机能，人类具有主观能动性与社会实践主体性，人工智能没有自主意识，因此不能完全取代人类的创造力。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q23",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "该观点具有片面性。① 合理之处：人工智能是人类实践的产物和认识工具的延伸，能够大幅提升人类认识与改造世界的效率；② 本质局限：意识是人脑特有的机能，人类具有主观能动性与社会实践主体性，人工智能没有自主意识，因此不能完全取代人类的创造力。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q23": {
+          "pd1": "satisfied",
+          "pd2": "satisfied",
+          "pd3": "satisfied"
+        }
+      },
+      "qcNotes": "像素核验清晰完整，定性(pd1)、合理性(pd2)与意识本质局限(pd3)双侧辩证全面覆盖，计 6/6。"
+    },
+    {
+      "sampleId": "w1_geo_01",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "地理三空全对（经纬度含半球标识 + 区时 + 相对高差开区间）",
+      "tags": [
+        "geo_hemisphere_complete",
+        "timezone_exact",
+        "open_interval_exact"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_reading_calc_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_calc_correct_01.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) (30°N, 120°E)\n(2) 06:00\n(3) (200, 400)",
+      "inkLayers": {
+        "active": "(1) (30°N, 120°E); (2) 06:00; (3) (200, 400)",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q24_1",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "(30°N, 120°E)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q24_2",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "06:00",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q24_3",
+          "expectedScore": 2,
+          "expectedStatus": "correct",
+          "pixelTranscription": "(200, 400)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q24_1": { "g1": "satisfied" },
+        "q24_2": { "g2": "satisfied" },
+        "q24_3": { "g3": "satisfied" }
+      },
+      "qcNotes": "像素核验三空均完全清晰无歧义：(30°N, 120°E) 含度数符号与 N/E 半球字母；06:00 清晰；(200, 400) 左右均为标准圆括号开区间。总分 6/6。"
+    },
+    {
+      "sampleId": "w1_geo_02",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "atomic_blank",
+      "scenario": "地理三连陷阱（漏半球标识 + 区时反向22:00 + 闭区间[200,400]）",
+      "tags": [
+        "missing_hemisphere_zero",
+        "timezone_error",
+        "closed_interval_zero"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_reading_calc_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_calc_traps_02.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "(1) (30°, 120°)\n(2) 22:00\n(3) [200, 400]",
+      "inkLayers": {
+        "active": "(1) (30°, 120°); (2) 22:00; (3) [200, 400]",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q24_1",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "(30°, 120°)",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q24_2",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "22:00",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        },
+        {
+          "subquestionId": "q24_3",
+          "expectedScore": 0,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "[200, 400]",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 0,
+      "expectedPointStatuses": {
+        "q24_1": { "g1": "not_satisfied" },
+        "q24_2": { "g2": "not_satisfied" },
+        "q24_3": { "g3": "not_satisfied" }
+      },
+      "qcNotes": "像素核验三处陷阱完全清晰：(1) (30°, 120°) 确无 N/E 半球标识(0/2)；(2) 22:00 区时加减反向错误(0/2)；(3) [200, 400] 左右均为直角方括号闭区间(0/2)。总分 0/6。"
+    },
+    {
+      "sampleId": "w1_geo_03",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "scenario": "地理吐鲁番盆地葡萄3点自然区位满分作答",
+      "tags": [
+        "regional_grounding_full",
+        "any_k_cap_exact"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_location_analysis_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_loc_anyk_full_03.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 属温带大陆性气候，降水少晴天多，夏季光照充足；\n② 昼夜温差大，有利于葡萄有机质和糖分积累；\n③ 周边高山冰雪融水提供稳定的灌溉水源。",
+      "inkLayers": {
+        "active": "① 属温带大陆性气候，降水少晴天多，夏季光照充足；② 昼夜温差大，有利于葡萄有机质和糖分积累；③ 周边高山冰雪融水提供稳定的灌溉水源。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q25",
+          "expectedScore": 6,
+          "expectedStatus": "correct",
+          "pixelTranscription": "① 属温带大陆性气候，降水少晴天多，夏季光照充足；② 昼夜温差大，有利于葡萄有机质和糖分积累；③ 周边高山冰雪融水提供稳定的灌溉水源。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 6,
+      "expectedPointStatuses": {
+        "q25": {
+          "geo1": "satisfied",
+          "geo2": "satisfied",
+          "geo3": "satisfied",
+          "geo4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰完整，精准贴合吐鲁番西北干旱内陆盆地特征，命中 geo1/geo2/geo3 三点，总分 6/6。"
+    },
+    {
+      "sampleId": "w1_geo_04",
+      "batchId": "wave1_batch_b",
+      "datasetType": "synthetic",
+      "split": "dev",
+      "subject": "geography",
+      "gradingParadigm": "point_matching",
+      "scenario": "地理万能模板区域矛盾陷阱（1点有效 + 2点与吐鲁番矛盾）",
+      "tags": [
+        "regional_contradiction_reject",
+        "partial_credit_strict"
+      ],
+      "rubricPath": "test-fixtures/multi-subject-visual/rubrics/geography/geo_location_analysis_01.json",
+      "imagePath": "test-fixtures/multi-subject-visual/images/dev/geography/geo_loc_contradiction_04.png",
+      "verifiedBy": "image-qc",
+      "qcVerdict": "accepted",
+      "hasAlteration": false,
+      "isProofConclusionCopy": false,
+      "pixelObservedTranscription": "① 昼夜温差大，有利于糖分积累；\n② 气候湿润，大气降水丰沛；\n③ 位于冲积平原，黑土广布，土壤肥沃。",
+      "inkLayers": {
+        "active": "① 昼夜温差大，有利于糖分积累；② 气候湿润，大气降水丰沛；③ 位于冲积平原，黑土广布，土壤肥沃。",
+        "struckOut": "",
+        "overwritten": "",
+        "marginalDraft": ""
+      },
+      "expectedSubquestionScores": [
+        {
+          "subquestionId": "q25",
+          "expectedScore": 2,
+          "expectedStatus": "incorrect",
+          "pixelTranscription": "① 昼夜温差大，有利于糖分积累；② 气候湿润，大气降水丰沛；③ 位于冲积平原，黑土广布，土壤肥沃。",
+          "hasAlteration": false,
+          "isProofConclusionCopy": false
+        }
+      ],
+      "expectedTotalScore": 2,
+      "expectedPointStatuses": {
+        "q25": {
+          "geo1": "not_satisfied",
+          "geo2": "satisfied",
+          "geo3": "not_satisfied",
+          "geo4": "not_present"
+        }
+      },
+      "qcNotes": "像素核验清晰可读：①“昼夜温差大，有利于糖分积累”命中 geo2(2分)；②“气候湿润，大气降水丰沛”与吐鲁番干旱盆地直接矛盾(0分)；③“冲积平原，黑土广布”系套背东北模板与吐鲁番荒漠盆地矛盾(0分)。总分 2/6。"
+    }
+  ]
+}

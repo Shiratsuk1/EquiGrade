@@ -300,6 +300,21 @@ export interface ChronologyConsistencyResult {
 }
 
 /**
+ * Strips parenthetical illustrative examples such as "（如汉代张骞通西域、唐代玄奘…）"
+ * so rubric examples are never misread as exclusive single-dynasty hard boundaries.
+ */
+export function stripIllustrativeExamples(text: string): string {
+  return text
+    .replace(/[（(]\s*(?:如|例如|比如|诸如|譬如|包括但不限于|例)[^）)]*[）)]/g, "")
+    .replace(/(?:例如|比如|诸如)[:：]?[^。；;\n]+/g, "")
+    .trim();
+}
+
+function isBroadOpenSurveyScope(text: string): boolean {
+  return /(?:中国古代史|古代史|中国近代史|中国现代史|中国史|世界史|中外历史|中外史实|古今中外)/.test(text);
+}
+
+/**
  * Verifies whether student historical facts align with the rubric's chronological/spatial scope.
  * Flags clear cross-dynasty / cross-period anachronisms (e.g. citing Tang Three-Departments for Ming-Qing,
  * or citing Yangwu Movement for Wuxu Reform).
@@ -308,12 +323,14 @@ export function auditHistoricalChronologyConsistency(params: {
   targetScopeText: string;
   studentEvidenceText: string;
 }): ChronologyConsistencyResult {
-  const target = detectHistoricalEras(params.targetScopeText);
+  const cleanedTargetScope = stripIllustrativeExamples(params.targetScopeText);
+  const target = detectHistoricalEras(cleanedTargetScope);
   const student = detectHistoricalEras(params.studentEvidenceText);
 
   if (
     (target.moduleIds.length === 0 && target.eventSubscopeIds.length === 0)
     || (student.moduleIds.length === 0 && student.eventSubscopeIds.length === 0)
+    || (isBroadOpenSurveyScope(cleanedTargetScope) && target.moduleIds.length === 0 && target.eventSubscopeIds.length === 0)
   ) {
     return {
       consistent: true,
@@ -400,6 +417,15 @@ const CONCLUSION_MARKERS = [
   "综上所述", "总之", "由此可见", "综上", "总而言之", "因此可以说", "概而言之", "历史表明", "历史告诉我们", "放眼当下", "启示"
 ] as const;
 
+export interface HistoryEssayAuditOptions {
+  /** Whether the rubric declares an explicit word_count_shortfall global deduction rule. */
+  hasExplicitWordCountRule?: boolean;
+  minWords?: number;
+  auditMarginWords?: number;
+  floorCapWords?: number;
+  floorCapMaxScore?: number;
+}
+
 /**
  * Audits the 3-part structure of an open-ended history essay (typically 12-point 历史小论文 / 观点论述题):
  * 1) Explicit defensible thesis (vs missing or vague topic-only title -> hard cap)
@@ -408,7 +434,8 @@ const CONCLUSION_MARKERS = [
  */
 export function auditHistoryEssayStructure(
   transcription: string,
-  maxScore = 12
+  maxScore = 12,
+  options?: HistoryEssayAuditOptions
 ): HistoryEssayStructureAudit {
   const trimmed = transcription.trim();
   const wordCount = countCjkChars(trimmed);
@@ -471,7 +498,9 @@ export function auditHistoryEssayStructure(
   );
   let conclusionRepeatsThesis = false;
   if (hasConclusion && thesisSentence) {
-    const cleanedConclusion = lastSegment.replace(/^(?:综上所述|总之|由此可见|综上|总而言之)[，,：:\s]*/, "");
+    const cleanedConclusion = lastSegment
+      .replace(/^(?:结论|总结|结语)\s*[:：]\s*/, "")
+      .replace(/^(?:综上所述|总之|由此可见|综上|总而言之|因此可以说|因此|可见)[，,：:\s]*/, "");
     const containment = computeNgramContainment(cleanedConclusion, thesisSentence, 3);
     const reverseContainment = computeNgramContainment(thesisSentence, cleanedConclusion, 3);
     if (containment >= 0.8 && reverseContainment >= 0.75) {
@@ -545,27 +574,32 @@ export function auditHistoryEssayStructure(
     });
   }
 
-  const wordRule = HISTORY_SUBJECT_PACK.defaultWordCountRules?.history_essay_12;
-  if (wordRule) {
-    if (wordRule.floorCapWords && wordCount > 0 && wordCount < wordRule.floorCapWords) {
-      const cap = Math.min(maxScore, wordRule.floorCapMaxScore ?? Math.floor(maxScore * 0.35));
-      applyCap(cap);
-      issues.push({
-        code: "word_count_floor",
-        severity: "cap_score",
-        capMaxScore: cap,
-        message: `有效汉字数仅 ${wordCount} 字（低于底线 ${wordRule.floorCapWords} 字），触发小论文篇幅硬封顶（≤ ${cap} 分）。`
-      });
-    } else if (
-      wordRule.auditMarginWords
-      && Math.abs(wordCount - wordRule.minWords) <= wordRule.auditMarginWords
-    ) {
-      issues.push({
-        code: "word_count_boundary",
-        severity: "review_required",
-        message: `有效汉字数 ${wordCount} 字落入小论文建议字数临界区间（${wordRule.minWords}±${wordRule.auditMarginWords} 字），建议复核篇幅与论证充分度。`
-      });
-    }
+  const defaultWordRule = HISTORY_SUBJECT_PACK.defaultWordCountRules?.history_essay_12;
+  const floorCapWords = options?.floorCapWords ?? defaultWordRule?.floorCapWords;
+  const floorCapMaxScore = options?.floorCapMaxScore ?? defaultWordRule?.floorCapMaxScore;
+  const minWords = options?.minWords ?? defaultWordRule?.minWords;
+  const auditMarginWords = options?.auditMarginWords ?? defaultWordRule?.auditMarginWords ?? 15;
+
+  if (floorCapWords && wordCount > 0 && wordCount < floorCapWords) {
+    const cap = Math.min(maxScore, floorCapMaxScore ?? Math.floor(maxScore * 0.35));
+    applyCap(cap);
+    issues.push({
+      code: "word_count_floor",
+      severity: "cap_score",
+      capMaxScore: cap,
+      message: `有效汉字数仅 ${wordCount} 字（低于底线 ${floorCapWords} 字），触发小论文篇幅硬封顶（≤ ${cap} 分）。`
+    });
+  } else if (
+    options?.hasExplicitWordCountRule
+    && minWords !== undefined
+    && auditMarginWords > 0
+    && Math.abs(wordCount - minWords) <= auditMarginWords
+  ) {
+    issues.push({
+      code: "word_count_boundary",
+      severity: "review_required",
+      message: `有效汉字数 ${wordCount} 字落入评分标准字数扣分临界区间（${minWords}±${auditMarginWords} 字），建议复核字数统计。`
+    });
   }
 
   return {
@@ -810,18 +844,22 @@ export function auditHistorySubjectiveResponse(
     }
 
     // 1c. `from_knowledge` chronological / spatial dynasty consistency audit
+    // Open-ended general history essays without an explicit `requiredModuleScope` must NOT be
+    // forced into single-dynasty hard isolation from illustrative examples like "（如汉代…、唐代…）".
+    const explicitModuleScope = (point.requiredModuleScope ?? input.subquestion.requiredModuleScope ?? "").trim();
+    const isOpenEssayWithoutScope = isHistoryEssaySubquestion(input) && !explicitModuleScope;
+    const isBroadSurveyWithoutScope = !explicitModuleScope && isBroadOpenSurveyScope(questionText);
     if (
-      isFromKnowledgePoint(point, input.subquestion.title)
+      !isOpenEssayWithoutScope
+      && !isBroadSurveyWithoutScope
+      && isFromKnowledgePoint(point, input.subquestion.title)
       && (decision.status === "satisfied" || decision.awardedScore > 0)
     ) {
-      const targetScopeText = [
-        point.requiredModuleScope ?? "",
-        input.subquestion.requiredModuleScope ?? "",
-        point.title,
-        point.description,
-        point.expected,
-        input.subquestion.title
-      ].join(" ");
+      const targetScopeText = explicitModuleScope
+        ? [explicitModuleScope, stripIllustrativeExamples(point.title)].join(" ")
+        : stripIllustrativeExamples(
+            [point.title, point.description, input.subquestion.title].join(" ")
+          );
       const chrono = auditHistoricalChronologyConsistency({
         targetScopeText,
         studentEvidenceText: evidenceText
@@ -872,7 +910,24 @@ export function auditHistorySubjectiveResponse(
 
   // 3. 12-point History Essay (小论文) structural gate + band consistency audit
   if (isHistoryEssaySubquestion(input) && transcription.length > 0) {
-    const essayAudit = auditHistoryEssayStructure(transcription, input.subquestion.maxScore);
+    const wordDeductionRule = input.subquestion.globalDeductions?.find(
+      (rule) => rule.kind === "word_count_shortfall"
+    );
+    const ruleMinWords = typeof wordDeductionRule?.params?.minWords === "number"
+      ? wordDeductionRule.params.minWords
+      : undefined;
+    const ruleFloorWords = typeof wordDeductionRule?.params?.floorCapWords === "number"
+      ? wordDeductionRule.params.floorCapWords
+      : undefined;
+    const ruleFloorMaxScore = typeof wordDeductionRule?.params?.floorCapMaxScore === "number"
+      ? wordDeductionRule.params.floorCapMaxScore
+      : undefined;
+    const essayAudit = auditHistoryEssayStructure(transcription, input.subquestion.maxScore, {
+      hasExplicitWordCountRule: Boolean(wordDeductionRule),
+      ...(ruleMinWords !== undefined ? { minWords: ruleMinWords } : {}),
+      ...(ruleFloorWords !== undefined ? { floorCapWords: ruleFloorWords } : {}),
+      ...(ruleFloorMaxScore !== undefined ? { floorCapMaxScore: ruleFloorMaxScore } : {})
+    });
 
     // Check if model explicitly scored thesis point as 0/not_present while essay still scored high
     const thesisPoint = input.subquestion.scorePoints.find((pt) =>

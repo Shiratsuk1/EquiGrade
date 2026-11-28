@@ -1,0 +1,29 @@
+{
+  "title": "[Holdout v2] 思想政治-《法律与生活》合同违约与消费者维权（混合跨模块校验）",
+  "recognizedQuestionText": "H2-P. 张某在某网店购买标明“全新原装”的笔记本电脑，收货后经鉴定为翻新机，商家拒绝退货。请运用《法律与生活》知识，分析商家行为的违法之处及张某的维权依据。（6分；每点 3 分，跨模块运用《哲学与文化》或《经济与社会》原理不得分）",
+  "recognizedReferenceText": "【模块硬隔离：仅限《法律与生活》】\n①合同违约责任：买卖合同合法有效，商家交付翻新机违背全面履行原则与诚信原则，构成违约，应承担退货退款/赔偿损失等违约责任（3分）；\n②侵犯消费者合法权益：商家虚假宣传以次充好，侵犯消费者知情权与公平交易权，张某可依法要求退货及惩罚性赔偿或通过协商、调解、仲裁、诉讼维权（3分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "politics",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "h2_p",
+      "title": "《法律与生活》违约与消费维权分析",
+      "maxScore": 6,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "sum_points",
+      "requiredModuleScope": "法律与生活",
+      "finalAnswers": [],
+      "scorePoints": [
+        { "id": "k1", "title": "商家违背全面履行/诚信原则构成合同违约，应承担违约责任", "description": "运用合同履行与违约责任知识结合翻新机案例分析。", "score": 3, "type": "text", "pointKind": "keypoint", "requiredModuleScope": "法律与生活", "dualLayerBinding": true, "expected": "商家交付翻新机违背诚信与全面履行原则，构成违约须担责" },
+        { "id": "k2", "title": "商家侵犯消费者知情权/公平交易权，张某可依法维权", "description": "运用消费者权益保护知识分析侵权及维权途径。", "score": 3, "type": "text", "pointKind": "keypoint", "requiredModuleScope": "法律与生活", "dualLayerBinding": true, "expected": "侵犯消费者知情权与公平交易权，张某可依法维权" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

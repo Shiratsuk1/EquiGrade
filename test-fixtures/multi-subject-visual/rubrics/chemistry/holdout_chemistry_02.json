@@ -1,0 +1,41 @@
+{
+  "title": "[Holdout v2] 化学-弱电解质电离可逆号与指示剂错别字",
+  "recognizedQuestionText": "H2-C.（1）写出醋酸（CH₃COOH）在水中的电离方程式：________________。（2分）\n（2）酸碱中和滴定中，遇碱变红的常用有机指示剂名称是________。（2分）",
+  "recognizedReferenceText": "（1）CH3COOH ⇌ CH3COO- + H+（弱电解质电离必须用可逆号 ⇌，错写等号 = 计 0 分）。\n（2）酚酞（错别字如“份酞”计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chemistry",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h2_c1",
+      "title": "第（1）空（醋酸电离方程式）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "semantic_or_math",
+      "finalAnswers": [{ "expression": "CH3COOH <=> CH3COO- + H+", "label": "弱酸电离方程式" }],
+      "scorePoints": [
+        { "id": "p1", "title": "正确写出可逆电离方程式", "description": "必须使用可逆号 ⇌，错写等号 = 计 0 分。", "score": 2, "type": "formula", "pointKind": "formula", "expected": "CH3COOH ⇌ CH3COO- + H+" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "h2_c2",
+      "title": "第（2）空（酚酞）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [{ "expression": "酚酞", "label": "酸碱指示剂" }],
+      "scorePoints": [
+        { "id": "p2", "title": "准确书写“酚酞”（酉字旁）", "description": "错写为“份酞/粉酞”计 0 分。", "score": 2, "type": "text", "pointKind": "result", "expected": "酚酞" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

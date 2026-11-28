@@ -1,0 +1,54 @@
+{
+  "title": "[Holdout] 地理-拉萨“日光城”太阳能丰富原因（any_k_cap + 防科学错误）",
+  "recognizedQuestionText": "H8. 结合青藏高原拉萨的自然地理特征，简析当地太阳能资源丰富的主要原因。（4分，任答2点即可）",
+  "recognizedReferenceText": "任答2点得满分4分（每点2分）：①海拔高，空气稀薄，大气对太阳辐射的削弱作用弱；②晴天多、云量少，日照时间长；③纬度较低，正午太阳高度角较大。注：将原因误写为“海拔高离太阳近”属于典型科学性错误，不得分。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "large",
+  "subject": "geography",
+  "gradeLevel": "high",
+  "gradingParadigm": "point_matching",
+  "totalScore": 4,
+  "subquestions": [
+    {
+      "id": "h8",
+      "title": "第H8题（拉萨太阳能丰富原因）",
+      "maxScore": 4,
+      "finalAnswerPolicy": "process_required",
+      "scoringAggregation": "any_k_cap",
+      "pointCapCount": 2,
+      "finalAnswers": [],
+      "scorePoints": [
+        {
+          "id": "k1",
+          "title": "海拔高、空气稀薄，大气对太阳辐射削弱作用弱",
+          "description": "准确阐述海拔高导致空气稀薄、水汽尘埃少，大气削弱作用弱（写‘离太阳更近’不得分）。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "海拔高、空气稀薄，大气对太阳辐射的削弱作用弱"
+        },
+        {
+          "id": "k2",
+          "title": "晴天多、云量少，日照时间长",
+          "description": "指出晴天多、降水/云量少，日照时数长。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "晴天多、云量少，日照时间长"
+        },
+        {
+          "id": "k3",
+          "title": "纬度较低，正午太阳高度角较大",
+          "description": "指出拉萨纬度相对较低（约 30°N），太阳高度角大。",
+          "score": 2,
+          "type": "text",
+          "pointKind": "keypoint",
+          "expected": "纬度较低，正午太阳高度角较大"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

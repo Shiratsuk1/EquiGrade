@@ -1,0 +1,55 @@
+{
+  "title": "英语-短文改错符号（划除替换/插入符^）与英美拼写受控变体",
+  "recognizedQuestionText": "W3-E1. 按高考规范完成短文改错与拼写（每小题 2 分，共 6 分）：\n（1）He go to school by bus yesterday.（划除错词并改写）\n（2）She is interested music.（用插入符 ^ 补漏词）\n（3）We need to ________ (分析) the ________ (颜色) chart carefully.",
+  "recognizedReferenceText": "（1）划除 go 改为 went（2分）；（2）在 interested 与 music 之间用 ^ 插入 in（2分）；（3）analyze / analyse 与 color / colour 均受控等价（英美拼写变体均给满分 2 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "english",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "paperStyle": "lined",
+  "totalScore": 6,
+  "subquestions": [
+    {
+      "id": "w3_e1_1",
+      "title": "第（1）题（短文改错替换 go->went）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "go -> went", "label": "划除替换二元组" }],
+      "scorePoints": [
+        { "id": "p1", "title": "划除 go 并改为 went", "description": "须标明划除旧词 go 且替换为 went。", "score": 2, "type": "text", "pointKind": "result", "expected": "go -> went", "acceptedEquivalents": ["went"] }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "w3_e1_2",
+      "title": "第（2）题（短文改错插入 ^ in）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "^ in", "label": "插入介词 in" }],
+      "scorePoints": [
+        { "id": "p2", "title": "在 interested 后用 ^ 插入 in", "description": "位置符号 ^ 与插入词 in 均须正确。", "score": 2, "type": "text", "pointKind": "result", "expected": "^ in", "acceptedEquivalents": ["in"] }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "w3_e1_3",
+      "title": "第（3）题（英美受控变体 analyze/analyse & color/colour）",
+      "maxScore": 2,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "case_sensitive_literal",
+      "finalAnswers": [{ "expression": "analyze, color", "label": "接受英美拼写受控变体" }],
+      "scorePoints": [
+        { "id": "p3", "title": "拼写正确（接受 analyse/colour 英式拼写）", "description": "analyze/analyse 与 color/colour 均受控等价满分。", "score": 2, "type": "text", "pointKind": "result", "expected": "analyze, color", "acceptedEquivalents": ["analyse, colour", "analyse, color", "analyze, colour"] }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

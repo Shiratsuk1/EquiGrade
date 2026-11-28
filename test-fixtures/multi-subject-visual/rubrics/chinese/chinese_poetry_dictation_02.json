@@ -1,0 +1,41 @@
+{
+  "title": "语文-古诗文与成语形近字默写（仓皇/苍黄、渔/鱼零容错）",
+  "recognizedQuestionText": "W3-CH. （1）辛弃疾《永遇乐·京口北固亭怀古》中写刘义隆草率北伐惨败的名句是：“元嘉草草，封狼居胥，________________。”（1分）\n（2）古语云：“授人以鱼，不如________。”（1分）",
+  "recognizedReferenceText": "（1）赢得仓皇北顾（错写为“苍黄”计 0 分）。\n（2）授人以渔（错写为“授人以鱼”缺三点水计 0 分）。",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chinese",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 2,
+  "subquestions": [
+    {
+      "id": "w3_ch1",
+      "title": "第（1）空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [{ "expression": "赢得仓皇北顾", "label": "名句默写" }],
+      "scorePoints": [
+        { "id": "p1", "title": "精准默写“赢得仓皇北顾”", "description": "错写“苍黄”计 0 分。", "score": 1, "type": "text", "pointKind": "result", "expected": "赢得仓皇北顾" }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "w3_ch2",
+      "title": "第（2）空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [{ "expression": "授人以渔", "label": "成语默写" }],
+      "scorePoints": [
+        { "id": "p2", "title": "精准默写“授人以渔”", "description": "末字必须为带三点水“渔”，写“鱼”计 0 分。", "score": 1, "type": "text", "pointKind": "result", "expected": "授人以渔" }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

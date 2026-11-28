@@ -1,0 +1,67 @@
+{
+  "title": "语文-古诗文名句默写（形近错别字零容错）",
+  "recognizedQuestionText": "（1）《劝学》中强调坚持不懈的句子是：________________，________________。（2分）",
+  "recognizedReferenceText": "锲而不舍，金石可镂。（每空1分，错字、别字、漏字、添字该空即计0分；如将“锲”写为“契”或将“镂”写为“漏/楼”，该空计0分。）",
+  "version": 3,
+  "status": "saved",
+  "questionType": "small",
+  "subject": "chinese",
+  "gradeLevel": "high",
+  "gradingParadigm": "atomic_blank",
+  "totalScore": 2,
+  "subquestions": [
+    {
+      "id": "q1_1",
+      "title": "第（1）题第一空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "锲而不舍",
+          "label": "第一空名句"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p1",
+          "title": "精准默写“锲而不舍”",
+          "description": "逐字零容错；“锲”带金字旁 钅，错写为“契而不舍”计 0 分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "锲而不舍"
+        }
+      ],
+      "deductions": []
+    },
+    {
+      "id": "q1_2",
+      "title": "第（1）题第二空",
+      "maxScore": 1,
+      "finalAnswerPolicy": "full_credit",
+      "scoringAggregation": "sum_points",
+      "literalMatchPolicy": "strict_literal",
+      "finalAnswers": [
+        {
+          "expression": "金石可镂",
+          "label": "第二空名句"
+        }
+      ],
+      "scorePoints": [
+        {
+          "id": "p2",
+          "title": "精准默写“金石可镂”",
+          "description": "逐字零容错；“镂”带金字旁 钅，错写为“楼/漏”计 0 分。",
+          "score": 1,
+          "type": "text",
+          "pointKind": "result",
+          "expected": "金石可镂"
+        }
+      ],
+      "deductions": []
+    }
+  ],
+  "warnings": []
+}

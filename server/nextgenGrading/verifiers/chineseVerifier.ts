@@ -643,7 +643,16 @@ export function evaluateChineseEssayGlobalDeductions(params: {
   const minWords = Number(wordRule?.params?.minWords ?? params.defaultMinWords ?? 800);
   const stepWords = Math.max(1, Number(wordRule?.params?.stepWords ?? params.defaultStepWords ?? 50));
   const deductPerStep = Number(wordRule?.params?.deductPerStep ?? params.defaultDeductPerStep ?? 1);
-  const floorCapWords = Number(wordRule?.params?.floorCapWords ?? params.defaultFloorCapWords ?? 400);
+  const rawFloorCapWords =
+    wordRule?.params?.floorCapWords !== undefined
+      ? Number(wordRule.params.floorCapWords)
+      : wordRule === undefined
+        ? Number(params.defaultFloorCapWords ?? 400)
+        : undefined;
+  const floorCapWords =
+    rawFloorCapWords !== undefined && Number.isFinite(rawFloorCapWords) && rawFloorCapWords > 0 && rawFloorCapWords < minWords
+      ? rawFloorCapWords
+      : undefined;
   const floorCapMaxScore = Number(wordRule?.params?.floorCapMaxScore ?? params.defaultFloorCapMaxScore ?? 20);
   const wordMaxDeduct = wordRule?.maxDeduct;
 
@@ -654,23 +663,28 @@ export function evaluateChineseEssayGlobalDeductions(params: {
   let hardScoreCap: number | undefined;
 
   if (params.missingTitle) {
-    missingTitleDeduction = Number(titleRule?.params?.deduct ?? titleRule?.maxDeduct ?? 2);
+    missingTitleDeduction = Number(titleRule?.params?.deductAmount ?? titleRule?.params?.deduct ?? titleRule?.maxDeduct ?? 2);
     breakdown.push(`缺题目扣 ${missingTitleDeduction} 分`);
   }
 
   if (params.wordCount !== undefined && Number.isFinite(params.wordCount)) {
-    if (params.wordCount < floorCapWords) {
+    if (floorCapWords !== undefined && params.wordCount < floorCapWords) {
       hardScoreCap = Math.min(hardScoreCap ?? params.maxScore, floorCapMaxScore);
       breakdown.push(`字数 ${params.wordCount} 字不足底线 ${floorCapWords} 字，总分封顶 ${floorCapMaxScore} 分`);
     } else if (params.wordCount < minWords) {
       const shortfall = minWords - params.wordCount;
-      const steps = Math.ceil(shortfall / stepWords);
-      let rawDeduct = steps * deductPerStep;
+      let rawDeduct: number;
+      if (wordRule?.params?.deductAmount !== undefined && wordRule?.params?.stepWords === undefined) {
+        rawDeduct = Number(wordRule.params.deductAmount);
+      } else {
+        const steps = Math.ceil(shortfall / stepWords);
+        rawDeduct = steps * deductPerStep;
+      }
       if (wordMaxDeduct !== undefined && Number.isFinite(wordMaxDeduct)) {
         rawDeduct = Math.min(rawDeduct, wordMaxDeduct);
       }
       wordCountShortfallDeduction = rawDeduct;
-      breakdown.push(`字数 ${params.wordCount} 字（少于 ${minWords} 字共 ${shortfall} 字），按每 ${stepWords} 字扣 ${deductPerStep} 分计扣 ${wordCountShortfallDeduction} 分`);
+      breakdown.push(`字数 ${params.wordCount} 字（少于 ${minWords} 字共 ${shortfall} 字），计扣 ${wordCountShortfallDeduction} 分`);
     }
   }
 
@@ -734,9 +748,16 @@ function auditChineseEssay(input: SubjectivePointAuditInput): SubjectivePointAud
     ? CHINESE_SUBJECT_PACK.defaultWordCountRules?.micro_writing_150
     : CHINESE_SUBJECT_PACK.defaultWordCountRules?.essay_800;
 
+  const hasExplicitGlobalDeductions = Array.isArray(input.subquestion.globalDeductions);
   const wordRule = input.subquestion.globalDeductions?.find((r) => r.kind === "word_count_shortfall");
+  const shouldAuditWordCount = !hasExplicitGlobalDeductions || wordRule !== undefined;
   const minWords = Number(wordRule?.params?.minWords ?? defaultRule?.minWords ?? 800);
-  const floorCapWords = Number(wordRule?.params?.floorCapWords ?? defaultRule?.floorCapWords ?? 400);
+  const hasFloorCap =
+    wordRule?.params?.floorCapWords !== undefined
+    || (!hasExplicitGlobalDeductions && defaultRule?.floorCapWords !== undefined);
+  const floorCapWords = hasFloorCap
+    ? Number(wordRule?.params?.floorCapWords ?? defaultRule?.floorCapWords ?? 400)
+    : undefined;
   const lowerMargin = isMicroWriting ? 15 : 30;
   const upperMargin = isMicroWriting ? 10 : 10;
 
@@ -774,10 +795,13 @@ function auditChineseEssay(input: SubjectivePointAuditInput): SubjectivePointAud
     }
   }
 
-  // 2. Word count threshold boundary check (e.g. 770-810 chars around 800, or 380-420 around 400)
-  if (effectiveWordCount !== undefined) {
+  // 2. Word count threshold boundary check (strictly inside boundary gray zone)
+  if (shouldAuditWordCount && effectiveWordCount !== undefined) {
     const nearMinWords = effectiveWordCount >= minWords - lowerMargin && effectiveWordCount <= minWords + upperMargin;
-    const nearFloorCap = effectiveWordCount >= floorCapWords - 20 && effectiveWordCount <= floorCapWords + 20;
+    const nearFloorCap =
+      floorCapWords !== undefined
+      && effectiveWordCount >= floorCapWords - 20
+      && effectiveWordCount <= floorCapWords + 20;
     if (nearMinWords || nearFloorCap) {
       const boundaryLabel = nearMinWords
         ? `${minWords} 字合格线附近（估计 ${effectiveWordCount} 字，处于 ${minWords - lowerMargin}–${minWords + upperMargin} 临界区间）`
@@ -800,7 +824,7 @@ function auditChineseEssay(input: SubjectivePointAuditInput): SubjectivePointAud
   const deductionAudit = evaluateChineseEssayGlobalDeductions({
     rawScore,
     maxScore: input.subquestion.maxScore,
-    wordCount: effectiveWordCount,
+    wordCount: shouldAuditWordCount ? effectiveWordCount : undefined,
     missingTitle: input.bandAssessment?.missingTitle,
     typoCount: input.bandAssessment?.typoCount,
     offTopic: input.bandAssessment?.offTopic,
@@ -814,6 +838,7 @@ function auditChineseEssay(input: SubjectivePointAuditInput): SubjectivePointAud
   });
 
   if (deductionAudit.hardScoreCap !== undefined) {
+    const capOverridesModel = rawScore > deductionAudit.hardScoreCap;
     const reason = `大作文触发硬封顶规则（上限 ${deductionAudit.hardScoreCap} 分）：${deductionAudit.breakdown.join("；")}`;
     findings.push({
       kind: "custom_audit",
@@ -821,9 +846,11 @@ function auditChineseEssay(input: SubjectivePointAuditInput): SubjectivePointAud
       severity: "cap_score",
       reason,
       capMaxScore: deductionAudit.hardScoreCap,
-      requiresHumanReview: true
+      ...(capOverridesModel ? { requiresHumanReview: true } : {})
     });
-    extraReviewReasons.push(reason);
+    if (capOverridesModel) {
+      extraReviewReasons.push(reason);
+    }
   } else if (deductionAudit.totalDeduction > 0) {
     findings.push({
       kind: "custom_audit",
