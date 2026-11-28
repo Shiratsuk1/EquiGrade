@@ -50,7 +50,7 @@
 | 模块 | 技术与版本 | 说明 |
 |---|---|---|
 | **桌面客户端** | Electron 43 · React 19 · Vite 7 | 桌面外壳、嵌入式阅卷视图 / 商用合规台、学情 PDF 导出、实时流式遥测监控 |
-| **本地服务** | Express 5 · Node.js 22 · TypeScript 5.8 (strict) | 批改编排、文档/公式解析、批切脱敏、分片历史账本、AES-256-GCM 加密与备份自愈 |
+| **本地服务** | Express 5 · Node.js 24 (`node:sqlite`) · TypeScript 5.8 (strict) | 批改编排、文档/公式解析、批切脱敏、SQLite WAL 冷热拆表历史账本（原地只读保留旧分片备份与双路径自愈）、AES-256-GCM 加密 |
 | **图像与多模态** | Sharp 0.35 · WebP q90 · JSZip | 双视野拼图与靶向高清切片、PDF/图像批切打码、Word OOXML/OLE2 解析 |
 | **安全与防御** | zod 4 · timingSafeEqual · 三端合规守卫 | 严格 `json_schema` 校验、API Token 防时序攻击、凭据/Base64 脱敏、PII 防泄露 |
 | **排版与测试** | KaTeX（含 mhchem）· Vitest 3.2 | 物理/化学/数学公式渲染、单元与端到端回归测试、后台无感 Electron UI 巡检 |

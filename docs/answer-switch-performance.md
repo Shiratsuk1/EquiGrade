@@ -46,3 +46,28 @@
 人为延迟版本响应时，画面持续显示明确标注的 #193、控件处于 inert 状态并显示切换提示；释放响应后卷面与判分一并更新为 #192，提示消失、操作恢复。放大、滚动后切换再返回，缩放重置为 100%，滚动位置为 0。已实际打开等待及完成截图核对。
 
 新增图片解码、取消、失败与过期准备回归测试。全量 498 项通过，4 项既有环境依赖测试跳过；前端类型检查和构建通过。
+
+---
+
+## 存储底层升级与全链路切换重构（2026-11-28，任务 6）
+
+随着真实数据增至 **19 模板 / 1,895 份记录（152.17 MB 分片 JSON，最大单分片 37.0 MB）**，旧版 `SHARD_CACHE_LRU_LIMIT=16` 遭遇 100% 顺序扫描颠簸（单条详情与列表每次触发 18 次 / 121.87 MB 全库 `JSON.parse`），且 `modelCalls`（77.48 MB）混存引发单条更新 ~52 MB 写放大，前端三处重复拉取 16.42 MB 全库摘要、切页闪现加载态且折叠态预挂载 6.6k–16k DOM 节点。
+
+### 本轮架构升级
+- **原生 `node:sqlite` WAL + 冷热拆表**：`server/historySqliteStore.ts`、`server/historyMigration.ts`、`server/historyPayloadCodec.ts` 将历史记录无损自动迁移至 `.data/history.sqlite`（原 `history.json` 与 `history-records/*.json` 原地只读保留），物理拆分 `record_heavy_payloads`（隔离 `modelCalls` / `ocrAudit.rawJsonl` / 重型原始响应）与 `rubric_snapshots`（SHA-256 去重），支持在线热备 `history-backups/history.sqlite.bak` 与坏库双路径自愈。
+- **轻重分离 API**：新增 `GET /api/history-overview`（187 B 替代 16.42 MB 壳角标拉取）、`GET /api/history-records/:id/audit-detail`；`GET /api/history-records` 支持 `?recordId=<id>&light=1` O(1) 轻量详情与 `?summary=true&dedupeRubrics=1`（`rubricsByTemplateId` + `artifactCount` 减重 68.1%）；`GET /api/templates/:id?includeRecords=0`（5.19 KB 替代 9.69 MB）。
+- **前端 SWR + 相邻预取 + 真懒挂载**：`src/historyRecordsService.ts`、`src/recordDetailCache.ts`、`src/answerImage.ts`、`src/useVirtualHistoryList.ts` 实现跨路由 `revision` 共享缓存、0ms SWR 命中与后台静默校验、相邻答卷与 64 张解码图 LRU 预取、`record -> record` 免 `startViewTransition` 阻塞以及 `<details>` 折叠态真懒挂载。
+
+### 真实 Electron 全场景 Before vs After 量化对照（1,895 份隔离副本，`ui:inspect --session perf-after`）
+
+| 场景 | 改造前（基线） | 改造后（实测） | 改善 |
+|---|---:|---:|---:|
+| 后端热态单条详情 (`?recordId=&light=1`) | 573.84 ms | **0.168 ms** | **-99.97% (3,416×)** |
+| 后端 37 MB 模板单条写入（复核 / 提交） | 218.40 / 213.96 ms (~52 MB) | **0.358 / 0.274 ms** (~14.6 KB WAL) | **-99.84% / -99.87%** |
+| E2E 热重进 `/history`（p50 / p95） | 1,235.8 / 1,600.6 ms (16.43 MB) | **26.7 / 35.3 ms** (62 B, 0 LT) | **-97.8% (46.3×)** |
+| E2E 首进 37 MB 大模板详情（就绪 / 含图） | 863.8 / 923.8 ms (9,992 DOM) | **104.6 / 104.6 ms** (436 DOM) | **-87.9% / -95.6% DOM** |
+| E2E 11 次高频连切（6 同模板 + 5 跨模板，p50 / p95） | 396.5 / 617.7 ms (11/11 闪屏) | **16.0 / 46.5 ms** (0/11 闪屏, 0 LT) | **-96.0% (24.8×)** |
+| E2E 详情返列表 / 再进 37 MB 详情（p50） | 708.7 / 1,099.0 ms (32.9 MB) | **27.8 / 11.1 ms** (~30 KB) | **-96.1% / -99.0%** |
+| API 进程树峰值 Private 内存（结束稳态） | 1,563.86 MB (1,366.21 MB) | **385.46 MB** (**211.77 MB**) | **-75.4% / 稳态 -84.5%** |
+
+完整逐字段零损审计、并发压测、坏库恢复与实机核图见 [任务 6 历史存储与浏览性能台账](rd-logs/task6-history-storage-perf-ledger.md)。
