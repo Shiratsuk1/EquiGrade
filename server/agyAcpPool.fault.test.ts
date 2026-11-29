@@ -2,16 +2,20 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AGY_ACP_AUTH_DIR,
   AGY_ACP_STRIPPED_ENV_KEYS,
   buildSanitizedAgyAcpEnv,
   callAgyAcpStructuredAttempt,
   configureAgyAcpPoolForTests,
   getAgyAcpDaemonStatus,
   getAgyAcpPoolConfig,
+  probeAgyAcpDaemonLiveness,
   resetAgyAcpTelemetryForTests,
+  restartAgyAcpDaemon,
   runAgyAcpHealthCheck,
   setAgyAcpSpawnerForTests,
   shutdownAgyAcpDaemon,
+  shutdownAgyAcpDaemonGracefully,
   warmupAgyAcpDaemon,
   type AgyAcpChildProcess,
   type AgyAcpSpawnOptions,
@@ -1376,5 +1380,175 @@ describe("agyAcpPool fault injection & resident supervisor verification", () => 
         process.env.HENGZHUN_AGY_POOL_SIZE = prevSize;
       }
     }
+  });
+
+  it("detects hung/deadlocked daemon via application-level liveness probe and auto-respawns a healthy replacement", async () => {
+    configureAgyAcpPoolForTests({
+      poolSize: 1,
+      keepaliveIntervalMs: 0,
+      healthProbeTimeoutMs: 60,
+      autoRespawn: true,
+      respawnInitialBackoffMs: 15,
+      respawnMaxBackoffMs: 40,
+      respawnJitterRatio: 0
+    });
+
+    let spawnCount = 0;
+    let freezeFirstProcess = false;
+    const procs: FaultInjectableAgyAcpProcess[] = [];
+
+    setAgyAcpSpawnerForTests(() => {
+      spawnCount += 1;
+      const myIndex = spawnCount;
+      const proc = new FaultInjectableAgyAcpProcess((msg, p) => {
+        if (msg.id === undefined) return;
+        if (myIndex === 1 && freezeFirstProcess) {
+          // Simulate hung/deadlocked process: PID alive & pipes open, but RPC never replies.
+          return;
+        }
+        if (msg.method === "initialize") {
+          p.replySuccess(msg.id, { protocolVersion: 1 });
+        } else if (msg.method === "session/new") {
+          p.replySuccess(msg.id, {
+            sessionId: `ses_probe_${myIndex}_${msg.id}`,
+            models: { availableModels: TEST_MODELS, currentModelId: "gemini-4-neon-low" }
+          });
+        } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+          p.replySuccess(msg.id, {});
+        } else if (msg.method === "session/prompt") {
+          const sid = String(msg.params?.sessionId ?? "");
+          p.emitSessionUpdate(sid, "agent_message_chunk", JSON.stringify({ ok: true, sid }));
+          p.replySuccess(msg.id, { stopReason: "end_turn" });
+        }
+      });
+      procs.push(proc);
+      return proc;
+    });
+
+    expect(await warmupAgyAcpDaemon()).toBe(true);
+    expect(await probeAgyAcpDaemonLiveness()).toBe(true);
+    expect(getAgyAcpDaemonStatus().lastProbeOk).toBe(true);
+    expect(getAgyAcpDaemonStatus().authDir).toBe(AGY_ACP_AUTH_DIR);
+
+    // Now freeze process #1 and trigger application-level liveness probe.
+    freezeFirstProcess = true;
+    const probeOk = await probeAgyAcpDaemonLiveness(50);
+    expect(probeOk).toBe(false);
+    expect(procs[0]!.killed).toBe(true);
+
+    // Supervisor must automatically respawn healthy process #2 and refill pool.
+    await vi.waitFor(() => {
+      const s = getAgyAcpDaemonStatus();
+      expect(s.state).toBe("ready");
+      expect(s.readyCount).toBe(1);
+      expect(spawnCount).toBe(2);
+    }, { timeout: 2_000 });
+
+    const res = await callAgyAcpStructuredAttempt(makeAttempt());
+    expect(JSON.parse(res.content).ok).toBe(true);
+  });
+
+  it("auto-recovers from degraded circuit-breaker state via low-frequency recovery probe", async () => {
+    configureAgyAcpPoolForTests({
+      poolSize: 1,
+      keepaliveIntervalMs: 0,
+      degradedProbeIntervalMs: 45,
+      autoRespawn: true,
+      respawnInitialBackoffMs: 10,
+      respawnMaxBackoffMs: 25,
+      respawnMaxConsecutiveFailures: 2,
+      respawnJitterRatio: 0
+    });
+
+    let shouldFailInit = true;
+    let spawnCount = 0;
+
+    setAgyAcpSpawnerForTests(() => {
+      spawnCount += 1;
+      return new FaultInjectableAgyAcpProcess((msg, p) => {
+        if (msg.id === undefined) return;
+        if (msg.method === "initialize") {
+          if (shouldFailInit) {
+            p.replyError(msg.id, -32000, "temporary outage");
+            return;
+          }
+          p.replySuccess(msg.id, { protocolVersion: 1 });
+        } else if (msg.method === "session/new") {
+          p.replySuccess(msg.id, {
+            sessionId: `ses_lowfreq_${spawnCount}_${msg.id}`,
+            models: { availableModels: TEST_MODELS, currentModelId: "gemini-4-neon-low" }
+          });
+        } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+          p.replySuccess(msg.id, {});
+        }
+      });
+    });
+
+    expect(await warmupAgyAcpDaemon()).toBe(false);
+    await vi.waitFor(() => {
+      const s = getAgyAcpDaemonStatus();
+      expect(s.state).toBe("degraded");
+      expect(s.nextDegradedProbeAt).not.toBeNull();
+    }, { timeout: 2_000 });
+
+    // Underlying service comes back online without manual user intervention.
+    shouldFailInit = false;
+
+    await vi.waitFor(() => {
+      const s = getAgyAcpDaemonStatus();
+      expect(s.state).toBe("ready");
+      expect(s.readyCount).toBe(1);
+      expect(s.degradedProbeCount).toBeGreaterThanOrEqual(1);
+      expect(s.nextDegradedProbeAt).toBeNull();
+    }, { timeout: 2_000 });
+  });
+
+  it("supports one-click restartAgyAcpDaemon and graceful shutdown returning killedPid", async () => {
+    configureAgyAcpPoolForTests({
+      poolSize: 2,
+      keepaliveIntervalMs: 0,
+      autoRespawn: true
+    });
+
+    let spawnCount = 0;
+    const procs: FaultInjectableAgyAcpProcess[] = [];
+
+    setAgyAcpSpawnerForTests(() => {
+      spawnCount += 1;
+      const idx = spawnCount;
+      const proc = new FaultInjectableAgyAcpProcess((msg, p) => {
+        if (msg.id === undefined) return;
+        if (msg.method === "initialize") {
+          p.replySuccess(msg.id, { protocolVersion: 1 });
+        } else if (msg.method === "session/new") {
+          p.replySuccess(msg.id, {
+            sessionId: `ses_rst_${idx}_${msg.id}`,
+            models: { availableModels: TEST_MODELS, currentModelId: "gemini-4-neon-low" }
+          });
+        } else if (msg.method === "session/set_model" || msg.method === "session/close") {
+          p.replySuccess(msg.id, {});
+        }
+      }, { emitExitOnKillDelayMs: 5 });
+      procs.push(proc);
+      return proc;
+    });
+
+    expect(await warmupAgyAcpDaemon()).toBe(true);
+    const firstPid = getAgyAcpDaemonStatus().pid;
+    expect(firstPid).not.toBeNull();
+
+    const restarted = await restartAgyAcpDaemon();
+    expect(restarted.state).toBe("ready");
+    expect(restarted.readyCount).toBe(2);
+    expect(restarted.pid).not.toBe(firstPid);
+    expect(procs[0]!.killed).toBe(true);
+    expect(spawnCount).toBe(2);
+
+    const secondPid = restarted.pid;
+    const shutdownResult = await shutdownAgyAcpDaemonGracefully({ timeoutMs: 300 });
+    expect(shutdownResult.stopped).toBe(true);
+    expect(shutdownResult.killedPid).toBe(secondPid);
+    expect(procs[1]!.killed).toBe(true);
+    expect(getAgyAcpDaemonStatus().state).toBe("stopped");
   });
 });

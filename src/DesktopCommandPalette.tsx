@@ -116,7 +116,7 @@ export function DesktopCommandPalette({
         id: "nav-settings",
         group: "导航",
         label: "应用设置",
-        description: "外观主题、字体排版、液态玻璃材质与通知偏好",
+        description: "外观主题、字体排版、界面材质与通知偏好",
         keywords: "settings 设置 字体 外观 通知",
         icon: <Settings size={15} />,
         active: currentRouteId === "settings",
@@ -126,7 +126,7 @@ export function DesktopCommandPalette({
         id: "nav-ambient",
         group: "导航",
         label: "氛围工坊",
-        description: "进入全屏精密光学计量与实时观测台",
+        description: "打开全屏实时运行状态仪表",
         keywords: "ambient 氛围 工坊 仪表",
         icon: <Compass size={15} />,
         active: currentRouteId === "ambient",
@@ -174,9 +174,9 @@ export function DesktopCommandPalette({
       {
         id: "theme-light",
         group: "外观与主题",
-        label: "切换至浅色模式 · Platinum Pearl",
-        description: "明亮冷铂金画布与纯净光学玻璃控制层",
-        keywords: "light theme 浅色 亮色 白天 主题 platinum",
+        label: "切换至浅色主题",
+        description: "明亮清爽的浅色界面，适合日间阅卷",
+        keywords: "light theme 浅色 亮色 白天 主题",
         icon: <Sun size={15} />,
         active: themeMode === "light",
         onSelect: () => onThemeChange("light")
@@ -184,9 +184,9 @@ export function DesktopCommandPalette({
       {
         id: "theme-dark",
         group: "外观与主题",
-        label: "切换至暗色模式 · Obsidian Champagne",
-        description: "低眩光深石墨画布与香槟金微高光控制层",
-        keywords: "dark theme 暗色 深色 夜间 主题 obsidian",
+        label: "切换至暗色主题",
+        description: "低眩光深色界面，适合夜间或弱光环境",
+        keywords: "dark theme 暗色 深色 夜间 主题",
         icon: <Moon size={15} />,
         active: themeMode === "dark",
         onSelect: () => onThemeChange("dark")
@@ -195,7 +195,7 @@ export function DesktopCommandPalette({
         id: "theme-system",
         group: "外观与主题",
         label: "主题跟随系统",
-        description: "自动同步 Windows 系统浅色或暗色偏好",
+        description: "自动同步 Windows 系统的浅色或暗色主题",
         keywords: "system theme 跟随 系统 自动 主题",
         icon: <Monitor size={15} />,
         active: themeMode === "system",
@@ -204,9 +204,9 @@ export function DesktopCommandPalette({
       {
         id: "material-mica",
         group: "材质与性能",
-        label: "材质模式：Liquid Glass / Mica（推荐）",
-        description: "标准光学折射与流畅 GPU 合成控制层",
-        keywords: "mica liquid glass 材质 玻璃 折射",
+        label: "材质模式：半透明玻璃（推荐）",
+        description: "柔和磨砂半透明浮层，兼顾层次感与流畅度",
+        keywords: "mica glass 材质 玻璃 半透明",
         icon: <Layers size={15} />,
         active: materialMode === "mica",
         onSelect: () => onMaterialChange("mica")
@@ -214,9 +214,9 @@ export function DesktopCommandPalette({
       {
         id: "material-acrylic",
         group: "材质与性能",
-        label: "材质模式：通透 Acrylic",
-        description: "增强悬浮控制层的通透感与环境提亮",
-        keywords: "acrylic 材质 通透 亚克力",
+        label: "材质模式：高通透玻璃",
+        description: "更通透的半透明浮层与背景模糊",
+        keywords: "acrylic 材质 通透 玻璃",
         icon: <Layers size={15} />,
         active: materialMode === "acrylic",
         onSelect: () => onMaterialChange("acrylic")
@@ -224,9 +224,9 @@ export function DesktopCommandPalette({
       {
         id: "material-solid",
         group: "材质与性能",
-        label: "材质模式：纯色降级（零透明）",
-        description: "关闭玻璃模糊与透明，高对比不透明浮层",
-        keywords: "solid reduced transparency 纯色 降级 不透明 性能",
+        label: "材质模式：纯色不透明",
+        description: "关闭半透明与模糊效果，纯色高对比浮层",
+        keywords: "solid reduced transparency 纯色 不透明 性能",
         icon: <Layers size={15} />,
         active: materialMode === "solid",
         onSelect: () => onMaterialChange("solid")

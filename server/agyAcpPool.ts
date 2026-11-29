@@ -3,6 +3,8 @@ export interface AgyAcpPoolConfig {
   sessionTtlMs: number;
   maxConcurrentReplenish: number;
   keepaliveIntervalMs: number;
+  healthProbeTimeoutMs: number;
+  degradedProbeIntervalMs: number;
   autoRespawn: boolean;
   respawnInitialBackoffMs: number;
   respawnMaxBackoffMs: number;
@@ -54,6 +56,8 @@ const MIN_CONCURRENT_REPLENISH = 1;
 const MAX_CONCURRENT_REPLENISH = 4;
 
 const DEFAULT_KEEPALIVE_INTERVAL_MS = 30_000;
+const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 5_000;
+const DEFAULT_DEGRADED_PROBE_INTERVAL_MS = 60_000;
 const DEFAULT_RESPAWN_INITIAL_BACKOFF_MS = 500;
 const DEFAULT_RESPAWN_MAX_BACKOFF_MS = 30_000;
 const DEFAULT_RESPAWN_MAX_FAILURES = 5;
@@ -108,6 +112,18 @@ export function resolveAgyAcpPoolConfig(
     0,
     10 * 60_000
   );
+  const envHealthProbeTimeoutMs = parseClampedInt(
+    env.HENGZHUN_AGY_HEALTH_PROBE_TIMEOUT_MS,
+    DEFAULT_HEALTH_PROBE_TIMEOUT_MS,
+    0,
+    60_000
+  );
+  const envDegradedProbeIntervalMs = parseClampedInt(
+    env.HENGZHUN_AGY_DEGRADED_PROBE_INTERVAL_MS,
+    DEFAULT_DEGRADED_PROBE_INTERVAL_MS,
+    0,
+    30 * 60_000
+  );
   const envAutoRespawn = parseBooleanEnv(env.HENGZHUN_AGY_AUTO_RESPAWN, true);
   const envRespawnInitialBackoffMs = parseClampedInt(
     env.HENGZHUN_AGY_RESPAWN_INITIAL_BACKOFF_MS,
@@ -147,6 +163,16 @@ export function resolveAgyAcpPoolConfig(
       ? Math.max(0, Math.floor(overrides.keepaliveIntervalMs))
       : envKeepaliveIntervalMs;
 
+  const healthProbeTimeoutMs =
+    overrides?.healthProbeTimeoutMs !== undefined && Number.isFinite(overrides.healthProbeTimeoutMs)
+      ? Math.max(0, Math.floor(overrides.healthProbeTimeoutMs))
+      : envHealthProbeTimeoutMs;
+
+  const degradedProbeIntervalMs =
+    overrides?.degradedProbeIntervalMs !== undefined && Number.isFinite(overrides.degradedProbeIntervalMs)
+      ? Math.max(0, Math.floor(overrides.degradedProbeIntervalMs))
+      : envDegradedProbeIntervalMs;
+
   const autoRespawn = overrides?.autoRespawn !== undefined ? Boolean(overrides.autoRespawn) : envAutoRespawn;
 
   const respawnInitialBackoffMs =
@@ -174,6 +200,8 @@ export function resolveAgyAcpPoolConfig(
     sessionTtlMs,
     maxConcurrentReplenish,
     keepaliveIntervalMs,
+    healthProbeTimeoutMs,
+    degradedProbeIntervalMs,
     autoRespawn,
     respawnInitialBackoffMs,
     respawnMaxBackoffMs,

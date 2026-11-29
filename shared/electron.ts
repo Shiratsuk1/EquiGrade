@@ -101,6 +101,7 @@ export interface PipelineStartOptions {
 export type PluginAccent = "teal" | "blue" | "green" | "graphite";
 export type PluginPosition = "bottom-right" | "bottom-left";
 export type WindowMaterial = "solid" | "mica" | "acrylic";
+export type WindowThemeMode = "light" | "dark" | "system";
 export type MotionIntensity = "off" | "comfortable" | "lively";
 export type UiFontFamily = "system" | "inter" | "noto-sans-sc" | "source-han-sans" | "microsoft-yahei";
 export type UiMonoFontFamily = "cascadia" | "consolas" | "system";
@@ -414,6 +415,7 @@ export interface ElectronHostBridge {
   setBrowserVisible(visible: boolean): void;
   setPluginPreferences(preferences: PluginUiPreferences): Promise<void>;
   setWindowMaterial(material: WindowMaterial): Promise<void>;
+  setWindowTheme?(theme: WindowThemeMode): Promise<void>;
   controlPipeline(control: PipelineControl, options?: PipelineStartOptions): Promise<BrowserActionResult>;
   onPipelineStartRequest?(callback: () => void): () => void;
   showNotification?(options: { title: string; body: string; silent?: boolean }): Promise<BrowserActionResult>;

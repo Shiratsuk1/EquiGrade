@@ -1,7 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
-import { fork, type ChildProcess } from "node:child_process";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, shell } from "electron";
+import { fork, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,8 @@ import type {
   PluginUiPreferences,
   ReadClipboardFilesRequest,
   ReportHtmlPreviewRequest,
-  WindowMaterial
+  WindowMaterial,
+  WindowThemeMode
 } from "../shared/electron.js";
 import { resolveProductMode, type ResolvedProductMode } from "../shared/productMode.js";
 import { DEFAULT_START_URL } from "../shared/startUrl.js";
@@ -79,8 +80,58 @@ let activeStartupLogPath: string | null = null;
 let hostWindow: BrowserWindow | null = null;
 let browserSession: EmbeddedBrowserSession | null = null;
 let activeProductMode: ResolvedProductMode = resolveProductMode({ env: process.env });
+const WINDOW_BG_LIGHT = "#eef2f9";
+const WINDOW_BG_DARK = "#090c12";
+let currentWindowThemeMode: WindowThemeMode = "light";
 let appQuitPending = false;
 let allowAppQuit = false;
+let backendShutdownAttempted = false;
+
+function windowThemeConfigPath() {
+  return path.join(app.getPath("userData"), "window-theme.json");
+}
+
+function normalizeWindowThemeMode(value: unknown): WindowThemeMode {
+  return value === "dark" || value === "light" || value === "system" ? value : "light";
+}
+
+function readPersistedWindowTheme(): WindowThemeMode {
+  try {
+    const raw = readFileSync(windowThemeConfigPath(), "utf8");
+    const parsed = JSON.parse(raw) as { themeMode?: unknown };
+    return normalizeWindowThemeMode(parsed?.themeMode);
+  } catch {
+    return "light";
+  }
+}
+
+function resolveWindowBackgroundColor(mode: WindowThemeMode): string {
+  const isDark = mode === "dark" || (mode === "system" && nativeTheme.shouldUseDarkColors);
+  return isDark ? WINDOW_BG_DARK : WINDOW_BG_LIGHT;
+}
+
+function syncWindowThemeToHost(mode: WindowThemeMode) {
+  currentWindowThemeMode = mode;
+  nativeTheme.themeSource = mode;
+  const bg = resolveWindowBackgroundColor(mode);
+  if (hostWindow && !hostWindow.isDestroyed()) {
+    try {
+      hostWindow.setBackgroundColor(bg);
+    } catch {
+      // Ignore transient setBackgroundColor errors while window is closing.
+    }
+  }
+}
+
+async function persistWindowTheme(mode: WindowThemeMode) {
+  try {
+    const filePath = windowThemeConfigPath();
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(filePath, JSON.stringify({ themeMode: mode }), "utf8");
+  } catch {
+    // Non-critical preference cache.
+  }
+}
 let activePipelineTask: {
   mode: PipelineTaskSelection["mode"];
   targetUrl: string;
@@ -331,13 +382,88 @@ function decodeGradeImageDataUrl(imageDataUrl: unknown): { bytes: Buffer; mimeTy
   return { bytes, mimeType: detectedMime };
 }
 
+function killProcessTreeSync(pid: number | undefined) {
+  if (process.platform !== "win32" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return;
+  try {
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+      windowsHide: true,
+      stdio: "ignore",
+      timeout: 4_000
+    });
+  } catch {
+    // Process tree may have already exited.
+  }
+}
+
+async function notifyBackendAgyShutdown() {
+  if (!Number.isInteger(apiPort) || apiPort <= 0) return;
+  try {
+    await fetch(`http://127.0.0.1:${apiPort}/api/health/agy-acp/shutdown`, {
+      method: "POST",
+      headers: { "X-Hengzhun-Token": localApiToken },
+      signal: AbortSignal.timeout(2_500)
+    });
+  } catch {
+    // Backend may already be stopped or unreachable during exit.
+  }
+}
+
+async function gracefullyStopServerProcess() {
+  if (backendShutdownAttempted) return;
+  backendShutdownAttempted = true;
+
+  await notifyBackendAgyShutdown();
+
+  const child = serverProcess;
+  if (!child || child.killed || child.exitCode != null) {
+    terminateServerProcess();
+    return;
+  }
+
+  const exited = new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("exit", done);
+      child.off("message", onMessage);
+      resolve();
+    };
+    const onMessage = (message: unknown) => {
+      if (message && typeof message === "object" && (message as { type?: string }).type === "hengzhun-shutdown-complete") {
+        done();
+      }
+    };
+    const timer = setTimeout(done, 1_500);
+    child.once("exit", done);
+    child.on("message", onMessage);
+  });
+
+  try {
+    if (child.connected) {
+      child.send({ type: "hengzhun-graceful-shutdown" });
+    }
+  } catch {
+    // Ignore IPC channel errors during shutdown.
+  }
+
+  await exited;
+  terminateServerProcess();
+}
+
 function terminateServerProcess() {
-  if (serverProcess && !serverProcess.killed) {
+  const child = serverProcess;
+  const pid = child?.pid;
+  if (child && !child.killed && child.exitCode == null) {
     try {
-      serverProcess.kill();
+      child.kill();
     } catch {
       // Child process may have already exited.
     }
+  }
+  if (typeof pid === "number" && pid > 0) {
+    killProcessTreeSync(pid);
   }
   serverProcess = null;
 }
@@ -531,6 +657,9 @@ async function waitForHostServer() {
 
 function createWindow() {
   const allowEmbeddedBrowser = shouldMountEmbeddedBrowser(activeProductMode);
+  currentWindowThemeMode = readPersistedWindowTheme();
+  nativeTheme.themeSource = currentWindowThemeMode;
+  const initialBackgroundColor = resolveWindowBackgroundColor(currentWindowThemeMode);
   const window = new BrowserWindow({
     show: !uiInspection,
     skipTaskbar: Boolean(uiInspection),
@@ -539,7 +668,7 @@ function createWindow() {
     minWidth: 1180,
     minHeight: 720,
     ...(isDevelopment ? { icon: path.resolve(currentDirectory, "../../build/icon.ico") } : {}),
-    backgroundColor: "#f5f8f8",
+    backgroundColor: initialBackgroundColor,
     backgroundMaterial: nativeWindowsMaterialSupported ? "mica" : "none",
     title: allowEmbeddedBrowser ? "衡准自动改卷工作台" : "衡准 · AI 证据级预判分独立工作台",
     autoHideMenuBar: true,
@@ -953,6 +1082,12 @@ ipcMain.handle("window:set-material", (event, material: WindowMaterial) => {
     hostWindow.setBackgroundMaterial("none");
   }
 });
+ipcMain.handle("window:set-theme", (event, themeMode: WindowThemeMode) => {
+  requireHostSender(event);
+  const normalized = normalizeWindowThemeMode(themeMode);
+  syncWindowThemeToHost(normalized);
+  void persistWindowTheme(normalized);
+});
 ipcMain.handle("pipeline:control", async (event, control: PipelineControl, options?: PipelineStartOptions) => {
   requireHostSender(event);
   assertElectronChannelAllowed(activeProductMode, "pipeline:control");
@@ -1145,17 +1280,30 @@ process.on("unhandledRejection", (reason) => {
   recordStartupLog("Electron 主进程未处理 Promise 异常", reason);
 });
 
+nativeTheme.on("updated", () => {
+  if (currentWindowThemeMode === "system" && hostWindow && !hostWindow.isDestroyed()) {
+    try {
+      hostWindow.setBackgroundColor(resolveWindowBackgroundColor("system"));
+    } catch {
+      // Ignore errors if window is tearing down.
+    }
+  }
+});
+
 app.on("before-quit", (event) => {
-  if (allowAppQuit || !browserSession) return;
+  if (allowAppQuit) return;
   event.preventDefault();
   if (appQuitPending) return;
   appQuitPending = true;
-  void flushAllBrowserStorage().catch((error: unknown) => {
-    recordPipelineEvent({
-      type: "browser_storage_flush_failed",
-      reason: error instanceof Error ? error.message : "浏览器登录状态写盘失败"
-    });
-  }).finally(() => {
+  void Promise.allSettled([
+    flushAllBrowserStorage().catch((error: unknown) => {
+      recordPipelineEvent({
+        type: "browser_storage_flush_failed",
+        reason: error instanceof Error ? error.message : "浏览器登录状态写盘失败"
+      });
+    }),
+    gracefullyStopServerProcess()
+  ]).finally(() => {
     allowAppQuit = true;
     app.quit();
   });
@@ -1167,6 +1315,7 @@ app.on("will-quit", () => {
 });
 
 app.on("window-all-closed", () => {
-  terminateServerProcess();
-  if (process.platform !== "darwin") app.quit();
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
 });

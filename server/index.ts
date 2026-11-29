@@ -31,7 +31,13 @@ import {
   optionalSubjectSelectionSchema,
   resolveMultiSubjectRequestOptions
 } from "./multiSubjectRequest.js";
-import { getAgyAcpDaemonStatus, shutdownAgyAcpDaemon, warmupAgyAcpDaemon } from "./agyAcpClient.js";
+import {
+  getAgyAcpDaemonStatus,
+  restartAgyAcpDaemon,
+  shutdownAgyAcpDaemon,
+  shutdownAgyAcpDaemonGracefully,
+  warmupAgyAcpDaemon
+} from "./agyAcpClient.js";
 import { testModelConnection } from "./modelClient.js";
 import { assertSafeModelBaseUrl, assertSafePublicHttpsUrl } from "./outboundUrlPolicy.js";
 import {
@@ -356,6 +362,26 @@ app.get("/api/health/agy-acp", (_req, res) => {
     ...getAgyAcpDaemonStatus()
   });
 });
+
+app.post("/api/health/agy-acp/restart", asyncRoute(async (_req, res) => {
+  const status = await restartAgyAcpDaemon();
+  res.json({
+    ok: status.state === "ready",
+    restarted: true,
+    time: new Date().toISOString(),
+    ...status
+  });
+}));
+
+app.post("/api/health/agy-acp/shutdown", asyncRoute(async (_req, res) => {
+  const result = await shutdownAgyAcpDaemonGracefully({ timeoutMs: 1_500 });
+  res.json({
+    ok: true,
+    ...result,
+    time: new Date().toISOString(),
+    ...getAgyAcpDaemonStatus()
+  });
+}));
 
 app.get("/api/product-mode", asyncRoute(async (_req, res) => {
   res.json(await readEffectiveProductMode());
@@ -1617,18 +1643,26 @@ async function startServer() {
 }
 
 function handleGracefulShutdown(): void {
-  shutdownAgyAcpDaemon();
   void Promise.race([
-    flushHistoryShardBackups()
+    shutdownAgyAcpDaemonGracefully({ timeoutMs: 1_500 })
+      .then(() => flushHistoryShardBackups())
       .then(() => closeHistoryStore({ flushBackup: false }))
       .catch(() => undefined),
-    new Promise((resolve) => setTimeout(resolve, 1500))
+    new Promise((resolve) => setTimeout(resolve, 2_000))
   ]).finally(() => {
+    shutdownAgyAcpDaemon({ syncTreeKill: true });
+    process.send?.({ type: "hengzhun-shutdown-complete" });
     process.exit(0);
   });
 }
 
-process.once("exit", () => shutdownAgyAcpDaemon());
+process.on("message", (message: unknown) => {
+  if (message && typeof message === "object" && (message as { type?: string }).type === "hengzhun-graceful-shutdown") {
+    handleGracefulShutdown();
+  }
+});
+
+process.once("exit", () => shutdownAgyAcpDaemon({ syncTreeKill: true }));
 process.once("SIGINT", handleGracefulShutdown);
 process.once("SIGTERM", handleGracefulShutdown);
 

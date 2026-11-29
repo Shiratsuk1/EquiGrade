@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  Activity,
   AlertTriangle,
   Check,
   ChevronDown,
@@ -7,10 +8,12 @@ import {
   Eye,
   EyeOff,
   FileUp,
+  FolderKey,
   KeyRound,
   Layers,
   LoaderCircle,
   Plus,
+  RefreshCw,
   RotateCcw,
   Server,
   ShieldCheck,
@@ -67,6 +70,107 @@ type CardTestState = {
   status: "testing" | "ok" | "error";
   text: string;
 };
+
+type AgyAcpDaemonHealthState = "stopped" | "starting" | "ready" | "restarting" | "degraded";
+
+export interface AgyAcpDaemonHealthPayload {
+  ok?: boolean;
+  restarted?: boolean;
+  time?: string;
+  state: AgyAcpDaemonHealthState;
+  pid: number | null;
+  authDir?: string;
+  generation?: number;
+  uptimeMs?: number;
+  restartCount?: number;
+  consecutiveFailures?: number;
+  lastError: string | null;
+  lastHealthCheckAt?: number | null;
+  lastProbeAt?: number | null;
+  lastProbeLatencyMs?: number | null;
+  lastProbeOk?: boolean | null;
+  degradedProbeCount?: number;
+  nextDegradedProbeAt?: number | null;
+  targetSize: number;
+  readyCount: number;
+  inFlightReplenishCount?: number;
+  activeSessionCount?: number;
+}
+
+function resolveAgyStatusPresentation(
+  health: AgyAcpDaemonHealthPayload | null,
+  restarting: boolean,
+  fetchError: string
+): {
+  tone: "ready" | "warming" | "degraded" | "stopped";
+  label: string;
+  shortCardText: string;
+  cardKeyClass: "key-ok" | "key-empty" | "key-error";
+} {
+  if (restarting) {
+    return {
+      tone: "warming",
+      label: "正在重启",
+      shortCardText: "常驻进程重启中…",
+      cardKeyClass: "key-empty"
+    };
+  }
+  if (fetchError && !health) {
+    return {
+      tone: "degraded",
+      label: "状态获取失败",
+      shortCardText: "无法读取常驻池状态",
+      cardKeyClass: "key-error"
+    };
+  }
+  if (!health) {
+    return {
+      tone: "warming",
+      label: "检测中",
+      shortCardText: "正在读取常驻池状态…",
+      cardKeyClass: "key-empty"
+    };
+  }
+  const slotRatio = `${health.readyCount}/${health.targetSize}`;
+  if (health.state === "degraded") {
+    return {
+      tone: "degraded",
+      label: "异常熔断",
+      shortCardText: `常驻异常熔断（${slotRatio}）`,
+      cardKeyClass: "key-error"
+    };
+  }
+  if (health.state === "starting" || health.state === "restarting") {
+    return {
+      tone: "warming",
+      label: health.state === "restarting" ? "重启预热中" : "预热中",
+      shortCardText: `常驻预热中（${slotRatio}）`,
+      cardKeyClass: "key-empty"
+    };
+  }
+  if (health.state === "ready") {
+    if (health.readyCount >= health.targetSize && health.targetSize > 0) {
+      return {
+        tone: "ready",
+        label: "运行中",
+        shortCardText: `常驻运行中（热槽 ${slotRatio}）`,
+        cardKeyClass: "key-ok"
+      };
+    }
+    return {
+      tone: "warming",
+      label: "预热中",
+      shortCardText: `常驻预热中（热槽 ${slotRatio}）`,
+      cardKeyClass: "key-ok"
+    };
+  }
+  return {
+    tone: "stopped",
+    label: "未启动",
+    shortCardText: "常驻未启动（按需拉起）",
+    cardKeyClass: "key-empty"
+  };
+}
 
 const REASONING_LABELS: Record<TeacherReasoningEffort, string> = {
   low: "低（low）",
@@ -269,6 +373,10 @@ export function ModelCredentialsHub({
   const [bannerNotice, setBannerNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [expandedPromptRoute, setExpandedPromptRoute] = useState<ModelRouteKey | null>(null);
   const [flowDemoOpen, setFlowDemoOpen] = useState<boolean>(false);
+  const [agyHealth, setAgyHealth] = useState<AgyAcpDaemonHealthPayload | null>(null);
+  const [agyHealthError, setAgyHealthError] = useState<string>("");
+  const [agyRefreshing, setAgyRefreshing] = useState<boolean>(false);
+  const [agyRestarting, setAgyRestarting] = useState<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
@@ -310,6 +418,80 @@ export function ModelCredentialsHub({
       setEditingPrimary(true);
     }
   }, [current?.hasApiKey, form.baseUrl]);
+
+  const fetchAgyHealth = async (manual = false) => {
+    if (manual) setAgyRefreshing(true);
+    try {
+      const payload = await api<AgyAcpDaemonHealthPayload>("/api/health/agy-acp");
+      setAgyHealth(payload);
+      setAgyHealthError("");
+    } catch (reason) {
+      setAgyHealthError(humanizeModelApiError(reason, "无法读取本机 AGY 常驻池状态"));
+    } finally {
+      if (manual) setAgyRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      try {
+        const payload = await api<AgyAcpDaemonHealthPayload>("/api/health/agy-acp");
+        if (!active) return;
+        setAgyHealth(payload);
+        setAgyHealthError("");
+      } catch (reason) {
+        if (!active) return;
+        setAgyHealthError(humanizeModelApiError(reason, "无法读取本机 AGY 常驻池状态"));
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 5_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const handleRestartAgyDaemon = async () => {
+    if (agyRestarting) return;
+    setAgyRestarting(true);
+    setAgyHealthError("");
+    try {
+      const result = await api<AgyAcpDaemonHealthPayload>("/api/health/agy-acp/restart", {
+        method: "POST"
+      });
+      setAgyHealth(result);
+      if (result.state === "ready") {
+        showBanner(
+          {
+            tone: "ok",
+            text: `本机 AGY 常驻进程已重启就绪（热槽 ${result.readyCount}/${result.targetSize}）`
+          },
+          3200
+        );
+      } else {
+        showBanner({
+          tone: "error",
+          text: result.lastError
+            ? `常驻进程重启未就绪：${result.lastError}`
+            : "常驻进程已触发重启，但当前尚未进入就绪状态，请检查本机 AGY 登录状态。"
+        });
+      }
+    } catch (reason) {
+      const msg = humanizeModelApiError(reason, "重启本机 AGY 常驻进程失败");
+      setAgyHealthError(msg);
+      showBanner({ tone: "error", text: msg });
+    } finally {
+      setAgyRestarting(false);
+    }
+  };
+
+  const agyPresentation = resolveAgyStatusPresentation(agyHealth, agyRestarting, agyHealthError);
+  const agyAuthDirDisplay = agyHealth?.authDir?.trim() || "~/.hengzhun-agy";
+  const agyErrorSummary = agyHealth?.lastError?.trim() || agyHealthError;
 
   const customEndpoints = (form.customEndpoints ?? []) as FormCustomEndpoint[];
   const parsedImportDrafts = parseCredentialImportText(importText);
@@ -887,6 +1069,73 @@ export function ModelCredentialsHub({
         </section>
       )}
 
+      {/* 2.5 本机 AGY 常驻进程池实时状态与控制卡 */}
+      <section className={`cred-agy-pool-card tone-${agyPresentation.tone}`} aria-label="本机 AGY 常驻进程状态">
+        <div className="cred-agy-pool-head">
+          <div className="cred-agy-pool-title">
+            <span className={`cred-agy-status-dot tone-${agyPresentation.tone}`} aria-hidden="true" />
+            <div>
+              <div className="cred-agy-pool-headline">
+                <strong>本机 AGY 常驻进程池</strong>
+                <span className={`cred-agy-state-badge tone-${agyPresentation.tone}`}>
+                  {agyPresentation.label}
+                </span>
+                {agyHealth && (
+                  <span className="cred-agy-slot-pill" title="已预热的空闲会话槽位 / 目标热槽上限">
+                    <Activity size={12} />
+                    热槽就绪 {agyHealth.readyCount}/{agyHealth.targetSize}
+                  </span>
+                )}
+              </div>
+              <div className="cred-agy-pool-meta">
+                <span className="cred-agy-auth-dir" title={agyAuthDirDisplay}>
+                  <FolderKey size={12} />
+                  独立登录目录：<code>{agyAuthDirDisplay}</code>
+                </span>
+                {agyHealth?.pid ? <span>PID {agyHealth.pid}</span> : null}
+                {agyHealth?.lastProbeLatencyMs !== null && agyHealth?.lastProbeLatencyMs !== undefined ? (
+                  <span>
+                    应用层探活 {agyHealth.lastProbeOk === false ? "异常" : `${agyHealth.lastProbeLatencyMs} ms`}
+                  </span>
+                ) : null}
+                {agyHealth?.state === "degraded" && agyHealth.nextDegradedProbeAt ? (
+                  <span>已开启熔断低频自动试探</span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="cred-agy-pool-actions">
+            <button
+              type="button"
+              className="cred-icon-btn"
+              disabled={agyRefreshing || agyRestarting}
+              onClick={() => void fetchAgyHealth(true)}
+              title="刷新本机 AGY 常驻池状态"
+            >
+              <RefreshCw size={13} className={agyRefreshing ? "spin" : ""} />
+              刷新
+            </button>
+            <button
+              type="button"
+              className="desktop-secondary-action cred-agy-restart-btn"
+              disabled={agyRestarting}
+              onClick={() => void handleRestartAgyDaemon()}
+            >
+              {agyRestarting ? <LoaderCircle size={13} className="spin" /> : <RotateCcw size={13} />}
+              {agyRestarting ? "正在重启…" : "一键重启常驻进程"}
+            </button>
+          </div>
+        </div>
+
+        {agyErrorSummary && (
+          <div className="cred-agy-error-box" role="alert">
+            <AlertTriangle size={14} />
+            <span>最近错误：{agyErrorSummary}</span>
+          </div>
+        )}
+      </section>
+
       {/* 3. 核心区：统一模型凭据池卡片矩阵（全局主凭据 + 候选/分阶段混搭凭据） */}
       <section className="cred-vault-section" aria-label="模型凭据池">
         <div className="cred-section-head">
@@ -951,14 +1200,14 @@ export function ModelCredentialsHub({
                 <b>{form.textModel.trim() || "待填写"}</b>
               </div>
               <div className="cred-kv-chip">
-                <span>密钥状态</span>
-                <b className={primaryKeyReady ? "key-ok" : "key-empty"}>
-                  {primaryKeyUnsaved
-                    ? saving ? "正在保存新密钥…" : "新密钥尚未保存"
-                    : current?.hasApiKey
-                      ? (isAgyCliBaseUrl(form.baseUrl) ? current.apiKeyMasked : `已加密 ${current.apiKeyMasked}`)
-                      : isAgyCliBaseUrl(form.baseUrl)
-                        ? "本机 AGY 免密"
+                <span>{isAgyCliBaseUrl(form.baseUrl) ? "常驻池与登录状态" : "密钥状态"}</span>
+                <b className={isAgyCliBaseUrl(form.baseUrl) ? agyPresentation.cardKeyClass : (primaryKeyReady ? "key-ok" : "key-empty")}>
+                  {isAgyCliBaseUrl(form.baseUrl)
+                    ? agyPresentation.shortCardText
+                    : primaryKeyUnsaved
+                      ? saving ? "正在保存新密钥…" : "新密钥尚未保存"
+                      : current?.hasApiKey
+                        ? `已加密 ${current.apiKeyMasked}`
                         : "未填写密钥"}
                 </b>
               </div>
@@ -1163,14 +1412,14 @@ export function ModelCredentialsHub({
                     <b>{ep.defaultModel?.trim() || "未指定（跟随主模型）"}</b>
                   </div>
                   <div className="cred-kv-chip">
-                    <span>密钥状态</span>
-                    <b className={hasKey ? "key-ok" : "key-muted"}>
-                      {epKeyUnsaved
-                        ? saving ? "正在保存新密钥…" : "新密钥尚未保存"
-                        : ep.hasApiKey
-                          ? (isAgyCliBaseUrl(ep.baseUrl) ? (ep.apiKeyMasked || "本地 AGY 常驻免密") : `已加密 ${ep.apiKeyMasked || ""}`)
-                          : isAgyCliBaseUrl(ep.baseUrl)
-                            ? "本机 AGY 免密"
+                    <span>{isAgyCliBaseUrl(ep.baseUrl) ? "常驻池与登录状态" : "密钥状态"}</span>
+                    <b className={isAgyCliBaseUrl(ep.baseUrl) ? agyPresentation.cardKeyClass : (hasKey ? "key-ok" : "key-muted")}>
+                      {isAgyCliBaseUrl(ep.baseUrl)
+                        ? agyPresentation.shortCardText
+                        : epKeyUnsaved
+                          ? saving ? "正在保存新密钥…" : "新密钥尚未保存"
+                          : ep.hasApiKey
+                            ? `已加密 ${ep.apiKeyMasked || ""}`
                             : "未填密钥（本地免密可留空）"}
                     </b>
                   </div>
