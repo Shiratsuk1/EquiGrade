@@ -129,6 +129,11 @@ export class AgyAcpDaemonHealthTracker {
   lastCrashAt: number | null = null;
   lastRestartRecoveryMs: number | null = null;
   lastHealthCheckAt: number | null = null;
+  lastProbeAt: number | null = null;
+  lastProbeLatencyMs: number | null = null;
+  lastProbeOk: boolean | null = null;
+  degradedProbeCount = 0;
+  nextDegradedProbeAt: number | null = null;
   lastWarmupMs: number | null = null;
   totalRequests = 0;
 
@@ -146,6 +151,7 @@ export class AgyAcpDaemonHealthTracker {
     this.startedAt = now;
     this.consecutiveFailures = 0;
     this.lastError = null;
+    this.nextDegradedProbeAt = null;
     if (this.lastCrashAt !== null) {
       this.lastRestartRecoveryMs = Math.max(0, now - this.lastCrashAt);
       this.lastCrashAt = null;
@@ -172,10 +178,28 @@ export class AgyAcpDaemonHealthTracker {
     this.state = "stopped";
     this.startedAt = null;
     this.lastCrashAt = null;
+    this.nextDegradedProbeAt = null;
   }
 
   recordHealthCheck(now = Date.now()): void {
     this.lastHealthCheckAt = now;
+  }
+
+  recordHealthProbeResult(ok: boolean, latencyMs?: number, now = Date.now()): void {
+    this.lastProbeAt = now;
+    this.lastProbeOk = ok;
+    if (latencyMs !== undefined && Number.isFinite(latencyMs) && latencyMs >= 0) {
+      this.lastProbeLatencyMs = Math.round(latencyMs);
+    }
+  }
+
+  recordDegradedProbeScheduled(nextAt: number | null): void {
+    this.nextDegradedProbeAt = nextAt;
+  }
+
+  recordDegradedProbeAttempt(): void {
+    this.degradedProbeCount += 1;
+    this.nextDegradedProbeAt = null;
   }
 
   recordWarmup(durationMs: number): void {
@@ -228,6 +252,11 @@ export class AgyAcpDaemonHealthTracker {
     this.lastCrashAt = null;
     this.lastRestartRecoveryMs = null;
     this.lastHealthCheckAt = null;
+    this.lastProbeAt = null;
+    this.lastProbeLatencyMs = null;
+    this.lastProbeOk = null;
+    this.degradedProbeCount = 0;
+    this.nextDegradedProbeAt = null;
     this.lastWarmupMs = null;
     this.totalRequests = 0;
     this.warmAcquireMs.reset();

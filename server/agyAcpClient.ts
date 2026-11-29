@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -113,6 +113,7 @@ export interface AgyAcpStructuredAttemptResult {
 export interface AgyAcpDaemonStatus {
   state: AgyAcpDaemonState;
   pid: number | null;
+  authDir: string;
   generation: number;
   uptimeMs: number;
   restartCount: number;
@@ -120,6 +121,11 @@ export interface AgyAcpDaemonStatus {
   lastError: string | null;
   lastRestartRecoveryMs: number | null;
   lastHealthCheckAt: number | null;
+  lastProbeAt: number | null;
+  lastProbeLatencyMs: number | null;
+  lastProbeOk: boolean | null;
+  degradedProbeCount: number;
+  nextDegradedProbeAt: number | null;
   targetSize: number;
   readyCount: number;
   inFlightReplenishCount: number;
@@ -157,6 +163,8 @@ interface SessionAccumulator {
   onProgress?: (progress: AgyAcpStreamProgress) => void;
 }
 
+export const AGY_ACP_AUTH_DIR = path.join(os.homedir(), ".hengzhun-agy");
+
 const AGY_ACP_ARGS = [
   "acp",
   "--stdio",
@@ -165,7 +173,7 @@ const AGY_ACP_ARGS = [
   "--include-default-customizations=false",
   // Grading only needs its own prompts and images, without the interactive AGY profile.
   "--gemini-dir",
-  path.join(os.homedir(), ".hengzhun-agy")
+  AGY_ACP_AUTH_DIR
 ];
 const INITIALIZE_TIMEOUT_MS = 20_000;
 const SESSION_CLOSE_TIMEOUT_MS = 2_000;
@@ -179,6 +187,8 @@ let poolConfigOverridesForTests: AgyAcpPoolConfigOverrides | null = null;
 let daemonChild: AgyAcpChildProcess | null = null;
 let readyPromise: Promise<void> | null = null;
 let warmupPromise: Promise<boolean> | null = null;
+let activeHealthProbePromise: Promise<boolean> | null = null;
+let activeRestartPromise: Promise<AgyAcpDaemonStatus> | null = null;
 let nextRpcId = 1;
 let availableModels: AgyAcpAvailableModel[] = [];
 let daemonGeneration = 0;
@@ -190,6 +200,7 @@ let pendingCrashRecovery = false;
 let replenishScheduleTimer: NodeJS.Timeout | null = null;
 let keepaliveTimer: NodeJS.Timeout | null = null;
 let respawnTimer: NodeJS.Timeout | null = null;
+let degradedProbeTimer: NodeJS.Timeout | null = null;
 
 interface ReplenishAttemptResult {
   outcome: "stored" | "duplicate" | "full" | "aborted" | "failed";
@@ -294,6 +305,14 @@ function clearRespawnTimer(): void {
   }
 }
 
+function clearDegradedProbeTimer(): void {
+  if (degradedProbeTimer) {
+    clearTimeout(degradedProbeTimer);
+    degradedProbeTimer = null;
+  }
+  healthTracker.recordDegradedProbeScheduled(null);
+}
+
 function restartKeepaliveTimer(): void {
   clearKeepaliveTimer();
   const config = getAgyAcpPoolConfig();
@@ -367,13 +386,70 @@ function closeSessionInBackground(sessionId: string): void {
   void sendRpc("session/close", { sessionId }, { timeoutMs: SESSION_CLOSE_TIMEOUT_MS }).catch(() => undefined);
 }
 
-function killChildProcessCleanly(child: AgyAcpChildProcess | null): void {
-  if (!child || child.killed || child.exitCode != null) return;
-  try {
-    child.kill();
-  } catch {
-    // Ignore cleanup failures during teardown.
+function killWindowsProcessTree(pid: number | undefined, sync = false): void {
+  if (process.platform !== "win32" || customSpawnerForTests || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
+    return;
   }
+  const args = ["/PID", String(pid), "/T", "/F"];
+  try {
+    if (sync) {
+      spawnSync("taskkill", args, { windowsHide: true, stdio: "ignore", timeout: 4_000 });
+    } else {
+      const killer = execFile("taskkill", args, { windowsHide: true, timeout: 4_000 }, () => undefined);
+      killer.unref?.();
+    }
+  } catch {
+    // Process may have already exited.
+  }
+}
+
+function killChildProcessCleanly(
+  child: AgyAcpChildProcess | null,
+  options: { forceTree?: boolean; syncTree?: boolean } = {}
+): void {
+  if (!child) return;
+  const pid = child.pid;
+  if (!child.killed && child.exitCode == null) {
+    try {
+      child.kill();
+    } catch {
+      // Ignore cleanup failures during teardown.
+    }
+  }
+  if (options.forceTree) {
+    killWindowsProcessTree(pid, Boolean(options.syncTree));
+  }
+}
+
+function scheduleDegradedRecoveryProbe(): void {
+  clearDegradedProbeTimer();
+  if (explicitlyShutDown || !residentMode) return;
+  const config = getAgyAcpPoolConfig();
+  if (!config.autoRespawn || config.degradedProbeIntervalMs <= 0) return;
+
+  const delayMs = config.degradedProbeIntervalMs;
+  healthTracker.recordDegradedProbeScheduled(Date.now() + delayMs);
+  const timer = setTimeout(() => {
+    degradedProbeTimer = null;
+    if (explicitlyShutDown || !residentMode) {
+      healthTracker.recordDegradedProbeScheduled(null);
+      return;
+    }
+    if (healthTracker.state !== "degraded" || readyPromise || isDaemonAlive()) {
+      healthTracker.recordDegradedProbeScheduled(null);
+      return;
+    }
+    healthTracker.recordDegradedProbeAttempt();
+    void startDaemonInitialization({ isRespawn: true, isDegradedProbe: true })
+      .then(() => {
+        if (!explicitlyShutDown && isDaemonAlive()) {
+          void fillPoolToTarget(lastUsedModelId).catch(() => undefined);
+        }
+      })
+      .catch(() => undefined);
+  }, delayMs);
+  timer.unref?.();
+  degradedProbeTimer = timer;
 }
 
 function scheduleAutoRespawn(): void {
@@ -383,6 +459,7 @@ function scheduleAutoRespawn(): void {
   if (!config.autoRespawn) return;
   if (healthTracker.consecutiveFailures > config.respawnMaxConsecutiveFailures) {
     healthTracker.state = "degraded";
+    scheduleDegradedRecoveryProbe();
     return;
   }
   const delayMs = computeRespawnBackoffMs(healthTracker.consecutiveFailures, config);
@@ -402,24 +479,32 @@ function scheduleAutoRespawn(): void {
   respawnTimer = timer;
 }
 
-function teardownDaemonOnFailure(reasonError: Error, targetChild: AgyAcpChildProcess | null): void {
+function teardownDaemonOnFailure(
+  reasonError: Error,
+  targetChild: AgyAcpChildProcess | null,
+  options: { fromDegradedProbe?: boolean } = {}
+): void {
   const currentChild = targetChild ?? daemonChild;
   clearKeepaliveTimer();
   clearReplenishScheduleTimer();
+  clearDegradedProbeTimer();
   sessionPool.clearRuntimeState();
   inFlightReplenishPromises.clear();
   timedOutSessionNewRpcIds.clear();
   daemonChild = null;
   readyPromise = null;
   warmupPromise = null;
+  activeHealthProbePromise = null;
   activeSessions.clear();
   rejectAllPending(reasonError);
-  killChildProcessCleanly(currentChild);
+  killChildProcessCleanly(currentChild, { forceTree: true });
 
   const config = getAgyAcpPoolConfig();
   const canAutoRespawn = !explicitlyShutDown && residentMode && config.autoRespawn;
   const nextFailures = healthTracker.consecutiveFailures + 1;
-  const circuitBreakerTripped = canAutoRespawn && nextFailures > config.respawnMaxConsecutiveFailures;
+  const circuitBreakerTripped = options.fromDegradedProbe
+    ? true
+    : canAutoRespawn && nextFailures > config.respawnMaxConsecutiveFailures;
   const willRespawn = canAutoRespawn && !circuitBreakerTripped;
 
   pendingCrashRecovery = willRespawn || circuitBreakerTripped;
@@ -427,6 +512,8 @@ function teardownDaemonOnFailure(reasonError: Error, targetChild: AgyAcpChildPro
 
   if (willRespawn) {
     scheduleAutoRespawn();
+  } else if (circuitBreakerTripped && canAutoRespawn) {
+    scheduleDegradedRecoveryProbe();
   }
 }
 
@@ -435,7 +522,7 @@ function handleUnexpectedDaemonFailure(child: AgyAcpChildProcess, reasonError: E
   teardownDaemonOnFailure(reasonError, child);
 }
 
-export function shutdownAgyAcpDaemon(): void {
+export function shutdownAgyAcpDaemon(options: { syncTreeKill?: boolean } = {}): void {
   const currentChild = daemonChild;
   explicitlyShutDown = true;
   residentMode = false;
@@ -443,6 +530,7 @@ export function shutdownAgyAcpDaemon(): void {
 
   clearKeepaliveTimer();
   clearRespawnTimer();
+  clearDegradedProbeTimer();
   clearReplenishScheduleTimer();
 
   const idsToClose = new Set<string>(sessionPool.drainRuntimeSessionIds(daemonGeneration));
@@ -459,18 +547,139 @@ export function shutdownAgyAcpDaemon(): void {
   daemonChild = null;
   readyPromise = null;
   warmupPromise = null;
+  activeHealthProbePromise = null;
   availableModels = [];
   activeSessions.clear();
   healthTracker.markStopped();
   rejectAllPending(new Error("agy acp 守护进程已关闭"));
 
-  if (currentChild && !currentChild.killed) {
-    try {
-      currentChild.kill();
-    } catch {
-      // Ignore kill errors during shutdown.
-    }
+  killChildProcessCleanly(currentChild, {
+    forceTree: true,
+    syncTree: Boolean(options.syncTreeKill)
+  });
+}
+
+export async function shutdownAgyAcpDaemonGracefully(
+  options: { timeoutMs?: number } = {}
+): Promise<{ stopped: boolean; killedPid: number | null }> {
+  const currentChild = daemonChild;
+  const pid = typeof currentChild?.pid === "number" ? currentChild.pid : null;
+  const exitWait = currentChild && !currentChild.killed && currentChild.exitCode == null
+    ? new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.max(100, options.timeoutMs ?? 1_500));
+      timer.unref?.();
+      if (typeof currentChild.once === "function") {
+        currentChild.once("exit", done);
+      } else {
+        currentChild.on("exit", done);
+      }
+    })
+    : Promise.resolve();
+
+  shutdownAgyAcpDaemon({ syncTreeKill: false });
+  await exitWait;
+
+  if (pid !== null && isOsProcessAlive(pid)) {
+    killWindowsProcessTree(pid, true);
   }
+  return { stopped: true, killedPid: pid };
+}
+
+export async function probeAgyAcpDaemonLiveness(timeoutMs?: number): Promise<boolean> {
+  if (!daemonChild) {
+    return false;
+  }
+  const expectedChild = daemonChild;
+  const expectedGeneration = daemonGeneration;
+
+  if (!isDaemonAlive() || !isOsProcessAlive(expectedChild.pid)) {
+    handleUnexpectedDaemonFailure(
+      expectedChild,
+      new Error("agy acp 健康检查检测到进程已退出或管道不可写")
+    );
+    return false;
+  }
+
+  if (healthTracker.state !== "ready") {
+    return false;
+  }
+
+  const effectiveTimeoutMs = timeoutMs !== undefined
+    ? Math.max(0, Math.floor(timeoutMs))
+    : getAgyAcpPoolConfig().healthProbeTimeoutMs;
+  if (effectiveTimeoutMs <= 0) {
+    return true;
+  }
+
+  if (activeHealthProbePromise) {
+    return activeHealthProbePromise;
+  }
+
+  const probeStartedAt = performance.now();
+  let probeRun: Promise<boolean> | null = null;
+  probeRun = (async (): Promise<boolean> => {
+    try {
+      await sendRpc(
+        "initialize",
+        { protocolVersion: 1, clientCapabilities: {} },
+        { timeoutMs: effectiveTimeoutMs }
+      );
+      if (daemonChild !== expectedChild || daemonGeneration !== expectedGeneration || !isDaemonAlive()) {
+        return false;
+      }
+      healthTracker.recordHealthProbeResult(true, performance.now() - probeStartedAt);
+      return true;
+    } catch (error) {
+      const elapsedMs = performance.now() - probeStartedAt;
+      if (daemonChild === expectedChild && daemonGeneration === expectedGeneration && !explicitlyShutDown) {
+        healthTracker.recordHealthProbeResult(false, elapsedMs);
+        const detail = error instanceof Error ? error.message : String(error);
+        handleUnexpectedDaemonFailure(
+          expectedChild,
+          new Error(`agy acp 应用层探活失败（疑似假活死锁）：${detail}`)
+        );
+      }
+      return false;
+    } finally {
+      if (activeHealthProbePromise === probeRun) {
+        activeHealthProbePromise = null;
+      }
+    }
+  })();
+
+  activeHealthProbePromise = probeRun;
+  return probeRun;
+}
+
+export async function restartAgyAcpDaemon(): Promise<AgyAcpDaemonStatus> {
+  if (activeRestartPromise) {
+    return activeRestartPromise;
+  }
+  let run: Promise<AgyAcpDaemonStatus> | null = null;
+  run = (async (): Promise<AgyAcpDaemonStatus> => {
+    const previousModel = lastUsedModelId;
+    await shutdownAgyAcpDaemonGracefully({ timeoutMs: 1_500 });
+    lastUsedModelId = previousModel;
+    healthTracker.consecutiveFailures = 0;
+    healthTracker.lastError = null;
+    residentMode = true;
+    explicitlyShutDown = false;
+    await warmupAgyAcpDaemon();
+    return getAgyAcpDaemonStatus();
+  })().finally(() => {
+    if (activeRestartPromise === run) {
+      activeRestartPromise = null;
+    }
+  });
+  activeRestartPromise = run;
+  return run;
 }
 
 export function runAgyAcpHealthCheck(): boolean {
@@ -478,6 +687,9 @@ export function runAgyAcpHealthCheck(): boolean {
   healthTracker.recordHealthCheck(now);
 
   if (!daemonChild) {
+    if (healthTracker.state === "degraded" && residentMode && !explicitlyShutDown && !degradedProbeTimer) {
+      scheduleDegradedRecoveryProbe();
+    }
     return false;
   }
 
@@ -501,6 +713,9 @@ export function runAgyAcpHealthCheck(): boolean {
     if (readyCount + inFlightCount < config.poolSize) {
       void fillPoolToTarget(lastUsedModelId).catch(() => undefined);
     }
+    if (config.healthProbeTimeoutMs > 0 && !activeHealthProbePromise) {
+      void probeAgyAcpDaemonLiveness(config.healthProbeTimeoutMs).catch(() => undefined);
+    }
   }
 
   return true;
@@ -514,6 +729,7 @@ export function getAgyAcpDaemonStatus(): AgyAcpDaemonStatus {
   return {
     state: healthTracker.state,
     pid: alive && typeof daemonChild?.pid === "number" ? daemonChild.pid : null,
+    authDir: AGY_ACP_AUTH_DIR,
     generation: daemonGeneration,
     uptimeMs: healthTracker.getUptimeMs(alive, now),
     restartCount: healthTracker.restartCount,
@@ -521,6 +737,11 @@ export function getAgyAcpDaemonStatus(): AgyAcpDaemonStatus {
     lastError: healthTracker.lastError,
     lastRestartRecoveryMs: healthTracker.lastRestartRecoveryMs,
     lastHealthCheckAt: healthTracker.lastHealthCheckAt,
+    lastProbeAt: healthTracker.lastProbeAt,
+    lastProbeLatencyMs: healthTracker.lastProbeLatencyMs,
+    lastProbeOk: healthTracker.lastProbeOk,
+    degradedProbeCount: healthTracker.degradedProbeCount,
+    nextDegradedProbeAt: healthTracker.nextDegradedProbeAt,
     targetSize: config.poolSize,
     readyCount: alive ? sessionPool.getReadyCount(daemonGeneration, config.sessionTtlMs, now) : 0,
     inFlightReplenishCount: alive ? sessionPool.getInFlightCount(daemonGeneration) : 0,
@@ -846,12 +1067,13 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal, timeoutMs?:
   });
 }
 
-function startDaemonInitialization(options: { isRespawn?: boolean } = {}): Promise<void> {
+function startDaemonInitialization(options: { isRespawn?: boolean; isDegradedProbe?: boolean } = {}): Promise<void> {
   if (readyPromise && isDaemonAlive()) {
     return readyPromise;
   }
 
   clearRespawnTimer();
+  clearDegradedProbeTimer();
   const isRestart = Boolean(options.isRespawn || pendingCrashRecovery);
   if (isRestart) {
     healthTracker.restartCount += 1;
@@ -895,7 +1117,7 @@ function startDaemonInitialization(options: { isRespawn?: boolean } = {}): Promi
   })().catch((error) => {
     if (readyPromise === startPromise) {
       const normalized = error instanceof Error ? error : new Error(String(error));
-      teardownDaemonOnFailure(normalized, daemonChild);
+      teardownDaemonOnFailure(normalized, daemonChild, { fromDegradedProbe: Boolean(options.isDegradedProbe) });
     }
     throw error;
   });

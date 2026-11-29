@@ -15,7 +15,8 @@ import type {
   PipelineTaskSelection,
   ReadClipboardFilesRequest,
   ReportHtmlPreviewRequest,
-  WindowMaterial
+  WindowMaterial,
+  WindowThemeMode
 } from "../shared/electron.js";
 
 function subscribe<T>(channel: string, callback: (payload: T) => void) {
@@ -86,6 +87,7 @@ contextBridge.exposeInMainWorld("electronHost", {
   setBrowserVisible: (visible: boolean) => ipcRenderer.send("browser:set-visible", visible),
   setPluginPreferences: (preferences: PluginUiPreferences) => ipcRenderer.invoke("plugin:set-preferences", preferences),
   setWindowMaterial: (material: WindowMaterial) => ipcRenderer.invoke("window:set-material", material),
+  setWindowTheme: (theme: WindowThemeMode) => ipcRenderer.invoke("window:set-theme", theme),
   controlPipeline: (control: PipelineControl, options?: PipelineStartOptions) =>
     ipcRenderer.invoke("pipeline:control", control, options),
   onPipelineStartRequest: (callback: () => void) => {
@@ -105,4 +107,32 @@ contextBridge.exposeInMainWorld("electronHost", {
     ipcRenderer.invoke("clipboard:read-files", request)
 });
 
-window.addEventListener("DOMContentLoaded", () => document.body.classList.add("electron-host"));
+function applyInitialDocumentTheme() {
+  try {
+    const raw = localStorage.getItem("hengzhun.desktopPreferences");
+    const parsed = raw ? (JSON.parse(raw) as { themeMode?: unknown }) : {};
+    const urlTheme = new URLSearchParams(window.location.search).get("theme");
+    const mode = urlTheme === "dark" || urlTheme === "light" || urlTheme === "system"
+      ? urlTheme
+      : parsed.themeMode === "dark" || parsed.themeMode === "light" || parsed.themeMode === "system"
+        ? parsed.themeMode
+        : "light";
+    const prefersDark = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    const resolved = mode === "system" ? (prefersDark ? "dark" : "light") : mode;
+    const root = document.documentElement;
+    if (root) {
+      root.setAttribute("data-theme", resolved);
+      root.setAttribute("data-theme-mode", mode);
+      root.style.backgroundColor = resolved === "dark" ? "#090c12" : "#eef2f9";
+    }
+  } catch {
+    // Restricted storage origin (e.g. opaque/about:blank) must not break preload.
+  }
+}
+
+applyInitialDocumentTheme();
+window.addEventListener("DOMContentLoaded", () => {
+  applyInitialDocumentTheme();
+  document.body.classList.add("electron-host");
+});

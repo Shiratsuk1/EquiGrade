@@ -648,7 +648,7 @@ const routeTitles: Record<DesktopRoute["id"], { eyebrow: string; title: string; 
   history: { eyebrow: "自动阅卷", title: "批改记录", description: "查看自动批改结果，对照答卷检查判分依据。" },
   record: { eyebrow: "批改记录", title: "自动批改结果", description: "原始答卷与 AI 判分依据并列展示。" },
   logs: { eyebrow: "开发工具", title: "运行日志", description: "查看模型、评分、存储和网页自动化的详细过程。" },
-  ambient: { eyebrow: "精密计量", title: "氛围工坊", description: "全屏实时物理光学审验与计量观测台。" },
+  ambient: { eyebrow: "运行诊断", title: "氛围工坊", description: "全屏实时运行状态与性能监测仪表。" },
   models: { eyebrow: "模型与凭据", title: "模型凭据与渠道调度", description: "统一导入管理多服务商 API 凭据，一键切换全局主凭据或按批改阶段自由混搭。" },
   "browser-debug": { eyebrow: "开发工具", title: "浏览器诊断", description: "检查网页导航、登录状态、学生图像和页面控件。" },
   "plugins-debug": { eyebrow: "开发工具", title: "插件诊断", description: "检查站点适配、网页能力和批改流程连接状态。" },
@@ -939,7 +939,7 @@ function DesktopTopChrome({
   const recordsActive = route.id === "history" || route.id === "record";
   const templatesActive = route.id === "templates" || route.id === "template";
   const settingsActive = route.id === "models" || route.id === "settings";
-  const diagActive = route.id === "logs" || route.id === "browser-debug" || route.id === "plugins-debug";
+  const diagActive = route.id === "logs" || route.id === "ambient" || route.id === "browser-debug" || route.id === "plugins-debug";
 
   useEffect(() => {
     onDiagOpenChange(false);
@@ -982,8 +982,8 @@ function DesktopTopChrome({
   const themeTooltip = themeMode === "system"
     ? `当前主题：跟随系统（${resolvedTheme === "dark" ? "暗色" : "浅色"}），点击切换`
     : resolvedTheme === "dark"
-    ? "当前主题：暗色 Obsidian Champagne，点击切回浅色"
-    : "当前主题：浅色 Platinum Pearl，点击切换暗色";
+    ? "当前主题：暗色，点击切回浅色"
+    : "当前主题：浅色，点击切换暗色";
 
   return (
     <GlassNavBar
@@ -1077,19 +1077,6 @@ function DesktopTopChrome({
           {resolvedTheme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
         </GlassControl>
 
-        <GlassControl
-          as="a"
-          size="sm"
-          active={route.id === "ambient"}
-          tone={route.id === "ambient" ? "accent" : "default"}
-          className={route.id === "ambient" ? "optical-ambient-trigger active" : "optical-ambient-trigger"}
-          href={route.id === "ambient" ? "/logs?electron=1" : "/ambient?electron=1"}
-          title={route.id === "ambient" ? "退出氛围工坊并返回运行日志" : "打开全屏氛围工坊（精密光学计量台）"}
-        >
-          <Compass size={14} />
-          <span className="optical-ambient-label">{route.id === "ambient" ? "退出氛围工坊" : "氛围工坊"}</span>
-        </GlassControl>
-
         <div className="optical-diag-menu">
           <button
             ref={diagTriggerRef}
@@ -1117,8 +1104,8 @@ function DesktopTopChrome({
                 role="menu"
                 debugLabel="DiagPopover"
               >
-                <GlassControl as="a" size="sm" className="optical-diag-item" href="/ambient?electron=1" role="menuitem"><Compass size={14} />氛围工坊（全屏仪表）</GlassControl>
                 <GlassControl as="a" size="sm" className="optical-diag-item" href="/logs?electron=1" role="menuitem"><FileClock size={14} />运行日志</GlassControl>
+                <GlassControl as="a" size="sm" className="optical-diag-item" href="/ambient?electron=1" role="menuitem"><Compass size={14} />氛围工坊</GlassControl>
                 {uiCapabilities.showBrowserDebugRoutes && (
                   <GlassControl as="a" size="sm" className="optical-diag-item" href="/debug/browser?electron=1" role="menuitem"><Globe2 size={14} />浏览器诊断</GlassControl>
                 )}
@@ -1188,7 +1175,6 @@ function DesktopTelemetryBar({
       </div>
       <div className="optical-telemetry-right">
         <GlassControl as="button" size="sm" compact className="optical-telemetry-action" onClick={onOpenCommandPalette}>快速跳转 Ctrl+K</GlassControl>
-        <GlassControl as="a" size="sm" compact className="optical-telemetry-action" href="/ambient?electron=1">氛围工坊</GlassControl>
         <GlassControl as="a" size="sm" compact className="optical-telemetry-action" href="/logs?electron=1">运行日志</GlassControl>
       </div>
     </GlassToolbar>
@@ -7547,14 +7533,14 @@ function SettingsPage({
     { value: "graphite", label: "钛晶灰", color: "#334155" }
   ];
   const themeOptions: Array<{ value: GlassThemeMode; label: string; description: string; icon: React.ReactNode }> = [
-    { value: "light", label: "浅色 · Platinum Pearl", description: "明亮冷铂金画布与纯净液态玻璃悬浮控制层", icon: <Sun size={14} /> },
-    { value: "dark", label: "暗色 · Obsidian Champagne", description: "低眩光深石墨画布与香槟金微高光控制层", icon: <Moon size={14} /> },
-    { value: "system", label: "跟随系统", description: "自动同步 Windows 系统的浅色或暗色主题偏好", icon: <Monitor size={14} /> }
+    { value: "light", label: "浅色", description: "明亮清爽的浅色界面，适合日间与明亮教室", icon: <Sun size={14} /> },
+    { value: "dark", label: "暗色", description: "低眩光深色界面，适合夜间或弱光环境", icon: <Moon size={14} /> },
+    { value: "system", label: "跟随系统", description: "自动同步 Windows 系统的浅色或暗色主题", icon: <Monitor size={14} /> }
   ];
   const materialOptions: Array<{ value: WindowMaterial; label: string; description: string }> = [
-    { value: "solid", label: "纯色降级", description: "关闭透明与折射，高对比不透明浮层" },
-    { value: "mica", label: "Liquid / Mica", description: "推荐光学折射与流畅 GPU 合成控制层" },
-    { value: "acrylic", label: "通透 Acrylic", description: "更高通透度与环境提亮的悬浮控制层" }
+    { value: "solid", label: "纯色不透明", description: "关闭半透明与模糊效果，纯色高对比浮层" },
+    { value: "mica", label: "半透明玻璃（推荐）", description: "柔和磨砂半透明浮层，兼顾层次感与流畅度" },
+    { value: "acrylic", label: "高通透玻璃", description: "更通透的半透明浮层与背景模糊" }
   ];
   const motionOptions: Array<{ value: MotionIntensity; label: string; description: string }> = [
     { value: "off", label: "关闭", description: "只保留必要的短淡入" },
@@ -7615,11 +7601,11 @@ function SettingsPage({
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>插件位置</strong><span>固定在网页底部，选择避开目标阅卷网站操作区的一侧。</span></div><div className="desktop-segment-control" role="group" aria-label="网页插件位置"><button className={preferences.position === "bottom-left" ? "active" : ""} aria-pressed={preferences.position === "bottom-left"} onClick={() => updatePreferences({ position: "bottom-left" })}>左下角</button><button className={preferences.position === "bottom-right" ? "active" : ""} aria-pressed={preferences.position === "bottom-right"} onClick={() => updatePreferences({ position: "bottom-right" })}>右下角</button></div></div>
     </section>}
     {showAppearance && <section className="desktop-section"><div className="desktop-section-heading"><div><span>外观</span><h2>界面显示</h2></div><span className="desktop-status-label active">即时生效</span></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>外观主题</strong><span>支持浅色 Platinum Pearl 与暗色 Obsidian Champagne 双态，原卷、公式与得分数据始终保持高对比清晰可读。</span></div><div className="desktop-font-size-picker prism-theme-picker" role="group" aria-label="外观主题">{themeOptions.map((option) => <button key={option.value} className={preferences.themeMode === option.value ? "active" : ""} aria-pressed={preferences.themeMode === option.value} onClick={() => updatePreferences({ themeMode: option.value })}><strong><span className="prism-theme-option-head">{option.icon}{option.label}</span></strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>外观主题</strong><span>选择工作台界面配色，切换后立即生效。</span></div><div className="desktop-font-size-picker prism-theme-picker" role="group" aria-label="外观主题">{themeOptions.map((option) => <button key={option.value} className={preferences.themeMode === option.value ? "active" : ""} aria-pressed={preferences.themeMode === option.value} onClick={() => updatePreferences({ themeMode: option.value })}><strong><span className="prism-theme-option-head">{option.icon}{option.label}</span></strong><span>{option.description}</span></button>)}</div></div>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>强调色</strong><span>同步应用到工作台和目标阅卷页面内的阅卷插件。</span></div><div className="desktop-accent-picker" role="group" aria-label="界面强调色">{accentOptions.map((option) => <button key={option.value} className={preferences.accent === option.value ? "active" : ""} aria-pressed={preferences.accent === option.value} onClick={() => updatePreferences({ accent: option.value })}><i style={{ background: option.color }} /><span>{option.label}</span>{preferences.accent === option.value && <Check size={13} />}</button>)}</div></div>
-      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>液态玻璃仅作用于顶部导航、悬浮工具栏、队列轨与弹窗（L2）；原卷暗井、公式与表格永不模糊。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => updatePreferences({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
+      <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>材质模式</strong><span>调节顶部导航、底部状态栏与弹窗的半透明效果，答卷与文字区始终保持清晰不透明。</span></div><div className="desktop-font-size-picker prism-material-picker" role="group" aria-label="材质模式">{materialOptions.map((option) => <button key={option.value} className={preferences.materialMode === option.value ? "active" : ""} aria-pressed={preferences.materialMode === option.value} onClick={() => updatePreferences({ materialMode: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
       <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>动效强度</strong><span>动效集中在页面切换、状态变化和关键操作反馈，不改变控件尺寸。</span></div><div className="desktop-font-size-picker prism-motion-picker" role="group" aria-label="动效强度">{motionOptions.map((option) => <button key={option.value} className={preferences.motionIntensity === option.value ? "active" : ""} aria-pressed={preferences.motionIntensity === option.value} onClick={() => updatePreferences({ motionIntensity: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
-      <div className="desktop-setting-block prism-range-grid"><label><span>悬浮层不透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ surfaceOpacity: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.surfaceOpacity}%</output></label><label><span>悬浮层折射/模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ blurStrength: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色降级模式，悬浮层保持不透明高对比；切换为 Liquid / Mica 或 Acrylic 后启用液态玻璃。</p> : <p className="desktop-setting-hint">仅作用于悬浮导航、悬浮工具栏与浮层面板（L2），底层内容滚过时平滑穿底折射；原卷、公式与数据表始终保持 100% 高对比不透明。</p>}</div>
+      <div className="desktop-setting-block prism-range-grid"><label><span>浮层不透明度</span><input type="range" min="50" max="100" step="1" value={preferences.surfaceOpacity} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色不透明模式下不启用透明效果" : undefined} style={{ "--prism-range-fill": `${((preferences.surfaceOpacity - 50) / 50) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ surfaceOpacity: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.surfaceOpacity}%</output></label><label><span>浮层模糊强度</span><input type="range" min="12" max="28" step="2" value={preferences.blurStrength} disabled={preferences.materialMode === "solid"} title={preferences.materialMode === "solid" ? "纯色不透明模式下不启用模糊效果" : undefined} style={{ "--prism-range-fill": `${((preferences.blurStrength - 12) / 16) * 100}%` } as CSSProperties} onChange={(event) => updatePreferences({ blurStrength: Number(event.target.value) }, { silent: true })} onPointerUp={notifyPrefSaved} onBlur={notifyPrefSaved} /><output>{preferences.blurStrength}px</output></label>{preferences.materialMode === "solid" ? <p className="desktop-setting-hint">当前为纯色不透明模式，切换为半透明玻璃或高通透玻璃后可调节不透明度与模糊强度。</p> : <p className="desktop-setting-hint">拖动滑块可实时调节顶部导航栏与浮层面板的半透明和模糊程度。</p>}</div>
       <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体大小</strong><span>按屏幕尺寸和阅读习惯选择，不会缩放网页答卷。</span></div><div className="desktop-font-size-picker" role="group" aria-label="界面字体大小">{fontOptions.map((option) => <button key={option.value} className={preferences.fontSize === option.value ? "active" : ""} aria-pressed={preferences.fontSize === option.value} onClick={() => updatePreferences({ fontSize: option.value })}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div></div>
       <div className="desktop-setting-block vertical"><div className="desktop-setting-copy"><strong>字体族</strong><span>只使用本机已经安装的字体；未安装时会自动按字体栈回退，不会影响程序启动。</span></div><div className="desktop-font-family-picker" role="group" aria-label="界面字体族">{fontFamilyOptions.map((option) => <button key={option.value} className={preferences.fontFamily === option.value ? "active" : ""} aria-pressed={preferences.fontFamily === option.value} onClick={() => updatePreferences({ fontFamily: option.value })} style={{ fontFamily: fontFamilyStacks[option.value] }}><strong>{option.preview}</strong><span>{option.label} · {option.description}</span></button>)}</div></div>
       <div className="desktop-typography-grid">
@@ -7633,7 +7619,6 @@ function SettingsPage({
       <div className="desktop-form-actions desktop-typography-actions"><button className="desktop-secondary-action" onClick={() => updatePreferences({ fontFamily: "noto-sans-sc", monoFontFamily: "cascadia", fontWeight: 400, fontScale: 1, lineHeight: 1.5, letterSpacing: 0 })}><RotateCcw size={14} />恢复字体默认</button><span className="desktop-setting-hint">字体设置会同时作用于工作台和网页中的衡准控制插件；答卷网页自身的字体不被修改。</span></div>
       <div className="desktop-setting-block"><div className="desktop-setting-copy"><strong>界面密度</strong><span>控制页面留白和列表行高，字体大小保持不变。</span></div><div className="desktop-segment-control" role="group" aria-label="界面密度"><button className={preferences.density === "comfortable" ? "active" : ""} aria-pressed={preferences.density === "comfortable"} onClick={() => updatePreferences({ density: "comfortable" })}>舒适</button><button className={preferences.density === "compact" ? "active" : ""} aria-pressed={preferences.density === "compact"} onClick={() => updatePreferences({ density: "compact" })}>紧凑</button></div></div>
       <label className="desktop-setting-switch"><div><strong>减少界面动效</strong><span>关闭状态脉冲和非必要过渡，适合长时间阅卷；也会自动跟随 Windows 的减少动态效果设置。</span></div><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => updatePreferences({ reduceMotion: event.target.checked })} /><i /></label>
-      <GlassSurface shape="panel" refraction="vibrancy" sheen className="prism-preview-card" data-material={preferences.materialMode} data-motion={preferences.motionIntensity} debugLabel="SettingsPreviewCard"><div><span>实时预览</span><strong>铂金光学检视台 · Liquid Glass</strong><p>原卷、公式与数据表严守 100% 不透明高对比；顶部导航与悬浮工具层保留物理光学折射层次。</p></div><div className="prism-preview-actions"><i /><i /><i /></div></GlassSurface>
     </section>}
     {showNotifications && <section className="desktop-section"><div className="desktop-section-heading"><div><span>系统通知</span><h2>Windows 关键信息提示</h2></div><span className="desktop-status-label active">即时生效</span></div>
       <label className="desktop-setting-switch"><div><strong>启用 Windows 关键信息桌面通知</strong><span>在流水线需要人工复核、出现阻断暂停或整批完成等关键时刻，向 Windows 操作中心发送桌面通知横幅。</span></div><input type="checkbox" checked={preferences.windowsNotificationEnabled} onChange={(event) => updatePreferences({ windowsNotificationEnabled: event.target.checked })} /><i /></label>
@@ -8083,6 +8068,11 @@ export default function DesktopApp() {
     if (!host) return;
     void host.setWindowMaterial(preferences.materialMode).catch(() => undefined);
   }, [preferences.materialMode]);
+  useEffect(() => {
+    const host = getHost();
+    if (!host?.setWindowTheme) return;
+    void host.setWindowTheme(preferences.themeMode).catch(() => undefined);
+  }, [preferences.themeMode]);
   useEffect(() => {
     const host = getHost();
     if (!host?.onPipelineEvent) return;

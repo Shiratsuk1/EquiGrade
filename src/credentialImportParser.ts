@@ -31,7 +31,7 @@ export const AGY_ACP_PROVIDER_PRESET: ProviderPreset = {
   badge: "AG",
   baseUrl: AGY_CLI_BASE_URL,
   defaultModel: "gemini-4-neon-low",
-  keyHint: "使用本机 AGY 的登录状态，无需填写 API Key",
+  keyHint: "复用本机独立登录目录（~/.hengzhun-agy）中的 AGY 登录状态，无需填写 API Key",
   tone: "emerald"
 };
 
