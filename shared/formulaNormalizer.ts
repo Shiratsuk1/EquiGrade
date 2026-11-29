@@ -787,9 +787,52 @@ function escapeHtmlBasic(raw: string): string {
     .replaceAll("'", "&#39;");
 }
 
+const OFFLINE_PROTECTED_ENV_RE =
+  /\\begin\{(cases|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|matrix|smallmatrix|array|aligned|gathered)\*?\}[\s\S]*?\\end\{\1\*?\}/g;
+
+const LATEX_LINEBREAK_SPLIT_RE =
+  /\\\\\s*\[[^\]]*\]|\\\\(?=\s*(?:\\|[^A-Za-z\\]|[A-Za-z](?![A-Za-z])|$))/g;
+
+function splitLatexLineBreaksSafely(input: string): string[] {
+  if (!input.includes("\\\\")) return [input];
+  const protectedEnvs: string[] = [];
+  const masked = input.replace(OFFLINE_PROTECTED_ENV_RE, (match) => {
+    const idx = protectedEnvs.push(match) - 1;
+    return `\uE450${idx}\uE451`;
+  });
+  const restore = (segment: string) =>
+    segment.replace(/\uE450(\d+)\uE451/g, (_m, idxStr: string) => protectedEnvs[Number(idxStr)] ?? "");
+
+  return masked
+    .split(LATEX_LINEBREAK_SPLIT_RE)
+    .map((part) =>
+      restore(part)
+        .replace(/^\s*\[(?:\s*-?\d+(?:\.\d+)?\s*(?:pt|em|ex|mm|cm|px)\s*)\]\s*/i, "")
+        .trim()
+    )
+    .filter((part) => part.length > 0);
+}
+
+function renderOfflineMathExpression(latex: string, displayMode: boolean): string {
+  const lines = splitLatexLineBreaksSafely(latex);
+  if (lines.length > 1) {
+    return lines
+      .map((line) => {
+        const res = renderFormulaResult(line, { displayMode, output: "mathml" });
+        return res.html ?? `<span class="formula-fallback">${escapeHtmlBasic(res.fallbackText)}</span>`;
+      })
+      .join("<br/>");
+  }
+  const single = lines[0] ?? latex;
+  const res = renderFormulaResult(single, { displayMode, output: "mathml" });
+  if (res.html) return res.html;
+  return `<span class="formula-fallback">${escapeHtmlBasic(res.fallbackText)}</span>`;
+}
+
 /**
  * Shared offline MathML renderer for printable HTML handouts and standalone commercial reports.
- * Supports mhchem (`\ce`/`\pu`), full normalization, Tier-2 repair, and zero-red-error fallback.
+ * Supports mhchem (`\ce`/`\pu`), full normalization, Tier-2 repair, multi-line `\\[4pt]` splits,
+ * and zero-red-error fallback.
  */
 export function renderOfflineFormulaHtml(
   raw: string,
@@ -806,20 +849,19 @@ export function renderOfflineFormulaHtml(
     && isLikelyFormula(trimmed)
   );
   if (looksPureFormula) {
-    const res = renderFormulaResult(trimmed, { displayMode: false, output: "mathml" });
-    if (res.html) return res.html;
-    return `<span class="formula-fallback">${escapeHtmlBasic(res.fallbackText)}</span>`;
+    return renderOfflineMathExpression(trimmed, false);
   }
 
   const blocks = splitFormulaTextBlocks(raw);
   return blocks
     .map((block) => {
       if (block.type === "math") {
-        const res = renderFormulaResult(block.value, { displayMode: block.display, output: "mathml" });
-        if (res.html) return res.html;
-        return `<span class="formula-fallback">${escapeHtmlBasic(res.fallbackText)}</span>`;
+        return renderOfflineMathExpression(block.value, block.display);
       }
-      return escapeHtmlBasic(block.value).replace(/\r?\n/g, "<br/>");
+      const textLines = splitLatexLineBreaksSafely(block.value);
+      return textLines
+        .map((seg) => escapeHtmlBasic(seg).replace(/\r?\n/g, "<br/>"))
+        .join("<br/>");
     })
     .join("");
 }

@@ -275,7 +275,7 @@ export function buildPrintableHtmlHandout(params: {
             ${ins?.boardContrastLatex ? `<p><strong>黑板正误对照：</strong><br/>${renderBoardContrastForPrint(ins.boardContrastLatex)}</p>` : ""}
             ${sq.topWrongClusters.slice(0, 4).map((cl, idx) => {
               const cr = findClusterReview(ins, idx + 1, cl.displayExpression);
-              return `<p>• <strong>典型错答 ${renderTextWithMathMlForPrint(cl.displayExpression, { preferFormulaWhenPure: true })}（${cl.count} 人）</strong>${cr ? `［${escapeHtml(humanizeAnalyticsSchemaLeaks(cr.shortErrorTag))}］— <em>错因</em>：${renderTextWithMathMlForPrint(cr.whyWrong)}；<em>引回思路</em>：${renderTextWithMathMlForPrint(cr.howToLeadBack)}` : ""}</p>`;
+              return `<p>• <strong>典型错答 ${renderTextWithMathMlForPrint(cl.displayExpression, { preferFormulaWhenPure: true })}（${cl.count} 人）</strong>${cr ? `［${renderTextWithMathMlForPrint(humanizeAnalyticsSchemaLeaks(cr.shortErrorTag))}］— <em>错因</em>：${renderTextWithMathMlForPrint(cr.whyWrong)}；<em>引回思路</em>：${renderTextWithMathMlForPrint(cr.howToLeadBack)}` : ""}</p>`;
             }).join("")}
           </div>
         `;

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
+  ChevronDown,
   Columns2,
   Compass,
   ExternalLink,
@@ -21,9 +22,7 @@ import {
   DEEP_DIAGNOSIS_CATEGORY_LABELS,
   DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS,
   DEEP_DIAGNOSIS_RELIABILITY_LABELS,
-  DEEP_DIAGNOSIS_SCOPE_LABELS,
   DEEP_DIAGNOSIS_TIER_LABELS,
-  DEEP_DIAGNOSIS_VERDICT_LABELS,
   SUBJECT_PACKS,
   type AnalyticsEvidenceSample,
   type CohortAnalyticsL1Report,
@@ -161,10 +160,20 @@ export function humanizeGeneralizationPolicy(
 function normalizeForDedup(raw: string): string {
   return raw
     .replace(/答卷|试卷|卷面|样本/g, "样本")
-    .replace(/全年级|全批|全班|整体/g, "全班")
-    .replace(/普遍规律|共性规律|整体规律/g, "共性规律")
+    .replace(/全体学生|全年级|全批|全班|整体/g, "全班")
+    .replace(/普遍规律|共性规律|整体规律|共性结论|普遍结论/g, "共性规律")
+    .replace(/以下分析|以下发现|以下样本现象|以下现象|以下结论/g, "以下")
+    .replace(/仅限已观察到的个案(?:样本)?(?:现象)?|仅作个案观察与针对性辅导参考|仅作个案观察参考|仅作个案参考|仅作个案观察/g, "仅作个案")
+    .replace(/严禁外推为|严禁外推至|不外推为|不外推至|不可外推|严禁外推/g, "不外推")
     .replace(/[\s，。；：、,.!！?？()（）“”"'·\-—]+/g, "")
     .toLowerCase();
+}
+
+function isGenericSmallSampleCaveat(raw: string): boolean {
+  const hasSmallSampleSignal = /(?:有效(?:答卷|样本)仅|样本(?:量)?(?:偏少|较少|偏小|过少|不足)|统计效力不足|小样本)/.test(raw);
+  const hasNoExtrapolationSignal = /(?:严禁外推|不宜外推|切勿外推|不外推|不可外推|不宜作为全班|仅作(?:探索性)?个案|仅限.*个案)/.test(raw);
+  const hasSpecificDetails = /(?:第\s*[（(]?\d+|拆空|独立计分|空白|存疑|难辨|待核对|涂改)/.test(raw);
+  return hasSmallSampleSignal && hasNoExtrapolationSignal && !hasSpecificDetails;
 }
 
 function isNearDuplicateNorm(a: string, b: string): boolean {
@@ -189,7 +198,7 @@ function isNearDuplicateNorm(a: string, b: string): boolean {
     if (setB.has(bg)) overlap += 1;
   }
   const union = setA.size + setB.size - overlap;
-  return union > 0 && overlap / union >= 0.72;
+  return union > 0 && overlap / union >= 0.58;
 }
 
 function splitAtomicNotes(raw: string): string[] {
@@ -528,6 +537,7 @@ export function SampleReliabilityStrip({
     ? humanizeGeneralizationPolicy(scope.generalizationPolicy, scope.reliabilityLevel)
     : "";
   const normalizedPolicy = normalizeForDedup(policyText);
+  const policyCoversSmallSample = isLowReliability && isGenericSmallSampleCaveat(policyText);
 
   const cautionNotes: string[] = [];
   const cautionNorms: string[] = [];
@@ -535,6 +545,9 @@ export function SampleReliabilityStrip({
     for (const sentence of splitAtomicNotes(rawNote)) {
       const norm = normalizeForDedup(sentence);
       if (!norm) continue;
+      if (policyCoversSmallSample && isGenericSmallSampleCaveat(sentence)) {
+        continue;
+      }
       if (normalizedPolicy && isNearDuplicateNorm(normalizedPolicy, norm)) {
         continue;
       }
@@ -565,7 +578,8 @@ export function SampleReliabilityStrip({
   if (!hasSignals) return null;
 
   const reliabilityText = scope
-    ? DEEP_DIAGNOSIS_RELIABILITY_LABELS[scope.reliabilityLevel]
+    ? (DEEP_DIAGNOSIS_RELIABILITY_LABELS[scope.reliabilityLevel]
+      ?? (isLowReliability ? "小样本探索 · 仅作个案参考，严禁外推全班" : "样本边界与口径提示"))
     : signals?.reliabilityTier === "insufficient"
       ? "有效证据不足 · 仅如实呈现卷面边界"
       : signals?.reliabilityTier === "low" || l1.sampleCount < 10
@@ -684,6 +698,71 @@ function StratifiedInterventionCard({
   );
 }
 
+/**
+ * 旧版 V2 缓存克制升级提示条：
+ * 当已加载的 L2 讲评尚无 V3 深度诊断时，以克制学术风格引导教师一键重新生成升级。
+ */
+export function LegacyV2UpgradeBanner({
+  isViewingArchivedVersion = false,
+  hasLatestV3 = false,
+  generating = false,
+  sampleCount,
+  onUpgrade,
+  onReturnLatest
+}: {
+  isViewingArchivedVersion?: boolean;
+  hasLatestV3?: boolean;
+  generating?: boolean;
+  sampleCount: number;
+  onUpgrade: () => void;
+  onReturnLatest?: () => void;
+}) {
+  return (
+    <aside className="dd-legacy-upgrade-banner" role="status" aria-label="旧版讲评缓存升级提示">
+      <div className="dd-legacy-upgrade-copy">
+        <Sparkles size={15} />
+        <div>
+          <strong>
+            {isViewingArchivedVersion
+              ? "当前正在查看旧版 V2 历史讲评缓存"
+              : "当前为旧版 V2 讲评缓存，可一键升级为深度诊断 V3"}
+          </strong>
+          <span>
+            {isViewingArchivedVersion && hasLatestV3
+              ? "该历史快照不含同分异因隐性分层、跨问关联核验与按错因机制分层微练，可随时切回最新版 V3。"
+              : "重新生成后将补充同分异因隐性分层、跨小问失分关联核验与按错因机制分层的换参微练。"}
+          </span>
+        </div>
+      </div>
+      <div className="dd-legacy-upgrade-actions">
+        {isViewingArchivedVersion && hasLatestV3 && onReturnLatest ? (
+          <button
+            type="button"
+            className="desktop-secondary-action"
+            onClick={onReturnLatest}
+          >
+            切回最新版 V3
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="desktop-save-button"
+            disabled={generating || sampleCount === 0}
+            onClick={onUpgrade}
+          >
+            <Sparkles size={13} />
+            {generating ? "正在升级生成 V3…" : "一键升级为深度诊断 V3"}
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+const DEFAULT_VISIBLE_FINDINGS = 2;
+const DEFAULT_VISIBLE_ANCHORS = 2;
+const DEFAULT_VISIBLE_PAIRS = 2;
+
 export function DeepDiagnosisView({
   l1,
   deepDiagnosis,
@@ -699,36 +778,348 @@ export function DeepDiagnosisView({
   onInspectSample?: (sample: AnalyticsEvidenceSample) => void;
   onOpenContrastPair?: (pairId: string, subquestionId: string) => void;
 }) {
+  const [expandAllDeep, setExpandAllDeep] = useState(false);
+  const [showAllFindings, setShowAllFindings] = useState(false);
+  const [showAllPairs, setShowAllPairs] = useState(false);
+  const [expandedAnchorFindings, setExpandedAnchorFindings] = useState<Set<string>>(() => new Set());
+
   const meaningfulDeps = useMemo(
     () => (l1.crossSubquestionDependencies ?? []).filter((edge) => !edge.isZeroVariance && edge.sampleDenom > 0),
     [l1.crossSubquestionDependencies]
   );
 
   const sameScoreGroups = l1.sameScoreDivergentClusters ?? [];
+  const hiddenSubgroups = deepDiagnosis?.hiddenSubgroups ?? [];
+
+  // 合并「隐性分层」与「同分异因实测拆解」：将已纳入隐性分层的同分异因群指标并入对应卡片，仅保留未覆盖的实测拆解
+  const { subgroupDivergenceById, unmatchedSameScoreGroups } = useMemo(() => {
+    const byId = new Map<string, { scoreBandLabel: string; divergenceIndex: number; totalAtScore: number }>();
+    const coveredGroupIndices = new Set<number>();
+
+    for (const sg of hiddenSubgroups) {
+      const sgId = sg.subgroupId || "";
+      const sgRangeNums: string[] = Array.from((sg.scoreRangeDescription || "").match(/\d+(?:\.\d+)?/g) ?? []);
+      sameScoreGroups.forEach((group, gIdx) => {
+        const keyMatched = group.subgroups.some((sub) => sub.subgroupKey && sub.subgroupKey === sgId);
+        const bandNums: string[] = Array.from(group.scoreBandLabel.match(/\d+(?:\.\d+)?/g) ?? []);
+        const bandMatched =
+          sgRangeNums.length > 0
+          && bandNums.length > 0
+          && bandNums.every((n) => sgRangeNums.includes(n));
+        if (keyMatched || bandMatched) {
+          coveredGroupIndices.add(gIdx);
+          if (sgId && !byId.has(sgId)) {
+            byId.set(sgId, {
+              scoreBandLabel: group.scoreBandLabel,
+              divergenceIndex: group.divergenceIndex,
+              totalAtScore: group.totalAtScore
+            });
+          }
+        }
+      });
+    }
+
+    const unmatched = hiddenSubgroups.length > 0
+      ? sameScoreGroups.filter((_group, gIdx) => !coveredGroupIndices.has(gIdx))
+      : sameScoreGroups;
+    return { subgroupDivergenceById: byId, unmatchedSameScoreGroups: unmatched };
+  }, [hiddenSubgroups, sameScoreGroups]);
+
   const validContrastPairs = useMemo(
     () => (deepDiagnosis?.contrastPairs ?? []).filter(
       (pair) => Boolean(pair.recordIdA && pair.recordIdB && pair.recordIdA !== pair.recordIdB)
     ),
     [deepDiagnosis?.contrastPairs]
   );
-  const hasFindings = Boolean(deepDiagnosis?.verifiedFindings?.length);
-  const hasSubgroups = Boolean(deepDiagnosis?.hiddenSubgroups?.length || sameScoreGroups.length);
+
+  const verifiedFindings = deepDiagnosis?.verifiedFindings ?? [];
+  const hasFindings = verifiedFindings.length > 0;
+  const hasSubgroups = hiddenSubgroups.length > 0 || unmatchedSameScoreGroups.length > 0;
   const hasContrastPairs = validContrastPairs.length > 0;
   const hasInterventions = Boolean(deepDiagnosis?.stratifiedInterventions?.length);
   const hasAbstentions = Boolean(deepDiagnosis?.abstentionsAndLimitations?.length);
   const hasOpening = Boolean(deepDiagnosis?.openingEntryPoint?.trim());
 
+  const hasCollapsibleContent = Boolean(
+    verifiedFindings.length > DEFAULT_VISIBLE_FINDINGS
+    || validContrastPairs.length > DEFAULT_VISIBLE_PAIRS
+    || (hasFindings && (hasSubgroups || meaningfulDeps.length > 0 || hasInterventions || hasAbstentions))
+  );
+
   if (!hasFindings && !hasSubgroups && !meaningfulDeps.length && !hasContrastPairs && !hasInterventions && !hasAbstentions) {
     return null;
   }
 
+  const renderFindingCard = (finding: DeepDiagnosisVerifiedFinding, fIdx: number) => {
+    const denom = Math.max(1, finding.denominatorCount);
+    const shareText = pct(finding.reportedAffectedCount / denom, 0);
+    const subqTags = finding.subquestionIds.map((id) => formatSubquestionRef(l1, id));
+    const cleanSkillTag = humanizeDomainSkillTag(finding.domainSkillTag);
+    const findingKey = finding.findingId || `finding-${fIdx}`;
+    const secondaryBadge =
+      subqTags.length > 0
+        ? { label: `涉及 ${subqTags.join(" / ")}`, tone: "tone-indigo" }
+        : finding.blindspotType && finding.blindspotType !== "standard_weakness" && finding.blindspotType !== "other"
+          ? { label: DEEP_DIAGNOSIS_BLINDSPOT_LABELS[finding.blindspotType], tone: "tone-slate" }
+          : cleanSkillTag
+            ? { label: cleanSkillTag, tone: "tone-slate" }
+            : null;
+
+    const allAnchors = finding.evidenceAnchors.slice(0, 4);
+    const anchorsExpanded = expandAllDeep || expandedAnchorFindings.has(findingKey);
+    const visibleAnchors = anchorsExpanded ? allAnchors : allAnchors.slice(0, DEFAULT_VISIBLE_ANCHORS);
+    const hiddenAnchorCount = Math.max(0, allAnchors.length - visibleAnchors.length);
+
+    return (
+      <article key={findingKey} className={`dd-finding-card ${findingCardToneClass(finding)}`}>
+        <div className="dd-finding-top">
+          <div className="dd-finding-title-col">
+            <div className="dd-finding-badges">
+              <span className={`dd-badge ${categoryBadgeTone(finding.category)}`}>
+                {DEEP_DIAGNOSIS_CATEGORY_LABELS[finding.category]}
+              </span>
+              {secondaryBadge && (
+                <span className={`dd-badge ${secondaryBadge.tone}`}>
+                  {secondaryBadge.label}
+                </span>
+              )}
+            </div>
+            <h4>
+              <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.title)} inline />
+            </h4>
+          </div>
+
+          <div className="dd-finding-metric">
+            <strong>
+              {finding.reportedAffectedCount} / {finding.denominatorCount} 人
+            </strong>
+            <span>
+              {finding.denominatorLabel ? `${sanitizeDeepDiagnosisDisplayText(finding.denominatorLabel)} · ` : ""}
+              占 {shareText}
+            </span>
+          </div>
+        </div>
+
+        <p className="dd-finding-claim">
+          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.claim)} />
+        </p>
+
+        <p className="dd-finding-mechanism">
+          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.mechanismAnalysis)} />
+        </p>
+
+        {finding.surfaceVsDeepDistinction && (
+          <div className="dd-distinction-bar">
+            <strong>表层失误 vs 深层机制：</strong>
+            <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.surfaceVsDeepDistinction)} inline />
+          </div>
+        )}
+
+        {finding.counterexamplesOrLimits && (
+          <p className="dd-limits-note">
+            <strong>反例与适用边界：</strong>
+            <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.counterexamplesOrLimits)} inline />
+          </p>
+        )}
+
+        {allAnchors.length > 0 && (
+          <div className="dd-anchors-wrap">
+            <div className="dd-anchors-header">
+              <span className="dd-anchors-label">
+                卷面实证（{finding.evidenceAnchors.length} 份）
+              </span>
+              {allAnchors.length > DEFAULT_VISIBLE_ANCHORS && (
+                <button
+                  type="button"
+                  className="dd-inline-toggle"
+                  onClick={() => {
+                    setExpandedAnchorFindings((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(findingKey)) next.delete(findingKey);
+                      else next.add(findingKey);
+                      return next;
+                    });
+                  }}
+                >
+                  {anchorsExpanded ? "收起多余样本" : `展开其余 ${hiddenAnchorCount} 份`}
+                </button>
+              )}
+            </div>
+            <div className="dd-anchors-grid">
+              {visibleAnchors.map((anchor, aIdx) => {
+                const realSample = resolveRealSampleFromAnchor(anchor, l1, sampleLookup);
+                const hasImage = Boolean(realSample.cropImageUrl || realSample.fullImageUrl);
+                const subqBadge = formatSubquestionRef(l1, anchor.subquestionId);
+                const hasRecordLink = isRealRecordId(realSample.recordId);
+                return (
+                  <div key={`${anchor.recordId}-${aIdx}`} className="dd-anchor-item">
+                    <div>
+                      <div className="dd-anchor-head">
+                        <span className="dd-anchor-ident">
+                          <span>{realSample.anonymousCode}</span>
+                          <span className={`dd-anchor-role ${anchorRoleTone(anchor.role)}`}>
+                            {DEEP_DIAGNOSIS_ANCHOR_ROLE_LABELS[anchor.role]}
+                          </span>
+                        </span>
+                        <span className="dd-anchor-score">
+                          {subqBadge} {realSample.subquestionScore}/{realSample.subquestionMaxScore}分 · 总 {realSample.totalScore}/{realSample.totalMaxScore}分
+                        </span>
+                      </div>
+                      {anchor.quote && (
+                        <div className="dd-anchor-quote">
+                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(anchor.quote)} inline />
+                        </div>
+                      )}
+                      {anchor.note && (
+                        <p className="dd-anchor-note">
+                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(anchor.note)} inline />
+                        </p>
+                      )}
+                    </div>
+                    {(hasImage || hasRecordLink) && (
+                      <div className="dd-anchor-actions">
+                        {hasImage && onInspectAnchor ? (
+                          <button
+                            type="button"
+                            className="dd-anchor-btn"
+                            onClick={() => onInspectAnchor(anchor, finding)}
+                          >
+                            <Presentation size={12} />
+                            投屏查看原卷切片
+                          </button>
+                        ) : hasImage && onInspectSample ? (
+                          <button
+                            type="button"
+                            className="dd-anchor-btn"
+                            onClick={() => onInspectSample(realSample)}
+                          >
+                            <Presentation size={12} />
+                            投屏查看原卷切片
+                          </button>
+                        ) : (
+                          <span />
+                        )}
+                        {hasRecordLink && (
+                          <a
+                            className="dd-anchor-record-link"
+                            href={`/history/${encodeURIComponent(realSample.recordId)}?electron=1`}
+                            title={`查看 ${realSample.anonymousCode} 完整批改记录`}
+                          >
+                            完整原卷
+                            <ExternalLink size={11} />
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </article>
+    );
+  };
+
+  const renderContrastPairCard = (pair: DeepCohortDiagnosisV3["contrastPairs"][number], idx: number) => {
+    const kindLabel = DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS[pair.contrastKind];
+    const isDivergent = pair.contrastKind === "same_score_divergence" || pair.contrastKind === "cross_question_transfer";
+    const subqBadge = formatSubquestionRef(l1, pair.subquestionId);
+    const hasCounterexample = Boolean(pair.counterexampleHint?.trim());
+    return (
+      <article key={pair.pairId || idx} className="dd-contrast-card">
+        <div>
+          <div className="dd-contrast-head">
+            <span className={`dd-badge ${isDivergent ? "tone-indigo" : "tone-amber"}`}>
+              {subqBadge} · {kindLabel}
+            </span>
+            <h4>
+              <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.title)} inline />
+            </h4>
+          </div>
+
+          <div className="dd-contrast-sides" style={{ marginTop: 10 }}>
+            <div className="dd-contrast-side">
+              <div className="dd-contrast-side-top">
+                <strong>{pair.anonymousCodeA}</strong>
+                <span>本问 {pair.subquestionScoreA}/{pair.subquestionMaxScore}分</span>
+              </div>
+              <span className="dd-contrast-side-role">
+                <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.roleA)} inline />
+              </span>
+              <div className="dd-contrast-side-quote">
+                <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.quoteA)} inline />
+              </div>
+            </div>
+            <div className="dd-contrast-side">
+              <div className="dd-contrast-side-top">
+                <strong>{pair.anonymousCodeB}</strong>
+                <span>本问 {pair.subquestionScoreB}/{pair.subquestionMaxScore}分</span>
+              </div>
+              <span className="dd-contrast-side-role">
+                <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.roleB)} inline />
+              </span>
+              <div className="dd-contrast-side-quote">
+                <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.quoteB)} inline />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p className="dd-contrast-prompt">
+          <strong>分叉要点：</strong>
+          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.divergenceSummary)} inline />
+          <br />
+          <strong>课堂追问：</strong>
+          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.teachingPrompt)} inline />
+        </p>
+
+        {onOpenContrastPair && (
+          <div className={`dd-contrast-foot ${hasCounterexample ? "" : "is-action-only"}`}>
+            {hasCounterexample && (
+              <span className="dd-subsec-note">
+                <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.counterexampleHint)} inline />
+              </span>
+            )}
+            <button
+              type="button"
+              className="dd-anchor-btn"
+              onClick={() => onOpenContrastPair(pair.pairId, pair.subquestionId)}
+            >
+              <Columns2 size={12} />
+              启动同屏对比
+            </button>
+          </div>
+        )}
+      </article>
+    );
+  };
+
+  const primaryFindings = verifiedFindings.slice(0, DEFAULT_VISIBLE_FINDINGS);
+  const secondaryFindings = verifiedFindings.slice(DEFAULT_VISIBLE_FINDINGS);
+  const primaryPairs = validContrastPairs.slice(0, DEFAULT_VISIBLE_PAIRS);
+  const secondaryPairs = validContrastPairs.slice(DEFAULT_VISIBLE_PAIRS);
+  const subgroupCount = hiddenSubgroups.length + unmatchedSameScoreGroups.length;
+
   return (
     <section id="handout-sec-deep-diagnosis" className="handout-chapter dd-section" aria-label="深度认知诊断与分层讲评洞察">
-      <header className="handout-chapter-head">
+      <header className="handout-chapter-head dd-chapter-head">
         <h2>深度认知诊断与隐性分层洞察</h2>
-        <span className="dd-subsec-note">
-          穿透平均分与表面错答 · 每一条判断均经反例核验并可回溯真实匿名原卷
-        </span>
+        {hasCollapsibleContent && (
+          <button
+            type="button"
+            className="desktop-secondary-action dd-expand-all-btn"
+            onClick={() => {
+              const next = !expandAllDeep;
+              setExpandAllDeep(next);
+              setShowAllFindings(next);
+              setShowAllPairs(next);
+            }}
+          >
+            {expandAllDeep ? <EyeOff size={13} /> : <Eye size={13} />}
+            {expandAllDeep ? "切回讲台精简视图" : "展开全部深度板块"}
+          </button>
+        )}
       </header>
 
       {hasOpening && deepDiagnosis && (
@@ -743,323 +1134,45 @@ export function DeepDiagnosisView({
         </div>
       )}
 
-      {/* 1. 深度认知洞察与卷面实证回溯 */}
+      {/* 1. 核心认知发现（讲台优先：默认展示前 2 项，其余折叠） */}
       {hasFindings && deepDiagnosis && (
         <div className="dd-subsec">
           <div className="dd-subsec-head">
             <h3>
               <Microscope size={15} />
-              经反例核验的核心认知发现（{deepDiagnosis.verifiedFindings.length} 项）
+              核心认知发现（{verifiedFindings.length} 项）
             </h3>
-            <span className="dd-subsec-note">区分表层执行失误与深层概念建模缺陷 · 点击实证样本直达课堂投屏</span>
           </div>
 
           <div className="dd-findings-stack">
-            {deepDiagnosis.verifiedFindings.map((finding, fIdx) => {
-              const denom = Math.max(1, finding.denominatorCount);
-              const shareText = pct(finding.reportedAffectedCount / denom, 0);
-              const subqTags = finding.subquestionIds.map((id) => formatSubquestionRef(l1, id));
-              const cleanSkillTag = humanizeDomainSkillTag(finding.domainSkillTag);
-
-              return (
-                <article key={finding.findingId || fIdx} className={`dd-finding-card ${findingCardToneClass(finding)}`}>
-                  <div className="dd-finding-top">
-                    <div className="dd-finding-title-col">
-                      <div className="dd-finding-badges">
-                        <span className={`dd-badge ${categoryBadgeTone(finding.category)}`}>
-                          {DEEP_DIAGNOSIS_CATEGORY_LABELS[finding.category]}
-                        </span>
-                        <span className="dd-badge tone-slate">
-                          {DEEP_DIAGNOSIS_BLINDSPOT_LABELS[finding.blindspotType]}
-                        </span>
-                        {cleanSkillTag && (
-                          <span className="dd-badge tone-slate">
-                            {cleanSkillTag}
-                          </span>
-                        )}
-                        <span className="dd-badge tone-slate">
-                          {DEEP_DIAGNOSIS_SCOPE_LABELS[finding.scope]} · {DEEP_DIAGNOSIS_VERDICT_LABELS[finding.verdict]}
-                        </span>
-                        {subqTags.length > 0 && (
-                          <span className="dd-badge tone-indigo">涉及 {subqTags.join(" / ")}</span>
-                        )}
-                      </div>
-                      <h4>
-                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.title)} inline />
-                      </h4>
-                    </div>
-
-                    <div className="dd-finding-metric">
-                      <strong>
-                        {finding.reportedAffectedCount} / {finding.denominatorCount} 人
-                      </strong>
-                      <span>
-                        {finding.denominatorLabel ? `${sanitizeDeepDiagnosisDisplayText(finding.denominatorLabel)} · ` : ""}
-                        占 {shareText}
-                      </span>
-                    </div>
-                  </div>
-
-                  <p className="dd-finding-claim">
-                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.claim)} />
-                  </p>
-
-                  <p className="dd-finding-mechanism">
-                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.mechanismAnalysis)} />
-                  </p>
-
-                  {finding.surfaceVsDeepDistinction && (
-                    <div className="dd-distinction-bar">
-                      <strong>表层失误 vs 深层机制：</strong>
-                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.surfaceVsDeepDistinction)} inline />
-                    </div>
-                  )}
-
-                  {finding.counterexamplesOrLimits && (
-                    <p className="dd-limits-note">
-                      <strong>反例与适用边界：</strong>
-                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.counterexamplesOrLimits)} inline />
-                    </p>
-                  )}
-
-                  {finding.evidenceAnchors.length > 0 && (
-                    <div className="dd-anchors-wrap">
-                      <span className="dd-anchors-label">
-                        卷面实证锚点（共 {finding.evidenceAnchors.length} 份代表卷，点击可放大投屏或核验原卷）
-                      </span>
-                      <div className="dd-anchors-grid">
-                        {finding.evidenceAnchors.slice(0, 4).map((anchor, aIdx) => {
-                          const realSample = resolveRealSampleFromAnchor(anchor, l1, sampleLookup);
-                          const hasImage = Boolean(realSample.cropImageUrl || realSample.fullImageUrl);
-                          const subqBadge = formatSubquestionRef(l1, anchor.subquestionId);
-                          return (
-                            <div key={`${anchor.recordId}-${aIdx}`} className="dd-anchor-item">
-                              <div>
-                                <div className="dd-anchor-head">
-                                  <span className="dd-anchor-ident">
-                                    <span>{realSample.anonymousCode}</span>
-                                    <span className={`dd-anchor-role ${anchorRoleTone(anchor.role)}`}>
-                                      {DEEP_DIAGNOSIS_ANCHOR_ROLE_LABELS[anchor.role]}
-                                    </span>
-                                  </span>
-                                  <span className="dd-anchor-score">
-                                    {subqBadge} {realSample.subquestionScore}/{realSample.subquestionMaxScore}分 · 总 {realSample.totalScore}/{realSample.totalMaxScore}分
-                                  </span>
-                                </div>
-                                {anchor.quote && (
-                                  <div className="dd-anchor-quote">
-                                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(anchor.quote)} inline />
-                                  </div>
-                                )}
-                                {anchor.note && (
-                                  <p className="dd-anchor-note">
-                                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(anchor.note)} inline />
-                                  </p>
-                                )}
-                              </div>
-                              <div className="dd-anchor-actions">
-                                {hasImage && onInspectAnchor ? (
-                                  <button
-                                    type="button"
-                                    className="dd-anchor-btn"
-                                    onClick={() => onInspectAnchor(anchor, finding)}
-                                  >
-                                    <Presentation size={12} />
-                                    投屏查看原卷切片
-                                  </button>
-                                ) : hasImage && onInspectSample ? (
-                                  <button
-                                    type="button"
-                                    className="dd-anchor-btn"
-                                    onClick={() => onInspectSample(realSample)}
-                                  >
-                                    <Presentation size={12} />
-                                    投屏查看原卷切片
-                                  </button>
-                                ) : (
-                                  <span className="dd-subsec-note">卷面文字摘录实证</span>
-                                )}
-                                {isRealRecordId(realSample.recordId) && (
-                                  <a
-                                    className="dd-anchor-record-link"
-                                    href={`/history/${encodeURIComponent(realSample.recordId)}?electron=1`}
-                                    title={`查看 ${realSample.anonymousCode} 完整批改记录`}
-                                  >
-                                    完整原卷
-                                    <ExternalLink size={11} />
-                                  </a>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 2. 隐性分层与同分异因路径 */}
-      {hasSubgroups && (
-        <div className="dd-subsec">
-          <div className="dd-subsec-head">
-            <h3>
-              <Layers size={15} />
-              隐性分层与同分异因路径
-            </h3>
-            <span className="dd-subsec-note">识别同分不同病因群体、高分段隐性盲区与低分段高杠杆提分点</span>
+            {primaryFindings.map((finding, fIdx) => renderFindingCard(finding, fIdx))}
           </div>
 
-          {deepDiagnosis && deepDiagnosis.hiddenSubgroups.length > 0 && (
-            <div className="dd-subgroups-grid">
-              {deepDiagnosis.hiddenSubgroups.map((sg, idx) => (
-                <article key={sg.subgroupId || idx} className="dd-subgroup-card">
-                  <div>
-                    <div className="dd-subgroup-head">
-                      <h4>
-                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.label)} inline />
-                      </h4>
-                      <span className="dd-subgroup-count">{sg.reportedCount} 人</span>
-                    </div>
-                    <div className="dd-subgroup-range">
-                      分数段：<PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.scoreRangeDescription)} inline />
-                    </div>
-                  </div>
-
-                  <p className="dd-subgroup-mech">
-                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.distinguishingMechanism)} />
-                  </p>
-
-                  {sg.stratifiedStrategy && (
-                    <p className="dd-subgroup-strategy">
-                      <strong>针对策略：</strong>
-                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.stratifiedStrategy)} inline />
-                    </p>
-                  )}
-
-                  {sg.representativeAnchors && sg.representativeAnchors.length > 0 && onInspectSample && (
-                    <div className="dd-anchor-actions">
-                      {sg.representativeAnchors.slice(0, 2).map((anchor, aIdx) => {
-                        const realSample = resolveRealSampleFromAnchor(anchor, l1, sampleLookup);
-                        if (!realSample.cropImageUrl && !realSample.fullImageUrl) return null;
-                        return (
-                          <button
-                            key={`${anchor.recordId}-${aIdx}`}
-                            type="button"
-                            className="dd-anchor-btn"
-                            onClick={() => onInspectSample(realSample)}
-                          >
-                            <Presentation size={12} />
-                            查看 {realSample.anonymousCode}（{realSample.totalScore}/{realSample.totalMaxScore}分）
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </article>
-              ))}
-            </div>
-          )}
-
-          {sameScoreGroups.length > 0 && (
-            <div className="dd-findings-stack">
-              {sameScoreGroups.slice(0, 2).map((group, gIdx) => (
-                <div key={`${group.scoreBandLabel}-${gIdx}`} className="dd-same-score-box">
-                  <div className="dd-same-score-head">
-                    <strong>
-                      同分异因实测拆解：{group.scoreBandLabel}（共 {group.totalAtScore} 人）
-                    </strong>
-                    <span className="dd-subsec-note">
-                      内部路径分裂度 {pct(group.divergenceIndex, 0)} · 同样总分背后存在不同失分结构
-                    </span>
-                  </div>
-                  <div className="dd-same-score-paths">
-                    {group.subgroups.slice(0, 3).map((sub, sIdx) => (
-                      <div key={sub.subgroupKey || sIdx} className="dd-same-score-path">
-                        <div className="dd-same-score-path-top">
-                          <strong>
-                            <PedagogicalMathProse value={sub.label} inline />
-                          </strong>
-                          <span>{sub.count} 人</span>
-                        </div>
-                        {sub.representativeSamples && sub.representativeSamples[0] && onInspectSample && (
-                          <button
-                            type="button"
-                            className="dd-anchor-btn"
-                            onClick={() => onInspectSample(sub.representativeSamples![0]!)}
-                          >
-                            <Presentation size={12} />
-                            投屏 {sub.representativeSamples[0].anonymousCode}（总 {sub.representativeSamples[0].totalScore}/{sub.representativeSamples[0].totalMaxScore}分）
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+          {secondaryFindings.length > 0 && (
+            <details
+              className="dd-more-fold"
+              open={expandAllDeep || showAllFindings}
+              onToggle={(event) => setShowAllFindings(event.currentTarget.open)}
+            >
+              <summary className="dd-more-fold-summary">
+                <span>
+                  {expandAllDeep || showAllFindings
+                    ? `收起其余 ${secondaryFindings.length} 项次要发现`
+                    : `展开其余 ${secondaryFindings.length} 项认知发现`}
+                </span>
+                <ChevronDown size={14} className="dd-fold-chevron" />
+              </summary>
+              <div className="dd-findings-stack dd-more-fold-body">
+                {secondaryFindings.map((finding, offset) =>
+                  renderFindingCard(finding, DEFAULT_VISIBLE_FINDINGS + offset)
+                )}
+              </div>
+            </details>
           )}
         </div>
       )}
 
-      {/* 3. 跨小问条件失分与免疫对照 */}
-      {meaningfulDeps.length > 0 && (
-        <div className="dd-subsec">
-          <div className="dd-subsec-head">
-            <h3>
-              <GitBranch size={15} />
-              跨小问失分关联与逆序免疫对照
-            </h3>
-            <span className="dd-subsec-note">区分「前问拖垮后问」的真传导与「前错后对」的独立失分</span>
-          </div>
-
-          <div className="dd-dep-list">
-            {meaningfulDeps.slice(0, 4).map((edge, idx) => {
-              const fromLabel = formatSubquestionRef(l1, edge.fromId);
-              const toLabel = formatSubquestionRef(l1, edge.toId);
-              const badge = dependencyRelationBadge(edge.relationKind);
-              return (
-                <div key={`${edge.fromId}-${edge.toId}-${idx}`} className="dd-dep-row">
-                  <div className="dd-dep-link-title">
-                    <span>{fromLabel}</span>
-                    <ArrowRight size={13} />
-                    <span>{toLabel}</span>
-                    <span className={`dd-badge ${badge.tone}`}>{badge.label}</span>
-                  </div>
-                  <div className="dd-dep-bars">
-                    <div className="dd-dep-bar-line">
-                      <span>前问失分时后问失分</span>
-                      <div className="dd-dep-track">
-                        <i className="is-fail" style={{ width: `${Math.max(3, Math.round(edge.pFailGivenFail * 100))}%` }} />
-                      </div>
-                      <strong>{pct(edge.pFailGivenFail, 0)}</strong>
-                    </div>
-                    <div className="dd-dep-bar-line">
-                      <span>前问满分时后问失分</span>
-                      <div className="dd-dep-track">
-                        <i className="is-pass" style={{ width: `${Math.max(3, Math.round(edge.pFailGivenPass * 100))}%` }} />
-                      </div>
-                      <strong>{pct(edge.pFailGivenPass, 0)}</strong>
-                    </div>
-                  </div>
-                  <div className="dd-dep-immune">
-                    <div>双问同失 {edge.bothFailedCount} 人</div>
-                    <div>
-                      前错后对免疫 <strong>{edge.inverseImmuneCount} 人</strong>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 4. 精选同屏并排对比投屏样例 */}
+      {/* 2. 课堂精选并排对比投屏组（讲台高频动作，默认露前 2 组） */}
       {hasContrastPairs && deepDiagnosis && (
         <div className="dd-subsec">
           <div className="dd-subsec-head">
@@ -1067,126 +1180,247 @@ export function DeepDiagnosisView({
               <Columns2 size={15} />
               课堂精选并排对比投屏组（{validContrastPairs.length} 组）
             </h3>
-            <span className="dd-subsec-note">严格不同学生同问同步骤对照 · 一键启动全屏双栏投屏</span>
           </div>
 
           <div className="dd-contrast-grid">
-            {validContrastPairs.map((pair, idx) => {
-              const kindLabel = DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS[pair.contrastKind];
-              const isDivergent = pair.contrastKind === "same_score_divergence" || pair.contrastKind === "cross_question_transfer";
-              const subqBadge = formatSubquestionRef(l1, pair.subquestionId);
-              return (
-                <article key={pair.pairId || idx} className="dd-contrast-card">
-                  <div>
-                    <div className="dd-contrast-head">
-                      <span className={`dd-badge ${isDivergent ? "tone-indigo" : "tone-amber"}`}>
-                        {subqBadge} · {kindLabel}
-                      </span>
-                      <h4>
-                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.title)} inline />
-                      </h4>
-                    </div>
+            {primaryPairs.map((pair, idx) => renderContrastPairCard(pair, idx))}
+          </div>
 
-                    <div className="dd-contrast-sides" style={{ marginTop: 10 }}>
-                      <div className="dd-contrast-side">
-                        <div className="dd-contrast-side-top">
-                          <strong>{pair.anonymousCodeA}</strong>
-                          <span>本问 {pair.subquestionScoreA}/{pair.subquestionMaxScore}分</span>
+          {secondaryPairs.length > 0 && (
+            <details
+              className="dd-more-fold"
+              open={expandAllDeep || showAllPairs}
+              onToggle={(event) => setShowAllPairs(event.currentTarget.open)}
+            >
+              <summary className="dd-more-fold-summary">
+                <span>
+                  {expandAllDeep || showAllPairs
+                    ? `收起其余 ${secondaryPairs.length} 组对照`
+                    : `展开其余 ${secondaryPairs.length} 组并排对照`}
+                </span>
+                <ChevronDown size={14} className="dd-fold-chevron" />
+              </summary>
+              <div className="dd-contrast-grid dd-more-fold-body">
+                {secondaryPairs.map((pair, offset) =>
+                  renderContrastPairCard(pair, DEFAULT_VISIBLE_PAIRS + offset)
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      {/* 3. 隐性分层与同分异因路径（已合并去重，默认折叠减轻讲台首屏负担） */}
+      {hasSubgroups && (
+        <details className="dd-fold-sec" open={expandAllDeep || !hasFindings}>
+          <summary className="dd-fold-summary">
+            <span className="dd-fold-title">
+              <Layers size={15} />
+              隐性分层与同分异因路径（{subgroupCount} 组）
+            </span>
+            <ChevronDown size={15} className="dd-fold-chevron" />
+          </summary>
+
+          <div className="dd-fold-body">
+            {hiddenSubgroups.length > 0 && (
+              <div className="dd-subgroups-grid">
+                {hiddenSubgroups.map((sg, idx) => {
+                  const matchedDiv = sg.subgroupId ? subgroupDivergenceById.get(sg.subgroupId) : undefined;
+                  return (
+                    <article key={sg.subgroupId || idx} className="dd-subgroup-card">
+                      <div>
+                        <div className="dd-subgroup-head">
+                          <h4>
+                            <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.label)} inline />
+                          </h4>
+                          <span className="dd-subgroup-count">{sg.reportedCount} 人</span>
                         </div>
-                        <span className="dd-contrast-side-role">
-                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.roleA)} inline />
-                        </span>
-                        <div className="dd-contrast-side-quote">
-                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.quoteA)} inline />
+                        <div className="dd-subgroup-range">
+                          分数段：<PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.scoreRangeDescription)} inline />
+                          {matchedDiv ? ` · 路径分裂度 ${pct(matchedDiv.divergenceIndex, 0)}` : ""}
                         </div>
                       </div>
-                      <div className="dd-contrast-side">
-                        <div className="dd-contrast-side-top">
-                          <strong>{pair.anonymousCodeB}</strong>
-                          <span>本问 {pair.subquestionScoreB}/{pair.subquestionMaxScore}分</span>
+
+                      <p className="dd-subgroup-mech">
+                        <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.distinguishingMechanism)} />
+                      </p>
+
+                      {sg.stratifiedStrategy && (
+                        <p className="dd-subgroup-strategy">
+                          <strong>针对策略：</strong>
+                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(sg.stratifiedStrategy)} inline />
+                        </p>
+                      )}
+
+                      {sg.representativeAnchors && sg.representativeAnchors.length > 0 && onInspectSample && (
+                        <div className="dd-anchor-actions">
+                          {sg.representativeAnchors.slice(0, 2).map((anchor, aIdx) => {
+                            const realSample = resolveRealSampleFromAnchor(anchor, l1, sampleLookup);
+                            if (!realSample.cropImageUrl && !realSample.fullImageUrl) return null;
+                            return (
+                              <button
+                                key={`${anchor.recordId}-${aIdx}`}
+                                type="button"
+                                className="dd-anchor-btn"
+                                onClick={() => onInspectSample(realSample)}
+                              >
+                                <Presentation size={12} />
+                                查看 {realSample.anonymousCode}（{realSample.totalScore}/{realSample.totalMaxScore}分）
+                              </button>
+                            );
+                          })}
                         </div>
-                        <span className="dd-contrast-side-role">
-                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.roleB)} inline />
-                        </span>
-                        <div className="dd-contrast-side-quote">
-                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.quoteB)} inline />
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {unmatchedSameScoreGroups.length > 0 && (
+              <div className="dd-findings-stack">
+                {unmatchedSameScoreGroups.slice(0, 2).map((group, gIdx) => (
+                  <div key={`${group.scoreBandLabel}-${gIdx}`} className="dd-same-score-box">
+                    <div className="dd-same-score-head">
+                      <strong>
+                        同分异因实测拆解：{group.scoreBandLabel}（共 {group.totalAtScore} 人）
+                      </strong>
+                      <span className="dd-subsec-note">
+                        路径分裂度 {pct(group.divergenceIndex, 0)}
+                      </span>
+                    </div>
+                    <div className="dd-same-score-paths">
+                      {group.subgroups.slice(0, 3).map((sub, sIdx) => (
+                        <div key={sub.subgroupKey || sIdx} className="dd-same-score-path">
+                          <div className="dd-same-score-path-top">
+                            <strong>
+                              <PedagogicalMathProse value={sub.label} inline />
+                            </strong>
+                            <span>{sub.count} 人</span>
+                          </div>
+                          {sub.representativeSamples && sub.representativeSamples[0] && onInspectSample && (
+                            <button
+                              type="button"
+                              className="dd-anchor-btn"
+                              onClick={() => onInspectSample(sub.representativeSamples![0]!)}
+                            >
+                              <Presentation size={12} />
+                              投屏 {sub.representativeSamples[0].anonymousCode}（总 {sub.representativeSamples[0].totalScore}/{sub.representativeSamples[0].totalMaxScore}分）
+                            </button>
+                          )}
                         </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+
+      {/* 4. 跨小问失分关联与逆序免疫对照（默认折叠，按需展开） */}
+      {meaningfulDeps.length > 0 && (
+        <details className="dd-fold-sec" open={expandAllDeep || !hasFindings}>
+          <summary className="dd-fold-summary">
+            <span className="dd-fold-title">
+              <GitBranch size={15} />
+              跨小问失分关联与逆序免疫对照（{Math.min(4, meaningfulDeps.length)} 组）
+            </span>
+            <ChevronDown size={15} className="dd-fold-chevron" />
+          </summary>
+
+          <div className="dd-fold-body">
+            <div className="dd-dep-list">
+              {meaningfulDeps.slice(0, 4).map((edge, idx) => {
+                const fromLabel = formatSubquestionRef(l1, edge.fromId);
+                const toLabel = formatSubquestionRef(l1, edge.toId);
+                const badge = dependencyRelationBadge(edge.relationKind);
+                return (
+                  <div key={`${edge.fromId}-${edge.toId}-${idx}`} className="dd-dep-row">
+                    <div className="dd-dep-link-title">
+                      <span>{fromLabel}</span>
+                      <ArrowRight size={13} />
+                      <span>{toLabel}</span>
+                      <span className={`dd-badge ${badge.tone}`}>{badge.label}</span>
+                    </div>
+                    <div className="dd-dep-bars">
+                      <div className="dd-dep-bar-line">
+                        <span>前问失分时后问失分</span>
+                        <div className="dd-dep-track">
+                          <i className="is-fail" style={{ width: `${Math.max(3, Math.round(edge.pFailGivenFail * 100))}%` }} />
+                        </div>
+                        <strong>{pct(edge.pFailGivenFail, 0)}</strong>
+                      </div>
+                      <div className="dd-dep-bar-line">
+                        <span>前问满分时后问失分</span>
+                        <div className="dd-dep-track">
+                          <i className="is-pass" style={{ width: `${Math.max(3, Math.round(edge.pFailGivenPass * 100))}%` }} />
+                        </div>
+                        <strong>{pct(edge.pFailGivenPass, 0)}</strong>
+                      </div>
+                    </div>
+                    <div className="dd-dep-immune">
+                      <div>双问同失 {edge.bothFailedCount} 人</div>
+                      <div>
+                        前错后对免疫 <strong>{edge.inverseImmuneCount} 人</strong>
                       </div>
                     </div>
                   </div>
-
-                  <p className="dd-contrast-prompt">
-                    <strong>分叉要点：</strong>
-                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.divergenceSummary)} inline />
-                    <br />
-                    <strong>课堂追问：</strong>
-                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.teachingPrompt)} inline />
-                  </p>
-
-                  {onOpenContrastPair && (
-                    <div className="dd-contrast-foot">
-                      <span className="dd-subsec-note">
-                        {pair.counterexampleHint ? (
-                          <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(pair.counterexampleHint)} inline />
-                        ) : (
-                          "点击进入双栏原卷对比白板"
-                        )}
-                      </span>
-                      <button
-                        type="button"
-                        className="dd-anchor-btn"
-                        onClick={() => onOpenContrastPair(pair.pairId, pair.subquestionId)}
-                      >
-                        <Columns2 size={12} />
-                        启动同屏对比
-                      </button>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
-        </div>
+        </details>
       )}
 
-      {/* 5. 按错因机制分层的干预处方与换参变式微练 */}
+      {/* 5. 按错因机制分层的干预处方与换参变式微练（默认折叠，按需展开） */}
       {hasInterventions && deepDiagnosis && (
-        <div className="dd-subsec">
-          <div className="dd-subsec-head">
-            <h3>
+        <details className="dd-fold-sec" open={expandAllDeep || !hasFindings}>
+          <summary className="dd-fold-summary">
+            <span className="dd-fold-title">
               <Target size={15} />
-              分层教学处方与换参变式微练
-            </h3>
-            <span className="dd-subsec-note">按保底 / 突破 / 拔尖分层开方 · 验收门槛与解析默认折叠便于投屏</span>
-          </div>
+              按错因机制分层教学处方与换参变式微练（{deepDiagnosis.stratifiedInterventions.length} 组）
+            </span>
+            <ChevronDown size={15} className="dd-fold-chevron" />
+          </summary>
 
-          <div className="dd-interventions-stack">
-            {deepDiagnosis.stratifiedInterventions.map((inv, idx) => (
-              <StratifiedInterventionCard key={`${inv.targetGroupLabel}-${idx}`} item={inv} index={idx} />
-            ))}
+          <div className="dd-fold-body">
+            <div className="dd-interventions-stack">
+              {deepDiagnosis.stratifiedInterventions.map((inv, idx) => (
+                <StratifiedInterventionCard key={`${inv.targetGroupLabel}-${idx}`} item={inv} index={idx} />
+              ))}
+            </div>
           </div>
-        </div>
+        </details>
       )}
 
-      {/* 6. 证据不足弃权与边界说明 */}
+      {/* 6. 数据边界与不予过度外推说明（默认折叠，按需展开） */}
       {hasAbstentions && deepDiagnosis && (
-        <aside className="dd-abstentions-box" aria-label="证据边界与诚实留白说明">
-          <h4>
-            <Compass size={14} />
-            数据边界与不予过度外推说明
-          </h4>
-          <ul className="dd-abstentions-list">
-            {deepDiagnosis.abstentionsAndLimitations.map((item, idx) => (
-              <li key={idx}>
-                <strong>
-                  <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(item.topic)} inline />
-                </strong>
-                {item.sampleSizeWarning ? "（样本偏少）" : ""}：
-                <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(item.reason)} inline />
-              </li>
-            ))}
-          </ul>
-        </aside>
+        <details className="dd-fold-sec dd-abstentions-fold" open={expandAllDeep || !hasFindings}>
+          <summary className="dd-fold-summary">
+            <span className="dd-fold-title">
+              <Compass size={14} />
+              数据边界与不予过度外推说明（{deepDiagnosis.abstentionsAndLimitations.length} 项）
+            </span>
+            <ChevronDown size={15} className="dd-fold-chevron" />
+          </summary>
+          <div className="dd-fold-body">
+            <aside className="dd-abstentions-box" aria-label="证据边界与诚实留白说明">
+              <ul className="dd-abstentions-list">
+                {deepDiagnosis.abstentionsAndLimitations.map((item, idx) => (
+                  <li key={idx}>
+                    <strong>
+                      <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(item.topic)} inline />
+                    </strong>
+                    {item.sampleSizeWarning ? "（样本偏少）" : ""}：
+                    <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(item.reason)} inline />
+                  </li>
+                ))}
+              </ul>
+            </aside>
+          </div>
+        </details>
       )}
     </section>
   );

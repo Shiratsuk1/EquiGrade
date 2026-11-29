@@ -43,14 +43,79 @@ function canRenderAsMixedFormula(value: string, autoDetectInlineFormula = true):
 }
 
 const SNAKE_CASE_IDENTIFIER_GLOBAL_RE = /\b[A-Za-z][A-Za-z0-9]{1,}(?:_[A-Za-z0-9]{2,})+\b/g;
+const WINDOWS_PATH_OR_URL_RE = /^(?:https?:\/\/|file:\/\/|[A-Za-z]:\\|\\\\[^\\])/;
+const PURE_ENGLISH_PROSE_SEGMENT_RE = /^(?:[A-Za-z]{2,}(?:-[A-Za-z]{2,})+(?:\s+[A-Za-z0-9-]+)*|[A-Za-z]{2,}\s+\d+(?:\.\d+)?(?:\s+[A-Za-z0-9-]+)*|[A-Za-z]{3,}(?:\s+[A-Za-z]{3,})+|[A-Za-z]{2,}\s*\/\s*[A-Za-z]{2,})$/;
+const PLAIN_UNIT_ONLY_RE = /^(?:\d+(?:\.\d+)?\s*)?(?:cm|mm|km|dm|nm|m|ms|min|h|s|mg|kg|g|mN|kN|N|mJ|kJ|J|mW|kW|W|mV|kV|V|mA|A|Hz|kHz|MHz|Pa|kPa|MPa|eV|mol|L|mL|K|Ω|℃)(?:\s*\/\s*(?:\d+(?:\.\d+)?\s*)?(?:cm|mm|km|dm|nm|m|ms|min|h|s|mg|kg|g|mN|kN|N|mJ|kJ|J|mW|kW|W|mV|kV|V|mA|A|Hz|kHz|MHz|Pa|kPa|MPa|eV|mol|L|mL|K|Ω|℃))?$/;
+const UNICODE_MATH_SIGNAL_RE = /[√²³⁴⁵⁶⁷⁸⁹⁰¹₀₁₂₃₄₅₆₇₈₉≤≥≠≈≡∝∞±∓÷×∫∑∏∂∇αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ⇌⇄⇆]/;
+const BARE_EQUATION_SIGNAL_RE = /(?:[A-Za-z0-9)\]}°])\s*(?:=|<=|>=|!=|≤|≥|≠|≈|->|<=>|→|⇌)\s*(?:[+-]?\s*[A-Za-z0-9(\[{√\\])/;
+const BARE_FUNC_OR_FRAC_RE = /(?:\b(?:sqrt|sin|cos|tan|cot|log|ln)\s*\([^()]{1,60}\)|(?<![A-Za-z0-9/])\d+\s*\/\s*\d+\s*[A-Za-z(]|\([^()]{1,40}\)\s*\/\s*(?:\([^()]{1,40}\)|[A-Za-z0-9_]+)|(?<![A-Za-z0-9/])[A-Za-z](?:_[A-Za-z0-9{}]+|\^[A-Za-z0-9{}]+)?\s*\/\s*[A-Za-z](?:_[A-Za-z0-9{}]+|\^[A-Za-z0-9{}]+)?(?![A-Za-z]))/;
+const BARE_CHEM_FORMULA_RE = /\b(?:[A-Z][a-z]?\d*){2,}(?:\s*\+\s*(?:[A-Z][a-z]?\d*)+)*(?:\s*(?:->|<=>|→|⇌)\s*(?:[A-Z][a-z]?\d*|\s|\+)+)\b/;
+
+function normalizeBareCjkSubscripts(core: string): string {
+  return core
+    .replace(/([_^])\{\s*([\u3400-\u9fff]{1,6})\s*\}/g, "$1{\\text{$2}}")
+    .replace(/([A-Za-z0-9})])_([\u3400-\u9fff]{1,4})(?!\})/g, "$1_{\\text{$2}}");
+}
 
 function hasConservativeUnwrappedLatexSignal(core: string): boolean {
   if (!core) return false;
   if (/^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(core)) return false;
-  if (/^(?:https?:\/\/|file:\/\/|[A-Za-z]:\\)/.test(core)) return false;
+  if (WINDOWS_PATH_OR_URL_RE.test(core)) return false;
   const withoutIdentifiers = core.replace(SNAKE_CASE_IDENTIFIER_GLOBAL_RE, "");
   if (/\\[A-Za-z]+/.test(withoutIdentifiers)) return true;
-  return /(?:(?<![A-Za-z0-9_])[A-Za-z\u0391-\u03C9]|\d+|[)\]}])[_^](?:\{[^{}]+\}|[+-]?[A-Za-z0-9])/.test(withoutIdentifiers);
+  return /(?:(?<![A-Za-z0-9_])[A-Za-z\u0391-\u03C9]|\d+|[)\]}])[_^](?:\{[^{}]+\}|[+-]?[A-Za-z0-9\u3400-\u9fff])/.test(withoutIdentifiers);
+}
+
+function hasBareFormulaSignal(core: string): boolean {
+  const trimmed = core.trim();
+  if (!trimmed || trimmed.length > 240) return false;
+  if (/^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(trimmed)) return false;
+  if (WINDOWS_PATH_OR_URL_RE.test(trimmed)) return false;
+  if (PLAIN_UNIT_ONLY_RE.test(trimmed)) return false;
+  if (PURE_ENGLISH_PROSE_SEGMENT_RE.test(trimmed)) return false;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) return false;
+  if (/^\d+(?:st|nd|rd|th)(?:\s*\/\s*\d+(?:st|nd|rd|th))*$/i.test(trimmed)) return false;
+  if (hasConservativeUnwrappedLatexSignal(trimmed)) return true;
+  const withoutIdentifiers = trimmed.replace(SNAKE_CASE_IDENTIFIER_GLOBAL_RE, "");
+  if (!withoutIdentifiers.trim()) return false;
+  if (UNICODE_MATH_SIGNAL_RE.test(withoutIdentifiers)) return true;
+  if (BARE_EQUATION_SIGNAL_RE.test(withoutIdentifiers)) return true;
+  if (BARE_FUNC_OR_FRAC_RE.test(withoutIdentifiers)) return true;
+  if (BARE_CHEM_FORMULA_RE.test(withoutIdentifiers)) return true;
+  if (/^[(\[]\s*[+-]?(?:\d+(?:\.\d+)?|\\infty|∞)\s*,\s*[+-]?(?:\d+(?:\.\d+)?|\\infty|∞)\s*[)\]]$/.test(withoutIdentifiers)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 判定输入文本是否包含值得展示“公式排版预览”的公式信号：
+ * - 显式 `$...$` / `$$...$$` / `\(...\)` / `\[...\]` 或 LaTeX 命令（任何学科均生效）；
+ * - 理科/自动探测开启时，额外支持常见裸公式（如 `F = ma`、`v_0^2 = 2gh`、`1/2 mv^2`、`√(2gR)`、`α = 30°`、`2H2 + O2 -> 2H2O`），
+ *   无需强迫教师先手动输入 `$`。
+ */
+export function hasDetectableFormulaSignal(text: string, subject?: SubjectId): boolean {
+  const safeText = typeof text === "string" ? text.trim() : "";
+  if (!safeText) return false;
+
+  if (splitFormulaTextBlocks(safeText).some((block) => block.type === "math")) {
+    return true;
+  }
+
+  const withoutPaths = safeText.replace(/(?:https?:\/\/\S+|file:\/\/\S+|[A-Za-z]:\\[^\s，。；：、！？]+)/g, "");
+  if (/\\[A-Za-z]+/.test(withoutPaths)) {
+    return true;
+  }
+
+  const effectiveAutoDetect = subject
+    ? getSubjectPack(subject).rendererPolicy.autoDetectInlineFormula
+    : true;
+  if (!effectiveAutoDetect) {
+    return false;
+  }
+
+  const segments = splitMixedFormulaText(safeText, true, true, true);
+  return segments.some((seg) => seg.type === "math");
 }
 
 function restoreProtectedText(value: string, protectedBlocks: string[]): string {
@@ -74,7 +139,8 @@ function appendFormulaCandidate(
   value: string,
   protectedBlocks: string[],
   autoDetectInlineFormula: boolean,
-  conservativeOnly: boolean
+  conservativeOnly: boolean,
+  detectBareFormulas = false
 ): void {
   if (!value) return;
   const restored = restoreProtectedText(value, protectedBlocks);
@@ -112,11 +178,13 @@ function appendFormulaCandidate(
 
   if (prefix) parts.push({ type: "text", value: prefix });
   if (core) {
+    const preparedCore = normalizeBareCjkSubscripts(core);
     const shouldUpgrade = conservativeOnly
-      ? hasConservativeUnwrappedLatexSignal(core) && Boolean(renderFormulaHtml(core, false))
-      : canRenderAsMixedFormula(core, autoDetectInlineFormula);
+      ? (detectBareFormulas ? hasBareFormulaSignal(core) : hasConservativeUnwrappedLatexSignal(core))
+        && Boolean(renderFormulaHtml(preparedCore, false))
+      : canRenderAsMixedFormula(preparedCore, autoDetectInlineFormula);
     parts.push(shouldUpgrade
-      ? { type: "math", value: core, display: false }
+      ? { type: "math", value: preparedCore, display: false }
       : { type: "text", value: core });
   }
   if (suffix) parts.push({ type: "text", value: suffix });
@@ -125,7 +193,8 @@ function appendFormulaCandidate(
 function splitMixedFormulaText(
   value: string,
   autoDetectInlineFormula: boolean,
-  conservativeOnly = false
+  conservativeOnly = false,
+  detectBareFormulas = false
 ): InlineSegment[] {
   const protectedBlocks: string[] = [];
   const masked = value.replace(
@@ -156,12 +225,21 @@ function splitMixedFormulaText(
       braceScanPos += 1;
     }
     if (braceDepth > 0) continue;
+    // Do not break `v_共` / `F_合` Chinese physics subscripts when scanning bare formulas
+    if (
+      index > 0
+      && masked[index - 1] === "_"
+      && /^[\u3400-\u9fff]{1,3}$/.test(match[0])
+    ) {
+      continue;
+    }
     appendFormulaCandidate(
       parts,
       masked.slice(cursor, index),
       protectedBlocks,
       autoDetectInlineFormula,
-      conservativeOnly
+      conservativeOnly,
+      detectBareFormulas
     );
     parts.push({ type: "text", value: restoreProtectedText(match[0], protectedBlocks) });
     cursor = index + match[0].length;
@@ -171,7 +249,8 @@ function splitMixedFormulaText(
     masked.slice(cursor),
     protectedBlocks,
     autoDetectInlineFormula,
-    conservativeOnly
+    conservativeOnly,
+    detectBareFormulas
   );
 
   return parts.length ? parts : [{ type: "text", value }];
@@ -477,6 +556,8 @@ export interface MathTextProps {
   streaming?: boolean;
   /** Conservatively upgrade unwrapped explicit LaTeX commands/subscripts even when formulaByDefault is false */
   detectUnwrappedLatex?: boolean;
+  /** Additionally upgrade common bare formulas (e.g. `F = ma`, `1/2 mv^2`, `√(2gR)`) for live input previews */
+  detectBareFormulas?: boolean;
 }
 
 export function MathText({
@@ -487,7 +568,8 @@ export function MathText({
   autoDetectInlineFormula,
   markdown = false,
   streaming = false,
-  detectUnwrappedLatex = false
+  detectUnwrappedLatex = false,
+  detectBareFormulas = false
 }: MathTextProps) {
   const safeValue = typeof value === "string" ? value : "";
   const effectiveAutoDetect =
@@ -527,15 +609,15 @@ export function MathText({
         return [{ type: "code", value: token.value, fenced: token.fenced, lang: token.lang }];
       }
       if (formulaByDefault) {
-        return splitMixedFormulaText(token.value, effectiveAutoDetect, false);
+        return splitMixedFormulaText(token.value, effectiveAutoDetect, false, false);
       }
-      if (detectUnwrappedLatex) {
-        return splitMixedFormulaText(token.value, effectiveAutoDetect, true);
+      if (detectUnwrappedLatex || detectBareFormulas) {
+        return splitMixedFormulaText(token.value, effectiveAutoDetect, true, detectBareFormulas && effectiveAutoDetect);
       }
       return [{ type: "text", value: token.value }];
     });
     return { wholeFormula: null as string | null, parts: nextParts };
-  }, [safeValue, formulaByDefault, effectiveAutoDetect, streaming, detectUnwrappedLatex]);
+  }, [safeValue, formulaByDefault, effectiveAutoDetect, streaming, detectUnwrappedLatex, detectBareFormulas]);
 
   if (wholeFormula !== null) {
     return (
@@ -569,23 +651,38 @@ export function MathText({
   );
 }
 
-export function MaterialFormulaPreview({ text, subject }: { text: string; subject?: SubjectId }) {
+export function MaterialFormulaPreview({
+  text,
+  subject,
+  defaultOpen = false,
+  summaryLabel = "查看公式排版",
+  className = ""
+}: {
+  text: string;
+  subject?: SubjectId;
+  defaultOpen?: boolean;
+  summaryLabel?: string;
+  className?: string;
+}) {
   const safeText = typeof text === "string" ? text : "";
-  const hasFormulaSignal =
-    safeText.includes("$")
-    || safeText.includes("\\(")
-    || safeText.includes("\\[")
-    || /\\(?:frac|dfrac|sqrt|ce|pu|begin|sum|int|lim|vec|overrightarrow)\b/.test(safeText);
-  if (!hasFormulaSignal) return null;
+  if (!hasDetectableFormulaSignal(safeText, subject)) return null;
 
-  const hasMathBlocks = splitFormulaTextBlocks(safeText).some((block) => block.type === "math");
-  const hasExplicitLatex = /\\(?:frac|dfrac|sqrt|ce|pu|begin|sum|int|lim|vec|overrightarrow)\b/.test(safeText);
-  if (!hasMathBlocks && !hasExplicitLatex) return null;
+  const effectiveAutoDetect = subject
+    ? getSubjectPack(subject).rendererPolicy.autoDetectInlineFormula
+    : true;
 
   return (
-    <details className="material-formula-preview">
-      <summary>查看公式排版</summary>
-      <MathText value={safeText} subject={subject} detectUnwrappedLatex />
+    <details
+      className={`material-formula-preview${className ? ` ${className}` : ""}`}
+      open={defaultOpen || undefined}
+    >
+      <summary>{summaryLabel}</summary>
+      <MathText
+        value={safeText}
+        subject={subject}
+        detectUnwrappedLatex
+        detectBareFormulas={effectiveAutoDetect}
+      />
     </details>
   );
 }

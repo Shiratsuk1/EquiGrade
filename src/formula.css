@@ -324,3 +324,42 @@ th .formula-rendered.display {
     background: #f8fafc;
   }
 }
+
+/* 9. Live Review Formula Preview Box & Dark-Mode Coherence */
+.material-formula-preview.review-note-formula-preview {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  border-radius: 7px;
+  background: rgba(248, 250, 252, 0.9);
+  font-size: 12.5px;
+}
+
+.material-formula-preview.review-note-formula-preview > summary {
+  padding-block: 2px;
+  color: #3b5bdb;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.material-formula-preview.review-note-formula-preview > .math-text {
+  padding: 5px 0 2px;
+  color: #0f172a;
+}
+
+[data-theme="dark"] .material-formula-preview {
+  color: var(--lg-ink-secondary, #cbd5e1);
+}
+
+[data-theme="dark"] .material-formula-preview.review-note-formula-preview {
+  background: rgba(20, 28, 43, 0.92);
+  border-color: rgba(116, 143, 252, 0.34);
+}
+
+[data-theme="dark"] .material-formula-preview.review-note-formula-preview > summary {
+  color: #91a7ff;
+}
+
+[data-theme="dark"] .material-formula-preview.review-note-formula-preview > .math-text {
+  color: #f8fafc;
+}

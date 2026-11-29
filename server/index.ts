@@ -904,7 +904,7 @@ app.post("/api/history-records/:id/site-submission", asyncRoute(async (req, res)
     res.status(404).json({ error: "找不到该批改记录" });
     return;
   }
-  res.json(updated);
+  res.json({ ...updated, revision: await getHistoryRevision() });
 }));
 
 const humanReviewSchema = z.object({
@@ -925,7 +925,7 @@ app.patch("/api/history-records/:id/review", asyncRoute(async (req, res) => {
     res.status(404).json({ error: "找不到该批改记录" });
     return;
   }
-  res.json(updated);
+  res.json({ ...updated, revision: await getHistoryRevision() });
 }));
 
 app.get("/api/analytics/overview", asyncRoute(async (_req, res) => {

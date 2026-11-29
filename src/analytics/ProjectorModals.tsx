@@ -561,10 +561,10 @@ export function ClassroomProjectorModal({
                 <span>本问参考标准答案</span>
                 <div className="analytics-projector-ref-latex">
                   {current.referenceAnswers && current.referenceAnswers.length > 1 ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                    <div className="analytics-projector-ref-list">
                       {current.referenceAnswers.map((ans, aIdx) => (
-                        <div key={`${aIdx}-${ans}`} style={{ display: "flex", alignItems: "baseline", gap: "6px", flexWrap: "wrap" }}>
-                          <small style={{ opacity: 0.72, fontWeight: 600 }}>答案 {aIdx + 1}：</small>
+                        <div key={`${aIdx}-${ans}`} className="analytics-projector-ref-item">
+                          <small className="analytics-projector-ref-label">答案 {aIdx + 1}：</small>
                           <PedagogicalMathProse value={ans} preferFormulaWhenPure inline />
                         </div>
                       ))}

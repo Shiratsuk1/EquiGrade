@@ -398,12 +398,16 @@ export function sanitizeShortTagDisplay(tag: string): string {
     stripModelBoilerplatePrefix(translateLeakedAnalyticsKeysAndEnums(tag.trim()))
   )
     .replace(/\$/g, "")
+    .replace(/(\d)\s*\\(?:mathrm|text(?:bf|rm|it|sf|tt|up|normal)?|mathbf)\{([^{}]+)\}/g, "$1 $2")
+    .replace(/\\(?:mathrm|text(?:bf|rm|it|sf|tt|up|normal)?|mathbf)\{([^{}]+)\}/g, "$1")
+    .replace(/\\[,;:!]/g, " ")
     .replace(/\\theta\b|(?<![A-Za-z])theta(?![A-Za-z])/g, "θ")
     .replace(/\\mu\b|(?<![A-Za-z])mu(?![A-Za-z])/g, "μ")
     .replace(/\\Delta\b|(?<![A-Za-z])Delta(?![A-Za-z])/g, "Δ")
     .replace(/\\alpha\b/g, "α")
     .replace(/\\beta\b/g, "β")
     .replace(/\\omega\b/g, "ω")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
 

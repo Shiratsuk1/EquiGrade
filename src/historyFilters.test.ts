@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HISTORY_FILTER_STATE,
   HISTORY_FILTER_STORAGE_KEY,
+  buildHistoryRouteWithFilters,
+  buildRecordRouteWithHistoryFilters,
   compareHistoryDurations,
   formatHistoryDuration,
   formatHistoryScorePresetLabel,
   getTemplateParam,
   hasActiveDrawerHistoryFilters,
   hasActiveHistoryFilters,
+  hasHistoryFilterQueryParams,
   hasReviewPendingParam,
   hasSubFiltersBeyondTemplate,
   matchesHistoryScorePreset,
   normalizeHistoryFilterState,
+  parseHistoryFiltersFromSearch,
   patchHistoryFilters,
   readHistoryFilterState,
   resetHistoryFilters,
@@ -249,5 +253,43 @@ describe("grading duration in history", () => {
     expect(formatHistoryDuration(11049)).toBe("11.0 秒");
     expect(formatHistoryDuration(0)).toBe("0.0 秒");
     expect(formatHistoryDuration(undefined)).toBe("—");
+  });
+});
+
+describe("history filter URL query round-trip", () => {
+  it("serializes and restores search, template, score range, sort, and page across list <-> record routes", () => {
+    const state: HistoryFilterState = {
+      query: "张三",
+      showFilters: true,
+      templateFilter: "tpl-physics-2",
+      statusFilter: "needs_review",
+      scorePreset: "custom",
+      customMinScore: "3",
+      customMaxScore: "9.5",
+      timeFilter: "7d",
+      sortOption: "score_asc",
+      includeSuperseded: true,
+      page: 4,
+      pageSize: 25
+    };
+
+    const historyUrl = buildHistoryRouteWithFilters(state, { electron: true });
+    expect(historyUrl).toContain("/history?");
+    expect(historyUrl).toContain("electron=1");
+    expect(historyUrl).toContain("tpl=tpl-physics-2");
+    expect(historyUrl).toContain("page=4");
+    expect(historyUrl).toContain("min=3");
+    expect(historyUrl).toContain("max=9.5");
+
+    const recordUrl = buildRecordRouteWithHistoryFilters("rec-101", state, { electron: true });
+    expect(recordUrl.startsWith("/history/rec-101?")).toBe(true);
+    const search = recordUrl.slice(recordUrl.indexOf("?"));
+    expect(hasHistoryFilterQueryParams(search)).toBe(true);
+    expect(parseHistoryFiltersFromSearch(search)).toEqual(state);
+
+    // Even without sessionStorage, readHistoryFilterState restores full query params including page
+    expect(readHistoryFilterState(undefined, search)).toEqual(state);
+    // Clean default state keeps URL concise
+    expect(buildHistoryRouteWithFilters(DEFAULT_HISTORY_FILTER_STATE, { electron: true })).toBe("/history?electron=1");
   });
 });

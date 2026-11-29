@@ -163,6 +163,125 @@ export function normalizeHistoryFilterState(raw: unknown): HistoryFilterState {
   };
 }
 
+const HISTORY_FILTER_QUERY_KEYS = [
+  "q",
+  "tpl",
+  "status",
+  "score",
+  "min",
+  "max",
+  "time",
+  "sort",
+  "superseded",
+  "page",
+  "size",
+  "filters"
+] as const;
+
+export function hasHistoryFilterQueryParams(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return HISTORY_FILTER_QUERY_KEYS.some((key) => params.has(key));
+}
+
+export function serializeHistoryFiltersToSearchParams(
+  state: HistoryFilterState,
+  baseSearch = ""
+): URLSearchParams {
+  const normalized = normalizeHistoryFilterState(state);
+  const params = new URLSearchParams(baseSearch);
+  for (const key of HISTORY_FILTER_QUERY_KEYS) {
+    params.delete(key);
+  }
+  params.delete("review");
+  params.delete("template");
+
+  if (normalized.query) params.set("q", normalized.query);
+  if (normalized.templateFilter !== DEFAULT_HISTORY_FILTER_STATE.templateFilter) {
+    params.set("tpl", normalized.templateFilter);
+  }
+  if (normalized.statusFilter !== DEFAULT_HISTORY_FILTER_STATE.statusFilter) {
+    params.set("status", normalized.statusFilter);
+  }
+  if (normalized.scorePreset !== DEFAULT_HISTORY_FILTER_STATE.scorePreset) {
+    params.set("score", normalized.scorePreset);
+  }
+  if (normalized.customMinScore.trim() !== "") {
+    params.set("min", normalized.customMinScore.trim());
+  }
+  if (normalized.customMaxScore.trim() !== "") {
+    params.set("max", normalized.customMaxScore.trim());
+  }
+  if (normalized.timeFilter !== DEFAULT_HISTORY_FILTER_STATE.timeFilter) {
+    params.set("time", normalized.timeFilter);
+  }
+  if (normalized.sortOption !== DEFAULT_HISTORY_FILTER_STATE.sortOption) {
+    params.set("sort", normalized.sortOption);
+  }
+  if (normalized.includeSuperseded) {
+    params.set("superseded", "1");
+  }
+  if (normalized.page !== DEFAULT_HISTORY_FILTER_STATE.page) {
+    params.set("page", String(normalized.page));
+  }
+  if (normalized.pageSize !== DEFAULT_HISTORY_FILTER_STATE.pageSize) {
+    params.set("size", String(normalized.pageSize));
+  }
+  if (normalized.showFilters) {
+    params.set("filters", "1");
+  }
+  return params;
+}
+
+export function parseHistoryFiltersFromSearch(
+  search: string,
+  fallback: HistoryFilterState = DEFAULT_HISTORY_FILTER_STATE
+): HistoryFilterState {
+  const params = new URLSearchParams(search);
+  const base = normalizeHistoryFilterState(fallback);
+  if (!hasHistoryFilterQueryParams(search)) {
+    return base;
+  }
+  const hasMinOrMax = params.has("min") || params.has("max");
+  const rawScore = params.get("score");
+  const raw: Record<string, unknown> = {
+    query: params.get("q") ?? DEFAULT_HISTORY_FILTER_STATE.query,
+    showFilters: params.get("filters") === "1" || params.get("filters") === "true",
+    templateFilter: params.get("tpl") ?? DEFAULT_HISTORY_FILTER_STATE.templateFilter,
+    statusFilter: params.get("status") ?? DEFAULT_HISTORY_FILTER_STATE.statusFilter,
+    scorePreset: rawScore ?? (hasMinOrMax ? "custom" : DEFAULT_HISTORY_FILTER_STATE.scorePreset),
+    customMinScore: params.get("min") ?? DEFAULT_HISTORY_FILTER_STATE.customMinScore,
+    customMaxScore: params.get("max") ?? DEFAULT_HISTORY_FILTER_STATE.customMaxScore,
+    timeFilter: params.get("time") ?? DEFAULT_HISTORY_FILTER_STATE.timeFilter,
+    sortOption: params.get("sort") ?? DEFAULT_HISTORY_FILTER_STATE.sortOption,
+    includeSuperseded: params.get("superseded") === "1" || params.get("superseded") === "true",
+    page: params.has("page") ? Number(params.get("page")) : DEFAULT_HISTORY_FILTER_STATE.page,
+    pageSize: params.has("size") ? Number(params.get("size")) : DEFAULT_HISTORY_FILTER_STATE.pageSize
+  };
+  return normalizeHistoryFilterState(raw);
+}
+
+export function buildHistoryRouteWithFilters(
+  state: HistoryFilterState,
+  options?: { electron?: boolean; pathname?: string; hash?: string }
+): string {
+  const pathname = options?.pathname ?? "/history";
+  const params = serializeHistoryFiltersToSearchParams(state, options?.electron ? "electron=1" : "");
+  const query = params.toString();
+  const hash = options?.hash ?? "";
+  return `${pathname}${query ? `?${query}` : ""}${hash}`;
+}
+
+export function buildRecordRouteWithHistoryFilters(
+  recordId: string,
+  state: HistoryFilterState,
+  options?: { electron?: boolean }
+): string {
+  return buildHistoryRouteWithFilters(state, {
+    electron: options?.electron,
+    pathname: `/history/${encodeURIComponent(recordId)}`
+  });
+}
+
 export function hasReviewPendingParam(search: string): boolean {
   return new URLSearchParams(search).get("review") === "pending";
 }
@@ -197,6 +316,10 @@ export function readHistoryFilterState(
     } catch {
       restored = { ...DEFAULT_HISTORY_FILTER_STATE };
     }
+  }
+  const hasStructuredQuery = hasHistoryFilterQueryParams(search);
+  if (hasStructuredQuery) {
+    restored = parseHistoryFiltersFromSearch(search, restored);
   }
   const templateOverride = getTemplateParam(search);
   const reviewPending = hasReviewPendingParam(search);

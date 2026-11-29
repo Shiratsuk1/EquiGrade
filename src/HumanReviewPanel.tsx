@@ -24,6 +24,7 @@ import type {
   HumanReviewStatus,
   QuestionType,
   Rubric,
+  SubjectId,
   SubquestionResult
 } from "../shared/types";
 import {
@@ -34,7 +35,7 @@ import {
 } from "../shared/gradingPlatform";
 import { api } from "./api";
 import { prefetchAnswerImage } from "./answerImage";
-import { MathText, RichFormulaText } from "./Formula";
+import { MaterialFormulaPreview, MathText, RichFormulaText } from "./Formula";
 import { buildReadableFallbackText, prettifyInlinePhysicsLabel } from "./math";
 import { subquestionDeductionOverview } from "./teacherWorkspace";
 
@@ -43,6 +44,7 @@ export type HistoryRecordDetailRow = {
   templateId: string;
   templateTitle: string;
   rubric: Rubric;
+  revision?: string;
 };
 
 export const SELECT_OPTICAL_ARTIFACT_EVENT = "hengzhun:select-optical-artifact";
@@ -576,17 +578,20 @@ export function FourStateScoreCard({
  */
 export function HumanReviewPanel({
   record,
+  subject,
   onUpdated,
   onJumpToBrowser,
   compact = false,
   commercialStandalone = false
 }: {
   record: GradingHistoryRecord;
+  subject?: SubjectId;
   onUpdated: (row: HistoryRecordDetailRow) => void;
   onJumpToBrowser?: () => void;
   compact?: boolean;
   commercialStandalone?: boolean;
 }) {
+  const effectiveSubject = subject ?? record.rubricSnapshot?.subject;
   const existing = getEffectiveHumanReview(record);
   const source = inferSourceContextFromRecord(record);
   const descriptor = getSourceAdapterDescriptor(source.adapterId);
@@ -653,7 +658,14 @@ export function HumanReviewPanel({
           })
         }
       );
-      window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: updated.record.id } }));
+      window.dispatchEvent(new CustomEvent("hengzhun:history-updated", {
+        detail: {
+          recordId: updated.record.id,
+          kind: "review",
+          updatedRow: updated,
+          revision: updated.revision
+        }
+      }));
       if (activeRecordIdRef.current !== targetRecordId) return;
       onUpdated(updated);
       setNotice(
@@ -727,16 +739,25 @@ export function HumanReviewPanel({
           )}
         </div>
 
-        <label className="optical-review-note">
-          <span>人工复核意见 / 误扣说明</span>
-          <textarea
-            rows={2}
-            value={reviewNote}
-            maxLength={2000}
-            placeholder="例如：第 (2) 问末尾单位书写涂改后仍可辨认为 m/s，建议从 14 分手动调至 16 分。"
-            onChange={(event) => setReviewNote(event.target.value)}
+        <div className="optical-review-note-wrap">
+          <label className="optical-review-note">
+            <span>人工复核意见 / 误扣说明</span>
+            <textarea
+              rows={2}
+              value={reviewNote}
+              maxLength={2000}
+              placeholder="例如：第 (2) 问末尾单位书写涂改后仍可辨认为 m/s，建议从 14 分手动调至 16 分。"
+              onChange={(event) => setReviewNote(event.target.value)}
+            />
+          </label>
+          <MaterialFormulaPreview
+            text={reviewNote}
+            subject={effectiveSubject}
+            defaultOpen
+            summaryLabel="实时公式预览"
+            className="review-note-formula-preview"
           />
-        </label>
+        </div>
 
         {error && <div className="optical-review-feedback error"><AlertTriangle size={14} />{error}</div>}
         {notice && <div className="optical-review-feedback success"><CheckCircle2 size={14} />{notice}</div>}
@@ -882,7 +903,14 @@ export const AiDecisionProcessPanel = memo(function AiDecisionProcessPanel({
           body: JSON.stringify({ status: "confirmed_ai" })
         }
       );
-      window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: updated.record.id } }));
+      window.dispatchEvent(new CustomEvent("hengzhun:history-updated", {
+        detail: {
+          recordId: updated.record.id,
+          kind: "review",
+          updatedRow: updated,
+          revision: updated.revision
+        }
+      }));
       if (activeRecordIdRef.current !== targetRecordId) return;
       onUpdated(updated);
     } catch {
@@ -1175,6 +1203,7 @@ export const AiDecisionProcessPanel = memo(function AiDecisionProcessPanel({
           <div className="ai-review-drawer-body">
             <HumanReviewPanel
               record={record}
+              subject={rubric.subject}
               onUpdated={onUpdated}
               onJumpToBrowser={commercialStandalone ? undefined : onJumpToBrowser}
               compact

@@ -9,6 +9,8 @@ import {
   unescapeAnalyticsLineBreaks
 } from "./analyticsProse.js";
 
+import { renderOfflineFormulaHtml } from "./formulaNormalizer.js";
+
 describe("shared/analyticsProse pure prose & math-safe utilities", () => {
   it("converts single-decimal 0.x ratios and leaked camelCase/enum identifiers into Chinese", () => {
     expect(translateLeakedAnalyticsKeysAndEnums("本问得分率 0.5，满分率0.0，做对率为 0.8")).toBe(
@@ -67,11 +69,19 @@ describe("shared/analyticsProse pure prose & math-safe utilities", () => {
     expect(keptSpan).toContain("$v_B = \\sqrt{\\frac{3\\mu_0 g x_0}{2}}$");
   });
 
-  it("sanitizes short tag displays without leaving raw dollar signs or leaked enums", () => {
+  it("sanitizes short tag displays without leaving raw dollar signs, \\mathrm units, or leaked enums", () => {
     expect(sanitizeShortTagDisplay("blank_abandoned类：theta漏写")).toBe("未动笔空白放弃：θ漏写");
     expect(sanitizeShortTagDisplay("same_score_divergence")).toBe("同分异因对照");
     expect(sanitizeShortTagDisplay("deep_cognitive")).toBe("深层概念与建模缺陷");
     expect(sanitizeShortTagDisplay("insufficient_evidence")).toBe("证据不足暂不归因");
+    expect(sanitizeShortTagDisplay(String.raw`误算为 $14\mathrm{N}$ 或 14\mathrm{N}`)).toBe("误算为 14 N 或 14 N");
+  });
+
+  it("splits multi-line LaTeX line breaks like \\\\[4pt] cleanly in offline MathML export without leaking [4pt]", () => {
+    const rendered = renderOfflineFormulaHtml(String.raw`a = \frac{\Delta x}{T^2} \\[4pt] F = ma`);
+    expect(rendered).toContain("<br/>");
+    expect(rendered).not.toContain("[4pt]");
+    expect(rendered).not.toContain("\\\\");
   });
 
   it("translates Deep Diagnosis V3 internal enums and camelCase keys with zero leaks", () => {

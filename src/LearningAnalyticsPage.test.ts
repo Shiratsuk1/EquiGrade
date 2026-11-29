@@ -1637,8 +1637,12 @@ describe("EquiGrade Deep Diagnosis V3 frontend integration, real sample resoluti
     expect(plainText).toContain("样本适中 · 结论聚焦已核验群体");
     expect(plainText).toContain("线性变摩擦力误按恒力与正功叠加");
     expect(plainText).toContain("深层概念与建模缺陷");
-    expect(plainText).toContain("同分异因隐性分层");
-    expect(plainText).toContain("卷面实证确立");
+    expect(plainText).toContain("第(2)问");
+    expect(plainText).not.toContain("卷面实证确立");
+    expect(plainText).not.toContain("经反例核验确认");
+    expect(plainText).not.toContain("按保底 / 突破 / 拔尖分层开方");
+    expect(plainText).not.toContain("点击进入双栏原卷对比白板");
+    expect(plainText).not.toContain("卷面文字摘录实证");
     expect(plainText).toContain("46 / 220 人");
     expect(plainText).toContain("总 6/16分");
     expect(plainText).toContain("同得 6 分·符号反向型");
@@ -1649,6 +1653,15 @@ describe("EquiGrade Deep Diagnosis V3 frontend integration, real sample resoluti
     expect(plainText).toContain("基础保底组");
     expect(plainText).toContain("数据边界与不予过度外推说明");
     expect(html).toContain("katex");
+    expect(html).toContain("dd-fold-sec");
+
+    // 发现卡顶部徽章严格精简至 <= 2 枚
+    const badgeBlocks = [...html.matchAll(/<div class="dd-finding-badges">([\s\S]*?)<\/div>/g)];
+    expect(badgeBlocks.length).toBeGreaterThan(0);
+    for (const block of badgeBlocks) {
+      const tagCount = (block[1]!.match(/<span class="dd-tag/g) ?? []).length;
+      expect(tagCount).toBeLessThanOrEqual(2);
+    }
 
     // 验收门槛与参考解析默认折叠（不泄露给投屏学生）
     expect(html).not.toContain("专属参考解答密文XYZ");
@@ -1681,11 +1694,40 @@ describe("EquiGrade Deep Diagnosis V3 frontend integration, real sample resoluti
 
     const smallSampleHtml = renderToStaticMarkup(
       createElement(SampleReliabilityStrip, {
-        l1: { ...payload.l1, sampleCount: 4 }
+        l1: {
+          ...payload.l1,
+          sampleCount: 4,
+          sampleQualitySignals: {
+            noiseRecordCount: 0,
+            noiseRecordIds: [],
+            needsReviewCount: 0,
+            pureBlankSheetCount: 0,
+            pureBlankRecordIds: [],
+            schemaMigratedSubqIds: [],
+            schemaMigrationNotes: [],
+            reliabilityTier: "low",
+            teacherCautionNotes: [
+              "当前有效样本仅 4 份，仅反映已交卷学生情况，不宜作为全班稳定性结论。",
+              "当前样本量偏小，仅作个案观察提示，切勿外推为整体共性。"
+            ]
+          }
+        },
+        deepDiagnosis: {
+          ...createDeepDiagnosisV3Payload().l2!.deepDiagnosis!,
+          sampleScopeAssessment: {
+            sampleCount: 4,
+            reliabilityLevel: "low_sample_exploratory",
+            generalizationPolicy: "当前有效样本仅 4 份，仅作探索性个案提示，不外推为全班稳定规律。",
+            honestBoundaryNote: "样本量较少（4 份），仅反映已交卷学生情况，不宜外推为全班规律。"
+          }
+        }
       })
     );
     expect(smallSampleHtml).toContain("小样本探索");
     expect(smallSampleHtml).toContain("有效样本 4 份");
+    // 同义小样本提醒去重后不应重复堆叠
+    const liCount = (smallSampleHtml.match(/<li/g) ?? []).length;
+    expect(liCount).toBe(0);
   });
 
   it("resolves real student scores for clicked evidence photos instead of fabricating score: 0", () => {
