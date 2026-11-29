@@ -1,15 +1,19 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { GradingResult, GradingTemplateSummary, SubquestionRubric } from "../shared/types";
+import type { GradingResult, GradingTemplateSummary, Rubric, SubquestionRubric } from "../shared/types";
 import {
+  PARADIGM_UI_META,
+  applyDefaultEssayBandsToRubric,
   describeSubquestionPolicy,
   filterTemplatesByCriteria,
+  hasMissingEssayBandMatrix,
   shouldShowPaperStyleSelector
 } from "../shared/multiSubjectHelpers";
 import { parseQuestionNumber } from "../shared/pipelineSetup";
 import { parseLooseQuestionNumber } from "../shared/rubricTitle";
 import {
+  EssayBandMatrixMissingBanner,
   SubjectBadge,
   SubjectParadigmSelector,
   SubquestionPolicyBar,
@@ -240,5 +244,75 @@ describe("Multi-subject UI metadata, policy descriptions, template filtering & r
     expect(resultMetaHtml).toContain("-2 分");
     expect(resultMetaHtml).toContain("空间向量法：12 分（已采用）");
     expect(resultMetaHtml).toContain("任答 3 点封顶");
+  });
+
+  it("uses honest non-jargon copy and renders missing-band warning with one-click default matrix application", () => {
+    const autoHtml = renderToStaticMarkup(
+      createElement(SubjectParadigmSelector, {
+        subject: "auto",
+        gradingParadigm: "auto",
+        questionType: "large",
+        allowAuto: true,
+        onChange: () => undefined
+      })
+    );
+    expect(autoHtml).toContain("自动识别（按题干关键词）");
+    expect(autoHtml).not.toContain("智能判定");
+    expect(PARADIGM_UI_META.visual_diagram.description).not.toContain("斜线滤镜");
+
+    const rubricWithoutBands: Rubric = {
+      title: "23.材料作文",
+      recognizedQuestionText: "请写一篇不少于800字的作文",
+      version: 1,
+      status: "draft",
+      questionType: "large",
+      subject: "chinese",
+      gradingParadigm: "rubric_band_essay",
+      paperStyle: "grid_800",
+      totalScore: 60,
+      subquestions: [
+        {
+          id: "q1",
+          title: "大作文",
+          maxScore: 60,
+          finalAnswerPolicy: "process_required",
+          finalAnswers: [],
+          scorePoints: [{ id: "p1", title: "综合评分", description: "", score: 60, type: "text", expected: "" }],
+          deductions: []
+        }
+      ],
+      warnings: []
+    };
+    expect(hasMissingEssayBandMatrix(rubricWithoutBands)).toBe(true);
+
+    const bannerHtml = renderToStaticMarkup(
+      createElement(EssayBandMatrixMissingBanner, {
+        rubric: rubricWithoutBands,
+        onApplyDefaultTemplate: () => undefined,
+        onEditCustom: () => undefined
+      })
+    );
+    expect(bannerHtml).toContain("缺少分档评分矩阵");
+    expect(bannerHtml).toContain("一键套用语文默认四档作文模板");
+    expect(bannerHtml).toContain("自定义档位");
+
+    const applied = applyDefaultEssayBandsToRubric(rubricWithoutBands);
+    expect(applied.templateLabel).toBe("语文默认四档作文模板");
+    expect(hasMissingEssayBandMatrix(applied.rubric)).toBe(false);
+    expect(applied.rubric.subquestions[0]!.scoringAggregation).toBe("band_matrix");
+    expect(applied.rubric.subquestions[0]!.bandDefinitions?.length).toBe(4);
+    expect(applied.rubric.subquestions[0]!.bandDefinitions?.[0]).toMatchObject({ minScore: 51, maxScore: 60 });
+    expect(applied.rubric.subquestions[0]!.globalDeductions?.length).toBeGreaterThanOrEqual(3);
+
+    // Non-60pt rubric scales bands proportionally without exceeding maxScore
+    const scaled = applyDefaultEssayBandsToRubric({
+      ...rubricWithoutBands,
+      totalScore: 12,
+      subquestions: [{ ...rubricWithoutBands.subquestions[0]!, maxScore: 12 }]
+    });
+    const scaledBands = scaled.rubric.subquestions[0]!.bandDefinitions ?? [];
+    expect(scaledBands.length).toBe(4);
+    expect(scaledBands.every((b) => b.minScore <= b.maxScore && b.maxScore <= 12)).toBe(true);
+    expect(scaledBands[0]!.maxScore).toBe(12);
   });
 });

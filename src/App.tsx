@@ -13,6 +13,7 @@ import type {
   StructuredRubricResult, SubjectId, SystemLogEntry, SystemLogSnapshot
 } from "../shared/types";
 import {
+  applyDefaultEssayBandsToRubric,
   getRecommendedPaperStyle,
   getRecommendedParadigm,
   shouldShowPaperStyleSelector,
@@ -20,6 +21,7 @@ import {
   type SubjectSelection
 } from "../shared/multiSubjectHelpers";
 import {
+  EssayBandMatrixMissingBanner,
   PaperStyleBadge,
   ParadigmBadge,
   SubjectBadge,
@@ -1063,6 +1065,19 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
             }
           }}
         />
+        {rubric && (
+          <EssayBandMatrixMissingBanner
+            rubric={rubric}
+            disabled={Boolean(busy)}
+            onApplyDefaultTemplate={() => {
+              const applied = applyDefaultEssayBandsToRubric(rubric);
+              const draft = { ...applied.rubric, status: "draft" as const };
+              setRubric(draft);
+              setRubricJson(JSON.stringify(draft, null, 2));
+              setPaperStyle(draft.paperStyle);
+            }}
+          />
+        )}
         <div className="material-grid">
           <DocumentBox title="题目原文" icon={<FileText size={19} />} text={questionText} images={questionImages} subject={subject === "auto" ? rubric?.subject : subject} onText={setQuestionText} onImages={setQuestionImages} onUpload={() => questionInput.current?.click()} placeholder="粘贴题目文字；有题图或综合截图时可直接按 Ctrl+V 粘贴（将自动转为统一文本与纯题图）……" />
           <DocumentBox title="参考答案与评分标准" icon={<FileCheck2 size={19} />} text={referenceText} images={referenceImages} subject={subject === "auto" ? rubric?.subject : subject} onText={setReferenceText} onImages={setReferenceImages} onUpload={() => referenceInput.current?.click()} placeholder="粘贴按点给分的参考答案；支持同时粘贴答案截图（将自动转录为统一文本）……" />

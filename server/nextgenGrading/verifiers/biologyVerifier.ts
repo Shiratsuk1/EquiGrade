@@ -661,8 +661,85 @@ export function auditBiologyCausalChain(params: {
 }
 
 /**
+ * Detects whether a biology experimental design uses valid mutual control (`相互对照`)
+ * across >= 2 parallel gradient levels (e.g., 0℃/37℃/100℃ temperature series, pH 3/7/11,
+ * or multi-concentration / multi-light parallel treatments) without requiring an explicit
+ * "空白对照" keyword.
+ */
+function hasBiologyMutualControlGradient(text: string): boolean {
+  if (/(?:不设对照|无需对照|不用对照|没有对照)/.test(text)) {
+    return false;
+  }
+
+  // Must actually organize parallel groups / comparative treatments, not merely mention numbers in a conclusion.
+  const hasParallelGroupSetup =
+    /(?:分[为成].*(?:组|份|支|号)|均分|若干组|多组|三组|四组|五组|两组|甲[、,，]?乙|A[、,，]?B|1[、,，]?2|①[、,，]?②|分别(?:置于|放在|处于|在|用|加入|滴加|给予|施加|设置|处理|培养|保温)|各组)/.test(
+      text
+    );
+  if (!hasParallelGroupSetup) {
+    return false;
+  }
+
+  // 1. Quantitative temperature gradient (>= 2 distinct temperature readings like 0℃, 37℃, 100℃)
+  const tempValues = new Set<number>();
+  for (const match of text.matchAll(/(-?\d+(?:\.\d+)?)\s*(?:℃|°C|摄氏度)/gi)) {
+    const val = Number(match[1]);
+    if (Number.isFinite(val)) tempValues.add(val);
+  }
+  if (tempValues.size >= 2) return true;
+
+  // Qualitative multi-tier temperature comparison (>= 2 tiers among low / normal / high)
+  const thermalTiers = [
+    /(?:低温|冰水|冰浴|0度)/.test(text),
+    /(?:常温|室温|适宜温度|温水|37度)/.test(text),
+    /(?:高温|沸水|开水|热水|100度)/.test(text)
+  ].filter(Boolean).length;
+  if (thermalTiers >= 2) return true;
+
+  // 2. Quantitative pH gradient (>= 2 distinct pH values like pH 3、7、11 or pH=5、pH=7)
+  const phValues = new Set<number>();
+  for (const match of text.matchAll(/pH\s*(?:分别为|为|等于|=|:|：)?\s*(\d+(?:\.\d+)?(?:\s*[、,，/和与及]\s*\d+(?:\.\d+)?)*)/gi)) {
+    for (const numMatch of match[1]!.matchAll(/\d+(?:\.\d+)?/g)) {
+      const val = Number(numMatch[0]);
+      if (Number.isFinite(val)) phValues.add(val);
+    }
+  }
+  if (phValues.size >= 2) return true;
+
+  // Qualitative pH comparison (>= 2 tiers among acidic / neutral / alkaline)
+  const phTiers = [
+    /(?:酸性|强酸|稀盐酸|HCl)/.test(text),
+    /(?:中性|缓冲液)/.test(text),
+    /(?:碱性|强碱|NaOH|氢氧化钠)/.test(text)
+  ].filter(Boolean).length;
+  if (phTiers >= 2) return true;
+
+  // 3. Explicit multi-level gradient series with parallel group setup
+  if (/(?:(?:不同|一系列|多个|多种|若干|设置|配制).*(?:温度|pH|浓度|光照强度|光质|波长|盐度|湿度)梯度|设置.*(?:温度|pH|浓度|光照)梯度)/.test(text)) {
+    return true;
+  }
+
+  // 4. Quantitative concentration / light intensity series (>= 2 distinct numeric levels sharing the same unit)
+  const unitBuckets = new Map<string, Set<number>>();
+  for (const match of text.matchAll(/(\d+(?:\.\d+)?)\s*(%|mol\/L|mmol\/L|mg\/L|g\/L|μmol\/m2|lx|lux)/gi)) {
+    const val = Number(match[1]);
+    const unit = match[2]!.toLowerCase();
+    if (!Number.isFinite(val)) continue;
+    let bucket = unitBuckets.get(unit);
+    if (!bucket) {
+      bucket = new Set<number>();
+      unitBuckets.set(unit, bucket);
+    }
+    bucket.add(val);
+    if (bucket.size >= 2) return true;
+  }
+
+  return false;
+}
+
+/**
  * Audits biology experimental design answers against the 5 canonical NCEE experimental principles,
- * enforcing a hard gate when the control group is missing.
+ * enforcing a hard gate when the control group is missing (while recognizing valid multi-level mutual control).
  */
 export function auditBiologyExperimentDesign(
   studentText: string,
@@ -671,11 +748,16 @@ export function auditBiologyExperimentDesign(
   const text = studentText.normalize("NFKC");
   const requireControl = options?.requireControlGroup ?? true;
 
-  const groupingAndNumbering = /(?:分[为成].*组|随机.*均分|平均分[为成]|甲[、,，]?乙|A[、,，]?B|分组并?编号|若干组)/.test(text);
-  const equalIrrelevantVariables = /(?:等量|适量且相等|相同且适宜|生理状况相同|生长状况一致|长势相同|无关变量|同等条件|相同条件)/.test(text);
-  const singleIndependentVariable = /(?:实验组.*(?:加入|注射|处理|饲喂|施加|光照|温度)|一组.*另一组|甲组.*乙组|A组.*B组|不同浓度|梯度)/.test(text);
-  const controlGroupPresent = /(?:对照组|空白对照|自身对照|相互对照|等量生理盐水|等量蒸馏水|等量清水|等量缓冲液|等量溶剂|不做处理|正常条件)/.test(text);
-  const observationAndResultConclusionMapping = /(?:测定|观察|记录|检测|统计).*(?:指标|含量|速率|长度|变化|结果)|若.+则|如果.+说明|预期结果/.test(text);
+  const groupingAndNumbering = /(?:分[为成].*(?:组|份|支)|随机.*均分|平均分[为成]|均分为|甲[、,，]?乙|A[、,，]?B|分组并?编号|若干组|三组|四组|五组)/.test(text);
+  const equalIrrelevantVariables = /(?:等量|适量且相等|相同且适宜|生理状况相同|生长状况一致|长势相同|无关变量|同等条件|相同条件|相同时间)/.test(text);
+  const mutualControlGradient = hasBiologyMutualControlGradient(text);
+  const singleIndependentVariable =
+    mutualControlGradient
+    || /(?:实验组.*(?:加入|注射|处理|饲喂|施加|光照|温度)|一组.*另一组|甲组.*乙组|A组.*B组|不同(?:浓度|温度|pH|光照)|梯度|分别(?:置于|放在|在|用|加入|滴加|处理|培养))/.test(text);
+  const controlGroupPresent =
+    mutualControlGradient
+    || /(?:对照组|空白对照|自身对照|相互对照|等量生理盐水|等量蒸馏水|等量清水|等量缓冲液|等量溶剂|不做处理|正常条件)/.test(text);
+  const observationAndResultConclusionMapping = /(?:测定|观察|记录|检测|统计|比较).*(?:指标|含量|速率|长度|变化|结果|活性|颜色|气泡|沉淀|差异|剩余量|产生量)|若.+则|如果.+说明|预期结果/.test(text);
 
   const missingPrinciples: string[] = [];
   if (!groupingAndNumbering) missingPrinciples.push("分组编号与随机均分");
