@@ -1,6 +1,8 @@
 import { isAnswerImageDecoded, prepareAnswerImage } from "./answerImage";
 import { RecordDetailCache } from "./recordDetailCache";
 import {
+  evictCachedAuditDetail,
+  evictCachedModelCalls,
   fetchHistoryOverview,
   fetchHistoryRevision,
   fetchRecordAuditDetail,
@@ -22,11 +24,14 @@ import {
   prefetchAdjacentRecordDetails,
   prefetchRecordDetail,
   primeSharedRecordDetail,
+  refreshSingleHistoryRecord,
+  refreshTemplateHistoryRecords,
   resolveRecordArtifactCount,
   resolveTemplateRecordCount,
   setHistoryNavigationOrder,
   subscribeSharedRecordDetail,
-  type GradingRecordAuditDetailPayload
+  type GradingRecordAuditDetailPayload,
+  type HistoryUpdatedEventDetail
 } from "./historyRecordsService";
 import { useVirtualHistoryList } from "./useVirtualHistoryList";
 import { nextPendingReview, summarizeTeacherRecords, teacherRecordStatus } from "./teacherWorkspace";
@@ -142,6 +147,8 @@ import { buildReadableFallbackText, formulaWithUnit, prettifyInlinePhysicsLabel 
 import { ScorePointGuidance } from "./ScorePointGuidance";
 import { directionFromPopState, pushRoute, replaceRoute, runRouteTransition } from "./navigation";
 import {
+  buildHistoryRouteWithFilters,
+  buildRecordRouteWithHistoryFilters,
   formatHistoryScorePresetLabel,
   getTemplateParam,
   HISTORY_SORT_LABELS,
@@ -149,9 +156,11 @@ import {
   formatHistoryDuration,
   hasActiveDrawerHistoryFilters,
   hasActiveHistoryFilters,
+  hasHistoryFilterQueryParams,
   hasReviewPendingParam,
   hasSubFiltersBeyondTemplate,
   matchesHistoryScorePreset,
+  parseHistoryFiltersFromSearch,
   patchHistoryFilters,
   readHistoryFilterState,
   resetHistoryFilters,
@@ -1690,7 +1699,28 @@ function ActiveJobPage({ browser, summary, template, diagOpen, commandPaletteOpe
   useEffect(() => {
     void loadStream();
     const onUpdated = (event: Event) => {
-      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+      const detail = (event as CustomEvent<HistoryUpdatedEventDetail>).detail;
+      const detailId = detail?.recordId;
+      if (detail?.updatedRow) {
+        const updatedRow = detail.updatedRow;
+        const rev = detail.revision ?? updatedRow.revision;
+        detailCache.current!.prime(updatedRow.record.id, updatedRow, rev);
+        setStreamRows((current) => {
+          let hit = false;
+          const next = current.map((item) => {
+            if (item.record.id === updatedRow.record.id) {
+              hit = true;
+              return { ...item, record: updatedRow.record };
+            }
+            return item;
+          });
+          return hit ? next : current;
+        });
+        if (selectedRecordRef.current === updatedRow.record.id) {
+          setInspectedRow(updatedRow);
+        }
+        return;
+      }
       const recentDirect = lastDirectUpdateRef.current;
       const isDuplicateDirectUpdate = Boolean(
         recentDirect
@@ -5007,13 +5037,67 @@ function HistoryPage({
   useEffect(() => { void reload(Boolean(initialCachedList), false); }, [reload, initialCachedList]);
 
   useEffect(() => {
+    if (window.location.pathname !== "/history") return;
+    if (hasReviewPendingParam(window.location.search) || getTemplateParam(window.location.search)) return;
+    const targetUrl = buildHistoryRouteWithFilters(filters, { electron: true });
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (targetUrl !== currentUrl) {
+      replaceRoute(targetUrl);
+    }
+  }, [filters]);
+
+  useEffect(() => {
     const host = getHost();
     const removePipeline = host?.onPipelineEvent ? host.onPipelineEvent((event) => {
       if (event.type === "page_completed" || event.type === "page_review_flagged") {
         void reload(true, false);
       }
     }) : undefined;
-    const handleHistoryUpdated = () => { void reload(true, false); };
+    const handleHistoryUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<HistoryUpdatedEventDetail>).detail;
+      if (detail?.updatedRow) {
+        primeSharedRecordDetail(detail.updatedRow, detail.revision ?? detail.updatedRow.revision);
+        const cached = getCachedHistoryList();
+        if (cached) {
+          prevRowIdsRef.current = new Set(cached.rows.map((row) => row.record.id));
+          setRows(cached.rows);
+        } else {
+          setRows((current) =>
+            current.map((row) =>
+              row.record.id === detail.updatedRow!.record.id
+                ? { ...row, record: detail.updatedRow!.record }
+                : row
+            )
+          );
+        }
+        return;
+      }
+      if (detail?.templateId && getCachedHistoryList()) {
+        void refreshTemplateHistoryRecords(detail.templateId)
+          .then(({ snapshot }) => {
+            if (!isMountedRef.current || !snapshot) return;
+            prevRowIdsRef.current = new Set(snapshot.rows.map((row) => row.record.id));
+            setRows(snapshot.rows);
+          })
+          .catch(() => {
+            if (isMountedRef.current) void reload(true, false);
+          });
+        return;
+      }
+      if (detail?.recordId && getCachedHistoryList()) {
+        void refreshSingleHistoryRecord(detail.recordId)
+          .then(({ snapshot }) => {
+            if (!isMountedRef.current || !snapshot) return;
+            prevRowIdsRef.current = new Set(snapshot.rows.map((row) => row.record.id));
+            setRows(snapshot.rows);
+          })
+          .catch(() => {
+            if (isMountedRef.current) void reload(true, false);
+          });
+        return;
+      }
+      void reload(true, false);
+    };
     const handleWindowFocus = () => {
       const now = Date.now();
       if (now - lastFocusReloadRef.current >= 15000) {
@@ -6049,11 +6133,12 @@ function HistoryPage({
                 pendingReview && highRisk.isHighRisk ? "desktop-history-row-high-risk" : "",
                 pendingReview && highRisk.hasExtractedMatchRisk ? "critical" : ""
               ].filter(Boolean).join(" ");
+              const recordHref = buildRecordRouteWithHistoryFilters(record.id, filters, { electron: true });
               return <tr
                 className={rowClasses}
                 key={record.id}
                 onMouseEnter={() => prefetchRecordDetail(record.id)}
-                onClick={(event) => { if (!(event.target as Element).closest("a,button,input,label")) pushRoute(`/history/${encodeURIComponent(record.id)}?electron=1`); }}
+                onClick={(event) => { if (!(event.target as Element).closest("a,button,input,label")) pushRoute(recordHref); }}
               >
                 <td className="desktop-selection-cell">
                   <input
@@ -6065,7 +6150,7 @@ function HistoryPage({
                   />
                 </td>
                 <td>
-                  <a className="desktop-history-filename teacher-record-title" href={`/history/${encodeURIComponent(record.id)}?electron=1`} title="查看本份答卷原图切图与判分依据">
+                  <a className="desktop-history-filename teacher-record-title" href={recordHref} title="查看本份答卷原图切图与判分依据">
                     {cleanTitle}
                     {isSimulated && (
                       <span className="optical-sim-pill">模拟</span>
@@ -6170,7 +6255,7 @@ function HistoryPage({
                       className="desktop-history-open"
                       title="查看自动判分与答卷证据"
                       aria-label={`打开批改记录 ${record.result.fileName}`}
-                      href={`/history/${encodeURIComponent(record.id)}?electron=1`}
+                      href={recordHref}
                     >
                       <ChevronRight size={16} />
                     </a>
@@ -6278,7 +6363,31 @@ function HistoryPage({
   </div>;
 }
 
-function RecordPage({ recordId, commercialStandalone = false }: { recordId?: string; commercialStandalone?: boolean }) {
+function RecordPage({
+  recordId,
+  commercialStandalone = false,
+  historyFilters
+}: {
+  recordId?: string;
+  commercialStandalone?: boolean;
+  historyFilters?: HistoryFilterState;
+}) {
+  const returnHistoryFilters = useMemo(() => {
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    if (hasHistoryFilterQueryParams(search)) {
+      return parseHistoryFiltersFromSearch(search, historyFilters);
+    }
+    return historyFilters ?? readHistoryFilterState(typeof window !== "undefined" ? window.sessionStorage : undefined, "");
+  }, [historyFilters, recordId]);
+  const backToHistoryHref = useMemo(
+    () => buildHistoryRouteWithFilters(returnHistoryFilters, { electron: true }),
+    [returnHistoryFilters]
+  );
+  const buildSiblingRecordHref = useCallback(
+    (targetId: string) => buildRecordRouteWithHistoryFilters(targetId, returnHistoryFilters, { electron: true }),
+    [returnHistoryFilters]
+  );
+
   const [recordOrder, setRecordOrder] = useState<GradingHistoryRecord[]>(() => getHistoryNavigationOrder());
   const orderAbortRef = useRef<AbortController | null>(null);
   const reloadRecordOrder = useCallback((force = false) => {
@@ -6298,9 +6407,51 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
       reloadRecordOrder(false);
     }
     const onUpdated = (event: Event) => {
-      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
-      if (detailId && detailId !== recordId) {
-        invalidateHistoryServiceCaches(detailId);
+      const detail = (event as CustomEvent<HistoryUpdatedEventDetail>).detail;
+      if (detail?.updatedRow) {
+        const updatedRow = detail.updatedRow;
+        primeSharedRecordDetail(updatedRow, detail.revision ?? updatedRow.revision);
+        setRecordOrder((items) => {
+          let hit = false;
+          const next = items.map((item) => {
+            if (item.id === updatedRow.record.id) {
+              hit = true;
+              return updatedRow.record;
+            }
+            return item;
+          });
+          return hit ? next : items;
+        });
+        return;
+      }
+      if (detail?.templateId && getCachedHistoryList()) {
+        void refreshTemplateHistoryRecords(detail.templateId)
+          .then(({ snapshot }) => {
+            if (!snapshot) return;
+            const navOrder = getHistoryNavigationOrder();
+            setRecordOrder(navOrder.length > 0 ? navOrder : snapshot.rows.map((row) => row.record));
+          })
+          .catch(() => reloadRecordOrder(false));
+        return;
+      }
+      if (detail?.recordId) {
+        void refreshSingleHistoryRecord(detail.recordId)
+          .then(({ row }) => {
+            if (!row) return;
+            setRecordOrder((items) => {
+              let hit = false;
+              const next = items.map((item) => {
+                if (item.id === row.record.id) {
+                  hit = true;
+                  return row.record;
+                }
+                return item;
+              });
+              return hit ? next : items;
+            });
+          })
+          .catch(() => reloadRecordOrder(false));
+        return;
       }
       reloadRecordOrder(false);
     };
@@ -6330,7 +6481,10 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
     recordId: string;
     detail: GradingRecordAuditDetailPayload | null;
     loading: boolean;
-  }>({ recordId: "", detail: null, loading: false });
+    error: string;
+  }>({ recordId: "", detail: null, loading: false, error: "" });
+  const [auditRetryNonce, setAuditRetryNonce] = useState(0);
+  const [modelCallsRetryNonce, setModelCallsRetryNonce] = useState(0);
   const heavyLoadGenRef = useRef(0);
   const heavyLoadAbortRef = useRef<AbortController | null>(null);
 
@@ -6403,9 +6557,9 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
           if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
           setModelCallsState({
             recordId: activeRecordId,
-            calls: [],
+            calls: null,
             loading: false,
-            error: reason instanceof Error ? reason.message : "模型调用记录读取失败"
+            error: reason instanceof Error ? reason.message : "模型调用记录读取失败，请稍后重试"
           });
         });
     }
@@ -6413,21 +6567,26 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
     if (activeHasHeavyAudit) {
       const cachedAudit = getCachedAuditDetail(activeRecordId);
       if (cachedAudit !== undefined) {
-        setAuditDetailState({ recordId: activeRecordId, detail: cachedAudit, loading: false });
+        setAuditDetailState({ recordId: activeRecordId, detail: cachedAudit, loading: false, error: "" });
       } else {
-        setAuditDetailState({ recordId: activeRecordId, detail: null, loading: true });
+        setAuditDetailState({ recordId: activeRecordId, detail: null, loading: true, error: "" });
         void fetchRecordAuditDetail(activeRecordId, controller.signal)
           .then((detail) => {
             if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
-            setAuditDetailState({ recordId: activeRecordId, detail, loading: false });
+            setAuditDetailState({ recordId: activeRecordId, detail, loading: false, error: "" });
           })
-          .catch(() => {
+          .catch((reason) => {
             if (controller.signal.aborted || gen !== heavyLoadGenRef.current) return;
-            setAuditDetailState({ recordId: activeRecordId, detail: null, loading: false });
+            setAuditDetailState({
+              recordId: activeRecordId,
+              detail: null,
+              loading: false,
+              error: reason instanceof Error ? reason.message : "重型 OCR 与多轮审计记录读取失败，请稍后重试"
+            });
           });
       }
     } else {
-      setAuditDetailState({ recordId: activeRecordId, detail: null, loading: false });
+      setAuditDetailState({ recordId: activeRecordId, detail: null, loading: false, error: "" });
     }
 
     return () => {
@@ -6436,7 +6595,7 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         heavyLoadAbortRef.current = null;
       }
     };
-  }, [auditPanelOpen, activeRecordId, activeHasHeavyAudit]);
+  }, [auditPanelOpen, activeRecordId, activeHasHeavyAudit, auditRetryNonce, modelCallsRetryNonce]);
 
   const effectiveRecord = useMemo(() => {
     if (!record) return null;
@@ -6448,6 +6607,21 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
 
   const activeModelCalls = record && modelCallsState.recordId === record.id ? modelCallsState.calls : null;
   const activeModelCallsLoading = Boolean(record && modelCallsState.recordId === record.id && modelCallsState.loading);
+  const activeModelCallsError = record && modelCallsState.recordId === record.id ? modelCallsState.error : "";
+  const activeAuditDetailLoading = Boolean(record && auditDetailState.recordId === record.id && auditDetailState.loading);
+  const activeAuditDetailError = record && auditDetailState.recordId === record.id ? auditDetailState.error : "";
+
+  const retryAuditDetail = useCallback(() => {
+    if (!activeRecordId) return;
+    evictCachedAuditDetail(activeRecordId);
+    setAuditRetryNonce((n) => n + 1);
+  }, [activeRecordId]);
+
+  const retryModelCalls = useCallback(() => {
+    if (!activeRecordId) return;
+    evictCachedModelCalls(activeRecordId);
+    setModelCallsRetryNonce((n) => n + 1);
+  }, [activeRecordId]);
 
   const regrade = useCallback(async (resultId: string) => {
     if (!templateId || regrading || cachedReplaying) return;
@@ -6459,16 +6633,23 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resultId, reason: "从批改记录发起重新批改" })
       });
-      invalidateHistoryServiceCaches();
-      reloadRecordOrder(true);
-      window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: next.id } }));
-      pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`);
+      if (getCachedHistoryList()) {
+        await refreshTemplateHistoryRecords(templateId).catch(() => {
+          invalidateHistoryServiceCaches();
+        });
+      } else {
+        invalidateHistoryServiceCaches();
+      }
+      window.dispatchEvent(new CustomEvent<HistoryUpdatedEventDetail>("hengzhun:history-updated", {
+        detail: { recordId: next.id, templateId, kind: "regrade" }
+      }));
+      pushRoute(buildSiblingRecordHref(next.id));
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "历史答卷重新批改失败");
     } finally {
       setRegrading(false);
     }
-  }, [templateId, regrading, cachedReplaying, reloadRecordOrder]);
+  }, [templateId, regrading, cachedReplaying, buildSiblingRecordHref]);
 
   const replayCachedOcr = useCallback(async (resultId: string) => {
     if (!templateId || regrading || cachedReplaying) return;
@@ -6480,16 +6661,23 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resultId, reason: "从批改记录详情发起缓存 OCR 完整链路回放" })
       });
-      invalidateHistoryServiceCaches();
-      reloadRecordOrder(true);
-      window.dispatchEvent(new CustomEvent("hengzhun:history-updated", { detail: { recordId: next.id } }));
-      pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`);
+      if (getCachedHistoryList()) {
+        await refreshTemplateHistoryRecords(templateId).catch(() => {
+          invalidateHistoryServiceCaches();
+        });
+      } else {
+        invalidateHistoryServiceCaches();
+      }
+      window.dispatchEvent(new CustomEvent<HistoryUpdatedEventDetail>("hengzhun:history-updated", {
+        detail: { recordId: next.id, templateId, kind: "regrade" }
+      }));
+      pushRoute(buildSiblingRecordHref(next.id));
     } catch (reason) {
       setActionError(reason instanceof Error ? reason.message : "缓存 OCR 回放失败");
     } finally {
       setCachedReplaying(false);
     }
-  }, [templateId, regrading, cachedReplaying, reloadRecordOrder]);
+  }, [templateId, regrading, cachedReplaying, buildSiblingRecordHref]);
 
   const activeNavId = recordId || record?.id || "";
   const recordIndex = useMemo(
@@ -6522,14 +6710,14 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
       const targetRecord = event.key === "ArrowLeft" ? previous : next;
       if (!targetRecord) return;
       event.preventDefault();
-      pushRoute(`/history/${encodeURIComponent(targetRecord.id)}?electron=1`);
+      pushRoute(buildSiblingRecordHref(targetRecord.id));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeNavId, previous, next]);
+  }, [activeNavId, previous, next, buildSiblingRecordHref]);
 
   const handleRecordUpdated = useCallback((updated: HistoryRecordDetailRow) => {
-    primeSharedRecordDetail(updated);
+    primeSharedRecordDetail(updated, updated.revision);
     setDetailRow(updated);
     setRecordOrder((items) => items.map((item) => (item.id === updated.record.id ? updated.record : item)));
   }, []);
@@ -6551,7 +6739,7 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
             <button type="button" className="desktop-secondary-action" onClick={() => setReloadNonce((n) => n + 1)}>
               <RefreshCw size={13} />重试
             </button>
-            <a className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={13} />返回批改记录</a>
+            <a className="desktop-secondary-action" href={backToHistoryHref}><ArrowLeft size={13} />返回批改记录</a>
           </div>
         </div>
       </div>
@@ -6583,15 +6771,15 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
       aria-label="答卷浏览"
       debugLabel="RecordNavigation"
     >
-      <GlassControl as="a" size="sm" className="desktop-secondary-action" href="/history?electron=1"><ArrowLeft size={15} />返回批改记录</GlassControl>
+      <GlassControl as="a" size="sm" className="desktop-secondary-action" href={backToHistoryHref}><ArrowLeft size={15} />返回批改记录</GlassControl>
       <span>
         {recordIndex >= 0 ? `第 ${recordIndex + 1} / ${recordOrder.length} 份` : "自动批改结果"}
         {detailLoading && showSwitchStatus ? " · 正在切换答卷…" : ""}
       </span>
       <div>
-        <GlassControl as="button" size="sm" className="desktop-secondary-action" disabled={!previous} onClick={() => previous && pushRoute(`/history/${encodeURIComponent(previous.id)}?electron=1`)}><ChevronLeft size={15} />上一份</GlassControl>
-        <GlassControl as="button" size="sm" className="desktop-secondary-action" disabled={!next} onClick={() => next && pushRoute(`/history/${encodeURIComponent(next.id)}?electron=1`)}>下一份<ChevronRight size={15} /></GlassControl>
-        {nextException && <GlassControl as="button" size="sm" tone="accent" className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(`/history/${encodeURIComponent(nextException)}?electron=1`)}>下一份待复核</GlassControl>}
+        <GlassControl as="button" size="sm" className="desktop-secondary-action" disabled={!previous} onClick={() => previous && pushRoute(buildSiblingRecordHref(previous.id))}><ChevronLeft size={15} />上一份</GlassControl>
+        <GlassControl as="button" size="sm" className="desktop-secondary-action" disabled={!next} onClick={() => next && pushRoute(buildSiblingRecordHref(next.id))}>下一份<ChevronRight size={15} /></GlassControl>
+        {nextException && <GlassControl as="button" size="sm" tone="accent" className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(buildSiblingRecordHref(nextException))}>下一份待复核</GlassControl>}
       </div>
     </GlassToolbar>
     <div className="teacher-record-context">
@@ -6619,9 +6807,17 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         })}
       </section>
     )}
-    <div className="teacher-record-grid" inert={detailLoading}>
-      <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
-      <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && detailRow && <AiDecisionProcessPanel key={record.id} row={detailRow} commercialStandalone={commercialStandalone} onUpdated={handleRecordUpdated} onJumpToBrowser={handleJumpToBrowser} />}</section>
+    <div className="teacher-record-grid-shell">
+      {detailLoading && showSwitchStatus && (
+        <div className="teacher-record-switch-hint" role="status" aria-live="polite">
+          <LoaderCircle size={14} className="spin" />
+          <span>正在切换答卷并加载卷面图像，请稍候…</span>
+        </div>
+      )}
+      <div className={`teacher-record-grid${detailLoading && showSwitchStatus ? " is-switching" : ""}`} inert={detailLoading}>
+        <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
+        <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && detailRow && <AiDecisionProcessPanel key={record.id} row={detailRow} commercialStandalone={commercialStandalone} onUpdated={handleRecordUpdated} onJumpToBrowser={handleJumpToBrowser} />}</section>
+      </div>
     </div>
     <details
       className="teacher-technical-audit"
@@ -6631,6 +6827,21 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
       <summary><FileText size={15} /><div><strong>完整报告与调用记录</strong><span>重新批改、逐点评分、模型调用与历史证据文件</span></div><ChevronDown size={15} /></summary>
       {auditPanelOpen && (
         <>
+          {activeAuditDetailLoading && (
+            <div className="record-audit-loading-bar" role="status" aria-live="polite">
+              <LoaderCircle size={14} className="spin" />
+              <span>正在按需加载 OCR 原始识别与多轮审计详情…</span>
+            </div>
+          )}
+          {activeAuditDetailError && (
+            <div className="record-audit-error-bar" role="alert">
+              <AlertTriangle size={15} />
+              <span>重型 OCR / 多轮审计加载失败：{activeAuditDetailError}</span>
+              <button type="button" className="desktop-secondary-action" onClick={retryAuditDetail}>
+                <RefreshCw size={13} />重试加载
+              </button>
+            </div>
+          )}
           <section className="desktop-section desktop-record-audit">
             <ResultDetail
               result={effectiveRecord.result}
@@ -6647,12 +6858,22 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
               cachedReplayUnavailable={effectiveRecord.result.gradingPipeline === "large_question" && !cachedReplayAvailable}
             />
           </section>
-          {activeModelCalls ? (
+          {activeModelCallsError ? (
+            <section className="model-call-history">
+              <div className="record-audit-error-bar" role="alert">
+                <AlertTriangle size={15} />
+                <span>模型调用记录加载失败：{activeModelCallsError}</span>
+                <button type="button" className="desktop-secondary-action" onClick={retryModelCalls}>
+                  <RefreshCw size={13} />重试加载
+                </button>
+              </div>
+            </section>
+          ) : activeModelCalls ? (
             <ModelCallHistory calls={activeModelCalls} />
           ) : (
             <section className="model-call-history">
               <div className="model-call-history-empty">
-                {activeModelCallsLoading ? "正在读取本题模型原始调用..." : "暂无本题模型调用记录"}
+                {activeModelCallsLoading ? "正在读取本题模型原始调用…" : "暂无本题模型调用记录"}
               </div>
             </section>
           )}
@@ -7815,7 +8036,7 @@ function DesktopPage({ route, browser, summary, template, preferences, productMo
         : <TemplateDetailPage templateId={effectiveRoute.parameter} activeTemplateId={uiCapabilities.showExternalWebConnector ? template?.templateId : undefined} browser={uiCapabilities.showExternalWebConnector ? browser : undefined} onBindTemplate={effectiveBindTemplate} />;
     case "analytics": return <LearningAnalyticsPage templateId={effectiveRoute.parameter} activeTemplateId={template?.templateId} />;
     case "history": return <HistoryPage browser={browser} filters={historyFilters} onFiltersChange={onHistoryFiltersChange} />;
-    case "record": return <RecordPage recordId={effectiveRoute.parameter} commercialStandalone={uiCapabilities.isCommercialStandalone} />;
+    case "record": return <RecordPage recordId={effectiveRoute.parameter} commercialStandalone={uiCapabilities.isCommercialStandalone} historyFilters={historyFilters} />;
     case "logs": return <LogsPage browser={browser} />;
     case "ambient": return <AmbientWorkshopPage browser={browser} />;
     case "models": return <ModelsPage />;
@@ -8178,14 +8399,27 @@ export default function DesktopApp() {
     const onPopState = (event: PopStateEvent) => {
       const nextRoute = parseDesktopRoute(window.location.pathname);
       if (nextRoute.id === "history") {
-        const reviewPending = hasReviewPendingParam(window.location.search);
-        const tplParam = getTemplateParam(window.location.search);
-        if (reviewPending || tplParam) {
+        const search = window.location.search;
+        const reviewPending = hasReviewPendingParam(search);
+        const tplParam = getTemplateParam(search);
+        if (hasHistoryFilterQueryParams(search)) {
+          const parsed = parseHistoryFiltersFromSearch(search);
+          if (reviewPending || tplParam) {
+            setHistoryFilters(patchHistoryFilters(parsed, {
+              ...(tplParam ? { templateFilter: tplParam } : {}),
+              ...(reviewPending ? { statusFilter: "needs_review" as const } : {})
+            }));
+            const cleaned = stripReviewPendingFromSearch(window.location.pathname, search, window.location.hash);
+            if (cleaned) replaceRoute(cleaned);
+          } else {
+            setHistoryFilters(parsed);
+          }
+        } else if (reviewPending || tplParam) {
           setHistoryFilters((current) => patchHistoryFilters(current, {
             ...(tplParam ? { templateFilter: tplParam } : {}),
             ...(reviewPending ? { statusFilter: "needs_review" as const } : {})
           }));
-          const cleaned = stripReviewPendingFromSearch(window.location.pathname, window.location.search, window.location.hash);
+          const cleaned = stripReviewPendingFromSearch(window.location.pathname, search, window.location.hash);
           if (cleaned) replaceRoute(cleaned);
         }
       }
@@ -8244,8 +8478,12 @@ export default function DesktopApp() {
     };
     void refreshPending(false);
     const onUpdated = (event: Event) => {
-      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
-      invalidateHistoryServiceCaches(detailId, { keepDisplayed: true });
+      const detail = (event as CustomEvent<HistoryUpdatedEventDetail>).detail;
+      if (detail?.updatedRow) {
+        primeSharedRecordDetail(detail.updatedRow, detail.revision ?? detail.updatedRow.revision);
+      } else if (!(detail?.kind === "regrade" && detail.templateId)) {
+        invalidateHistoryServiceCaches(detail?.recordId, { keepDisplayed: true });
+      }
       void refreshPending(true);
     };
     window.addEventListener("hengzhun:history-updated", onUpdated);

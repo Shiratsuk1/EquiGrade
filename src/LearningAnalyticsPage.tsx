@@ -58,6 +58,7 @@ import {
   buildRealSampleLookup,
   DeepDiagnosisView,
   getSubjectDisplayName,
+  LegacyV2UpgradeBanner,
   resolveRealSampleFromAnchor,
   resolveRealSampleFromEvidencePhoto,
   SampleReliabilityStrip,
@@ -94,7 +95,7 @@ import {
   SideBySideContrastBoard
 } from "./analytics/SideBySideContrastBoard";
 import { api } from "./api";
-import { pushRoute } from "./navigation";
+import { pushRoute, replaceRoute } from "./navigation";
 
 export { buildMarkdownHandout, buildPrintableHtmlHandout };
 
@@ -895,7 +896,11 @@ export function LearningAnalyticsPage({
   const [contrastBoardState, setContrastBoardState] = useState<{
     initialIndex: number;
   } | null>(null);
-  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
+  const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    const raw = new URLSearchParams(window.location.search).get("batches");
+    return raw ? raw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+  });
   const [quizProjectorOpen, setQuizProjectorOpen] = useState(false);
   const [commercialExportKind, setCommercialExportKind] = useState<CommercialReportExportKind | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -1023,11 +1028,32 @@ export function LearningAnalyticsPage({
   useEffect(() => {
     if (templateId) {
       setSelectedId(templateId);
-      setSelectedBatchIds([]);
+      const rawBatches = typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("batches")
+        : null;
+      setSelectedBatchIds(rawBatches ? rawBatches.split(",").map((s) => s.trim()).filter(Boolean) : []);
       setContrastBoardState(null);
       setProjectorState(null);
     }
   }, [templateId]);
+
+  // 同步当前已选模板与分班切片到 URL（确保点击「完整原卷」跳走再返回后完整保留上下文）
+  useEffect(() => {
+    if (!selectedId || typeof window === "undefined") return;
+    if (!window.location.pathname.startsWith("/analytics")) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("electron", "1");
+    if (selectedBatchIds.length > 0) {
+      params.set("batches", selectedBatchIds.join(","));
+    } else {
+      params.delete("batches");
+    }
+    const targetUrl = `/analytics/${encodeURIComponent(selectedId)}?${params.toString()}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetUrl) {
+      replaceRoute(targetUrl);
+    }
+  }, [selectedId, selectedBatchIds]);
 
   const loadDetail = useCallback(async (id: string, batchIds: readonly string[] = []) => {
     if (!id) return;
@@ -2062,6 +2088,18 @@ export function LearningAnalyticsPage({
                 </section>
               ) : (
                 <>
+                  {l2 && !l2.deepDiagnosis && !generatingL2 && (
+                    <LegacyV2UpgradeBanner
+                      isViewingArchivedVersion={Boolean(
+                        selectedBriefingVersion && selectedBriefingVersion !== publishedPayload?.l2?.generatedAt
+                      )}
+                      hasLatestV3={Boolean(publishedPayload?.l2?.deepDiagnosis)}
+                      generating={generatingL2}
+                      sampleCount={l1.sampleCount}
+                      onUpgrade={() => void triggerGenerateL2()}
+                      onReturnLatest={() => setSelectedBriefingVersion("")}
+                    />
+                  )}
                   {evidenceEdition && materials && l2 ? (
                     <>
                       <CohortEvidenceReport

@@ -30,8 +30,10 @@ import { MAX_IMAGE_BYTES } from "../shared/uiConstants";
 import { formatRecordTaskLabel, isRecordPendingHumanReview } from "../shared/gradingPlatform";
 import { isAnswerImageDecoded, prepareAnswerImage } from "./answerImage";
 import { api } from "./api";
+import { MathText } from "./Formula";
 import { fetchHistoryRevision, fetchRecordDetailLight } from "./historyRecordsService";
 import { isSupportedImageFile, useWindowFilePaste } from "./clipboardFiles";
+import { buildReadableFallbackText } from "./math";
 import batchPdfIllustration from "./assets/illustrations/batch-pdf-dropzone.svg";
 import complianceShieldIllustration from "./assets/illustrations/compliance-shield.svg";
 import emptyRecordsIllustration from "./assets/illustrations/empty-records.svg";
@@ -224,6 +226,7 @@ export function StandaloneCommercialWorkbench({
   const [selectedRecordId, setSelectedRecordId] = useState("");
   const [inspectedRow, setInspectedRow] = useState<HistoryRecordDetailRow | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [showSwitchStatus, setShowSwitchStatus] = useState(false);
   const [detailError, setDetailError] = useState("");
   const selectedRecordRef = useRef("");
   const detailCache = useRef<RecordDetailCache<HistoryRecordDetailRow> | null>(null);
@@ -280,11 +283,33 @@ export function StandaloneCommercialWorkbench({
   }, [streamRows]);
 
   useEffect(() => {
+    setShowSwitchStatus(false);
+    if (!detailLoading) return;
+    const timer = window.setTimeout(() => setShowSwitchStatus(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [detailLoading, selectedRecordId]);
+
+  useEffect(() => {
     mountedRef.current = true;
     void loadTemplates();
     void loadStream();
     const onUpdated = (event: Event) => {
-      const detailId = (event as CustomEvent<{ recordId?: string }>).detail?.recordId;
+      const detail = (event as CustomEvent<{
+        recordId?: string;
+        kind?: string;
+        updatedRow?: HistoryRecordDetailRow;
+        revision?: string;
+      }>).detail;
+      if (detail?.updatedRow) {
+        detailCache.current?.prime(detail.updatedRow.record.id, detail.updatedRow, detail.revision);
+        setStreamRows((prev) =>
+          prev.map((item) =>
+            item.record.id === detail.updatedRow!.record.id ? { ...item, record: detail.updatedRow!.record } : item
+          )
+        );
+        return;
+      }
+      const detailId = detail?.recordId;
       if (detailId) detailCache.current?.invalidate(detailId);
       else detailCache.current?.invalidate();
       if (selectedRecordRef.current) void detailCache.current?.select(selectedRecordRef.current);
@@ -446,7 +471,7 @@ export function StandaloneCommercialWorkbench({
               ) : (
                 templates.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.title}（满分 {item.totalScore} 分 · 已批 {item.gradingCount} 份）
+                    {buildReadableFallbackText(item.title)}（满分 {item.totalScore} 分 · 已批 {item.gradingCount} 份）
                   </option>
                 ))
               )}
@@ -565,18 +590,20 @@ export function StandaloneCommercialWorkbench({
                         key={record.id}
                         type="button"
                         className={`optical-stream-card ${selected ? "selected" : ""} ${revBadge.tone}`}
-                        title={clueLabel.clue}
+                        title={buildReadableFallbackText(clueLabel.clue)}
                         onClick={() => void selectRecord(record.id)}
                       >
                         <div className="optical-stream-top">
-                          <strong>{formatStandaloneRecordTitle(clueLabel.title)}</strong>
+                          <strong><MathText value={formatStandaloneRecordTitle(clueLabel.title)} detectUnwrappedLatex /></strong>
                           <b className="optical-stream-score">
                             <span className="teacher-score-value">{record.result.score}</span>
                             <span className="teacher-score-max">/{record.result.maxScore}</span>
                           </b>
                         </div>
                         {stripRawFingerprintClue(clueLabel.clue) && (
-                          <small className="optical-stream-clue">{stripRawFingerprintClue(clueLabel.clue)}</small>
+                          <small className="optical-stream-clue">
+                            <MathText value={stripRawFingerprintClue(clueLabel.clue)} detectUnwrappedLatex />
+                          </small>
                         )}
                         <div className="optical-stream-tags">
                           <i className={`rev-${revBadge.tone}`}>{revBadge.label}</i>
@@ -593,7 +620,13 @@ export function StandaloneCommercialWorkbench({
 
         <section className="desktop-browser-pane evidence-mode" aria-busy={detailLoading}>
           {inspectedRow ? (
-            <div className="desktop-evidence-content" inert={detailLoading}>
+            <div className={`desktop-evidence-content${detailLoading && showSwitchStatus ? " is-switching" : ""}`} inert={detailLoading}>
+              {detailLoading && showSwitchStatus && (
+                <div className="teacher-record-switch-hint" role="status" aria-live="polite">
+                  <LoaderCircle className="spin" size={14} />
+                  <span>正在切换答卷与高清原图，请稍候…</span>
+                </div>
+              )}
               <OpticalEvidenceStage
                 record={inspectedRow.record}
                 sequenceIndex={selectedSequenceIndex}
@@ -619,7 +652,13 @@ export function StandaloneCommercialWorkbench({
           <div className="desktop-inspector-head">
             <div>
               <span>AI 证据级预判分 · 教师终审</span>
-              <strong>{inspectedRow ? inspectedRow.templateTitle : "等待选择待复核答卷"}</strong>
+              <strong>
+                {inspectedRow ? (
+                  <MathText value={inspectedRow.templateTitle} detectUnwrappedLatex subject={inspectedRow.rubric?.subject} />
+                ) : (
+                  "等待选择待复核答卷"
+                )}
+              </strong>
             </div>
             {inspectedRow && <b>{inspectedRow.record.result.score} / {inspectedRow.record.result.maxScore} 分</b>}
           </div>

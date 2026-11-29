@@ -7,7 +7,6 @@ import {
   DEEP_DIAGNOSIS_CONTRAST_KIND_LABELS,
   DEEP_DIAGNOSIS_RELIABILITY_LABELS,
   DEEP_DIAGNOSIS_TIER_LABELS,
-  DEEP_DIAGNOSIS_VERDICT_LABELS,
   WRONG_ANSWER_CATEGORY_LABELS,
   type AnalyticsEvidenceSample,
   type CohortAnalyticsOverviewResponse,
@@ -1215,7 +1214,7 @@ export function AnalyticsPrintDocumentView({
         <section className="a4-section a4-deep-section">
           <div className="a4-sec-heading">
             <h2>深度认知洞察、隐性分层与分层教学处方</h2>
-            <span>经反例核验的认知机理 · 同分异因拆解 · 换参变式验收</span>
+            <span>{deep.verifiedFindings.length} 项核心发现{deep.hiddenSubgroups.length > 0 ? ` · ${deep.hiddenSubgroups.length} 个分层群体` : ""}{deep.stratifiedInterventions.length > 0 ? ` · ${deep.stratifiedInterventions.length} 组微练` : ""}</span>
           </div>
 
           {showDeepBoundary && (
@@ -1226,7 +1225,8 @@ export function AnalyticsPrintDocumentView({
               <p>
                 <PedagogicalMathProse value={humanizeGeneralizationPolicy(deep.sampleScopeAssessment.generalizationPolicy, deep.sampleScopeAssessment.reliabilityLevel)} />
               </p>
-              {deep.sampleScopeAssessment.honestBoundaryNote && (
+              {deep.sampleScopeAssessment.honestBoundaryNote
+                && deep.sampleScopeAssessment.honestBoundaryNote.trim() !== deep.sampleScopeAssessment.generalizationPolicy.trim() && (
                 <p>
                   <PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(deep.sampleScopeAssessment.honestBoundaryNote)} />
                 </p>
@@ -1258,8 +1258,9 @@ export function AnalyticsPrintDocumentView({
                       <div>
                         <div className="a4-deep-badges">
                           <span className="a4-deep-pill">{DEEP_DIAGNOSIS_CATEGORY_LABELS[finding.category]}</span>
-                          <span className="a4-deep-pill is-muted">{DEEP_DIAGNOSIS_BLINDSPOT_LABELS[finding.blindspotType]}</span>
-                          <span className="a4-deep-pill is-muted">{DEEP_DIAGNOSIS_VERDICT_LABELS[finding.verdict]}</span>
+                          {finding.blindspotType && finding.blindspotType !== "standard_weakness" && finding.blindspotType !== "other" && (
+                            <span className="a4-deep-pill is-muted">{DEEP_DIAGNOSIS_BLINDSPOT_LABELS[finding.blindspotType]}</span>
+                          )}
                         </div>
                         <h3><PedagogicalMathProse value={sanitizeDeepDiagnosisDisplayText(finding.title)} inline /></h3>
                       </div>
@@ -1312,7 +1313,7 @@ export function AnalyticsPrintDocumentView({
             <div>
               <div className="a4-subblock-label">
                 <strong>隐性分层与同分异因子群</strong>
-                <span>穿透均分识别差异化失分路径</span>
+                <span>共 {deep.hiddenSubgroups.length} 个分层群体</span>
               </div>
               <table className="a4-loss-table">
                 <thead>
@@ -1341,7 +1342,7 @@ export function AnalyticsPrintDocumentView({
             <div>
               <div className="a4-subblock-label">
                 <strong>课堂精选并排对比样例</strong>
-                <span>严格异生同问同步骤对照</span>
+                <span>共 {validDeepContrastPairs.length} 组</span>
               </div>
               <div className="a4-deep-findings-list">
                 {validDeepContrastPairs.map((pair, idx) => {

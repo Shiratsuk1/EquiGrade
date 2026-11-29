@@ -1260,3 +1260,272 @@
 [data-theme="dark"] .dd-intervention-check strong {
   color: #63e6be;
 }
+
+/* ==========================================================================
+   Podium-first Collapsible Deep Diagnosis Sections & Legacy V2 Upgrade Strip
+   ========================================================================== */
+.dd-chapter-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.dd-expand-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.dd-anchors-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dd-inline-toggle {
+  padding: 2px 8px;
+  border: 1px solid #d5dff4;
+  border-radius: 5px;
+  background: transparent;
+  color: #3b5bdb;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dd-inline-toggle:hover {
+  background: #eef2ff;
+}
+
+.dd-contrast-foot.is-action-only {
+  justify-content: flex-end;
+}
+
+.dd-fold-sec {
+  border: 1px solid #dce4ef;
+  border-radius: 10px;
+  background: #fafcff;
+  overflow: hidden;
+}
+
+.dd-fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 15px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  color: #0f172a;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.dd-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dd-fold-summary:hover {
+  background: rgba(59, 91, 219, 0.04);
+}
+
+.dd-fold-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dd-fold-chevron {
+  flex-shrink: 0;
+  color: #64748b;
+  transition: transform 0.16s ease;
+}
+
+.dd-fold-sec[open] > .dd-fold-summary .dd-fold-chevron,
+.dd-more-fold[open] > .dd-more-fold-summary .dd-fold-chevron {
+  transform: rotate(180deg);
+}
+
+.dd-fold-body {
+  padding: 0 15px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dd-abstentions-fold .dd-abstentions-box {
+  border: 0;
+  padding: 4px 2px 0;
+  background: transparent;
+}
+
+.dd-more-fold {
+  margin-top: 4px;
+}
+
+.dd-more-fold-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #d5dff4;
+  border-radius: 7px;
+  background: #f8faff;
+  color: #3b5bdb;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.dd-more-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dd-more-fold-summary:hover {
+  background: #eef2ff;
+}
+
+.dd-more-fold-body {
+  margin-top: 12px;
+}
+
+/* Restrained Legacy V2 -> V3 Upgrade Banner */
+.dd-legacy-upgrade-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 0 16px;
+  padding: 11px 15px;
+  border: 1px solid #d5dff4;
+  border-left: 3.5px solid #3b5bdb;
+  border-radius: 0 9px 9px 0;
+  background: #f6f8fe;
+  color: #1e293b;
+}
+
+.dd-legacy-upgrade-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.dd-legacy-upgrade-copy > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #3b5bdb;
+}
+
+.dd-legacy-upgrade-copy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.dd-legacy-upgrade-copy span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.dd-legacy-upgrade-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Classroom Projector Multi-Answer Reference List (replaces inline styles) */
+.analytics-projector-ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.analytics-projector-ref-item {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.analytics-projector-ref-label {
+  flex-shrink: 0;
+  color: var(--desktop-muted, #475569);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .dd-inline-toggle {
+  border-color: rgba(116, 143, 252, 0.36);
+  color: #91a7ff;
+}
+
+[data-theme="dark"] .dd-inline-toggle:hover {
+  background: rgba(116, 143, 252, 0.16);
+}
+
+[data-theme="dark"] .dd-fold-sec {
+  background: var(--lg-content-surface-subtle, #141c2b);
+  border-color: var(--lg-content-border, rgba(148, 163, 184, 0.2));
+}
+
+[data-theme="dark"] .dd-fold-summary {
+  color: var(--lg-ink-primary, #f1f5f9);
+}
+
+[data-theme="dark"] .dd-fold-summary:hover {
+  background: rgba(116, 143, 252, 0.08);
+}
+
+[data-theme="dark"] .dd-fold-chevron {
+  color: var(--lg-ink-muted, #94a3b8);
+}
+
+[data-theme="dark"] .dd-more-fold-summary {
+  background: rgba(116, 143, 252, 0.14);
+  border-color: rgba(116, 143, 252, 0.38);
+  color: #bac8ff;
+}
+
+[data-theme="dark"] .dd-more-fold-summary:hover {
+  background: rgba(116, 143, 252, 0.24);
+}
+
+[data-theme="dark"] .dd-legacy-upgrade-banner {
+  background: rgba(116, 143, 252, 0.12);
+  border-color: rgba(116, 143, 252, 0.32);
+  border-left-color: #748ffc;
+  color: var(--lg-ink-primary, #f1f5f9);
+}
+
+[data-theme="dark"] .dd-legacy-upgrade-copy > svg {
+  color: #91a7ff;
+}
+
+[data-theme="dark"] .dd-legacy-upgrade-copy strong {
+  color: var(--lg-ink-primary, #f1f5f9);
+}
+
+[data-theme="dark"] .dd-legacy-upgrade-copy span {
+  color: var(--lg-ink-secondary, #cbd5e1);
+}
+
+[data-theme="dark"] .analytics-projector-ref-label {
+  color: var(--lg-ink-secondary, #cbd5e1);
+}

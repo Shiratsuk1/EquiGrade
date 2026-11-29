@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Formula, MaterialFormulaPreview, MathText } from "./Formula";
+import { Formula, MaterialFormulaPreview, MathText, hasDetectableFormulaSignal } from "./Formula";
 import { isLikelyFormula, renderFormulaHtml } from "./math";
 
 describe("G5 multi-subject formula rendering (mhchem, math intervals/sets, English prose protection)", () => {
@@ -105,5 +105,26 @@ describe("G5 multi-subject formula rendering (mhchem, math intervals/sets, Engli
     );
     expect(bracketPreview).toContain("material-formula-preview");
     expect(bracketPreview).toContain("katex-html");
+  });
+
+  it("detects common bare formulas without forcing $ delimiters while protecting humanities/plain prose", () => {
+    expect(hasDetectableFormulaSignal("学生列式 F = ma 且 v_0^2 = 2gh，动能写成 1/2 mv^2")).toBe(true);
+    expect(hasDetectableFormulaSignal("速度应为 √(2gR)，角度 α = 30°")).toBe(true);
+    expect(hasDetectableFormulaSignal("反应 2H2 + O2 -> 2H2O 漏配平")).toBe(true);
+    expect(hasDetectableFormulaSignal("动量守恒求得 v_共 = 2 m/s")).toBe(true);
+    expect(hasDetectableFormulaSignal("该生字迹工整，结论正确，维持原分。")).toBe(false);
+    expect(hasDetectableFormulaSignal("Part 2 well-known essay on 2026-11-29", "english")).toBe(false);
+    expect(hasDetectableFormulaSignal("学生答对了核心观点", "chinese")).toBe(false);
+
+    const barePreview = renderToStaticMarkup(
+      createElement(MaterialFormulaPreview, {
+        text: "步骤正确：F = ma，v_0^2 = 2gh，补记 2 分",
+        defaultOpen: true,
+        summaryLabel: "实时公式预览"
+      })
+    );
+    expect(barePreview).toContain("material-formula-preview");
+    expect(barePreview).toContain("实时公式预览");
+    expect(barePreview).toContain("katex-html");
   });
 });

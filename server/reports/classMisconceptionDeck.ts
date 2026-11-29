@@ -876,7 +876,7 @@ export function renderClassMisconceptionDeckHtml(model: ClassMisconceptionDeckMo
   // Slide 2..N: 每个失分卡点 / 正反对比 / 满分示范一页
   model.focusSlides.forEach((slide, idx) => {
     const slideIdx = slidesHtml.length;
-    const plainNavTitle = slide.title.replace(/\$[^$]*\$/g, "").replace(/\\[A-Za-z]+/g, "").replace(/\s+/g, " ").trim() || slide.subquestionTitle;
+    const plainNavTitle = slide.title.replace(/\$[^$]*\$/g, "").replace(/\\\\\s*\[[^\]]*\]/g, " ").replace(/\\[A-Za-z]+/g, "").replace(/\s+/g, " ").trim() || slide.subquestionTitle;
     slideTitles.push(`${slide.subquestionBadge} ${plainNavTitle}`);
     const pctWidth = Math.max(3, Math.min(100, Math.round(slide.masteryRate * 100)));
     const isExemplar = slide.kind === "exemplar";

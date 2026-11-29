@@ -12,6 +12,9 @@ import {
   isCachedOcrReplayAvailable,
   loadHistoryListIfChanged,
   mergeAuditDetailIntoRecord,
+  primeSharedRecordDetail,
+  refreshSingleHistoryRecord,
+  refreshTemplateHistoryRecords,
   resetHistoryRecordsServiceForTests,
   resolveRecordArtifactCount,
   resolveTemplateRecordCount,
@@ -339,5 +342,96 @@ describe("historyRecordsService", () => {
     invalidateHistoryServiceCaches("r1");
     await fetchRecordModelCalls("r1");
     expect(modelCallFetches).toBe(2);
+  });
+
+  it("increments cached list revision on review prime and refreshes single/template records without full-library refetch", async () => {
+    let revision = "sqlite:rev:1";
+    let fullListFetches = 0;
+    let singleFetches = 0;
+    let templateFetches = 0;
+
+    const r1 = makeRecord("r1");
+    const r2 = makeRecord("r2");
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/history-revision") return jsonResponse({ revision });
+      if (url === "/api/history-records?limit=0&summary=true&dedupeRubrics=1") {
+        fullListFetches += 1;
+        return jsonResponse({
+          revision,
+          rubricsByTemplateId: { "tpl-1": makeRubric("力学1"), "tpl-2": makeRubric("电学2") },
+          records: [
+            { record: r1, templateId: "tpl-1", templateTitle: "力学1" },
+            { record: r2, templateId: "tpl-2", templateTitle: "电学2" }
+          ]
+        });
+      }
+      if (url === "/api/templates") return jsonResponse([]);
+      if (url === "/api/history-records?recordId=r2&light=1") {
+        singleFetches += 1;
+        return jsonResponse({
+          revision: "sqlite:rev:3",
+          records: [{
+            record: { ...r2, result: { ...r2.result, score: 11 } },
+            templateId: "tpl-2",
+            templateTitle: "电学2",
+            rubric: makeRubric("电学2")
+          }]
+        });
+      }
+      if (url === "/api/history-records?templateId=tpl-1&summary=true&dedupeRubrics=1") {
+        templateFetches += 1;
+        return jsonResponse({
+          revision: "sqlite:rev:4",
+          rubricsByTemplateId: { "tpl-1": makeRubric("力学1") },
+          records: [
+            { record: { ...r1, result: { ...r1.result, score: 12 } }, templateId: "tpl-1", templateTitle: "力学1" }
+          ]
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. Cold full-list load
+    await loadHistoryListIfChanged();
+    expect(fullListFetches).toBe(1);
+
+    // 2. Review save primes single record + bumps cached list revision -> returning to list fetches ZERO full list!
+    revision = "sqlite:rev:2";
+    const reviewedR1: LightHistoryRecord = {
+      ...r1,
+      humanReview: { status: "suggested_change", suggestedScore: 9, reviewedAt: "2026-11-29T10:00:00.000Z" }
+    };
+    primeSharedRecordDetail({
+      record: reviewedR1,
+      templateId: "tpl-1",
+      templateTitle: "力学1",
+      rubric: makeRubric("力学1"),
+      revision: "sqlite:rev:2"
+    });
+    const afterReview = await loadHistoryListIfChanged();
+    expect(afterReview.changed).toBe(false);
+    expect(fullListFetches).toBe(1);
+    expect(afterReview.snapshot.rows.find((row) => row.record.id === "r1")?.record.humanReview?.suggestedScore).toBe(9);
+
+    // 3. Single-record incremental refresh updates only r2 without full-library refetch
+    revision = "sqlite:rev:3";
+    const single = await refreshSingleHistoryRecord("r2");
+    expect(singleFetches).toBe(1);
+    expect(single.snapshot?.rows.find((row) => row.record.id === "r2")?.record.result.score).toBe(11);
+    const afterSingle = await loadHistoryListIfChanged();
+    expect(afterSingle.changed).toBe(false);
+    expect(fullListFetches).toBe(1);
+
+    // 4. Single-template incremental refresh splices only tpl-1 without touching tpl-2 or full-library refetch
+    revision = "sqlite:rev:4";
+    const tpl = await refreshTemplateHistoryRecords("tpl-1");
+    expect(templateFetches).toBe(1);
+    expect(tpl.snapshot?.rows.find((row) => row.record.id === "r1")?.record.result.score).toBe(12);
+    expect(tpl.snapshot?.rows.find((row) => row.record.id === "r2")?.record.result.score).toBe(11);
+    const afterTpl = await loadHistoryListIfChanged();
+    expect(afterTpl.changed).toBe(false);
+    expect(fullListFetches).toBe(1);
   });
 });

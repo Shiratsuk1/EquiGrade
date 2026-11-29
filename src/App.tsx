@@ -32,7 +32,7 @@ import {
 import { isPlaceholderMaterialText } from "../shared/rubricTitle";
 import { resolveCommercialUiCapabilities, resolveProductMode, type ResolvedProductMode } from "../shared/productMode";
 import { api, uploadDocument } from "./api";
-import { fetchRecordModelCalls } from "./historyRecordsService";
+import { evictCachedModelCalls, fetchRecordModelCalls } from "./historyRecordsService";
 import { importedMaterialImages, materialImageFromBase64 } from "./materialImages";
 import emptyTemplatesIllustration from "./assets/illustrations/empty-templates.svg";
 import {
@@ -648,27 +648,40 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
 
   const modelCallsAbortRef = useRef<AbortController | null>(null);
   const [modelCallsLoadingId, setModelCallsLoadingId] = useState<string | null>(null);
+  const [modelCallsErrorByResultId, setModelCallsErrorByResultId] = useState<Record<string, string>>({});
 
   useEffect(() => () => {
     modelCallsAbortRef.current?.abort();
     modelCallsAbortRef.current = null;
   }, []);
 
-  const loadModelCalls = useCallback((resultId: string) => {
-    if (!templateId || !resultId || modelCallsByResultId[resultId]) return;
+  const loadModelCalls = useCallback((resultId: string, force = false) => {
+    if (!templateId || !resultId || (!force && modelCallsByResultId[resultId])) return;
+    if (force) {
+      evictCachedModelCalls(resultId);
+    }
     modelCallsAbortRef.current?.abort();
     const controller = new AbortController();
     modelCallsAbortRef.current = controller;
     setModelCallsLoadingId(resultId);
+    setModelCallsErrorByResultId((current) => {
+      if (!(resultId in current)) return current;
+      const next = { ...current };
+      delete next[resultId];
+      return next;
+    });
     void fetchRecordModelCalls(resultId, controller.signal)
       .then((calls) => {
         if (!controller.signal.aborted) {
           setModelCallsByResultId((current) => ({ ...current, [resultId]: calls }));
         }
       })
-      .catch(() => {
+      .catch((reason) => {
         if (!controller.signal.aborted) {
-          setModelCallsByResultId((current) => ({ ...current, [resultId]: [] }));
+          setModelCallsErrorByResultId((current) => ({
+            ...current,
+            [resultId]: reason instanceof Error ? reason.message : "模型原始调用读取失败，请检查服务连接后重试"
+          }));
         }
       })
       .finally(() => {
@@ -1136,7 +1149,7 @@ function GradingWorkspace({ configReady, modelConfig, onOpenModels, onActivityCh
         {busy === "grade" && <div className="progress-track"><span style={{ width: `${progress * 100}%` }} /></div>}
       </section>}
 
-      {results.length > 0 && metrics && <ResultsSection results={results} metrics={metrics} rubric={rubric ?? undefined} selected={selectedResult} answerImageUrl={selectedResult ? answerImageUrls[selectedResult.id] : undefined} artifacts={selectedResult ? artifactsByResultId[selectedResult.id] : undefined} modelCalls={selectedResult ? modelCallsByResultId[selectedResult.id] : undefined} modelCallsLoading={Boolean(selectedResult && modelCallsLoadingId === selectedResult.id)} onLoadModelCalls={loadModelCalls} onSelect={(id) => { setSelectedResultId(id); if (templateId) onResultSelected(templateId, id); }} templateId={templateId} regrading={busy === "regrade"} onRegrade={regrade} />}
+      {results.length > 0 && metrics && <ResultsSection results={results} metrics={metrics} rubric={rubric ?? undefined} selected={selectedResult} answerImageUrl={selectedResult ? answerImageUrls[selectedResult.id] : undefined} artifacts={selectedResult ? artifactsByResultId[selectedResult.id] : undefined} modelCalls={selectedResult ? modelCallsByResultId[selectedResult.id] : undefined} modelCallsLoading={Boolean(selectedResult && modelCallsLoadingId === selectedResult.id)} modelCallsError={selectedResult ? modelCallsErrorByResultId[selectedResult.id] : undefined} onLoadModelCalls={loadModelCalls} onSelect={(id) => { setSelectedResultId(id); if (templateId) onResultSelected(templateId, id); }} templateId={templateId} regrading={busy === "regrade"} onRegrade={regrade} />}
     </div>
   );
 }
@@ -1228,7 +1241,7 @@ function RubricReview({ rubric, editingJson, rubricJson, setRubricJson, onEdit, 
   </section>;
 }
 
-function ResultsSection({ results, metrics, rubric, selected, answerImageUrl, artifacts, modelCalls, modelCallsLoading, onLoadModelCalls, onSelect, templateId, regrading, onRegrade }: { results: GradingResult[]; metrics: { coverage: number; traceability: number; automatic: number; review: number }; rubric?: Rubric; selected?: GradingResult; answerImageUrl?: string; artifacts?: GradingArtifact[]; modelCalls?: ModelCallHistoryEntry[]; modelCallsLoading?: boolean; onLoadModelCalls?: (id: string) => void; onSelect: (id: string) => void; templateId: string | null; regrading: boolean; onRegrade: (id: string) => Promise<void> }) {
+function ResultsSection({ results, metrics, rubric, selected, answerImageUrl, artifacts, modelCalls, modelCallsLoading, modelCallsError, onLoadModelCalls, onSelect, templateId, regrading, onRegrade }: { results: GradingResult[]; metrics: { coverage: number; traceability: number; automatic: number; review: number }; rubric?: Rubric; selected?: GradingResult; answerImageUrl?: string; artifacts?: GradingArtifact[]; modelCalls?: ModelCallHistoryEntry[]; modelCallsLoading?: boolean; modelCallsError?: string; onLoadModelCalls?: (id: string, force?: boolean) => void; onSelect: (id: string) => void; templateId: string | null; regrading: boolean; onRegrade: (id: string) => Promise<void> }) {
   const [artifactPreview, setArtifactPreview] = useState<GradingArtifact | null>(null);
   const [modelCallsOpen, setModelCallsOpen] = useState(false);
   const currentResultCount = currentResultVersions(results).length;
@@ -1259,9 +1272,29 @@ function ResultsSection({ results, metrics, rubric, selected, answerImageUrl, ar
         >
           <summary>展开本题模型调用与思考链记录</summary>
           {modelCallsOpen && (
-            modelCalls
-              ? <ModelCallHistory calls={modelCalls} />
-              : <section className="model-call-history"><div className="model-call-history-empty">{modelCallsLoading ? "正在读取本题模型原始调用..." : "点击上方展开以按需加载模型原始调用"}</div></section>
+            modelCallsError ? (
+              <section className="model-call-history">
+                <div className="model-call-history-empty" role="alert">
+                  <span>模型原始调用读取失败：{modelCallsError}</span>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ marginLeft: 10 }}
+                    onClick={() => onLoadModelCalls?.(selected.id, true)}
+                  >
+                    重新加载
+                  </button>
+                </div>
+              </section>
+            ) : modelCalls ? (
+              <ModelCallHistory calls={modelCalls} />
+            ) : (
+              <section className="model-call-history">
+                <div className="model-call-history-empty">
+                  {modelCallsLoading ? "正在读取本题模型原始调用…" : "暂无本题模型调用记录"}
+                </div>
+              </section>
+            )
           )}
         </details>
       )}

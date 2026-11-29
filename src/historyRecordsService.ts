@@ -64,6 +64,14 @@ export interface CachedHistoryListSnapshot {
   loadedAt: number;
 }
 
+export interface HistoryUpdatedEventDetail {
+  recordId?: string;
+  templateId?: string;
+  kind?: "review" | "site_submission" | "regrade" | "grade" | "delete";
+  updatedRow?: HistoryRecordDetailRow;
+  revision?: string;
+}
+
 const HEAVY_PAYLOAD_LRU_CAPACITY = 30;
 const RECORD_DETAIL_CACHE_CAPACITY = 60;
 
@@ -409,13 +417,59 @@ export function getHistoryNavigationOrder(): GradingHistoryRecord[] {
 }
 
 /** Update a single record inside cached list and navigation order in-place after review/edit. */
-export function patchCachedHistoryRecord(updatedRecord: GradingHistoryRecord): void {
+export function patchCachedHistoryRecord(
+  updatedRecord: GradingHistoryRecord,
+  options?: {
+    revision?: string;
+    templateId?: string;
+    templateTitle?: string;
+    rubric?: Rubric;
+  }
+): boolean {
+  let patchedInList = false;
   if (cachedHistoryList) {
     const idx = cachedHistoryList.rows.findIndex((row) => row.record.id === updatedRecord.id);
     if (idx >= 0) {
       const nextRows = [...cachedHistoryList.rows];
-      nextRows[idx] = { ...nextRows[idx]!, record: updatedRecord };
-      cachedHistoryList = { ...cachedHistoryList, rows: nextRows };
+      nextRows[idx] = {
+        ...nextRows[idx]!,
+        record: updatedRecord,
+        ...(options?.templateTitle ? { templateTitle: options.templateTitle } : {}),
+        ...(options?.rubric ? { rubric: options.rubric } : {})
+      };
+      const nextRevision =
+        options?.revision && cachedHistoryList.revision
+          ? options.revision
+          : cachedHistoryList.revision;
+      cachedHistoryList = {
+        ...cachedHistoryList,
+        rows: nextRows,
+        revision: nextRevision,
+        loadedAt: Date.now()
+      };
+      patchedInList = true;
+    } else if (options?.templateId) {
+      const existingTemplateRow = cachedHistoryList.rows.find((row) => row.templateId === options.templateId);
+      const insertedRow: HistoryStatsInputRow = {
+        record: updatedRecord,
+        templateId: options.templateId,
+        templateTitle: options.templateTitle ?? existingTemplateRow?.templateTitle ?? "",
+        templateBuiltIn: existingTemplateRow?.templateBuiltIn,
+        templateUpdatedAt: existingTemplateRow?.templateUpdatedAt,
+        rubric: options.rubric ?? existingTemplateRow?.rubric
+      };
+      const nextRows = [insertedRow, ...cachedHistoryList.rows];
+      const nextRevision =
+        options?.revision && cachedHistoryList.revision
+          ? options.revision
+          : cachedHistoryList.revision;
+      cachedHistoryList = {
+        ...cachedHistoryList,
+        rows: nextRows,
+        revision: nextRevision,
+        loadedAt: Date.now()
+      };
+      patchedInList = true;
     }
   }
   if (navigationOrderRecords) {
@@ -427,6 +481,56 @@ export function patchCachedHistoryRecord(updatedRecord: GradingHistoryRecord): v
     }
   }
   cachedOverview = null;
+  return patchedInList;
+}
+
+/**
+ * Incrementally refresh a single record via `/api/history-records?recordId=...&light=1`
+ * and patch the cached list + revision in-place without re-downloading the full library.
+ */
+export async function refreshSingleHistoryRecord(
+  recordId: string,
+  signal?: AbortSignal
+): Promise<{ updated: boolean; snapshot: CachedHistoryListSnapshot | null; row: HistoryRecordDetailRow | null }> {
+  const controller = signal ? null : new AbortController();
+  const activeSignal = signal ?? controller!.signal;
+  const { row, revision } = await fetchRecordDetailLight(recordId, activeSignal);
+  primeSharedRecordDetail(row, revision);
+  return {
+    updated: Boolean(cachedHistoryList),
+    snapshot: cachedHistoryList,
+    row
+  };
+}
+
+/**
+ * Incrementally refresh only one template's records via `/api/history-records?templateId=...`
+ * and splice them into the cached full list without re-downloading unrelated templates.
+ */
+export async function refreshTemplateHistoryRecords(
+  templateId: string,
+  signal?: AbortSignal
+): Promise<{ updated: boolean; snapshot: CachedHistoryListSnapshot | null }> {
+  if (!cachedHistoryList) {
+    return { updated: false, snapshot: null };
+  }
+  const payload = await api<HistoryRecordsApiPayload>(
+    `/api/history-records?templateId=${encodeURIComponent(templateId)}&summary=true&dedupeRubrics=1`,
+    { signal, cache: "no-store" }
+  );
+  const freshTemplateRows = hydrateHistoryListRows(payload);
+  const keptOtherRows = cachedHistoryList.rows.filter((row) => row.templateId !== templateId);
+  const mergedRows = [...freshTemplateRows, ...keptOtherRows].sort((a, b) =>
+    b.record.createdAt.localeCompare(a.record.createdAt)
+  );
+  cachedHistoryList = {
+    ...cachedHistoryList,
+    rows: mergedRows,
+    revision: payload.revision ?? cachedHistoryList.revision,
+    loadedAt: Date.now()
+  };
+  cachedOverview = null;
+  return { updated: true, snapshot: cachedHistoryList };
 }
 
 export async function fetchRecordDetailLight(
@@ -483,12 +587,22 @@ export function prefetchAdjacentRecordDetails(ids: ReadonlyArray<string | undefi
 }
 
 export function primeSharedRecordDetail(row: HistoryRecordDetailRow, revision?: string): void {
-  getSharedRecordDetailCache().prime(row.record.id, row, revision);
-  patchCachedHistoryRecord(row.record);
+  const effectiveRevision = revision ?? row.revision;
+  getSharedRecordDetailCache().prime(row.record.id, row, effectiveRevision);
+  patchCachedHistoryRecord(row.record, {
+    revision: effectiveRevision,
+    templateId: row.templateId,
+    templateTitle: row.templateTitle,
+    rubric: row.rubric
+  });
 }
 
 export function getCachedModelCalls(recordId: string): ModelCallHistoryEntry[] | undefined {
   return modelCallsCache.get(recordId);
+}
+
+export function evictCachedModelCalls(recordId: string): void {
+  modelCallsCache.delete(recordId);
 }
 
 export async function fetchRecordModelCalls(
@@ -509,6 +623,10 @@ export async function fetchRecordModelCalls(
 
 export function getCachedAuditDetail(recordId: string): GradingRecordAuditDetailPayload | null | undefined {
   return auditDetailCache.get(recordId);
+}
+
+export function evictCachedAuditDetail(recordId: string): void {
+  auditDetailCache.delete(recordId);
 }
 
 /**
