@@ -272,61 +272,118 @@ const GENERIC_QUESTION_STOPWORDS = new Set([
   "材料", "结合", "运用", "知识", "分析", "说明", "原因", "意义", "措施", "如何", "为什么",
   "我国", "国家", "政府", "社会", "人民", "发展", "建设", "推进", "坚持", "加强", "实现",
   "经济", "政治", "文化", "法律", "哲学", "逻辑", "思维", "问题", "方面", "重要", "作用",
-  "推动", "促进", "提高", "完善", "保障", "维护", "要求", "体现", "表明", "观点", "评析", "辨析"
+  "推动", "促进", "提高", "完善", "保障", "维护", "要求", "体现", "表明", "观点", "评析", "辨析",
+  "过程", "过程中", "举措", "做法", "背景", "情况", "工作", "生活", "群众", "市民", "居民"
 ]);
 
-/**
- * Extracts concrete domain-specific material entities/anchors from the question stem
- * (excluding generic prompt verbs and textbook jargon).
- */
-export function extractMaterialContextAnchors(questionText: string): string[] {
-  if (!questionText.trim()) return [];
+const QUESTION_PROMPT_SPLIT_REGEX = /(?:请?结合(?:上述)?材料|请?运用《|分析说明|评析(?:该|这一|上述)观点|辨析(?:该|这一|上述)观点|谈谈你对)/;
+
+const MATERIAL_LEADING_VERB_REGEX = /^(?:设立|减免|依托|撮合|推动|实行|开展|通过|利用|打造|建设|实现|加快|深化|出台|制定|颁布|推行|实施|落实|执行|发布|建立|健全|完善|推进|强化|规范|坚持|鼓励|引导|支持|组织|召开|邀请|畅通|搭建|开通|优化|聚焦|围绕|全面|深入|积极|大力|依法|严格|持续|进一步|向|为|把|将|对|与|和|并|及|的|了|在|以)+/;
+
+const MATERIAL_CLAUSE_SPLIT_REGEX = /(?:设立|减免|依托|撮合|推动|实行|开展|通过|利用|打造|建设|实现|加快|深化|出台|制定|颁布|推行|实施|落实|执行|发布|建立|健全|完善|推进|强化|规范|坚持|鼓励|引导|支持|组织|召开|邀请|畅通|搭建|开通|优化|聚焦|围绕|以及|同时|全面|深入|积极|大力|依法|严格|持续|进一步|向|为|把|将|对|与|和|并|及|的|了|在|以)/;
+
+function extractMaterialBodyText(questionText: string): string {
+  const trimmed = questionText.trim();
+  if (!trimmed) return "";
+  const sentences = trimmed.split(/[。！？!?\n；;]+/).map((s) => s.trim()).filter(Boolean);
+  const materialParts: string[] = [];
+  for (const sent of sentences) {
+    const promptMatch = QUESTION_PROMPT_SPLIT_REGEX.exec(sent);
+    if (!promptMatch) {
+      materialParts.push(sent);
+    } else if (promptMatch.index >= 8) {
+      const prefix = sent.slice(0, promptMatch.index).replace(/[，,、：:\s]+$/, "").trim();
+      if (prefix.length >= 6) {
+        materialParts.push(prefix);
+      }
+    }
+  }
+  return materialParts.join("。");
+}
+
+function extractMaterialAnchorSets(questionText: string): {
+  concreteAnchors: string[];
+  materialCitedModuleTerms: string[];
+} {
+  const materialBody = extractMaterialBodyText(questionText);
+  if (!materialBody) {
+    return { concreteAnchors: [], materialCitedModuleTerms: [] };
+  }
+
   const allModuleTerms = (POLITICS_SUBJECT_PACK.curriculumModules ?? []).flatMap((m) => m.keywords);
   const moduleTermSet = new Set(allModuleTerms);
-  const isTextbookTerm = (token: string): boolean =>
-    moduleTermSet.has(token) || allModuleTerms.some((kw) => kw.includes(token) || token.includes(kw));
-  const anchors = new Set<string>();
+  const concreteAnchors = new Set<string>();
+  const materialCitedModuleTerms = new Set<string>();
 
-  // Extract quoted terms, specific named entities (including Latin-coded exam entities like S市 / M企业 / A村)
+  const addCandidate = (rawToken: string, allowModuleTermAsCited = true) => {
+    const cleaned = rawToken.trim().replace(MATERIAL_LEADING_VERB_REGEX, "").trim();
+    if (cleaned.length < 2 || cleaned.length > 14) return;
+    if (GENERIC_QUESTION_STOPWORDS.has(cleaned)) return;
+    if (!/^[\u4e00-\u9fffA-Za-z0-9.%]+$/.test(cleaned)) return;
+    if (moduleTermSet.has(cleaned)) {
+      if (allowModuleTermAsCited) materialCitedModuleTerms.add(cleaned);
+      return;
+    }
+    concreteAnchors.add(cleaned);
+  };
+
+  // Detect textbook terms explicitly cited inside the factual material body (e.g. "政务公开", "产业链")
+  for (const term of allModuleTerms) {
+    if (term.length >= 3 && materialBody.includes(term)) {
+      materialCitedModuleTerms.add(term);
+    }
+  }
+
+  // Extract quoted terms, named entities, and concrete policy/regulation/governance nouns
   const entityPatterns = [
-    /[“"《]([\u4e00-\u9fffA-Za-z0-9]{2,14})[”"》]/g,
-    /([A-Za-z0-9\u4e00-\u9fff]{1,6}(?:市|省|县|区|村|镇|社区|企业|公司|集团|平台|基金|法院|检察院|街道|合作社|产业园|基地|学校|医院|订单|税费))/g,
+    /[“"《「]([\u4e00-\u9fffA-Za-z0-9]{2,14})[”"》」]/g,
+    /([A-Za-z0-9\u4e00-\u9fff]{1,6}(?:市|省|县|区|村|镇|乡|社区|街道|企业|公司|集团|平台|基金|法院|检察院|合作社|产业园|基地|学校|医院|订单|税费|条例|法规|办法|法案|清单|机制|工程|项目|热线|大厅|窗口|中心|试点|听证会|听证|公示|议事会|联系点|补贴|方案|制度|举措))/g,
     /(\d+(?:\.\d+)?(?:%|亿元|万元|万|亿|余|名|家|项|条|年))/g
   ];
   for (const pattern of entityPatterns) {
     let match: RegExpExecArray | null;
-    while ((match = pattern.exec(questionText)) !== null) {
+    while ((match = pattern.exec(materialBody)) !== null) {
       const token = (match[1] ?? "").trim();
-      if (token.length >= 2 && !GENERIC_QUESTION_STOPWORDS.has(token) && !isTextbookTerm(token)) {
-        anchors.add(token);
+      if (!token) continue;
+      addCandidate(token);
+      // Also extract compact 2-6 char noun core ending with the matched suffix (e.g. "制定环保条例" -> "环保条例")
+      const trimmedVerb = token.replace(MATERIAL_LEADING_VERB_REGEX, "");
+      if (trimmedVerb.length >= 2 && trimmedVerb !== token) {
+        addCandidate(trimmedVerb);
       }
     }
   }
 
   // Extract distinctive concrete content noun phrases from material sentences
-  const sentences = questionText
+  const sentences = materialBody
     .split(/[。！？!?\n；;]+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 10 && !/(?:结合材料|运用《|分析说明|评析该观点)/.test(s));
+    .filter((s) => s.length >= 6);
 
   for (const sent of sentences) {
     const clauses = sent
-      .split(/[，,、：:（）()“”"'\s]+/)
-      .flatMap((c) => c.split(/(?:设立|减免|依托|撮合|推动|实行|开展|通过|利用|打造|建设|实现|加快|深化|向|为|把|将|对|与|和|的|了|在|以)/))
+      .split(/[，,、：:（）()“”"'《》「」\s]+/)
+      .flatMap((c) => c.split(MATERIAL_CLAUSE_SPLIT_REGEX))
       .map((c) => c.trim())
-      .filter((c) => c.length >= 2 && c.length <= 12);
+      .filter((c) => c.length >= 2 && c.length <= 14);
     for (const chunk of clauses) {
-      if (
-        !GENERIC_QUESTION_STOPWORDS.has(chunk)
-        && !isTextbookTerm(chunk)
-        && /^[\u4e00-\u9fffA-Za-z0-9]+$/.test(chunk)
-      ) {
-        anchors.add(chunk);
-      }
+      addCandidate(chunk);
     }
   }
 
-  return [...anchors];
+  return {
+    concreteAnchors: [...concreteAnchors],
+    materialCitedModuleTerms: [...materialCitedModuleTerms]
+  };
+}
+
+/**
+ * Extracts concrete domain-specific material entities/anchors from the question stem
+ * (excluding generic prompt verbs and abstract prompt-only textbook jargon).
+ */
+export function extractMaterialContextAnchors(questionText: string): string[] {
+  const { concreteAnchors, materialCitedModuleTerms } = extractMaterialAnchorSets(questionText);
+  return [...new Set([...concreteAnchors, ...materialCitedModuleTerms])];
 }
 
 const MATERIAL_LINKING_PHRASES = [
@@ -345,6 +402,7 @@ export function auditPoliticsDualLayerBinding(params: {
 }): PoliticsDualLayerAudit {
   const text = params.studentEvidenceText.trim();
   const allModuleTerms = (POLITICS_SUBJECT_PACK.curriculumModules ?? []).flatMap((m) => m.keywords);
+  const moduleTermSet = new Set(allModuleTerms);
   const matchedPrinciples = allModuleTerms.filter((kw) => text.includes(kw));
 
   // Also check theoretical terminology tokens mentioned in pointExpected (if length >= 4)
@@ -360,22 +418,44 @@ export function auditPoliticsDualLayerBinding(params: {
     }
   }
 
-  const materialAnchors = extractMaterialContextAnchors(params.questionText);
-  const matchedMaterialAnchors: string[] = [];
-  for (const anchor of materialAnchors) {
+  const { concreteAnchors, materialCitedModuleTerms } = extractMaterialAnchorSets(params.questionText);
+  const matchedConcreteAnchors: string[] = [];
+  for (const anchor of concreteAnchors) {
     if (text.includes(anchor)) {
-      matchedMaterialAnchors.push(anchor);
+      matchedConcreteAnchors.push(anchor);
     } else if (anchor.length >= 4) {
-      // Allow partial 3-char stem match for longer material phrases (e.g. "老旧小区改造" -> "老旧小区")
-      const stem = anchor.slice(0, Math.min(4, anchor.length));
-      if (!GENERIC_QUESTION_STOPWORDS.has(stem) && text.includes(stem)) {
-        matchedMaterialAnchors.push(stem);
+      // Allow partial 4-char prefix or suffix stem match for longer concrete material phrases
+      // (e.g. "老旧小区改造" -> "老旧小区", "地方环保条例" -> "环保条例")
+      const prefixStem = anchor.slice(0, 4);
+      const suffixStem = anchor.slice(-4);
+      if (!GENERIC_QUESTION_STOPWORDS.has(prefixStem) && !moduleTermSet.has(prefixStem) && text.includes(prefixStem)) {
+        matchedConcreteAnchors.push(prefixStem);
+      } else if (
+        suffixStem !== prefixStem
+        && !GENERIC_QUESTION_STOPWORDS.has(suffixStem)
+        && !moduleTermSet.has(suffixStem)
+        && text.includes(suffixStem)
+      ) {
+        matchedConcreteAnchors.push(suffixStem);
       }
     }
   }
 
+  // Material-cited module terms (e.g. "政务公开" explicitly appearing in the factual material body)
+  // count as valid material anchors when the student ALSO articulates a distinct principle or another concrete anchor,
+  // preventing a single bare textbook term from self-satisfying both layers.
+  const matchedCitedTerms = materialCitedModuleTerms.filter((term) => text.includes(term));
+  const uniquePrinciples = [...new Set(matchedPrinciples)];
+  const hasDistinctPrincipleBeyondCited = uniquePrinciples.some((p) => !matchedCitedTerms.includes(p));
+  const usableCitedAnchors =
+    matchedConcreteAnchors.length > 0 || hasDistinctPrincipleBeyondCited
+      ? matchedCitedTerms
+      : [];
+
+  const matchedMaterialAnchors = [...new Set([...matchedConcreteAnchors, ...usableCitedAnchors])];
+
   const hasExplicitMaterialLinker = MATERIAL_LINKING_PHRASES.some((p) => text.includes(p));
-  const hasTextbookPrinciple = matchedPrinciples.length > 0;
+  const hasTextbookPrinciple = uniquePrinciples.length > 0;
   const hasMaterialAnalysis =
     matchedMaterialAnchors.length > 0
     || (hasExplicitMaterialLinker && countCjk(text) >= 18);
@@ -384,8 +464,8 @@ export function auditPoliticsDualLayerBinding(params: {
     return {
       hasTextbookPrinciple: true,
       hasMaterialAnalysis: true,
-      matchedPrinciples: [...new Set(matchedPrinciples)],
-      matchedMaterialAnchors: [...new Set(matchedMaterialAnchors)],
+      matchedPrinciples: uniquePrinciples,
+      matchedMaterialAnchors,
       status: "both_present",
       reason: "同时满足“教材核心原理术语 + 结合材料分析”双层绑定。"
     };
@@ -395,10 +475,10 @@ export function auditPoliticsDualLayerBinding(params: {
     return {
       hasTextbookPrinciple: true,
       hasMaterialAnalysis: false,
-      matchedPrinciples: [...new Set(matchedPrinciples)],
+      matchedPrinciples: uniquePrinciples,
       matchedMaterialAnchors: [],
       status: "principle_only",
-      reason: `仅默写教材原理术语（${[...new Set(matchedPrinciples)].slice(0, 3).join("、")}），未结合题干材料情境具体分析，按双层绑定规则封顶一半分。`
+      reason: `仅默写教材原理术语（${uniquePrinciples.slice(0, 3).join("、")}），未结合题干材料情境具体分析，按双层绑定规则封顶一半分。`
     };
   }
 
@@ -407,7 +487,7 @@ export function auditPoliticsDualLayerBinding(params: {
       hasTextbookPrinciple: false,
       hasMaterialAnalysis: true,
       matchedPrinciples: [],
-      matchedMaterialAnchors: [...new Set(matchedMaterialAnchors)],
+      matchedMaterialAnchors,
       status: "material_only",
       reason: "仅停留在材料大白话复述，缺乏政治学科核心原理术语支撑，不得给予原理分。"
     };

@@ -6,6 +6,8 @@ import {
   getSubjectPack,
   isSubjectId,
   normalizeGradingParadigm,
+  type BandDefinition,
+  type GlobalDeductionRule,
   type GradeLevel,
   type GradingParadigm,
   type PaperStyle,
@@ -15,6 +17,11 @@ import {
   type SubjectId,
   type SubquestionRubric
 } from "./types.js";
+import { CHINESE_ESSAY_FOUR_BAND_MATRIX } from "./subjectPacks/packs/chinese.js";
+import {
+  ENGLISH_APPLICATION_FIVE_BAND_MATRIX,
+  ENGLISH_CONTINUATION_FIVE_BAND_MATRIX
+} from "./subjectPacks/packs/english.js";
 
 export type SubjectSelection = SubjectId | "auto";
 export type ParadigmSelection = GradingParadigm | "auto";
@@ -37,7 +44,7 @@ export const SUBJECT_UI_META: Readonly<Record<SubjectId, SubjectUiMeta>> = {
     group: "stem",
     groupLabel: "理科",
     tone: "blue",
-    summary: "力学/电磁推导、实验有效数字与终值权威判分"
+    summary: "力学/电磁推导、实验有效数字与终值核验"
   },
   math: {
     id: "math",
@@ -154,7 +161,7 @@ export const PARADIGM_UI_META: Readonly<Record<GradingParadigm, ParadigmUiMeta>>
     id: "visual_diagram",
     label: "看图 / 作图评分",
     shortLabel: "看图作图",
-    description: "核查作图规范、关键几何线/箭头/符号与坐标标注，禁用选择题斜线滤镜。",
+    description: "核查作图规范、关键几何线/箭头/符号与坐标标注，保留完整手绘笔迹。",
     defaultAggregation: "sum_points"
   }
 };
@@ -174,7 +181,7 @@ export const PAPER_STYLE_UI_META: Readonly<Record<PaperStyle, PaperStyleUiMeta>>
   grid_800: {
     id: "grid_800",
     label: "800 字作文方格纸",
-    description: "自动衰减方格线并按格统计中文作文字数"
+    description: "适配 800 字方格纸作答并按格统计中文作文字数"
   },
   four_line_english: {
     id: "four_line_english",
@@ -628,4 +635,271 @@ export function filterTemplatesByCriteria<T extends {
     }
     return false;
   });
+}
+
+export interface DefaultEssayBandTemplate {
+  templateLabel: string;
+  paperStyle: PaperStyle;
+  bandDefinitions: BandDefinition[];
+  globalDeductions: GlobalDeductionRule[];
+}
+
+function buildScaledFourBandMatrix(
+  maxScore: number,
+  sourceBands: readonly BandDefinition[]
+): BandDefinition[] {
+  const safeMax = Number.isFinite(maxScore) && maxScore > 0 ? Math.round(maxScore * 2) / 2 : 60;
+  if (safeMax === 60 && sourceBands === CHINESE_ESSAY_FOUR_BAND_MATRIX) {
+    return sourceBands.map((b) => ({ ...b }));
+  }
+
+  if (safeMax < 4) {
+    const step = 0.5;
+    const b1Min = Math.max(0, Math.round(safeMax * 0.75 * 2) / 2);
+    const b2Max = Math.max(0, b1Min - step);
+    const b2Min = Math.max(0, Math.min(b2Max, Math.round(safeMax * 0.5 * 2) / 2));
+    const b3Max = Math.max(0, b2Min - step);
+    const b3Min = Math.max(0, Math.min(b3Max, Math.round(safeMax * 0.25 * 2) / 2));
+    const b4Max = Math.max(0, b3Min - step);
+    const ranges: Array<[number, number]> = [
+      [Math.min(b1Min, safeMax), safeMax],
+      [b2Min, b2Max],
+      [b3Min, b3Max],
+      [0, b4Max]
+    ];
+    return sourceBands.slice(0, 4).map((b, idx) => ({
+      ...b,
+      minScore: ranges[idx]![0],
+      maxScore: Math.max(ranges[idx]![0], ranges[idx]![1])
+    }));
+  }
+
+  const t1 = Math.max(3, Math.min(safeMax, Math.round(safeMax * 0.85)));
+  const t2 = Math.max(2, Math.min(t1 - 1, Math.round(safeMax * 0.70)));
+  const t3 = Math.max(1, Math.min(t2 - 1, Math.round(safeMax * 0.55)));
+  const ranges: Array<[number, number]> = [
+    [t1, safeMax],
+    [t2, Math.max(t2, t1 - 1)],
+    [t3, Math.max(t3, t2 - 1)],
+    [0, Math.max(0, t3 - 1)]
+  ];
+  return sourceBands.slice(0, 4).map((b, idx) => ({
+    ...b,
+    minScore: ranges[idx]![0],
+    maxScore: ranges[idx]![1]
+  }));
+}
+
+function buildScaledEnglishFiveBandMatrix(
+  maxScore: number,
+  sourceBands: readonly BandDefinition[]
+): BandDefinition[] {
+  const safeMax = Number.isFinite(maxScore) && maxScore > 0 ? Math.round(maxScore * 2) / 2 : 15;
+  if (safeMax === 15 && sourceBands === ENGLISH_APPLICATION_FIVE_BAND_MATRIX) {
+    return sourceBands.map((b) => ({ ...b }));
+  }
+  if (safeMax === 25 && sourceBands === ENGLISH_CONTINUATION_FIVE_BAND_MATRIX) {
+    return sourceBands.map((b) => ({ ...b }));
+  }
+  if (safeMax < 5) {
+    return buildScaledFourBandMatrix(safeMax, sourceBands.slice(0, 4));
+  }
+  const t5 = Math.max(4, Math.min(safeMax, Math.round(safeMax * 0.82)));
+  const t4 = Math.max(3, Math.min(t5 - 1, Math.round(safeMax * 0.62)));
+  const t3 = Math.max(2, Math.min(t4 - 1, Math.round(safeMax * 0.42)));
+  const t2 = Math.max(1, Math.min(t3 - 1, Math.round(safeMax * 0.22)));
+  const ranges: Array<[number, number]> = [
+    [t5, safeMax],
+    [t4, Math.max(t4, t5 - 1)],
+    [t3, Math.max(t3, t4 - 1)],
+    [t2, Math.max(t2, t3 - 1)],
+    [1, Math.max(1, t2 - 1)],
+    [0, 0]
+  ];
+  return sourceBands.slice(0, 6).map((b, idx) => ({
+    ...b,
+    minScore: Math.min(ranges[idx]![0], safeMax),
+    maxScore: Math.min(Math.max(ranges[idx]![0], ranges[idx]![1]), safeMax)
+  }));
+}
+
+/**
+ * Returns true when a rubric uses `rubric_band_essay` yet lacks a valid four-band (or multi-band) matrix
+ * on at least one subquestion.
+ */
+export function hasMissingEssayBandMatrix(
+  rubric: Pick<Rubric, "gradingParadigm" | "subquestions"> | null | undefined
+): boolean {
+  if (!rubric || rubric.gradingParadigm !== "rubric_band_essay") return false;
+  if (rubric.subquestions.length === 0) return true;
+  return rubric.subquestions.some((sq) => !sq.bandDefinitions || sq.bandDefinitions.length < 4);
+}
+
+/**
+ * Builds the subject-appropriate default essay band matrix and global deduction rules,
+ * automatically scaled to `maxScore` so rubric integrity checks always pass.
+ */
+export function buildDefaultEssayBandTemplate(
+  subject: SubjectId = DEFAULT_SUBJECT_ID,
+  maxScore = 60
+): DefaultEssayBandTemplate {
+  if (subject === "chinese") {
+    const isFullEssay = maxScore >= 40;
+    const minWords = isFullEssay ? 800 : 150;
+    const stepWords = isFullEssay ? 50 : 30;
+    return {
+      templateLabel: "语文默认四档作文模板",
+      paperStyle: "grid_800",
+      bandDefinitions: buildScaledFourBandMatrix(maxScore, CHINESE_ESSAY_FOUR_BAND_MATRIX),
+      globalDeductions: [
+        {
+          id: "gd_missing_title",
+          kind: "missing_title",
+          description: "未写标题扣 2 分",
+          maxDeduct: 2
+        },
+        {
+          id: "gd_word_count",
+          kind: "word_count_shortfall",
+          description: `不足 ${minWords} 字每少 ${stepWords} 字扣 1 分，严重不足封顶四类档`,
+          params: { minWords, stepWords, deductPerStep: 1 },
+          maxDeduct: isFullEssay ? 8 : 4
+        },
+        {
+          id: "gd_typo",
+          kind: "typo_per_char",
+          description: "错别字每字扣 1 分，重复不计，最多扣 3 分",
+          maxDeduct: 3
+        },
+        {
+          id: "gd_off_topic",
+          kind: "off_topic_cap",
+          description: "偏离题意或套作按四类文封顶",
+          params: { capScore: Math.round(maxScore * 0.55) }
+        }
+      ]
+    };
+  }
+
+  if (subject === "english") {
+    const isContinuation = maxScore >= 20;
+    const minWords = isContinuation ? 130 : 60;
+    return {
+      templateLabel: isContinuation ? "英语读后续写五档模板" : "英语应用文五档模板",
+      paperStyle: "four_line_english",
+      bandDefinitions: buildScaledEnglishFiveBandMatrix(
+        maxScore,
+        isContinuation ? ENGLISH_CONTINUATION_FIVE_BAND_MATRIX : ENGLISH_APPLICATION_FIVE_BAND_MATRIX
+      ),
+      globalDeductions: [
+        {
+          id: "gd_word_count",
+          kind: "word_count_shortfall",
+          description: `词数少于 ${minWords} 词酌情扣 2 分`,
+          params: { minWords },
+          maxDeduct: 2
+        },
+        {
+          id: "gd_off_topic",
+          kind: "off_topic_cap",
+          description: isContinuation ? "偏离所给段落首句主线或抄袭原文降档封顶" : "偏离写作任务要点降档封顶",
+          params: { capScore: Math.round(maxScore * 0.4) }
+        }
+      ]
+    };
+  }
+
+  const subjectName = SUBJECT_UI_META[subject].displayName;
+  const genericFourBands: readonly BandDefinition[] = [
+    {
+      bandId: "band_1",
+      label: "一档（优秀）",
+      minScore: 85,
+      maxScore: 100,
+      criteriaSummary: "紧扣题意与学科核心观点，论据充实准确，逻辑严密，表达规范流畅。"
+    },
+    {
+      bandId: "band_2",
+      label: "二档（良好）",
+      minScore: 70,
+      maxScore: 84,
+      criteriaSummary: "符合题意，观点明确，结合材料较充分，结构完整，表述较清晰。"
+    },
+    {
+      bandId: "band_3",
+      label: "三档（一般）",
+      minScore: 55,
+      maxScore: 69,
+      criteriaSummary: "基本符合题意，观点较浅或论证不够充分，结构基本完整。"
+    },
+    {
+      bandId: "band_4",
+      label: "四档（偏弱）",
+      minScore: 0,
+      maxScore: 54,
+      criteriaSummary: "偏离题意或要点严重缺失，论证空洞，表述混乱。"
+    }
+  ];
+  return {
+    templateLabel: `${subjectName}默认四档模板`,
+    paperStyle: "grid_800",
+    bandDefinitions: buildScaledFourBandMatrix(maxScore, genericFourBands),
+    globalDeductions: [
+      {
+        id: "gd_word_count",
+        kind: "word_count_shortfall",
+        description: "作答字数明显不足按档下调或酌情扣分",
+        maxDeduct: Math.min(4, Math.max(1, Math.round(maxScore * 0.15)))
+      },
+      {
+        id: "gd_off_topic",
+        kind: "off_topic_cap",
+        description: "明显偏题按四档封顶",
+        params: { capScore: Math.round(maxScore * 0.5) }
+      }
+    ]
+  };
+}
+
+/**
+ * Applies the subject's default essay band matrix and global deductions onto all subquestions
+ * missing a four-band matrix, preserving existing scorePoints so rubric score integrity holds.
+ */
+export function applyDefaultEssayBandsToRubric(rubric: Rubric): {
+  rubric: Rubric;
+  templateLabel: string;
+} {
+  const effectiveSubject: SubjectId = rubric.subject ?? DEFAULT_SUBJECT_ID;
+  const firstMax = rubric.subquestions[0]?.maxScore ?? rubric.totalScore;
+  const primaryTemplate = buildDefaultEssayBandTemplate(effectiveSubject, firstMax);
+  const nextSubquestions: SubquestionRubric[] = rubric.subquestions.map((sq) => {
+    if (sq.bandDefinitions && sq.bandDefinitions.length >= 4) {
+      return {
+        ...sq,
+        finalAnswerPolicy: "process_required",
+        scoringAggregation: "band_matrix"
+      };
+    }
+    const tpl = buildDefaultEssayBandTemplate(effectiveSubject, sq.maxScore);
+    return {
+      ...sq,
+      finalAnswerPolicy: "process_required",
+      scoringAggregation: "band_matrix",
+      bandDefinitions: tpl.bandDefinitions,
+      globalDeductions: sq.globalDeductions && sq.globalDeductions.length > 0
+        ? sq.globalDeductions
+        : tpl.globalDeductions
+    };
+  });
+
+  return {
+    templateLabel: primaryTemplate.templateLabel,
+    rubric: {
+      ...rubric,
+      subject: effectiveSubject,
+      gradingParadigm: "rubric_band_essay",
+      paperStyle: rubric.paperStyle ?? primaryTemplate.paperStyle,
+      subquestions: nextSubquestions
+    }
+  };
 }

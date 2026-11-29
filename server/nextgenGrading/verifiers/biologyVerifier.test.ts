@@ -127,6 +127,37 @@ describe("Biology Pika Subject Pack & Verifier", () => {
     expect(fullDesign.controlGroupMissingHardGate).toBe(false);
     expect(fullDesign.satisfiedCount).toBe(5);
     expect(fullDesign.missingPrinciples).toEqual([]);
+
+    // Mutual-control multi-temperature gradient (0℃/37℃/100℃) without writing "空白对照"/"对照组"
+    const tempMutual = auditBiologyExperimentDesign(
+      "取等量淀粉酶和淀粉溶液，平均分成甲、乙、丙三组并编号，分别置于0℃、37℃、100℃水浴中保温相同时间后混合，滴加碘液观察颜色变化。"
+    );
+    expect(tempMutual.principles.controlGroupPresent).toBe(true);
+    expect(tempMutual.controlGroupMissingHardGate).toBe(false);
+    expect(tempMutual.satisfiedCount).toBe(5);
+
+    // Mutual-control pH gradient without explicit "对照组" wording
+    const phMutual = auditBiologyExperimentDesign(
+      "将等量过氧化氢酶溶液均分为三组，分别在 pH 为 3、7、11 条件下加入等量过氧化氢溶液，测定单位时间氧气产生量。"
+    );
+    expect(phMutual.principles.controlGroupPresent).toBe(true);
+    expect(phMutual.controlGroupMissingHardGate).toBe(false);
+
+    // Anti-gaming negative cases: single-temperature or duplicate-level groups or ungrouped statements still trigger hard gate
+    const singleTemp = auditBiologyExperimentDesign(
+      "取生理状况相同的小鼠若干只，在37℃条件下注射药物X，培养2小时后测定血糖含量。"
+    );
+    expect(singleTemp.controlGroupMissingHardGate).toBe(true);
+
+    const sameLevelGroups = auditBiologyExperimentDesign(
+      "将淀粉酶平均分成甲、乙两组，甲组在37℃保温，乙组也在37℃保温，测定淀粉剩余量。"
+    );
+    expect(sameLevelGroups.controlGroupMissingHardGate).toBe(true);
+
+    const ungroupedConclusion = auditBiologyExperimentDesign(
+      "淀粉酶在37℃活性最高，0℃活性受抑制，100℃变性失活，直接测定颜色变化。"
+    );
+    expect(ungroupedConclusion.controlGroupMissingHardGate).toBe(true);
   });
 
   it("audits genetic diagram mandatory checklist elements", () => {
@@ -190,5 +221,22 @@ describe("Biology Pika Subject Pack & Verifier", () => {
     expect(capFinding).toBeDefined();
     expect(capFinding?.capMaxScore).toBe(3);
     expect(capFinding?.requiresHumanReview).toBe(true);
+
+    // Multi-temperature mutual-control experiment (0℃/37℃/100℃) must NOT be capped from 4/6 down to 3/6
+    const mutualTempAudit = biologyVerifierPlugin.auditSubjectiveResponse?.({
+      subject: "biology",
+      gradingParadigm: "point_matching",
+      subquestion: expSq,
+      rubric: {
+        ...expRubric,
+        title: "探究温度对淀粉酶活性的影响实验设计",
+        recognizedQuestionText: "请写出探究温度对淀粉酶活性影响的实验设计思路（6分）"
+      },
+      studentTranscription:
+        "取等量淀粉酶与淀粉溶液，平均分成三组并编号，分别置于0℃、37℃、100℃水浴中保温相同时间后混合，滴加碘液观察颜色变化。",
+      questionText: "请写出探究温度对淀粉酶活性影响的实验设计思路（6分）",
+      pointDecisions: []
+    });
+    expect(mutualTempAudit?.findings.filter((f) => f.severity === "cap_score") ?? []).toEqual([]);
   });
 });

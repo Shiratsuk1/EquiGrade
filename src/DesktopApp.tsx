@@ -94,20 +94,25 @@ import {
   PARADIGM_UI_META,
   STEM_SUBJECT_IDS,
   SUBJECT_UI_META,
+  applyDefaultEssayBandsToRubric,
   filterTemplatesByCriteria,
+  getParadigmUiMeta,
   getRecommendedPaperStyle,
   getRecommendedParadigm,
   getSupportedParadigmsForSubject,
+  hasMissingEssayBandMatrix,
   shouldShowPaperStyleSelector,
   type ParadigmSelection,
   type SubjectSelection
 } from "../shared/multiSubjectHelpers";
 import {
+  EssayBandMatrixMissingBanner,
   PaperStyleBadge,
   ParadigmBadge,
   SubjectBadge,
   SubjectParadigmSelector,
-  SubquestionPolicyBar
+  SubquestionPolicyBar,
+  SubquestionResultMultiSubjectMeta
 } from "./MultiSubjectComponents";
 import { api, subscribeAuthorizedSse, uploadDocument } from "./api";
 import {
@@ -2332,10 +2337,11 @@ function TemplateTable({ activeTemplateId, onBind, onEmpty, commercialStandalone
       <span>{visibleTemplates.length} 项评分标准</span>
     </div>
     {selectedIds.size > 0 && <div className="desktop-bulk-toolbar"><label><input type="checkbox" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /><span>全选可删除项</span></label><span>已选择 {selectedIds.size} 项</span><button className="desktop-danger-action" disabled={!selectedIds.size || deleting} onClick={() => void removeSelected()}>{deleting ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />}{deleting ? "正在删除" : "删除所选"}</button></div>}
-    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th>题目 / 评分标准</th><th>学科 / 评分方式</th><th>满分</th><th>题目素材</th><th>批改记录</th><th>更新时间</th>{!commercialStandalone && <th>当前任务</th>}<th /></tr></thead><tbody>
+    <div className="desktop-table-wrap"><table className="desktop-table desktop-template-table"><thead><tr><th className="desktop-selection-cell"><input type="checkbox" aria-label="全选当前评分标准列表" checked={allSelected} disabled={!selectableIds.length || deleting} onChange={toggleAll} /></th><th className="col-title">题目 / 评分标准</th><th className="col-subject">学科 / 评分方式</th><th className="col-score">满分</th><th className="col-assets">题目素材</th><th className="col-records">批改记录</th><th className="col-updated">更新时间</th>{!commercialStandalone && <th className="col-action">当前任务</th>}<th className="col-link" /></tr></thead><tbody>
     {visibleTemplates.map((item) => {
       const active = !commercialStandalone && activeTemplateId === item.id;
-      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}><MathText value={item.title} detectUnwrappedLatex subject={item.subject} /></strong></td><td><div className="ms-template-meta-cell"><SubjectBadge subject={item.subject} size="compact" /><span className="desktop-status-label locked"><BookOpenCheck size={12} />{questionTypeLabel(item.questionType)}</span><ParadigmBadge paradigm={item.gradingParadigm} questionType={item.questionType} subject={item.subject} size="compact" /></div></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
+      const paradigmMeta = getParadigmUiMeta(item.gradingParadigm, item.questionType, item.subject);
+      return <tr className={`${active ? "bound" : ""} ${selectedIds.has(item.id) ? "selected" : ""}`} key={item.id}><td className="desktop-selection-cell"><input type="checkbox" aria-label={`选择评分标准 ${item.title}`} checked={selectedIds.has(item.id)} disabled={active || deleting} title={active ? "当前任务正在使用此评分标准，不能删除" : "选择评分标准"} onChange={() => toggle(item.id)} /></td><td><strong style={sharedElementStyle(sharedElementName("prism-template-title", item.id))}><MathText value={item.title} detectUnwrappedLatex subject={item.subject} /></strong></td><td><div className="ms-template-meta-cell"><SubjectBadge subject={item.subject} size="compact" /><span className="ms-badge ms-paradigm-badge compact" title={`${questionTypeLabel(item.questionType)} · ${paradigmMeta.label}：${paradigmMeta.description}`}>{questionTypeLabel(item.questionType)} · {paradigmMeta.shortLabel}</span></div></td><td><span style={sharedElementStyle(sharedElementName("prism-template-score", item.id))}>{item.totalScore} 分</span></td><td>{item.imageStorageKind === "figures_only" || item.questionImageCount + item.referenceImageCount === 0 ? (item.questionImageCount > 0 ? `题图 ${item.questionImageCount} 张` : "纯文本") : `旧版图 ${item.questionImageCount + item.referenceImageCount} 张`}</td><td>{item.gradingCount > 0 ? <a className="history-count-link" title="在批改记录中一键筛选本题答卷" href={`/history?template=${encodeURIComponent(item.id)}&electron=1`}>{item.gradingCount} 份</a> : "0"}</td><td>{new Date(item.updatedAt).toLocaleString("zh-CN", { hour12: false })}</td>{!commercialStandalone && <td>{active ? <span className="desktop-status-label locked"><Link2 size={12} />已绑定</span> : <button className="desktop-template-bind-button" disabled={Boolean(pendingId) || deleting} onClick={() => void bind(item.id)}>{pendingId === item.id ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{pendingId === item.id ? "正在匹配" : "用于当前阅卷"}</button>}</td>}<td><a title="打开模板" href={`/templates/${encodeURIComponent(item.id)}?electron=1`}><ChevronRight size={16} /></a></td></tr>;
     })}
     {!visibleTemplates.length && <tr><td colSpan={commercialStandalone ? 8 : 9} className="desktop-empty-cell">{templates.length ? "没有符合条件的评分标准" : (
       <div className="brand-table-empty">
@@ -3141,7 +3147,7 @@ function ExamPaperBatchImportPanel() {
                 disabled={busy !== null}
                 onChange={(event) => setPaperSubject(event.target.value as SubjectSelection)}
               >
-                <option value="auto">自动识别学科（按试卷内容判定）</option>
+                <option value="auto">自动识别（按试卷关键词）</option>
                 <optgroup label="理科">
                   {STEM_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
                 </optgroup>
@@ -3301,72 +3307,6 @@ function ExamPaperBatchImportPanel() {
                         </div>
 
                         <div className="paper-question-card-controls">
-                          <select
-                            className="paper-inline-select"
-                            aria-label={`第 ${question.questionNumber} 题所属学科`}
-                            value={draft.subject}
-                            disabled={busy !== null}
-                            onChange={(event) => {
-                              const nextSubject = event.target.value as SubjectId;
-                              const nextParadigm = getRecommendedParadigm(nextSubject, draft.questionType);
-                              const nextPaperStyle = shouldShowPaperStyleSelector(nextSubject, nextParadigm)
-                                ? getRecommendedPaperStyle(nextSubject, nextParadigm)
-                                : undefined;
-                              updateDraft(question.questionNumber, {
-                                subject: nextSubject,
-                                gradingParadigm: nextParadigm,
-                                paperStyle: nextPaperStyle
-                              });
-                            }}
-                          >
-                            <optgroup label="理科">
-                              {STEM_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
-                            </optgroup>
-                            <optgroup label="文科">
-                              {HUMANITIES_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
-                            </optgroup>
-                          </select>
-
-                          <select
-                            className="paper-inline-select"
-                            aria-label={`第 ${question.questionNumber} 题评分方式`}
-                            value={draft.gradingParadigm}
-                            disabled={busy !== null}
-                            onChange={(event) => {
-                              const nextParadigm = event.target.value as GradingParadigm;
-                              const nextPaperStyle = shouldShowPaperStyleSelector(draft.subject, nextParadigm)
-                                ? (draft.paperStyle ?? getRecommendedPaperStyle(draft.subject, nextParadigm))
-                                : undefined;
-                              updateDraft(question.questionNumber, {
-                                gradingParadigm: nextParadigm,
-                                paperStyle: nextPaperStyle
-                              });
-                            }}
-                          >
-                            <optgroup label={`${SUBJECT_UI_META[draft.subject].displayName}常用方式`}>
-                              {supportedParadigms.map((p) => <option key={p} value={p}>{PARADIGM_UI_META[p].label}</option>)}
-                            </optgroup>
-                            {extraParadigms.length > 0 && (
-                              <optgroup label="其他方式">
-                                {extraParadigms.map((p) => <option key={p} value={p}>{PARADIGM_UI_META[p].label}</option>)}
-                              </optgroup>
-                            )}
-                          </select>
-
-                          {showPaperStyle && (
-                            <select
-                              className="paper-inline-select"
-                              aria-label={`第 ${question.questionNumber} 题答题纸样式`}
-                              value={draft.paperStyle ?? getRecommendedPaperStyle(draft.subject, draft.gradingParadigm)}
-                              disabled={busy !== null}
-                              onChange={(event) => updateDraft(question.questionNumber, { paperStyle: event.target.value as PaperStyle })}
-                            >
-                              {PAPER_STYLES.map((style) => (
-                                <option key={style} value={style}>{PAPER_STYLE_UI_META[style].label}</option>
-                              ))}
-                            </select>
-                          )}
-
                           <div className="paper-type-toggle" role="group" aria-label={`第 ${question.questionNumber} 题题型`}>
                             <button
                               type="button"
@@ -3441,6 +3381,83 @@ function ExamPaperBatchImportPanel() {
                           </button>
                         </div>
                       </header>
+
+                      <div className="paper-question-subject-bar">
+                        <label className="paper-subject-bar-field">
+                          <span>学科</span>
+                          <select
+                            className="paper-inline-select"
+                            aria-label={`第 ${question.questionNumber} 题所属学科`}
+                            value={draft.subject}
+                            disabled={busy !== null}
+                            onChange={(event) => {
+                              const nextSubject = event.target.value as SubjectId;
+                              const nextParadigm = getRecommendedParadigm(nextSubject, draft.questionType);
+                              const nextPaperStyle = shouldShowPaperStyleSelector(nextSubject, nextParadigm)
+                                ? getRecommendedPaperStyle(nextSubject, nextParadigm)
+                                : undefined;
+                              updateDraft(question.questionNumber, {
+                                subject: nextSubject,
+                                gradingParadigm: nextParadigm,
+                                paperStyle: nextPaperStyle
+                              });
+                            }}
+                          >
+                            <optgroup label="理科">
+                              {STEM_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+                            </optgroup>
+                            <optgroup label="文科">
+                              {HUMANITIES_SUBJECT_IDS.map((id) => <option key={id} value={id}>{SUBJECT_UI_META[id].displayName}</option>)}
+                            </optgroup>
+                          </select>
+                        </label>
+
+                        <label className="paper-subject-bar-field">
+                          <span>评分方式</span>
+                          <select
+                            className="paper-inline-select"
+                            aria-label={`第 ${question.questionNumber} 题评分方式`}
+                            value={draft.gradingParadigm}
+                            disabled={busy !== null}
+                            onChange={(event) => {
+                              const nextParadigm = event.target.value as GradingParadigm;
+                              const nextPaperStyle = shouldShowPaperStyleSelector(draft.subject, nextParadigm)
+                                ? (draft.paperStyle ?? getRecommendedPaperStyle(draft.subject, nextParadigm))
+                                : undefined;
+                              updateDraft(question.questionNumber, {
+                                gradingParadigm: nextParadigm,
+                                paperStyle: nextPaperStyle
+                              });
+                            }}
+                          >
+                            <optgroup label={`${SUBJECT_UI_META[draft.subject].displayName}常用方式`}>
+                              {supportedParadigms.map((p) => <option key={p} value={p}>{PARADIGM_UI_META[p].label}</option>)}
+                            </optgroup>
+                            {extraParadigms.length > 0 && (
+                              <optgroup label="其他方式">
+                                {extraParadigms.map((p) => <option key={p} value={p}>{PARADIGM_UI_META[p].label}</option>)}
+                              </optgroup>
+                            )}
+                          </select>
+                        </label>
+
+                        {showPaperStyle && (
+                          <label className="paper-subject-bar-field">
+                            <span>答题纸样式</span>
+                            <select
+                              className="paper-inline-select"
+                              aria-label={`第 ${question.questionNumber} 题答题纸样式`}
+                              value={draft.paperStyle ?? getRecommendedPaperStyle(draft.subject, draft.gradingParadigm)}
+                              disabled={busy !== null}
+                              onChange={(event) => updateDraft(question.questionNumber, { paperStyle: event.target.value as PaperStyle })}
+                            >
+                              {PAPER_STYLES.map((style) => (
+                                <option key={style} value={style}>{PAPER_STYLE_UI_META[style].label}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                      </div>
 
                       {question.warnings.length > 0 && (
                         <div className="paper-question-warnings">
@@ -4251,8 +4268,19 @@ function TemplateCreatePage({ browser, onBindTemplate }: {
         <SubjectBadge subject={rubric.subject} />
         <ParadigmBadge paradigm={rubric.gradingParadigm} questionType={rubric.questionType} subject={rubric.subject} />
         <PaperStyleBadge paperStyle={rubric.paperStyle} />
-        <span className="ms-draft-badge-note">如需调整学科、评分方式或答题纸样式，可在上方步骤 1 直接切换，无需手改 JSON。</span>
+        <span className="ms-draft-badge-note">如需调整学科、评分方式或答题纸样式，可在上方步骤 1 直接切换。</span>
       </div>
+      <EssayBandMatrixMissingBanner
+        rubric={rubric}
+        disabled={busy !== null}
+        onApplyDefaultTemplate={() => {
+          const applied = applyDefaultEssayBandsToRubric(rubric);
+          syncDraftRubric(applied.rubric);
+          setPaperStyle(applied.rubric.paperStyle);
+          setRefinementMessage(`已一键套用${applied.templateLabel}，请在下方核对各档区间与扣分项`);
+        }}
+        onEditCustom={() => setEditingJson(true)}
+      />
       <section className="desktop-stored-materials-card">
         <header className="desktop-stored-materials-header">
           <div>
@@ -4700,8 +4728,26 @@ function TemplateDetailPage({ templateId, activeTemplateId, browser, onBindTempl
               ...(next.paperStyle ? { paperStyle: next.paperStyle } : {})
             };
             if (!next.paperStyle) delete updated.paperStyle;
-            applyRubric(updated, "已更新学科与评分方式，点击右上角保存为新版本后生效");
+            const missingBands = hasMissingEssayBandMatrix(updated);
+            applyRubric(
+              updated,
+              missingBands
+                ? "已切换为分档作文评分，当前细则缺少分档评分矩阵，请先套用默认分档模板或补充档位后再保存"
+                : "已更新学科与评分方式，点击右上角保存为新版本后生效"
+            );
           }}
+        />
+        <EssayBandMatrixMissingBanner
+          rubric={rubric}
+          disabled={busy !== null || Boolean(template.builtIn)}
+          onApplyDefaultTemplate={() => {
+            const applied = applyDefaultEssayBandsToRubric(rubric);
+            applyRubric(
+              applied.rubric,
+              `已套用${applied.templateLabel}（含分档评分矩阵与全局扣分项），核对无误后点击右上角保存为新版本`
+            );
+          }}
+          onEditCustom={() => setEditingJson(true)}
         />
       </div>
       {changed && <div className="desktop-template-unsaved"><AlertTriangle size={14} />当前修改尚未保存；上传评分仍使用已保存的 v{template.rubric.version}。</div>}
@@ -6548,7 +6594,31 @@ function RecordPage({ recordId, commercialStandalone = false }: { recordId?: str
         {nextException && <GlassControl as="button" size="sm" tone="accent" className="desktop-secondary-action teacher-exception-link" onClick={() => pushRoute(`/history/${encodeURIComponent(nextException)}?electron=1`)}>下一份待复核</GlassControl>}
       </div>
     </GlassToolbar>
-    <div className="teacher-record-context"><strong><MathText value={templateTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong><span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span></div>
+    <div className="teacher-record-context">
+      <div className="ms-detail-meta-strip">
+        <SubjectBadge subject={rubric?.subject ?? effectiveRecord.result.nextgenAudit?.subject} size="compact" />
+        <ParadigmBadge paradigm={rubric?.gradingParadigm ?? effectiveRecord.result.nextgenAudit?.gradingParadigm} questionType={rubric?.questionType ?? effectiveRecord.result.nextgenAudit?.questionType} subject={rubric?.subject} size="compact" />
+        <strong><MathText value={templateTitle} detectUnwrappedLatex subject={rubric?.subject} /></strong>
+      </div>
+      <span>{new Date(record.createdAt).toLocaleString("zh-CN", { hour12: false })} · {(record.result.metrics.durationMs / 1000).toFixed(1)} 秒 · 评分标准 v{record.result.rubricVersion}</span>
+    </div>
+    {effectiveRecord.result.subquestions.some((sq) => Boolean(sq.bandResult) || (sq.pathScores?.length ?? 0) > 0 || Boolean(sq.anyKCapApplied?.cappedPointIds.length)) && (
+      <section className="ms-record-highlights" aria-label="多学科评分亮点（分档、扣分与择优路径）">
+        {effectiveRecord.result.subquestions.map((sq) => {
+          const hasMeta = Boolean(sq.bandResult) || (sq.pathScores?.length ?? 0) > 0 || Boolean(sq.anyKCapApplied?.cappedPointIds.length);
+          if (!hasMeta) return null;
+          return (
+            <div className="ms-record-highlight-item" key={sq.id}>
+              <div className="ms-record-highlight-head">
+                <strong><MathText value={sq.title || sq.id} detectUnwrappedLatex subject={rubric?.subject} /></strong>
+                <span>{sq.score} / {sq.maxScore} 分</span>
+              </div>
+              <SubquestionResultMultiSubjectMeta subquestion={sq} subject={rubric?.subject} compact />
+            </div>
+          );
+        })}
+      </section>
+    )}
     <div className="teacher-record-grid" inert={detailLoading}>
       <section className="teacher-record-evidence" aria-label="原始答卷与局部证据"><OpticalEvidenceStage record={record} /></section>
       <section className="teacher-record-decisions" aria-label="AI 自动判分依据">{rubric && detailRow && <AiDecisionProcessPanel key={record.id} row={detailRow} commercialStandalone={commercialStandalone} onUpdated={handleRecordUpdated} onJumpToBrowser={handleJumpToBrowser} />}</section>

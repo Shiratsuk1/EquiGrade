@@ -26,12 +26,14 @@ import {
   PARADIGM_UI_META,
   STEM_SUBJECT_IDS,
   SUBJECT_UI_META,
+  buildDefaultEssayBandTemplate,
   describeSubquestionPolicy,
   formatGlobalDeductionKindLabel,
   getParadigmUiMeta,
   getRecommendedPaperStyle,
   getRecommendedParadigm,
   getSupportedParadigmsForSubject,
+  hasMissingEssayBandMatrix,
   shouldShowPaperStyleSelector,
   type ParadigmSelection,
   type SubjectSelection
@@ -131,7 +133,7 @@ export function SubjectParadigmSelector({
         : undefined;
 
   const hintText = subject === "auto" && gradingParadigm === "auto"
-    ? "系统将结合题干与答案特征自动判定所属学科与推荐评分方式（不确定时安全回落物理并提醒核对）。"
+    ? "将根据题干与参考答案中的学科关键词匹配学科与推荐评分方式；特征不足时默认按物理处理并提醒核对。"
     : effectiveParadigmForHint
       ? `${PARADIGM_UI_META[effectiveParadigmForHint].label}：${PARADIGM_UI_META[effectiveParadigmForHint].description}`
       : "选择所属学科后会自动匹配该学科推荐的评分方式。";
@@ -191,7 +193,7 @@ export function SubjectParadigmSelector({
             disabled={disabled}
             onChange={(event) => handleSubjectChange(event.target.value as SubjectSelection)}
           >
-            {allowAuto && <option value="auto">自动识别学科（智能判定）</option>}
+            {allowAuto && <option value="auto">自动识别（按题干关键词）</option>}
             <optgroup label="理科">
               {STEM_SUBJECT_IDS.map((id) => (
                 <option key={id} value={id}>
@@ -334,7 +336,9 @@ export function SubquestionPolicyBar({
                 {bands.map((band) => (
                   <tr key={band.bandId}>
                     <td><strong>{band.label}</strong></td>
-                    <td className="ms-band-range">{band.minScore} ~ {band.maxScore} 分</td>
+                    <td className="ms-band-range">
+                      {band.minScore === band.maxScore ? `${band.minScore} 分` : `${band.minScore} ~ ${band.maxScore} 分`}
+                    </td>
                     <td>
                       <MathText value={band.criteriaSummary} detectUnwrappedLatex subject={rubric?.subject} />
                       {band.anchorDescriptors && band.anchorDescriptors.length > 0 && (
@@ -467,6 +471,58 @@ export function SubquestionResultMultiSubjectMeta({
           </span>
         </div>
       )}
+    </div>
+  );
+}
+
+export function EssayBandMatrixMissingBanner({
+  rubric,
+  disabled = false,
+  onApplyDefaultTemplate,
+  onEditCustom
+}: {
+  rubric: Rubric;
+  disabled?: boolean;
+  onApplyDefaultTemplate: () => void;
+  onEditCustom?: () => void;
+}) {
+  if (!hasMissingEssayBandMatrix(rubric)) return null;
+  const effectiveSubject: SubjectId = rubric.subject ?? DEFAULT_SUBJECT_ID;
+  const sampleMaxScore = rubric.subquestions[0]?.maxScore ?? rubric.totalScore;
+  const defaultTemplate = buildDefaultEssayBandTemplate(effectiveSubject, sampleMaxScore);
+
+  return (
+    <div className="ms-band-missing-banner" role="alert">
+      <div className="ms-band-missing-content">
+        <AlertTriangle size={16} />
+        <div>
+          <strong>当前已切换为「分档作文评分」，但细则缺少分档评分矩阵</strong>
+          <p>
+            仅切换评分方式并保存不会自动补齐档位区间与字数/缺题扣分项。请一键套用「{defaultTemplate.templateLabel}」（将按当前各题满分自动换算分档），或在下方补充要求中自定义档位后再保存。
+          </p>
+        </div>
+      </div>
+      <div className="ms-band-missing-actions">
+        <button
+          type="button"
+          className="desktop-save-button"
+          disabled={disabled}
+          onClick={onApplyDefaultTemplate}
+        >
+          <Award size={14} />
+          一键套用{defaultTemplate.templateLabel}
+        </button>
+        {onEditCustom && (
+          <button
+            type="button"
+            className="desktop-secondary-action"
+            disabled={disabled}
+            onClick={onEditCustom}
+          >
+            自定义档位
+          </button>
+        )}
+      </div>
     </div>
   );
 }

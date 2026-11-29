@@ -243,6 +243,132 @@ describe("POLITICS_SUBJECT_PACK & politicsVerifierPlugin", () => {
       expect(audit.hasTextbookPrinciple).toBe(false);
       expect(audit.hasMaterialAnalysis).toBe(true);
     });
+
+    it("does not mis-filter concrete material terms like 政务公开 and 环保条例 (preserves 6/6 full score while still capping rote answers)", () => {
+      const govStem =
+        "某市出台环保条例并全面推行政务公开，邀请市民代表参与环保审批听证。结合材料，运用《政治与法治》知识，说明该市推进法治政府建设的举措。（6分）";
+      const sq: SubquestionRubric = {
+        id: "q_gov",
+        title: "（1）结合材料，运用《政治与法治》知识，说明该市推进法治政府建设的举措",
+        maxScore: 6,
+        finalAnswerPolicy: "process_required",
+        finalAnswers: [],
+        scoringAggregation: "sum_points",
+        requiredModuleScope: "政治与法治",
+        scorePoints: [
+          {
+            id: "gp1",
+            title: "依法行政与严格执法（结合环保条例）",
+            description: "原理+结合环保条例分析",
+            score: 3,
+            type: "text",
+            expected: "依法行政、严格执法，通过落实环保条例规范行政行为",
+            pointKind: "keypoint",
+            requiredModuleScope: "政治与法治",
+            ...({ dualLayerBinding: true } as object)
+          },
+          {
+            id: "gp2",
+            title: "建设公开公正的法治政府（结合政务公开）",
+            description: "原理+结合政务公开分析",
+            score: 3,
+            type: "text",
+            expected: "建设法治政府，推行政务公开保障公民知情权与监督权",
+            pointKind: "keypoint",
+            requiredModuleScope: "政治与法治",
+            ...({ dualLayerBinding: true } as object)
+          }
+        ],
+        deductions: []
+      };
+      const rubric = makePoliticsRubric(sq, {
+        title: "19.法治政府建设材料分析",
+        recognizedQuestionText: govStem
+      });
+
+      const fullAnswer =
+        "① 坚持依法行政和严格执法，通过制定落实环保条例规范政府权力运行；\n"
+        + "② 坚持法治政府建设，全面推进政务公开，保障公民知情权与监督权。";
+      const fullRes = auditPoliticsSubjectiveResponse({
+        subject: "politics",
+        gradingParadigm: "point_matching",
+        subquestion: sq,
+        rubric,
+        studentTranscription: fullAnswer,
+        questionText: govStem,
+        pointDecisions: [
+          {
+            pointId: "gp1",
+            status: "satisfied",
+            awardedScore: 3,
+            hasPartialScore: false,
+            evidenceQuote: "坚持依法行政和严格执法，通过制定落实环保条例规范政府权力运行",
+            reason: "原理与环保条例结合准确",
+            confidence: 0.95,
+            requiresReview: false,
+            reviewReason: ""
+          },
+          {
+            pointId: "gp2",
+            status: "satisfied",
+            awardedScore: 3,
+            hasPartialScore: false,
+            evidenceQuote: "坚持法治政府建设，全面推进政务公开，保障公民知情权与监督权",
+            reason: "原理与政务公开结合准确",
+            confidence: 0.95,
+            requiresReview: false,
+            reviewReason: ""
+          }
+        ]
+      });
+      expect(fullRes.findings.filter((f) => f.severity === "cap_score")).toEqual([]);
+      expect(fullRes.extraReviewReasons).toEqual([]);
+
+      // Anti-gaming negative case 1: pure rote memorization without citing 环保条例/政务公开/听证 still gets capped 6 -> 3
+      const roteAnswer = "坚持党的领导、依法治国和严格执法，建设职能科学、权责法定、人民满意的法治政府。";
+      const roteRes = auditPoliticsSubjectiveResponse({
+        subject: "politics",
+        gradingParadigm: "point_matching",
+        subquestion: sq,
+        rubric,
+        studentTranscription: roteAnswer,
+        questionText: govStem,
+        pointDecisions: [
+          {
+            pointId: "gp1",
+            status: "satisfied",
+            awardedScore: 3,
+            hasPartialScore: false,
+            evidenceQuote: roteAnswer,
+            reason: "写出依法治国与严格执法",
+            confidence: 0.85,
+            requiresReview: false,
+            reviewReason: ""
+          },
+          {
+            pointId: "gp2",
+            status: "satisfied",
+            awardedScore: 3,
+            hasPartialScore: false,
+            evidenceQuote: roteAnswer,
+            reason: "写出法治政府",
+            confidence: 0.85,
+            requiresReview: false,
+            reviewReason: ""
+          }
+        ]
+      });
+      const caps = roteRes.findings.filter((f) => f.severity === "cap_score");
+      expect(caps.length).toBe(2);
+      expect(caps.every((c) => c.pointScoreCap?.maxScore === 1.5)).toBe(true);
+
+      // Anti-gaming negative case 2: single bare overlap term "政务公开" without another textbook principle cannot self-satisfy both layers
+      const bareTermAudit = auditPoliticsDualLayerBinding({
+        studentEvidenceText: "推进政务公开。",
+        questionText: govStem
+      });
+      expect(bareTermAudit.status).toBe("principle_only");
+    });
   });
 
   describe("Dialectical two-sided check (辨析题) & Value Redline Guard", () => {
